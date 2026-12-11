@@ -11,6 +11,7 @@
     "strict": true,
     "strictNullChecks": false,
     "noEmit": true,
+    "paths": { "@shared/*": ["../shared/*"] },
     "skipLibCheck": true,
     "esModuleInterop": true,
     "resolveJsonModule": true,
@@ -23,6 +24,7 @@
     "src",
     "test",
     "loadtest",
+    "../shared",
     "vite.config.ts"
   ]
 }

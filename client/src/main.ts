@@ -1,60 +1,66 @@
-import './style.css'
-import heroImg from './assets/hero.png'
-import typescriptLogo from './assets/typescript.svg'
-import viteLogo from './assets/vite.svg'
-import { setupCounter } from './counter.ts'
+import { Color3 } from '@babylonjs/core';
+import { DEFAULT_GAME_MODE } from '@shared/GameModeConfig';
+import { PlayerInput } from './camera/PlayerInput';
+import { TrueFPSCamera } from './camera/TrueFPSCamera';
+import { CombatEntity } from './chassis/CombatEntity';
+import { DUMMY_SPAWNS, PLAYER_SPAWN, buildArena } from './core/Arena';
+import { bootstrap } from './core/EngineBootstrap';
+import { ArcReactorHud } from './magnetics/ArcReactorHud';
+import { MagneticController } from './magnetics/MagneticController';
+import { installDebugHarness, resetArena } from './sandbox/DebugHarness';
 
-document.querySelector<HTMLDivElement>('#app')!.innerHTML = `
-<section id="center">
-  <div class="hero">
-    <img src="${heroImg}" class="base" width="170" height="179">
-    <img src="${typescriptLogo}" class="framework" alt="TypeScript logo"/>
-    <img src="${viteLogo}" class="vite" alt="Vite logo" />
-  </div>
-  <div>
-    <h1>Get started</h1>
-    <p>Edit <code>src/main.ts</code> and save to test <code>HMR</code></p>
-  </div>
-  <button id="counter" type="button" class="counter"></button>
-</section>
+async function main(): Promise<void> {
+  const runtime = await bootstrap(document.getElementById('app')!, DEFAULT_GAME_MODE);
+  const { world, canvas } = runtime;
+  buildArena(world);
 
-<div class="ticks"></div>
+  const player = new CombatEntity(world, {
+    id: 'player', team: 0, spawn: PLAYER_SPAWN, yaw: 0, accent: new Color3(0.2, 0.45, 0.75), armed: true,
+  });
+  DUMMY_SPAWNS.forEach((spawn, i) => {
+    new CombatEntity(world, { id: `dummy${i + 1}`, team: 1, spawn, yaw: Math.PI, accent: new Color3(0.7, 0.22, 0.18) });
+  });
 
-<section id="next-steps">
-  <div id="docs">
-    <svg class="icon" role="presentation" aria-hidden="true"><use href="/icons.svg#documentation-icon"></use></svg>
-    <h2>Documentation</h2>
-    <p>Your questions, answered</p>
-    <ul>
-      <li>
-        <a href="https://vite.dev/" target="_blank">
-          <img class="logo" src="${viteLogo}" alt="" />
-          Explore Vite
-        </a>
-      </li>
-      <li>
-        <a href="https://www.typescriptlang.org" target="_blank">
-          <img class="button-icon" src="${typescriptLogo}" alt="">
-          Learn more
-        </a>
-      </li>
-    </ul>
-  </div>
-  <div id="social">
-    <svg class="icon" role="presentation" aria-hidden="true"><use href="/icons.svg#social-icon"></use></svg>
-    <h2>Connect with us</h2>
-    <p>Join the Vite community</p>
-    <ul>
-      <li><a href="https://github.com/vitejs/vite" target="_blank"><svg class="button-icon" role="presentation" aria-hidden="true"><use href="/icons.svg#github-icon"></use></svg>GitHub</a></li>
-      <li><a href="https://chat.vite.dev/" target="_blank"><svg class="button-icon" role="presentation" aria-hidden="true"><use href="/icons.svg#discord-icon"></use></svg>Discord</a></li>
-      <li><a href="https://x.com/vite_js" target="_blank"><svg class="button-icon" role="presentation" aria-hidden="true"><use href="/icons.svg#x-icon"></use></svg>X.com</a></li>
-      <li><a href="https://bsky.app/profile/vite.dev" target="_blank"><svg class="button-icon" role="presentation" aria-hidden="true"><use href="/icons.svg#bluesky-icon"></use></svg>Bluesky</a></li>
-    </ul>
-  </div>
-</section>
+  const view = new TrueFPSCamera(world, player);
+  const magnet = new MagneticController(world, player, () => view.aim());
+  const input = new PlayerInput(canvas, world, player, view, magnet);
+  const deps = { runtime, player, view, input, magnet };
+  installDebugHarness(deps);
+  resetArena(deps);
+  const hud = new ArcReactorHud(world.scene);
 
-<div class="ticks"></div>
-<section id="spacer"></section>
-`
+  runtime.start(
+    (dt) => {
+      input.fixedUpdate();
+      for (const e of world.entities) e.fixedUpdate(dt);
+      magnet.fixedUpdate(dt);
+    },
+    (dt) => {
+      view.update(dt);
+      const d = player.debuffs;
+      const weapon = player.weapon;
+      hud.update({
+        energy: magnet.energy.fraction,
+        canActivate: magnet.energy.canActivate,
+        health: player.health,
+        status: [
+          `${runtime.backend}  ${Math.round(runtime.engine.getFps())} fps  ${view.mode}  debris ${world.debris.size}`,
+          weapon
+            ? `rifle ${weapon.reloadRemaining > 0 ? `reloading ${weapon.reloadRemaining.toFixed(1)}s` : weapon.ammo}`
+            : 'no weapon',
+          !player.alive ? 'DEAD - respawning' : '',
+          d.slowReload ? 'ONE ARM: slow reload' : '',
+          d.weaponsDisabled ? 'NO ARMS: weapons disabled' : '',
+          d.legCount === 1 ? 'ONE LEG: limping' : '',
+          d.forcedProne ? 'NO LEGS: crawling' : '',
+          magnet.lastEvent,
+        ].filter(Boolean),
+      });
+    },
+  );
+}
 
-setupCounter(document.querySelector<HTMLButtonElement>('#counter')!)
+main().catch((error) => {
+  console.error(error);
+  document.body.textContent = `Failed to start: ${error}`;
+});

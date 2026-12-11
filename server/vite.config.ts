@@ -1,7 +1,9 @@
 import { defineConfig } from "vite";
 import { colyseus } from "colyseus/vite";
+import { fileURLToPath } from "node:url";
 
 export default defineConfig(({ mode }) => ({
+  resolve: { alias: { "@shared": fileURLToPath(new URL("../shared", import.meta.url)) } },
   build: { outDir: "dist/client" },
   plugins: [
     // The plugin declares a second build environment (dist/server), so every
