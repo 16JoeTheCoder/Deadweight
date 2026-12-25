@@ -2,9 +2,11 @@ import {
   Color3, PhysicsBody, PhysicsMotionType, PhysicsShapeCapsule, TransformNode, Vector3,
 } from '@babylonjs/core';
 import { LimbBit, PartState, isPlate } from '@shared/contracts';
+import { type MotionSnapshot } from '@shared/motion';
 import { deriveDebuffs, type Debuffs } from '@shared/limbs';
 import { Layer } from '../core/magneticTarget';
 import type { World } from '../core/World';
+import { PlayerMotor } from '../movement/PlayerMotor';
 import { ModularChassis } from './ModularChassis';
 import { HIP_HEIGHT, buildRobotRig } from './ProceduralRobotRig';
 import { Rifle } from './Rifle';
@@ -17,6 +19,7 @@ export interface Intent {
   pitch: number;
   jump: boolean;
   sprint: boolean;
+  slide: boolean;
 }
 
 export interface Damage {
@@ -37,25 +40,25 @@ export class CombatEntity {
   readonly id: string;
   readonly team: number;
   readonly chassis: ModularChassis;
-  readonly intent: Intent = { moveX: 0, moveZ: 0, yaw: 0, pitch: 0, jump: false, sprint: false };
+  readonly intent: Intent = { moveX: 0, moveZ: 0, yaw: 0, pitch: 0, jump: false, sprint: false, slide: false };
   readonly spawn: Vector3;
   readonly spawnYaw: number;
   /** Capsule centre; feet are `height / 2` below. */
   readonly node: TransformNode;
+  readonly body: PhysicsBody;
+  readonly motor: PlayerMotor;
+  readonly world: World;
   health: number;
   alive = true;
   weapon: Rifle | null = null;
   debuffs: Debuffs;
   /** Notified on every damaging hit (interrupts magnet recall). */
   onDamaged: ((d: Damage) => void) | null = null;
-  private readonly body: PhysicsBody;
-  private height: number;
-  private stun = 0;
+  private _height: number;
   private kickCooldown = 0;
   private respawnTimer = 0;
   private teleporting = 0;
   private readonly startsArmed: boolean;
-  private readonly world: World;
 
   constructor(world: World, opts: { id: string; team: number; spawn: Vector3; yaw: number; accent: Color3; armed?: boolean }) {
     this.world = world;
@@ -65,19 +68,20 @@ export class CombatEntity {
     this.spawnYaw = opts.yaw;
     this.startsArmed = opts.armed ?? false;
     this.health = world.config.combat.coreHealth;
-    this.height = world.config.movement.standHeight;
+    this._height = world.config.movement.standHeight;
 
     this.node = new TransformNode(`${this.id}-body`, world.scene);
-    this.node.position.copyFrom(this.spawn).y += this.height / 2;
+    this.node.position.copyFrom(this.spawn).y += this._height / 2;
     this.body = new PhysicsBody(this.node, PhysicsMotionType.DYNAMIC, false, world.scene);
-    this.body.shape = this.capsule(this.height);
+    this.body.shape = this.capsule(this._height);
     this.lockRotation();
 
     this.chassis = new ModularChassis(world, this.id, buildRobotRig(world, this.id, opts.accent));
     this.chassis.rig.root.parent = this.node;
-    this.chassis.rig.root.position.y = -this.height / 2;
+    this.chassis.rig.root.position.y = -this._height / 2;
     this.intent.yaw = opts.yaw;
     this.debuffs = deriveDebuffs(this.chassis.attachedMask, world.config);
+    this.motor = new PlayerMotor(this);
     world.entities.push(this);
     if (this.startsArmed) this.give(new Rifle(world));
   }
@@ -98,38 +102,46 @@ export class CombatEntity {
     this.body.setMassProperties({ mass: this.world.config.movement.entityMass, inertia: Vector3.Zero() });
   }
 
+  /** Published by PlayerMotor every fixed step; read-only for everyone else. */
+  get motion(): MotionSnapshot {
+    return this.motor.motion;
+  }
+
+  get height(): number {
+    return this._height;
+  }
+
   get position(): Vector3 {
     return this.node.position;
   }
 
   get feetY(): number {
-    return this.node.position.y - this.height / 2;
+    return this.node.position.y - this._height / 2;
   }
 
   /** Vertical segment used for proximity and projectile hit tests. */
   hitSegment(): [Vector3, Vector3] {
-    const half = Math.max(0, this.height / 2 - this.world.config.movement.capsuleRadius);
+    const half = Math.max(0, this._height / 2 - this.world.config.movement.capsuleRadius);
     return [this.position.add(new Vector3(0, -half, 0)), this.position.add(new Vector3(0, half, 0))];
   }
 
   chestPosition(): Vector3 {
-    return new Vector3(this.position.x, this.feetY + this.height * 0.65, this.position.z);
+    return new Vector3(this.position.x, this.feetY + this._height * 0.65, this.position.z);
   }
 
   velocity(): Vector3 {
-    return this.body.getLinearVelocity();
+    return this.motor.velocity;
   }
 
   grounded(): boolean {
-    const to = this.position.add(new Vector3(0, -this.height / 2 - 0.12, 0));
-    return this.world.solidBetween(this.position.clone(), to);
+    return this.motor.grounded;
   }
 
-  private setHeight(height: number): void {
-    if (height === this.height) return;
+  setHeight(height: number): void {
+    if (height === this._height) return;
     const feet = this.feetY;
     const old = this.body.shape;
-    this.height = height;
+    this._height = height;
     this.body.shape = this.capsule(height);
     old?.dispose();
     this.lockRotation();
@@ -152,7 +164,8 @@ export class CombatEntity {
       return;
     }
     const m = this.world.config.movement;
-    this.setHeight(this.debuffs.forcedProne ? m.proneHeight : m.standHeight);
+    if (this.debuffs.forcedProne) this.setHeight(m.proneHeight);
+    else if (this.motor.motion.state !== 'SLIDE') this.setHeight(m.standHeight);
     const { hips } = this.chassis.rig;
     if (this.debuffs.forcedProne) {
       hips.position.set(0, 0.28, -0.45);
@@ -210,8 +223,7 @@ export class CombatEntity {
     const combat = this.world.config.combat;
     this.onDamaged?.(d);
     if (d.knockback.lengthSquared() > 0.01) {
-      this.body.setLinearVelocity(this.velocity().add(d.knockback));
-      this.stun = combat.knockbackStun;
+      this.motor.addImpulse(d.knockback, combat.knockbackStun);
     }
     if (d.instantKill) {
       this.health = 0;
@@ -273,12 +285,15 @@ export class CombatEntity {
     this.chassis.restoreAll(this.world.config);
     this.alive = true;
     this.health = this.world.config.combat.coreHealth;
-    this.stun = this.respawnTimer = 0;
+    this.respawnTimer = 0;
     this.intent.yaw = this.spawnYaw;
     this.intent.pitch = 0;
+    this.intent.slide = false;
+    this.intent.jump = false;
+    this.motor.reset();
     this.refresh();
-    this.moveTo(this.spawn.add(new Vector3(0, this.height / 2 + 0.05, 0)));
-    this.body.setLinearVelocity(Vector3.Zero());
+    this.moveTo(this.spawn.add(new Vector3(0, this._height / 2 + 0.05, 0)));
+    this.motor.reset();
     if (this.startsArmed) {
       if (this.weapon) this.weapon.ammo = this.world.config.rifle.magazine;
       else this.give(new Rifle(this.world));
@@ -286,37 +301,18 @@ export class CombatEntity {
   }
 
   fixedUpdate(dt: number): void {
-    const cfg = this.world.config.movement;
     if (this.teleporting > 0 && --this.teleporting === 0) this.body.disablePreStep = true;
-    this.stun = Math.max(0, this.stun - dt);
     this.kickCooldown = Math.max(0, this.kickCooldown - dt);
     this.weapon?.update(dt);
     this.chassis.rig.root.rotation.y = this.intent.yaw;
 
     if (!this.alive) {
+      this.motor.tickDead(dt);
       this.respawnTimer -= dt;
       if (this.respawnTimer <= 0) this.respawn();
       return;
     }
     if (this.feetY < -10) this.respawn();
-    if (this.stun > 0) return;
-
-    const base = this.debuffs.forcedProne
-      ? cfg.crawlSpeed
-      : this.intent.sprint && this.debuffs.legCount === 2 ? cfg.sprintSpeed : cfg.walkSpeed;
-    const sin = Math.sin(this.intent.yaw);
-    const cos = Math.cos(this.intent.yaw);
-    const { moveX, moveZ } = this.intent;
-    const want = new Vector3(moveX * cos + moveZ * sin, 0, moveZ * cos - moveX * sin);
-    if (want.lengthSquared() > 1) want.normalize();
-    want.scaleInPlace(base * this.debuffs.speedMultiplier);
-
-    const v = this.velocity();
-    const delta = want.subtract(new Vector3(v.x, 0, v.z));
-    const step = cfg.acceleration * dt;
-    if (delta.length() > step) delta.normalize().scaleInPlace(step);
-    let vy = v.y;
-    if (this.intent.jump && this.debuffs.legCount === 2 && this.grounded()) vy = cfg.jumpSpeed;
-    this.body.setLinearVelocity(new Vector3(v.x + delta.x, vy, v.z + delta.z));
+    this.motor.fixedUpdate(dt);
   }
 }

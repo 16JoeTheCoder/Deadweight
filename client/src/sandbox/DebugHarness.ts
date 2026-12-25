@@ -93,6 +93,8 @@ export function installDebugHarness(deps: Deps): void {
       player: entitySnapshot(player),
       dummies: world.entities.filter((e) => e !== player).map(entitySnapshot),
     }),
+    /** Live motion snapshot from PlayerMotor. */
+    motion: () => ({ ...player.motion }),
     /** What the crosshair is on. */
     probe: () => {
       const { origin, direction } = view.aim();

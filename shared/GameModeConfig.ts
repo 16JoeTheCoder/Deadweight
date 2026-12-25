@@ -22,6 +22,42 @@ export interface GameModeConfig {
     entityMass: number;
     mouseSensitivity: number;
     pitchLimit: number;
+    /** Seconds after leaving a ledge during which a jump still counts as grounded. */
+    coyoteTime: number;
+    /** Seconds a jump press is remembered before landing. */
+    jumpBuffer: number;
+    airAcceleration: number;
+    /** Ground deceleration when no input is held. */
+    groundFriction: number;
+    slide: {
+      /** Horizontal speed needed to start a slide. */
+      minSpeed: number;
+      /** Multiplier on current speed at slide start. */
+      boost: number;
+      /** Deceleration while sliding (m/s^2). */
+      friction: number;
+      /** Slide ends below this speed. */
+      endSpeed: number;
+      height: number;
+      cooldown: number;
+      /** Fraction of slope acceleration kept (downhill sliding speeds up). */
+      steer: number;
+    };
+    wall: {
+      runSpeed: number;
+      runMinSpeed: number;
+      /** 0 = no gravity, 1 = full. */
+      runGravityScale: number;
+      runMaxTime: number;
+      /** Ray length from the capsule centre to find a wall. */
+      checkDistance: number;
+      /** Minimum height of the feet above the ground to start a run. */
+      minHeight: number;
+      jumpUp: number;
+      jumpOut: number;
+      /** Time before the same wall can be grabbed again after a wall-jump. */
+      regrabLockout: number;
+    };
   };
   combat: {
     coreHealth: number;
@@ -91,6 +127,21 @@ export interface GameModeConfig {
     boomShoulder: number;
     boomHeight: number;
     boomLerp: number;
+    /** FOV added at full speed, degrees. Never above 8. */
+    surgeMaxDeg: number;
+    surgeStartSpeed: number;
+    surgeFullSpeed: number;
+    surgeLerp: number;
+    /** Camera roll (degrees) while wall-running, away from the wall. */
+    wallRollDeg: number;
+    rollLerp: number;
+    /** Eye drop (m) while sliding. */
+    slideDrop: number;
+    /** Eye dip (m) at the hardest landing. */
+    landDipMax: number;
+    landMinSpeed: number;
+    landFullSpeed: number;
+    landRecover: number;
   };
 }
 
@@ -110,6 +161,15 @@ export const DEFAULT_GAME_MODE: GameModeConfig = {
     entityMass: 120,
     mouseSensitivity: 0.0022,
     pitchLimit: 1.45,
+    coyoteTime: 0.12,
+    jumpBuffer: 0.12,
+    airAcceleration: 14,
+    groundFriction: 45,
+    slide: { minSpeed: 6.5, boost: 1.25, friction: 6, endSpeed: 3, height: 1.1, cooldown: 0.5, steer: 1 },
+    wall: {
+      runSpeed: 9, runMinSpeed: 5, runGravityScale: 0.12, runMaxTime: 1.8, checkDistance: 0.75,
+      minHeight: 0.9, jumpUp: 7, jumpOut: 8, regrabLockout: 0.35,
+    },
   },
   combat: {
     coreHealth: 200,
@@ -178,11 +238,22 @@ export const DEFAULT_GAME_MODE: GameModeConfig = {
   },
   limits: { maxDebris: 48, maxProps: 40, maxDroppedWeapons: 6, maxDecals: 64 },
   camera: {
-    fov: 1.4,
+    fov: 1.1,
     bodycamFov: 1.75,
     boomDistance: 3.6,
     boomShoulder: 0.7,
     boomHeight: 0.35,
     boomLerp: 10,
+    surgeMaxDeg: 6,
+    surgeStartSpeed: 6,
+    surgeFullSpeed: 14,
+    surgeLerp: 6,
+    wallRollDeg: 7,
+    rollLerp: 10,
+    slideDrop: 0.55,
+    landDipMax: 0.28,
+    landMinSpeed: 6,
+    landFullSpeed: 20,
+    landRecover: 12,
   },
 };

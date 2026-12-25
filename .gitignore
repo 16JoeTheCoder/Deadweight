@@ -2,3 +2,11 @@ node_modules/
 dist/
 .vite/
 .env
+.wrangler/
+.firebase/
+
+# Raw asset packs: only used files go in client/public/assets/
+/Universal Animation Library*/
+/Ultimate Gun Pack by Quaternius/
+/kenney_*/
+/Prepared SFX Library/

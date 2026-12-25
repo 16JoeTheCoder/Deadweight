@@ -9,6 +9,10 @@ import type { TrueFPSCamera } from './TrueFPSCamera';
 export class PlayerInput {
   private keys = new Set<string>();
   private triggerHeld = false;
+  /** A Space press seen since the last fixed step, so a quick tap is never lost between steps. */
+  private jumpLatched = false;
+  /** Mouse button held without pointer lock: drag to look. */
+  private dragging = false;
   private readonly world: World;
   private readonly player: CombatEntity;
   private readonly view: TrueFPSCamera;
@@ -21,22 +25,39 @@ export class PlayerInput {
     this.view = view;
     const cfg = world.config.movement;
 
-    canvas.addEventListener('mousedown', (e) => {
-      if (document.pointerLockElement !== canvas) canvas.requestPointerLock();
-      else if (e.button === 0) this.triggerHeld = true;
+    canvas.addEventListener('pointerdown', (e) => {
+      // Fire even if the browser refuses pointer lock (embedded webviews); lock is a bonus.
+      if (document.pointerLockElement !== canvas) {
+        try {
+          void Promise.resolve(canvas.requestPointerLock()).catch(() => undefined);
+        } catch {
+          /* lock unsupported: drag-to-look fallback below */
+        }
+      }
+      if (e.button === 0) this.triggerHeld = true;
+      this.dragging = true;
+      canvas.tabIndex = 0;
+      canvas.focus();
     });
-    window.addEventListener('mouseup', (e) => {
-      if (e.button === 0) this.triggerHeld = false;
+    window.addEventListener('pointerup', (e) => {
+      if (e.button === 0) {
+        this.triggerHeld = false;
+        this.dragging = false;
+      }
     });
     window.addEventListener('mousemove', (e) => {
-      if (document.pointerLockElement !== canvas) return;
+      if (document.pointerLockElement !== canvas && !this.dragging) return;
       player.intent.yaw += e.movementX * cfg.mouseSensitivity;
       const pitch = player.intent.pitch + e.movementY * cfg.mouseSensitivity;
       player.intent.pitch = Math.max(-cfg.pitchLimit, Math.min(cfg.pitchLimit, pitch));
     });
     window.addEventListener('keydown', (e) => {
+      if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
       this.keys.add(e.code);
-      if (e.code === 'Space') e.preventDefault();
+      if (e.code === 'Space') {
+        e.preventDefault();
+        this.jumpLatched = true;
+      }
       if (e.repeat) return;
       if (e.code === 'KeyF') magnet.press();
       if (e.code === 'KeyT') view.toggle();
@@ -60,8 +81,10 @@ export class PlayerInput {
     const intent = this.player.intent;
     intent.moveX = axis('KeyD', 'KeyA');
     intent.moveZ = axis('KeyW', 'KeyS');
-    intent.sprint = this.keys.has('ShiftLeft');
-    intent.jump = this.keys.has('Space');
+    intent.sprint = this.keys.has('ShiftLeft') || this.keys.has('ShiftRight');
+    intent.jump = this.keys.has('Space') || this.jumpLatched;
+    this.jumpLatched = false;
+    intent.slide = this.keys.has('ControlLeft') || this.keys.has('KeyC');
     if (this.triggerHeld) this.fire();
   }
 

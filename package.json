@@ -1,0 +1,10 @@
+{
+  "name": "deadweight",
+  "private": true,
+  "scripts": {
+    "dev": "npm --prefix client run dev",
+    "build": "npm --prefix client run build",
+    "typecheck": "npm --prefix client exec -- tsc -p client/tsconfig.json --noEmit",
+    "postinstall": "npm --prefix client install"
+  }
+}

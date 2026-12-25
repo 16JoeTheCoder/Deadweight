@@ -4,7 +4,9 @@ import { PlayerInput } from './camera/PlayerInput';
 import { TrueFPSCamera } from './camera/TrueFPSCamera';
 import { CombatEntity } from './chassis/CombatEntity';
 import { DUMMY_SPAWNS, PLAYER_SPAWN, buildArena } from './core/Arena';
+import { buildCourse } from './core/Course';
 import { bootstrap } from './core/EngineBootstrap';
+import { mountTunePanel } from './dev/TunePanel';
 import { ArcReactorHud } from './magnetics/ArcReactorHud';
 import { MagneticController } from './magnetics/MagneticController';
 import { installDebugHarness, resetArena } from './sandbox/DebugHarness';
@@ -13,6 +15,8 @@ async function main(): Promise<void> {
   const runtime = await bootstrap(document.getElementById('app')!, DEFAULT_GAME_MODE);
   const { world, canvas } = runtime;
   buildArena(world);
+  buildCourse(world);
+  if (import.meta.env.DEV) mountTunePanel(world.config);
 
   const player = new CombatEntity(world, {
     id: 'player', team: 0, spawn: PLAYER_SPAWN, yaw: 0, accent: new Color3(0.2, 0.45, 0.75), armed: true,
@@ -45,6 +49,7 @@ async function main(): Promise<void> {
         health: player.health,
         status: [
           `${runtime.backend}  ${Math.round(runtime.engine.getFps())} fps  ${view.mode}  debris ${world.debris.size}`,
+          `${player.motion.state}  ${player.motion.speed.toFixed(1)} m/s`,
           weapon
             ? `rifle ${weapon.reloadRemaining > 0 ? `reloading ${weapon.reloadRemaining.toFixed(1)}s` : weapon.ammo}`
             : 'no weapon',
@@ -62,5 +67,8 @@ async function main(): Promise<void> {
 
 main().catch((error) => {
   console.error(error);
-  document.body.textContent = `Failed to start: ${error}`;
+  const box = document.createElement('pre');
+  box.style.cssText = 'color:#ff8a80;font:16px monospace;padding:16px;white-space:pre-wrap';
+  box.textContent = `Failed to start: ${error}\n\nIf this mentions WebGL/WebGPU: enable hardware acceleration in chrome://settings/system, then check chrome://gpu.`;
+  document.body.replaceChildren(box);
 });

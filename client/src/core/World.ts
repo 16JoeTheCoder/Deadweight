@@ -23,6 +23,12 @@ export interface Pick {
   tag: HitTag;
 }
 
+export interface WorldHit {
+  point: Vector3;
+  normal: Vector3;
+  distance: number;
+}
+
 /** Shared services and registries every gameplay system receives. */
 export class World {
   readonly scene: Scene;
@@ -34,6 +40,7 @@ export class World {
   readonly targets = new Set<IMagneticTarget>();
   readonly props: IMagneticTarget[] = [];
   readonly rifles: Rifle[] = [];
+  private readonly rayResult = new PhysicsRaycastResult();
 
   constructor(scene: Scene, config: GameModeConfig, plugin: HavokPlugin) {
     this.scene = scene;
@@ -63,9 +70,23 @@ export class World {
     };
   }
 
+  /** Physics ray against static world geometry (default Layer.WORLD), returning hit info. */
+  raycastWorld(from: Vector3, to: Vector3, collideWith: number = Layer.WORLD): WorldHit | null {
+    const result = this.rayResult;
+    result.reset();
+    (this.scene.getPhysicsEngine() as PhysicsEngine).raycastToRef(from, to, result, { collideWith });
+    if (!result.hasHit) return null;
+    return {
+      point: result.hitPointWorld.clone(),
+      normal: result.hitNormalWorld.clone(),
+      distance: result.hitDistance,
+    };
+  }
+
   /** Physics ray against static geometry and props. */
   solidBetween(from: Vector3, to: Vector3): boolean {
-    const result = new PhysicsRaycastResult();
+    const result = this.rayResult;
+    result.reset();
     (this.scene.getPhysicsEngine() as PhysicsEngine).raycastToRef(from, to, result, {
       collideWith: Layer.WORLD | Layer.PROP,
     });
