@@ -2,25 +2,27 @@
 
 **AI agents: read this, do not edit or delete it.** Only Josef changes it (or asks a planning chat to). Day-to-day state goes in `log.md`, build choices in `decision.md`.
 
-Last updated: 25 Dec 2026.
+Last updated: 25 Dec 2026 (evening: Slices 4 to 6 restructured).
+
+**Reading order for agents:** where sections disagree, the later section wins. "Latest agreements" and "Plan from 25 Dec evening" at the bottom override sections 1 to 8. Do not read `HANDOFF.md`, `PLAN.md`, `SLICE-2-PROMPT.md` or `SLICE-3-PROMPT.md`: they are history.
 
 ## 1. What the game is
-- A grounded modern military shooter in the browser. The player is a Navy SEAL operator in a warzone in a fictional Middle Eastern desert country, against a generic armed militia.
-- No real groups, flags, religious symbols, scripture or caricature. No sci-fi looks, sounds or naming. (The first version used robots; that is dropped.)
-- Signature mechanic, keep it: limbs and armour come apart and pull back magnetically. It is the one arcade rule. No blood or gore.
-- Fast parkour movement, grapple, real gunfeel.
-- Multiplayer in the future. Heavily optimized.
+- A grounded modern military shooter in the browser. The players are slim combat robots in grounded SEAL kit in a fictional desert country (later also a ruined, fictional European-style country), against generic human militia. Usually outnumbered.
+- No real groups, flags, religious symbols, scripture or caricature. Grounded military robotics only: no neon, lasers as weapons, flight or magic.
+- Signature mechanic, keep it: limbs and armour come apart and pull back magnetically. Core rule: your body is your arsenal; every part you deploy is one your body no longer has.
+- Gore: humans bleed and are dismembered; robots spark and leak dark fluid. Gore toggle stays. Combat only: no civilians, no torture.
+- Fast parkour movement, AOT-like grapple, real gunfeel.
+- Co-op for up to 5 players later (Slice 6). Heavily optimized.
 - Budget: free assets only. No paid packs.
 
 ## 2. Why this process exists
-Vibecoded 3D games kept turning out badly. So: judge by how it plays, not by whether it compiles; Josef plays each slice before the next; an agent's own tests passing does not mean it is good.
+Vibecoded 3D games kept turning out badly. So: judge by how it plays, not by whether it compiles; an agent's own tests passing does not mean it is good. From Slice 4 on Josef does not play between stages: a Haiku 5.5 verifier agent plays the build in a real Chromium on Josef's machine (real GPU, real mouse and keyboard) and reports, and the lead fixes what it finds before moving on. Josef plays the tagged stages when he has time.
 
-## 3. State on 25 Dec 2026
-- `main` holds Milestone 1 (Babylon.js 9 + Havok sandbox).
-- Slice 1 (movement feel) is built but **uncommitted** in the working tree: walk, sprint, jump, slide, wall-run, wall-jump, dev slider panel. **Do not reset, checkout, stash or clean until it is committed and tagged `slice1`.**
-- Josef's verdict on Slice 1: kinetic movement is decent; visuals are bad; no animation, gun handling, aim-down-sights or projectiles. Slide exists but has no animation.
-- Slice 2 has not been run. Its full prompt is `SLICE-2-PROMPT.md`.
-- A planning chat read the code but did not play or run the game.
+## 3. State on 25 Dec 2026 (evening)
+- `main` holds Slice 3 parts A1, A2 and A3: third-person aim, start menu and settings with rebinding, Grapple Yard, Sandbox, fast grapple with spears and tearing, recoil, heat, jams, staged reloads, high-ready run, gunsmith bench. 54 Node tests pass.
+- Slice 3 part B (cover, navigation, senses, part damage, smart AI, squad, command wheel, skirmish) was never built. It is now the first half of Slice 4.
+- Health still exists (`COMBAT.health`); the only enemy brain is the load-test bot in `shared/world.ts`.
+- Budgets at A3 with 24 bodies on an RTX 3060: CPU 6.6 to 7.7 ms median (limit 8), draws 239 (limit 250). GPU time never measured.
 
 ## 4. Technical agreements
 Josef asked for multiplayer-ready and heavily optimized, and allowed a full rework. The specifics below (numbers, netcode design, keys, FOV) were chosen by the planning chat and may be revised for good reason.
@@ -29,7 +31,7 @@ Josef asked for multiplayer-ready and heavily optimized, and allowed a full rewo
 - All gameplay in `shared/` as pure TypeScript: fixed 60 Hz tick, commands in, state out, no Babylon or DOM, seeded randomness. Own swept-capsule collision against level brushes. Havok only for cosmetic debris, if at all.
 - Server decides damage and severing. Client predicts and reconciles; others are interpolated; hits are lag-compensated (rewind at most 200 ms). Proven first with an in-process loopback that fakes latency and loss. No hosting yet.
 - No global hit-stop or slow motion (breaks multiplayer).
-- Budgets with 8 animated characters firing: CPU frame under 8 ms, sim tick under 2 ms, under 200 draw calls, no per-frame allocations in hot paths, download under 30 MB, under 20 KB/s per client. The 8 is a planning assumption.
+- Budgets (since Slice 3, 24 active characters, 1280x720, production build): CPU frame under 8 ms median and 16 ms p99, sim tick under 4 ms including AI, under 250 draw calls, no per-frame allocations in hot paths, download under 30 MB, under 20 KB/s per client.
 - Keys: `Shift` sprint, `C` slide, `E` grapple, `F` magnet, `T` camera, right mouse aim. Never bind `Ctrl` (Ctrl+W closes the tab).
 - Camera: Babylon `fov` is vertical; the old 1.4 rad was far too wide. About 1.1.
 
@@ -48,7 +50,7 @@ Sci-fi sounds are out. Raw folders are gitignored; only used files go in `client
 - Lean code. Skip anything that costs a lot and barely improves the game.
 - Keep `decision.md`, `log.md`, and `SETUP.md` (agentic deployment for both Cloudflare and Firebase).
 - Say which account and project are assumed before using Firebase.
-- Open a PR and stop. Never wait for the merge.
+- Open a PR and stop. Never wait for the merge. (Josef may merge plan-only changes himself.)
 - End by printing, in plain text, the context and a ready-to-paste prompt for the deployment agent, which holds the keys and does all deploys.
 - Any command given to Josef says which window to run it in.
 - Planning chats do not build until Josef says so.
@@ -56,17 +58,9 @@ Sci-fi sounds are out. Raw folders are gitignored; only used files go in `client
 - When improving a spec, have a second agent critique it first.
 
 ## 7. Plan
-Slice 2's features are agreed; details such as the test compound layout are the planning chat's choice. Slices 3 to 8 are a **proposal** by the planning chat: confirm or change each before writing its prompt. A slice starts only after Josef has played the previous one and is happy.
+Slices 2 and 3 (A1 to A3) are done. The current plan is "Plan from 25 Dec evening" at the bottom of this file. The brainstorm below is kept as the record of what was agreed and proposed; Slice 4 and 5 prompts say which parts are built.
 
-### Slice 2: rebuild (next; full detail in `SLICE-2-PROMPT.md`)
-In order: shared-sim architecture with movement parity; smooth wall movement; grapple; animated soldier body with detachable limbs; guns (aim down sights, recoil, reload, switch); projectiles and impacts; desert test compound.
-Done when: it moves at least as well as Slice 1, limbs sever and return cleanly, and shooting feels good in Josef's hands.
-
-### Slice 3 (next; full detail in `SLICE-3-PROMPT.md`)
-Third-person aim fix, rebinds and FOV, grapple test yard, high-ready sprint, automatic cover mount with peek, part damage instead of health, navigation and smart AI, squad and Tab command wheel, skirmish. It absorbs the old slices 4 and 5 in part.
-Done when: a fight while outnumbered is tense, readable and winnable, and orders are obeyed.
-
-### Slice 4: your body is your arsenal (brainstormed 25 Dec 2026)
+### Body is your arsenal (brainstormed 25 Dec 2026, now in Slices 4 and 5)
 Aim: our own kind of shooter, not a copy of AAA ones. **Core rule (agreed): every part is a tool, and every tool you deploy is one your body no longer has.** Cut anything that fails this test.
 "Josef" lines are what he asked for. "Proposal" lines come from the planning chat and are open to change.
 
@@ -99,16 +93,8 @@ Aim: our own kind of shooter, not a copy of AAA ones. **Core rule (agreed): ever
 ### Later (proposals, not agreed)
 Grenades, kick finisher and disarm, weapon pickup, jams, mag check, crouch and prone, roll, airstrike tablet.
 
-### Slice 6: a real mission and game shell
-One mission with objectives on a compound about 90 m across (two-storey breach house with balcony, courtyard with parallel walls, warehouse alley with catwalk and ramp). Menu, pause, settings, minimal HUD with a body silhouette.
-Done when: a stranger can start, understand and finish it without help.
-
-### Slice 7: multiplayer for friends
-A real server running the same shared sim, co-op for 2 to 4, join by code. Choose hosting then (`server/` is Colyseus and needs an always-on Node server; Cloudflare Durable Objects is the alternative). Aim for free or very cheap.
-Done when: two machines on real networks play a mission without rubber-banding.
-
-### Slice 8: polish and ship
-Art and lighting pass, audio mix, performance on a weak laptop, loading size, deploy.
+### Old Slices 6 to 8
+Replaced by the plan at the bottom: the mission shell moved into Slice 5, multiplayer and shipping into Slice 6.
 
 ## 8. Ideas from the original super prompt, not yet confirmed
 - No global health bar: torso destroyed is fatal; player survives one head hit, enemies none; close shotgun and kick kill outright.
@@ -138,7 +124,7 @@ Art and lighting pass, audio mix, performance on a weak laptop, loading size, de
 - Build agents: few, large, grouped by area (Opus 5.6 Medium builders allowed for hard parts), not many small ones.
 - The Quaternius gun pack is back at the repo root; keep it until Josef says.
 
-## Idea backlog (brainstormed, NOT agreed; do not build unless Josef picks one)
+## Idea backlog (only what "Plan from 25 Dec evening" names is agreed; do not build the rest unless Josef picks it)
 Best bets:
 1. Limb scavenging: bolt on another robot's (or a mech's) limb and get its stats.
 2. Morale: humans panic, flee or freeze after seeing a dismemberment.
@@ -147,10 +133,36 @@ Best bets:
 
 Others: rope between two objects or people; enemies can shoot the cable; a severed arm keeps firing for a second; overclock that trades heat for speed; squadmate throws you by grapple; grapple time trial with your ghost; slow-motion killcam replay (single player only); destructible cover; dust storms; suppressors that affect AI hearing; salvage as gunsmith currency; recon drone; mechs that humans climb out of and fight on foot.
 
-### Game modes backlog (Josef, 25 Dec 2026; later, not for Slice 4)
+### Game modes backlog (Josef, 25 Dec 2026; now built in Slice 5)
 - **Holdout:** defend a supercomputer extracting top secret data for as long as you can. The enemy knows you are there and sends waves of humans. You and a robot squad of about 10 to 20 form a perimeter; you plan, command and fight. `M` opens a tactical map; cameras give views of the field.
 - **Extraction:** go in, grab something, get out, and keep your squad alive.
 - Planning-chat notes, not agreed: a squad of 10 to 20 plus hordes exceeds the 24-active-character budget, so re-budget and test performance first. The map may show only what cameras and squadmates can see; enemies can knock cameras out. Waves should probe, then commit, with breathers to repair and reposition.
 
+## Plan from 25 Dec evening (agreed with Josef; overrides anything above)
+Josef agreed the ideas and the split below in a planning chat on 25 Dec 2026. Josef is away, so passes run without him playing: see section 2. Each slice is one large pass in stages, to save cold-start cost. Full specs: `SLICE-4-PROMPT.md`, `SLICE-5-PROMPT.md`, `SLICE-6-PROMPT.md`.
+
+### Builders (every slice)
+The session that runs the prompt is the lead and the only one who commits. It may use at most three long-lived builder subagents split by area: **Opus 5.6 Medium** for hard systems (AI, netcode, generator, simulation), **Sonnet 5.6 Medium** for client, UI, content and tests. A **Haiku 5.5 verifier** never edits code: it runs tests, typecheck and build, plays the production build in real Chromium with real input, measures budgets, captures frames and reports defects with steps to reproduce. A stage is done only when its gate passes and the verifier's defects are fixed or written down.
+
+### Slice 4: war and the body (every mode)
+Stage 1, Slice 3 leftovers and groundwork: lasers and lights draw beams; rule for when guns can change; fire click during an empty reload is remembered; GPU timing and a low graphics preset; host simulation moved into a Web Worker (frees main-thread time for AI); snapshot priority; contract changes for discrete actions, predicted part state and limb origin.
+Stage 2, old part B foundations: automatic cover mount with peek; navigation and cover points **built automatically from any level's brushes** (generated maps in Slice 5 depend on it); senses and memory; part damage replaces health.
+Stage 3, old part B brains: utility AI, squad coordinator with a playbook, barks, friendly squad and Tab command wheel, skirmish on the compound.
+Stage 4, body is your arsenal: heads survive death (roll, ping, spot, take over a camera) and are carried in a bag and plugged into a spare chassis; throw your own head to scout; arm sentry; lend a limb (owner's paint shows, guns stay in loadouts); carry a teammate; friendly grapple (yank, slingshot); per-robot power with a jump-start cable and shutdown at zero; three part upgrades that break or leave with their part; counter-enemies (scrap hunter, jammer, RPG gunner, sniper); squad comedy (friendly fire takes limbs, emotes with parts, tug of war, head bowling, bot personalities).
+
+### Slice 5: Long Way Home, Extraction and Holdout
+Co-op road trip (solo with robot squadmates until Slice 6): wanted robots cross a fictional desert country, then a ruined fictional European-style one, to home base. Seeded generated legs from about 20 code-built blocks; route map; truck hub between legs (rebuild, lend, field gunsmith); heat from being seen by drones, cameras and lookouts (no civilians); bad disguises that fail up close and on any robot-only move; twists, weather, chassis types, loot and scrap, hot-potato power cell, text events, radio nicknames, postcards; gate holdout finale. Extraction (one leg) and Holdout (the finale, endless, with the `M` tactical map) are built from the same pieces. Road-trip only: heat, disguises, route map, truck, run loot.
+
+### Slice 6: friends and shipping
+Two-tab play (the worker host arrives in Slice 4); lobby and join by code; WebRTC data channels (unreliable for game traffic) with a Cloudflare Worker for signalling; 5 players; resume a run from the last truck save; low-end performance pass; delete the Colyseus template; deploy.
+
+### Decided against
+- One shared squad battery: a teammate's drain cannot be predicted on your machine, so it rubber-bands near empty, and it punishes grappling. Per-robot power plus cable instead.
+- Civilians as spotters: clashes with "combat only, no civilians".
+- A lent arm carrying its owner's gun: guns live in loadouts; only paint travels.
+- Chassis from enemy mech parts: wait until mechs exist.
+
 ## 9. Starting a new chat
-Paste: "Read DONT-TOUCH.md, log.md and decision.md in my Deadweight folder. I played the last slice and here is what I think: ... Plan the next pass. Don't build until I say."
+Planning chat, paste: "Read DONT-TOUCH.md, log.md and decision.md in my Deadweight folder. Here is what I think of the last slice: ... Plan the next pass. Don't build until I say."
+
+Build session (Opus 5.6 or Sonnet 5.6, Medium), paste: "Read DONT-TOUCH.md, then SLICE-4-PROMPT.md (or the next unbuilt slice) in my Deadweight folder and build it."

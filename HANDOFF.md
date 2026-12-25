@@ -1,3 +1,5 @@
+> **Out of date (Milestone 1). History only: do not follow. Current plan: DONT-TOUCH.md.**
+
 # Handoff (M1 done, awaiting playtest)
 
 ## Run

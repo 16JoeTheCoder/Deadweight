@@ -120,3 +120,6 @@ CPU time and draw calls are close to their limits, so part B has little room the
 
 ### Not checked
 - Firefox, Safari, other graphics cards, how the sounds come across, and how it feels to a person.
+
+## Planning, 25 Dec 2026 (evening, docs only)
+A planning chat restructured the plan with Josef: Slice 3 part B and the A leftovers fold into Slice 4, the road trip mode and Extraction and Holdout are Slice 5, friends and shipping are Slice 6. Specs: `SLICE-4-PROMPT.md`, `SLICE-5-PROMPT.md`, `SLICE-6-PROMPT.md`; agreements in `DONT-TOUCH.md`. No code changed. A second agent checked the specs against the code; its fixes are in. Each slice writes a "Slice N progress" section here after every item so a later session can resume.
