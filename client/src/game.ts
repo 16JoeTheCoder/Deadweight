@@ -75,7 +75,7 @@ export class Game {
     this.host = new ServerHost(this.world);
     this.link = new Loopback(net.rttMs / 2000, net.lossPct / 100);
     const player = this.host.join(this.link.server, 0, SPAWNS[0]);
-    COMPOUND.dummies.forEach((d, i) => this.world.add(1, d, i === 2 ? Brains.pace : Brains.still, true));
+    if (!net.bots) COMPOUND.dummies.forEach((d, i) => this.world.add(1, d, i === 2 ? Brains.pace : Brains.still, true));
     for (let i = 0; i < net.bots; i++) this.world.add(i % 2 ? 1 : 2, { x: -8 + i * 2.6, y: 0, z: -7 + (i % 3) * 3, yaw: 0 }, endless);
     input.yaw = player.spawn.yaw;
 

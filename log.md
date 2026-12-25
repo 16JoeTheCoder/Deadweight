@@ -18,3 +18,28 @@
 - Added `decision.md` documenting mid-build decisions (notably double downhill slide accel from Havok + `slide.steer`).
 - Verified: `cd client && npx tsc --noEmit && npm run build` passes (0 errors). Headless Chromium (`?webgl`, SwiftShader, playwright-core in scratch dir outside repo) passed with 0 console/page errors: CPU `0.0633 ms`/fixed step median (`0.055–0.2792 ms`), walk `5.0`, sprint `8.0`, slide `9.7` (Ctrl & C), slide-jump keeps `9.7`, jump apex `+1.35 m` / `landSpeed 6.5`, coyote time `fired: true` (`vy 6.85`), jump buffer `fired: true`, low-bar slide lock & stop/crawl escape, 20° ramp downhill slide `9.75 -> 12.59 m/s`, arena wall-run (`wallSide +1`, `9.01 m/s`, `1.86 s` timeout), parallel course walls cross-wall-jump (`+1 -> -1`, `+1.54 m` climb, `12.04 m/s`), limp `2.5` / crawl `1.4`, kick knockback `+1.4 m`, real-time sprint/slide loop.
 - Not tested by hand: human feel/mouse-look playtest, WebGPU runtime in headless Linux, pointer-lock mousemove deltas.
+
+## Slice 2 (rebuild, branch `slice-2`)
+The Slice 1 client was replaced. Its last state is the tag `slice1`.
+
+- **Simulation** (`shared/`): movement, wall-run, mantle, grapple, guns, bullets, hitboxes, limbs, pull-back, server, client session and lossy loopback, compound level.
+- **Client** (`client/src/`): renderer, animated soldiers with detachable limbs, first-person arms and guns, effects, sound, HUD, input, test hooks.
+- **Assets** (`client/public/assets/`, 1.9 MB): made by `tools/body/build.mjs` and `tools/assets/*.mjs`.
+
+### Checked
+- 23 Node tests: parity with seven recorded Slice 1 runs, walls, corners, mantle, grapple, limbs, prediction and lag compensation with two clients at 100 ms and 5% loss.
+- Two clients, 100 ms, 5% loss, 30 s of constant movement and fire: 1 and 12 corrections in 1800 ticks, largest 8 cm. One client without loss: none.
+- Real Chromium on an RTX 3060 with real mouse and keyboard, by three Haiku playtest agents and by hand; animation judged from frame sequences.
+- Aimed shots land within 1 cm of the sight at 9 m (rifle and pistol).
+- Fixed after playtests: grapple stopping short of roofs, gun vanishing on death, white bullet holes, muzzle light flooding walls, flash pointing the wrong way, reload press lost between shots.
+
+### Budgets (8 bots running and firing plus the player, 100 ms, 1280x720, production build)
+| | Limit | Measured |
+|---|---|---|
+| CPU frame | 8 ms | 1.5 ms median, 2.8 ms p95, 7.8 ms p99, one 26 ms spike in 955 frames |
+| Simulation tick, client and server together | 2 ms | 0.34 ms |
+| Draw calls | 200 | 67 at most |
+| Download | 30 MB | 4.1 MB |
+| Network per client | 20 KB/s | 16.2 down, 4.8 up |
+
+The simulation creates no objects per tick; the engine still boxes decimal numbers, about 2.7 MB/s of short-lived memory with 8 bodies in Node. GPU time was not measured.

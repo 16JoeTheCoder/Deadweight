@@ -5,7 +5,7 @@ import { Hud } from './hud';
 import { Input } from './input';
 import { createStage } from './stage';
 
-/** URL options: ?net=100,5 (round trip ms, loss %) and ?bots=8 (load test). */
+/** URL options: ?net=100,5 (round trip ms, loss %) and ?bots=8 (load test, replaces the range dummies). */
 async function main(): Promise<void> {
   const q = new URLSearchParams(location.search), [rttMs, lossPct] = (q.get('net') ?? '0,0').split(',').map(Number);
   const canvas = document.getElementById('view') as HTMLCanvasElement;
