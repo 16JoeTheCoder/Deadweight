@@ -48,6 +48,13 @@ export const LEAN = 0.8;
 export const eyeX = (s: { x: number; yaw: number; lean: number }): number => (s.lean === 0 ? s.x : s.x + Math.cos(s.yaw) * s.lean * LEAN);
 export const eyeZ = (s: { z: number; yaw: number; lean: number }): number => (s.lean === 0 ? s.z : s.z - Math.sin(s.yaw) * s.lean * LEAN);
 
+/** Where a carrier holds a head (four places round the hips) or a whole body (across the shoulders). */
+export const newSocket = (): { x: number; y: number; z: number } => ({ x: 0, y: 0, z: 0 });
+export function socket(c: { x: number; y: number; z: number; yaw: number; height: number }, slot: number, head: boolean, to: { x: number; y: number; z: number }): void {
+  const side = head ? (slot - 1.5) * 0.17 : 0.05, back = head ? 0.27 - Math.abs(slot - 1.5) * 0.05 : 0.12, sin = Math.sin(c.yaw), cos = Math.cos(c.yaw);
+  to.x = c.x + cos * side - sin * back; to.y = c.y + c.height * (head ? 0.48 : 0.74); to.z = c.z - sin * side - cos * back;
+}
+
 export interface PoseInput { x: number; y: number; z: number; yaw: number; pitch: number; move: number; height: number; mask: number; cover: number; peek: number; lean: number }
 
 /** Stride of the capsule table: ax ay az bx by bz radius, one row per LimbBit index. */
@@ -98,7 +105,7 @@ export function nearLimb(p: PoseInput, x: number, y: number, z: number): number 
 }
 
 export function poseCapsules(p: PoseInput | PlayerState, to: Float64Array): void {
-  const ball = p.move === Move.HEAD, low = legCount(p.mask) === 0;
+  const ball = p.move === Move.HEAD || (p.move === Move.CARRIED && p.mask === LimbBit.HEAD), low = legCount(p.mask) === 0 || p.move === Move.CARRIED;
   const q = ball ? BALL : low ? PRONE : p.move === Move.SLIDE ? SLIDING : isLow(p) ? (p.cover === 1 ? TUCK : CROUCH) : STAND;
   out = to;
   ox = p.x; oy = p.y; oz = p.z;

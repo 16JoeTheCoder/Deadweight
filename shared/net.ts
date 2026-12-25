@@ -1,11 +1,12 @@
 // Multiplayer plumbing, independent of any real network: wire format, server host, client session
 // (prediction, reconciliation, interpolation) and an in-process link with fake latency and loss.
-import { allied, Ev, FULL_BODY_MASK, Move, PREDICTED, Rope, originOf, setOrigin, type Cmd, type GameEvent } from './contracts.ts';
+import { allied, Ev, FULL_BODY_MASK, LimbBit, Move, PREDICTED, PartMode, Rope, originOf, setOrigin, type Cmd, type GameEvent } from './contracts.ts';
 import { Targets } from './aim.ts';
 import { Collider, type Level } from './collide.ts';
 import { clamp, lerp, lerpAngle, nextSeed, rand } from './math.ts';
 import { STATE_KEYS, STATE_U32, copyState, heatOf, newPlayerState, quantiseCmd, stepPlayer, type PlayerEnv, type PlayerState, type Rules } from './player.ts';
 import { PARTS, newCmd, type Player, type World } from './world.ts';
+import { newSocket, socket } from './poses.ts';
 import { CODE_MAX, STOCK_LOADOUT, loadout, type Loadout } from './gunsmith.ts';
 import { BODY, COMBAT, DT, MOVE, NET, TICK_HZ, type WeaponDef } from './tuning.ts';
 
@@ -97,14 +98,14 @@ export class Loopback {
 
 // ---------------------------------------------------------------- events on the wire
 
-const FIRE_EVENTS_SHORT = Ev.FIRE;
+const shot = (type: number): boolean => type === Ev.FIRE || type === Ev.SHOT;
 function writeEvent(b: Buf, e: GameEvent, tick: number): void {
   b.u8(e.type);
   b.u8(Math.min(255, tick - e.tick));
   b.u8(e.who);
   b.u8(e.other < 0 ? 255 : e.other);
   b.i16(e.x * POS); b.i16(e.y * POS); b.i16(e.z * POS);
-  if (e.type === FIRE_EVENTS_SHORT) { b.u32(e.bits); b.i16(wrap(e.yaw) * ANG); b.i16(e.pitch * ANG); b.i16(e.value * ANG); }
+  if (shot(e.type)) { b.u32(e.bits); b.i16(wrap(e.yaw) * ANG); b.i16(e.pitch * ANG); b.i16(e.value * ANG); }
   else if (e.type >= Ev.HIT) { b.u16(e.bits); b.i16(wrap(e.yaw) * ANG); b.i16(e.pitch * ANG); b.i16(e.value * 100); }
   else b.i16(e.value * 100);
 }
@@ -115,7 +116,7 @@ function readEvent(b: Buf, e: GameEvent, tick: number): void {
   e.other = b.ru8();
   e.x = b.ri16() / POS; e.y = b.ri16() / POS; e.z = b.ri16() / POS;
   e.bits = 0; e.yaw = 0; e.pitch = 0;
-  if (e.type === FIRE_EVENTS_SHORT) { e.bits = b.ru32(); e.yaw = b.ri16() / ANG; e.pitch = b.ri16() / ANG; e.value = b.ri16() / ANG; }
+  if (shot(e.type)) { e.bits = b.ru32(); e.yaw = b.ri16() / ANG; e.pitch = b.ri16() / ANG; e.value = b.ri16() / ANG; }
   else if (e.type >= Ev.HIT) { e.bits = b.ru16(); e.yaw = b.ri16() / ANG; e.pitch = b.ri16() / ANG; e.value = b.ri16() / 100; }
   else e.value = b.ri16() / 100;
 }
@@ -306,7 +307,7 @@ export class ServerHost {
       const q = w.parts[(k + w.tick) % PARTS];
       if (!q.changed || !due(q.changed, c.partSent[q.id], c.partOk[q.id], w.tick)) continue;
       b.u8(q.id); b.u8(q.live ? 1 + q.mode : 0);
-      if (q.live) { b.u8(q.owner); b.u8(q.origin); b.u16(q.bit); b.i16(q.x * POS); b.i16(q.y * POS); b.i16(q.z * POS); }
+      if (q.live) { b.u8(q.owner); b.u8(q.origin); b.u16(q.bit); b.i16(q.x * POS); b.i16(q.y * POS); b.i16(q.z * POS); if (q.mode === PartMode.SENTRY) b.i16(wrap(q.aimYaw) * ANG); }
       c.partSent[q.id] = w.tick;
       b.bytes[at]++;
     }
@@ -358,8 +359,8 @@ export function readSelf(b: Buf, s: PlayerState): void {
   }
 }
 
-/** Extension byte. DISGUISE is for Slice 5. PARTS: how damaged the head, torso and limbs are. */
-const X = { MASS: 1, COVER: 2, UPGRADES: 4, WEAK: 8, DISGUISE: 16, FOREIGN: 32, PARTS: 64 } as const;
+/** Extension byte. DISGUISE is for Slice 5. PARTS: how damaged the head, torso and limbs are. ON: who carries it. */
+const X = { MASS: 1, COVER: 2, UPGRADES: 4, WEAK: 8, DISGUISE: 16, FOREIGN: 32, PARTS: 64, ON: 128 } as const;
 /** Below this a battery shows as failing. */
 export const LOW_POWER = 20;
 
@@ -369,7 +370,7 @@ function writeRemote(b: Buf, p: Player): void {
   // Which of the fields below are away from rest; most bodies leave out most of them.
   const heat = Math.min(127, Math.round(heatOf(s) * 120));
   const foreign = s.foreign & s.mask;
-  const extra = (p.mass !== COMBAT.bodyMass ? X.MASS : 0) | (s.cover || s.lean ? X.COVER : 0) | (s.gear ? X.UPGRADES : 0) | (s.power < LOW_POWER || s.fluid < BODY.low ? X.WEAK : 0) | (foreign ? X.FOREIGN : 0) | (s.parts & 0xfff ? X.PARTS : 0);
+  const extra = (p.mass !== COMBAT.bodyMass ? X.MASS : 0) | (s.cover || s.lean ? X.COVER : 0) | (s.gear ? X.UPGRADES : 0) | (s.power < LOW_POWER || s.fluid < BODY.low ? X.WEAK : 0) | (foreign ? X.FOREIGN : 0) | (s.parts & 0xfff ? X.PARTS : 0) | (s.on > 0 && s.on < 256 ? X.ON : 0);
   const flags = (moving ? 1 : 0) | (s.ads || s.sprintT ? 2 : 0) | (heat > 40 || s.jam & (1 << s.weapon) ? 4 : 0) | (s.reloadT ? 8 : 0) | (s.switchT ? 16 : 0) | (Math.abs(s.height - STAND) > 0.005 ? 32 : 0) | (whole ? 0 : 64) | (extra ? 128 : 0);
   b.u8(flags);
   b.i16(s.x * POS); b.i16(s.y * POS); b.i16(s.z * POS);
@@ -394,6 +395,7 @@ function writeRemote(b: Buf, p: Player): void {
     if (extra & X.UPGRADES) b.u8(s.gear);
     if (extra & X.PARTS) b.u16(s.parts & 0xfff);
     if (extra & X.FOREIGN) { b.u8(foreign); for (let i = 0; i < 6; i++) if (foreign & (1 << i)) b.u8(originOf(s, i, p.id)); }
+    if (extra & X.ON) b.u8(s.on);
   }
   if (s.move === Move.WALLRUN) b.i16(Math.atan2(s.wnx, s.wnz) * ANG);
   if (s.rope) { b.i16(s.rx * POS); b.i16(s.ry * POS); b.i16(s.rz * POS); }
@@ -416,6 +418,8 @@ export interface View {
   rope: number; rx: number; ry: number; rz: number;
   cover: number; peek: number; lean: number;
   gear: number; weak: number; parts: number;
+  /** Who carries this body: id + 1, and the place in the bag from bit 6. */
+  on: number;
   /** Limbs worn from another body, and whose they are (six bits each, head first, in two numbers). */
   foreign: number; from0: number; from1: number;
   /** False once the server stops sending this body. */
@@ -424,7 +428,7 @@ export interface View {
 export const newView = (id: number): View => ({
   id, team: 0, x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, yaw: 0, pitch: 0, move: 0, alive: 1, grounded: 1, crouched: 0,
   weapon: 0, mask: 0xfff, mass: 90, ads: 0, sprintT: 0, act: 0, actU: 0, actT: 1, heat: 0, jam: 0, switchT: 0, height: 1.9, wsgn: 1, wallYaw: 0, recalling: 0,
-  rope: Rope.IDLE, rx: 0, ry: 0, rz: 0, cover: 0, peek: 0, lean: 0, gear: 0, weak: 0, parts: 0, foreign: 0, from0: 0, from1: 0, present: true,
+  rope: Rope.IDLE, rx: 0, ry: 0, rz: 0, cover: 0, peek: 0, lean: 0, gear: 0, weak: 0, parts: 0, on: 0, foreign: 0, from0: 0, from1: 0, present: true,
 });
 const VIEW_KEYS = Object.keys(newView(0)) as (keyof View)[];
 const copyView = (a: View, b: View) => { for (const k of VIEW_KEYS) (a as unknown as Record<string, unknown>)[k] = b[k]; };
@@ -458,6 +462,7 @@ function readRemote(b: Buf, v: View): void {
   v.weak = extra & X.WEAK ? 1 : 0;
   v.parts = extra & X.PARTS ? b.ru16() : 0;
   if (extra & X.FOREIGN) { const worn = b.ru8(); for (let i = 0; i < 6; i++) if (worn & (1 << i)) setOrigin(v, i, b.ru8(), -1); }
+  v.on = extra & X.ON ? b.ru8() : 0;
   if (v.move === Move.WALLRUN) v.wallYaw = b.ri16() / ANG;
   if (v.rope) { v.rx = b.ri16() / POS; v.ry = b.ri16() / POS; v.rz = b.ri16() / POS; }
 }
@@ -466,7 +471,7 @@ function readRemote(b: Buf, v: View): void {
 
 const RING = 32;
 interface Remote { view: View; snaps: View[]; ticks: Float64Array; head: number }
-export interface PartView { id: number; mode: number; owner: number; origin: number; bit: number; x: number; y: number; z: number }
+export interface PartView { id: number; mode: number; owner: number; origin: number; bit: number; x: number; y: number; z: number; /** Where a sentry points. */ yaw: number }
 
 /** Blend a remote body's snapshots at time `t` (ticks) into `w`. Keeps w.id and w.present. */
 function viewAt(r: Remote, t: number, w: View): boolean {
@@ -509,7 +514,7 @@ export class ClientSession implements PlayerEnv {
   readonly prev: PlayerState = newPlayerState();
   readonly self: View = newView(0);
   readonly remotes = new Map<number, Remote>();
-  readonly parts: PartView[] = Array.from({ length: PARTS }, (_, id) => ({ id, mode: -1, owner: 0, origin: 0, bit: 0, x: 0, y: 0, z: 0 }));
+  readonly parts: PartView[] = Array.from({ length: PARTS }, (_, id) => ({ id, mode: -1, owner: 0, origin: 0, bit: 0, x: 0, y: 0, z: 0, yaw: 0 }));
   /** Every event worth showing, once each: own predicted ones at once, others when their moment is drawn. */
   onEvent: (e: GameEvent) => void = () => {};
   id = -1;
@@ -728,7 +733,7 @@ export class ClientSession implements PlayerEnv {
       const v = r.snaps[r.head];
       readRemote(b, v);
       r.view.present = true;
-      if (v.alive && this.bodyCount < 64) {
+      if (v.alive && v.move < Move.HEAD && this.bodyCount < 64) {
         const o = this.bodyCount++ * 4;
         this.bodies[o] = v.x; this.bodies[o + 1] = v.y; this.bodies[o + 2] = v.z; this.bodies[o + 3] = v.height;
       }
@@ -739,6 +744,7 @@ export class ClientSession implements PlayerEnv {
       if (q.mode < 0) continue;
       q.owner = b.ru8(); q.origin = b.ru8(); q.bit = b.ru16();
       q.x = b.ri16() / POS; q.y = b.ri16() / POS; q.z = b.ri16() / POS;
+      if (q.mode === PartMode.SENTRY) q.yaw = b.ri16() / ANG;
     }
     // Reconcile: replay everything the server has not seen yet on top of its state.
     this.acked = Math.max(this.acked, seq);
@@ -756,7 +762,7 @@ export class ClientSession implements PlayerEnv {
       this.remember(i);
     }
     this.replaying = false;
-    if (moved) { copyState(this.prev, s); this.ex = this.ey = this.ez = 0; } else if (off > 1e-5 && seq > 0) {
+    if (moved) { copyState(this.prev, s); this.ex = this.ey = this.ez = 0; } else if (s.move === Move.CARRIED) this.ex = this.ey = this.ez = 0; else if (off > 1e-5 && seq > 0) {
       this.corrections++;
       this.worst = Math.max(this.worst, off);
       const dx = this.before.x - s.x, dy = this.before.y - s.y, dz = this.before.z - s.z;
@@ -780,6 +786,16 @@ export class ClientSession implements PlayerEnv {
     }
   }
 
+  private ride(v: View): void {
+    if (!v.on || v.move !== Move.CARRIED) return;
+    const id = (v.on & 63) - 1, c = id === this.id ? this.self : this.remotes.get(id)?.view;
+    if (!c || c === v || !c.present) return;
+    socket(c, v.on >> 6, v.mask === LimbBit.HEAD, this.seat);
+    v.x = this.seat.x; v.y = this.seat.y; v.z = this.seat.z; v.vx = c.vx; v.vy = c.vy; v.vz = c.vz;
+    if (v !== this.self) v.yaw = c.yaw;
+  }
+  private readonly seat = newSocket();
+
   /** Fill `self` and every remote `view` for drawing, `alpha` (0..1) of the way into the current tick. */
   interpolate(alpha: number): void {
     const a = this.prev, s = this.s, v = this.self;
@@ -799,6 +815,10 @@ export class ClientSession implements PlayerEnv {
     for (const r of this.remotes.values()) {
       viewAt(r, t, r.view);
     }
+    v.on = s.move === Move.CARRIED ? s.on : 0;
+    // Whoever is carried is drawn on the body that carries them, wherever that is drawn.
+    this.ride(v);
+    for (const r of this.remotes.values()) this.ride(r.view);
   }
 }
 const newEvent = (): GameEvent => ({ type: 0, tick: 0, who: 0, other: 0, bits: 0, value: 0, x: 0, y: 0, z: 0, yaw: 0, pitch: 0 });

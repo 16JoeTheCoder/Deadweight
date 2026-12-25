@@ -6,7 +6,7 @@ import { MOVE, WEAPONS } from '@shared/tuning';
 import { ACTION_LIST, settings, type Action } from './settings';
 
 const HOLD: Partial<Record<Action, number>> = {
-  jump: Btn.JUMP, sprint: Btn.SPRINT, slide: Btn.SLIDE, grapple: Btn.GRAPPLE, magnet: Btn.MAGNET, kick: Btn.KICK, reload: Btn.RELOAD, fire: Btn.FIRE, aim: Btn.ADS,
+  jump: Btn.JUMP, sprint: Btn.SPRINT, slide: Btn.SLIDE, grapple: Btn.GRAPPLE, magnet: Btn.MAGNET, kick: Btn.KICK, reload: Btn.RELOAD, fire: Btn.FIRE, aim: Btn.ADS, interact: Btn.USE,
 };
 const LOOK = 0.0022;
 
@@ -77,7 +77,7 @@ export class Input {
       this.down.add(a);
       this.tapped |= HOLD[a] ?? 0;
       if (a === 'weapon1' || a === 'weapon2' || a === 'weapon3') { if (this.onMove) this.onAction(a); else this.slot = Number(a[6]) - 1; }
-      else if (!HOLD[a]) this.onAction(a);
+      else if (!HOLD[a] || a === 'interact') this.onAction(a);
     }
   }
   private release(code: string): void { for (const a of this.down) if (settings.binds[a] === code) { this.down.delete(a); this.onLetGo(a); } }

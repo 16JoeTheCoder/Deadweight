@@ -1,5 +1,7 @@
 // Fighters working together: they tell each other what they see, a leader runs plays, and orders from a player override them.
-import { FIRETEAM, Op, allied } from './contracts.ts';
+import { standing } from './arsenal.ts';
+import { isDown } from './player.ts';
+import { FIRETEAM, Move, Op, allied, machine } from './contracts.ts';
 import { Bark, Mind, Role, strength, type Command } from './ai.ts';
 import { newAim, solveAim } from './aim.ts';
 import { nextSeed, rand } from './math.ts';
@@ -43,6 +45,7 @@ export class Squad implements Command {
     m.skill = skill;
     this.minds.push(m);
     p.brain = (_, w) => m.drive(w);
+    p.fetching = () => (p.brain ? m.fetch : -1);
     if (this.leader < 0) this.leader = p.id;
     return m;
   }
@@ -88,9 +91,26 @@ export class Squad implements Command {
     }
     this.alive = n;
     this.talk(w);
+    this.rescue(w);
     if (!this.ordered && this.lost <= 0) this.lead(w, dt, n);
   }
   private say(w: World, bark: number): void { const m = this.minds.find((q) => q.p.s.alive); m?.bark(w, bark, 2); }
+
+  /** Send the nearest free hand for a friend's head, or to start somebody up again. */
+  private rescue(w: World): void {
+    const team = this.minds[0].p.team;
+    if (!allied(team, 0) && !machine(team)) return;
+    for (const o of w.players) {
+      if (!o.s.alive || o.s.on || !allied(o.team, team) || !(o.s.move === Move.HEAD || (machine(o.team) && isDown(o.s))) || w.players.some((p) => (p.fetching?.() ?? -1) === o.id)) continue;
+      let best = 45, who: Mind | null = null;
+      for (const m of this.minds) {
+        if (m.fetch >= 0 || !standing(m.p) || (m.target >= 0 && w.tick - m.known[m.target].at < TICK_HZ * 3)) continue;
+        const d = Math.hypot(m.p.s.x - o.s.x, m.p.s.z - o.s.z);
+        if (d < best) { best = d; who = m; }
+      }
+      if (who) who.fetch = o.id;
+    }
+  }
 
   /** Pass on sightings: over the radio while there is a leader, by shouting otherwise. What is told is as old as when it was seen. */
   private talk(w: World): void {

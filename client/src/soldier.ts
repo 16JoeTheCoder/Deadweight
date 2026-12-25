@@ -6,7 +6,7 @@ import { Mesh } from '@babylonjs/core/Meshes/mesh';
 import { SubMesh } from '@babylonjs/core/Meshes/subMesh';
 import { TransformNode } from '@babylonjs/core/Meshes/transformNode';
 import { VertexData } from '@babylonjs/core/Meshes/mesh.vertexData';
-import { Act, FULL_BODY_MASK, LimbBit, isPlate, Move, Rope, bitIndex } from '@shared/contracts';
+import { originOf, Act, FULL_BODY_MASK, LimbBit, isPlate, Move, Rope, bitIndex } from '@shared/contracts';
 import { LEAN } from '@shared/poses';
 import { clamp, smooth, wrapAngle } from '@shared/math';
 import { legCount } from '@shared/player';
@@ -83,7 +83,7 @@ const mixHold = (o: Hold, b: Hold, t: number): void => {
 /** The gun plus both hands: used by first and third person alike. */
 const LYING = Quaternion.RotationYawPitchRoll(0.7, 0, Math.PI / 2);
 interface Carried { def: WeaponDef; at: GunPoints; meshes: Partial<Record<Group, Mesh>> }
-class GunRig {
+export class GunRig {
   readonly node: TransformNode;
   private readonly slots: Carried[] = [];
   private readonly models: Models;
@@ -319,8 +319,25 @@ class Skin {
     }
     this.mesh.setEnabled(mask !== 0);
   }
+  private worn = '';
+  /** Borrowed limbs keep their owner's paint. */
+  paint(v: View): void {
+    const key = v.foreign ? `${v.foreign}/${v.from0}/${v.from1}` : '';
+    if (key === this.worn) return;
+    this.worn = key;
+    // Until now the vertices were shared with everybody.
+    this.mesh.makeGeometryUnique();
+    const c = Float32Array.from(this.data.colors);
+    for (let i = 0; i < 6; i++) {
+      if (!(v.foreign & (1 << i))) continue;
+      const tint = PAINT[originOf(v, i, 0) % PAINT.length], [start, count] = this.data.ranges[i];
+      for (let k = start; k < start + count; k++) { const o = this.data.indices[k] * 4; for (let a = 0; a < 3; a++) c[o + a] = this.data.colors[o + a] * tint[a]; }
+    }
+    this.mesh.setVerticesData('color', c, true);
+  }
   dispose(): void { this.skeleton.dispose(); this.mesh.dispose(); this.root.dispose(); }
 }
+const PAINT = [[1.5, 0.75, 0.55], [0.6, 1, 1.5], [1.4, 1.25, 0.5], [0.7, 1.35, 0.7], [1.35, 0.7, 1.3], [1.6, 1.6, 1.6]];
 
 /** The grapple launcher strapped to a left forearm. */
 class Launcher {
@@ -413,6 +430,8 @@ export class Soldier {
     dir.x = x / l; dir.y = y / l; dir.z = z / l;
   }
   dispose(): void { this.gun.node.dispose(); this.skin.dispose(); }
+  /** Start upright, as the body it takes over from stood. */
+  stand(from?: Soldier): void { this.w.fill(0); this.time.fill(0); this.w[from ? from.state : S.ground] = 1; this.state = -1; this.hadGun = false; this.shownMask = FULL_BODY_MASK; this.gun.held(); }
 
   kick(): void { this.kickT = 0; }
   /** Flinch away from a hit. The direction is in world space, `yaw` is the body's. */
@@ -480,7 +499,7 @@ export class Soldier {
     this.hvx += (-this.hx * 190 - this.hvx * 17) * dt; this.hvz += (-this.hz * 190 - this.hvz * 17) * dt;
     this.hx += this.hvx * dt; this.hz += this.hvz * dt;
 
-    const armed = v.alive === 1 && state !== S.climb && state !== S.crawl && (v.mask & (LimbBit.ARM_L | LimbBit.ARM_R)) !== 0;
+    const armed = v.alive === 1 && v.move < Move.HEAD && state !== S.climb && state !== S.crawl && (v.mask & (LimbBit.ARM_L | LimbBit.ARM_R)) !== 0;
     const long = v.weapon !== 2, blade = armed ? (long ? 0.42 : 0.12) * (1 - v.sprintT * 0.6) : 0;
     const crawl = shareW[S.crawl], up = armed ? 1 : 0.3;
     const move = g * (1 - idleW) + cr;
@@ -531,9 +550,25 @@ export class Soldier {
       if (v.alive) this.hadGun = armed;
     }
     if (useLeft && v.alive) this.reachRope(v, sin, cos);
+    if (v.move === Move.HEAD || v.move === Move.CARRIED) this.loosely(v, raw, dt);
+    this.skin.paint(v);
     this.launcher?.update(pose, (v.mask & this.shownMask & LimbBit.ARM_L) !== 0);
     this.skin.setMask(v.mask & this.shownMask);
     this.skin.upload();
+  }
+
+  private tumble = 0;
+  /** A head rolls about its own middle; a body on somebody's shoulders hangs across them. */
+  private loosely(v: View, raw: number, dt: number): void {
+    const { pose, root } = this.skin, head = v.mask === LimbBit.HEAD, j = pose.J[head ? 'Head' : 'pelvis'] * 3, q = root.rotationQuaternion!;
+    if (head) {
+      // Rolling shows; standing still, it rights itself to look where its owner looks.
+      this.tumble = raw > 0.3 && v.move === Move.HEAD ? this.tumble + (raw * dt) / 0.13 : wrapAngle(this.tumble) * (1 - ease(6, dt));
+      qEuler(tmpQ, this.tumble, raw > 0.3 && v.move === Move.HEAD ? Math.atan2(v.vx, v.vz) : v.yaw, 0);
+    } else qEuler(tmpQ, 0.25, v.yaw, 1.5);
+    q.set(tmpQ[0], tmpQ[1], tmpQ[2], tmpQ[3]);
+    qRot(c3, 0, tmpQ, 0, pose.wp[j], pose.wp[j + 1] + (head ? 0.09 : 0), pose.wp[j + 2]);
+    root.position.set(v.x - c3[0], v.y + (head ? 0.14 : 0.16) - c3[1], v.z - c3[2]);
   }
 
   private legs(v: View, dip: number, kicking: boolean): void {

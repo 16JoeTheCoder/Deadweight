@@ -1,6 +1,7 @@
 // Ties a client session to the screen: a local server in a worker, one player, and everything drawn from views.
 import type { Mesh } from '@babylonjs/core/Meshes/mesh';
-import { SquadHud } from './squad';
+import { SquadHud, nameOf } from './squad';
+import { Marks } from './marks';
 import { Nav } from '@shared/nav';
 import { Phase } from '@shared/skirmish';
 import { Quaternion, Vector3 } from '@babylonjs/core/Maths/math.vector';
@@ -10,9 +11,9 @@ import { lineOfFire, newAim, shoulder, solveAim } from '@shared/aim';
 import { Bullets } from '@shared/bullets';
 import { Collider, newTrace, type Level, type Mat } from '@shared/collide';
 import { levelOf, tune, type DummyKind, type Mode } from '@shared/match';
-import { Act, Btn, DARK, Ev, FULL_BODY_MASK, LimbBit, MOVE_NAMES, Move, Op, Rope, isPlate, type GameEvent, machine, allied } from '@shared/contracts';
+import { Act, Btn, DARK, Ev, FULL_BODY_MASK, LimbBit, MOVE_NAMES, Move, Op, PartMode, Rope, Use, isPlate, type GameEvent, machine, allied } from '@shared/contracts';
 import { clamp, lerp, smooth, wrapAngle } from '@shared/math';
-import { ClientSession, type View } from '@shared/net';
+import { ClientSession, newView, type View } from '@shared/net';
 import { aimPitch, aimYaw, ammoOf, faint, findHook, isDown, newHook, partState, wallSide } from '@shared/player';
 import { eyeX, eyeZ } from '@shared/poses';
 import { newCmd } from '@shared/world';
@@ -27,12 +28,13 @@ import type { Hud } from './hud';
 import { cues } from './takes';
 import type { Input } from './input';
 import { keyName, settings } from './settings';
-import { Arms, Models, Soldier } from './soldier';
+import { Arms, GunRig, Models, Soldier } from './soldier';
+import { propsOf } from './props';
 import { buildLevelMesh, useDrawList, type Stage } from './stage';
 
 export interface NetOptions { rttMs: number; lossPct: number; bots: number }
 export type { DummyKind, Mode };
-interface Loose { id: number; owner: number; bit: number; mesh: Mesh; rot: Quaternion; axis: Vector3; spin: number; x: number; y: number; z: number; dock: number; bled: boolean }
+interface Loose { id: number; owner: number; bit: number; mesh: Mesh; rot: Quaternion; axis: Vector3; spin: number; x: number; y: number; z: number; dock: number; bled: boolean; gun?: GunRig }
 
 const v3 = { x: 0, y: 0, z: 0 }, w3 = { x: 0, y: 0, z: 0 };
 const ease = (rate: number, dt: number) => 1 - Math.exp(-rate * dt);
@@ -96,10 +98,15 @@ export class Game {
   private readonly ropeWas = new Map<number, number>();
 
   readonly squad: SquadHud;
+  readonly marks: Marks;
+  /** Bodies whose head went its own way: they fall and stay for a while. The same few are used again and again. */
+  private readonly husks: { body: Soldier; view: View; t: number }[] = [];
+  private husk = 0;
   constructor(stage: Stage, assets: Assets, hud: Hud, input: Input, net: NetOptions) {
     this.stage = stage;
     this.hud = hud;
     this.squad = new SquadHud(document.querySelector('#hud')!);
+    this.marks = new Marks(document.querySelector('#hud')!);
     this.input = input;
     this.net = net;
     this.assets = assets;
@@ -116,8 +123,13 @@ export class Game {
       else if (a === 'help') hud.toggleHelp();
       else if (a === 'light') { const d = this.session.guns[this.session.s.weapon]; if (d.laser || d.light) { input.op(Op.LIGHT); this.sound.play('dry_fire', 0.3, 1.5); } else this.say('No laser or light on this gun'); }
       else if (this.squad.open && a.startsWith('weapon')) this.squad.choose(a === 'weapon1' ? 1 : a === 'weapon2' ? 2 : 0);
+      else if (a === 'command' && this.squad.on && this.bare) input.op(Op.TAKE_OVER);
       else if (a === 'command') { if (this.squad.on && this.session.self.alive) { this.squad.show(); input.onMove = (x, y) => this.squad.point(x, y); } }
-      else if (a === 'interact' && this.mode === 'skirmish' && !this.session.self.alive) input.op(Op.TAKE_OVER);
+      else if (a === 'interact') { if (this.mode === 'skirmish' && !this.session.self.alive) input.op(Op.TAKE_OVER); }
+      else if (a === 'ping') input.op(Op.PING);
+      else if (a === 'sentry') { if (this.session.s.mask & LimbBit.ARM_R) input.op(Op.SENTRY); else this.say(`Hold ${keyName(settings.binds.magnet)} to call the arm back`); }
+      else if (a === 'head') { if (this.session.s.mask & LimbBit.HEAD) input.op(Op.THROW_HEAD); else this.say(`Hold ${keyName(settings.binds.magnet)} to call your head back`); }
+      else if (a === 'reset' && this.bare) input.op(Op.GIVE_UP);
       else if (a === 'reset' && this.mode === 'skirmish') { if (this.squad.phase >= Phase.WON) this.start('skirmish'); else this.say('Open the menu to restart'); }
       else if (a === 'reset') this.link.control({ k: 'respawn' });
       else if (a === 'spawn' && this.mode === 'sandbox') this.addDummy();
@@ -146,13 +158,15 @@ export class Game {
     this.shots = new Bullets();
     this.fx.clear();
     this.gore.clear();
+    this.marks.clear();
+    for (const h of this.husks) { h.t = 0; h.body.skin.root.setEnabled(false); }
     this.tails.clear();
     this.acc = 0;
     this.message = '';
     const level = levelOf(mode), { net } = this;
     if (level !== this.level) {
       if (this.levelMesh) { this.stage.shadows.removeShadowCaster(this.levelMesh); this.levelMesh.material?.dispose(); this.levelMesh.dispose(); }
-      this.levelMesh = buildLevelMesh(this.stage, level.brushes);
+      this.levelMesh = buildLevelMesh(this.stage, [...level.brushes, ...propsOf(level)]);
     }
     this.mode = mode;
     this.squad.reset(mode === 'skirmish');
@@ -169,6 +183,8 @@ export class Game {
     this.input.pitch = 0;
     this.applySettings();
   }
+  /** Down to a head, one way or another. */
+  private get bare(): boolean { const s = this.session.s; return s.alive === 1 && s.mask === LimbBit.HEAD; }
   private get rules() { return { hurt: settings.hurt, jams: settings.jams, heat: settings.heat }; }
   /** Change a tuning number on both sides. */
   tune(group: string, key: string, value: number): void { tune(group, key, value); this.link.control({ k: 'tune', group, key, value }); }
@@ -232,11 +248,13 @@ export class Game {
     if (!s.ready) return;
     s.interpolate(alpha);
     // Looking is drawn straight from the mouse, not from the last tick.
-    v.yaw = this.input.yaw;
-    v.pitch = this.input.pitch;
+    const away = v.alive === 1 && machine(s.team) && !(v.mask & LimbBit.HEAD);
+    v.yaw = away ? s.s.faceYaw : this.input.yaw;
+    v.pitch = away ? 0 : this.input.pitch;
     this.moveCamera(v, alpha, dt);
+    if (!this.orbit) this.elsewhere(away);
 
-    const first = this.boom < 0.35 && v.alive === 1 && !this.orbit;
+    const first = this.boom < 0.35 && v.alive === 1 && !this.orbit && !away && s.s.on < 256;
     if (s.id !== this.bodyId) {
       // Another body is ours now: it stops being somebody else.
       const q = this.soldiers.get(s.id);
@@ -248,8 +266,9 @@ export class Game {
     for (const m of this.me.meshes) if (first) this.hidden.add(m); else this.hidden.delete(m);
     const mine = s.loadoutOf(s.id);
     this.me.equip(mine); this.arms.equip(mine);
-    this.arms.setVisible(first && !(v.ads > 0.86 && s.guns[v.weapon].zoom < 0.6));
-    if (first) this.arms.update(v, this.cam, dt);
+    this.arms.setVisible(first && !this.bare && v.move < Move.HEAD && !(v.ads > 0.86 && s.guns[v.weapon].zoom < 0.6));
+    if (first && v.move < Move.HEAD) this.arms.update(v, this.cam, dt);
+    for (const h of this.husks) if (h.t > 0) { if ((h.t -= dt) <= 0) h.body.skin.root.setEnabled(false); else if (h.t > HUSK - 4) h.body.update(h.view, dt); }
 
     for (const [id, r] of s.remotes) {
       let q = this.soldiers.get(id);
@@ -322,6 +341,33 @@ export class Game {
       cam.rotation.set(pitch, yaw, 0);
     }
     cam.computeWorldMatrix();
+  }
+
+  /** The eyes are not on the shoulders: in a head rolling over the yard, or behind a camera on a pole. */
+  private elsewhere(away: boolean): void {
+    const s = this.session.s, cam = this.stage.camera, c = this.cam;
+    const eye = s.on >= 256 ? this.level.cameras?.[s.on - 256] : undefined;
+    const out = away ? this.session.parts.find((p) => p.mode >= 0 && p.bit === LimbBit.HEAD && p.origin === this.session.id) : undefined;
+    const l = out && this.loose.get(out.id);
+    if (!eye && !out) return;
+    const p = eye ?? l ?? out!;
+    c.x = p.x; c.y = p.y + (eye ? 0 : 0.1); c.z = p.z; c.yaw = this.input.yaw; c.pitch = this.input.pitch; c.roll = 0;
+    cam.position.set(c.x, c.y, c.z); cam.rotation.set(c.pitch, c.yaw, 0);
+    cam.computeWorldMatrix();
+  }
+  /** A body without its head: it drops where it stood. */
+  private leave(e: GameEvent, from: Soldier | undefined): void {
+    const v = this.viewOf(e.who);
+    if (!v) return;
+    let h = this.husks[this.husk];
+    if (!h) this.husks[this.husk] = h = { body: new Soldier(this.models, 200 + this.husk, 0), view: newView(200), t: 0 };
+    this.husk = (this.husk + 1) % 4;
+    Object.assign(h.view, v, { id: 200, x: e.x, y: e.y, z: e.z, yaw: e.yaw, mask: e.bits, alive: 0, move: Move.GROUND, rope: 0, cover: 0, peek: 0, lean: 0, act: 0, vx: 0, vz: 0, vy: 0, grounded: 1, on: 0, present: true });
+    h.body.equip(this.session.loadoutOf(e.who));
+    h.body.stand(from);
+    h.body.soak(this.gore.on);
+    h.t = HUSK;
+    h.body.skin.root.setEnabled(true);
   }
 
   /** Whose body `me` shows; -1 before the first snapshot. */
@@ -429,6 +475,8 @@ export class Game {
         if (l.dock <= 0) { if (body) body.shownMask |= l.bit; this.dropLoose(l); }
       } else {
         if (p.mode < 0 || p.owner !== l.owner || p.bit !== l.bit) { this.dropLoose(l); continue; }
+        if (p.mode === PartMode.SENTRY) { this.stand(l, p, dt); continue; }
+        if (l.gun) { l.gun.node.dispose(); l.gun = undefined; }
         const k = ease(p.mode >= 2 ? 30 : 22, dt), moved = Math.hypot(p.x - l.x, p.y - l.y, p.z - l.z);
         l.x += (p.x - l.x) * k; l.y += (p.y - l.y) * k; l.z += (p.z - l.z) * k;
         m.position.set(l.x, l.y, l.z);
@@ -439,7 +487,25 @@ export class Game {
       m.rotationQuaternion!.copyFrom(l.rot);
     }
   }
+  /** An arm on guard: upright, with its gun on top. */
+  private stand(l: Loose, p: { x: number; y: number; z: number; yaw: number; origin: number }, dt: number): void {
+    const m = l.mesh, k = ease(20, dt), v = this.viewOf(p.origin);
+    l.x += (p.x - l.x) * k; l.y += (p.y - l.y) * k; l.z += (p.z - l.z) * k;
+    m.position.set(l.x, l.y - 0.28, l.z);
+    if (!l.gun) {
+      const g = l.gun = new GunRig(this.models, `sentry${l.id}`, m, 0, false);
+      g.equip(this.session.loadoutOf(p.origin));
+      g.show(v?.weapon ?? 0, true);
+      g.node.setParent(null);
+    }
+    const turn = Quaternion.RotationYawPitchRoll(p.yaw, 0, 0), g = l.gun.node;
+    Quaternion.SlerpToRef(l.rot, turn, k, l.rot);
+    m.rotationQuaternion!.copyFrom(l.rot);
+    g.position.set(l.x - Math.sin(p.yaw) * 0.12, l.y - 0.02, l.z - Math.cos(p.yaw) * 0.12);
+    g.rotationQuaternion!.copyFrom(l.rot);
+  }
   private dropLoose(l: Loose): void {
+    l.gun?.node.dispose();
     this.stage.shadows.removeShadowCaster(l.mesh);
     l.mesh.dispose();
     this.loose.delete(l.id);
@@ -486,6 +552,19 @@ export class Game {
   private event(e: GameEvent): void {
     const mine = e.who === this.session.id, at = mine ? undefined : e, body = this.soldierOf(e.who), snd = this.sound, view = this.viewOf(e.who);
     switch (e.type) {
+      case Ev.SHOT: {
+        const def = this.session.loadoutOf(e.who).guns[e.other], cp = Math.cos(e.pitch), dx = Math.sin(e.yaw) * cp, dy = -Math.sin(e.pitch), dz = Math.cos(e.yaw) * cp;
+        const n = this.shots.shoot(e.who, e.other, def, e.bits, e.x, e.y, e.z, e.yaw, e.pitch, e.value);
+        for (let k = this.shots.count - n; k < this.shots.count; k++) { const o = this.shots.live[k] * 4; this.off[o] = this.off[o + 1] = this.off[o + 2] = 0; this.off[o + 3] = 0.85; }
+        this.fx.muzzle(e.x + dx * 0.55, e.y + dy * 0.55 + 0.05, e.z + dz * 0.55, dx, dy, dz, flashOf(def), 1);
+        snd.play(`${def.sound}_mid`, 0.7, 1.05, e, 55);
+        break;
+      }
+      case Ev.POP: this.leave(e, body); this.gore.bleedOut(false, e.x, e.y, e.z, 0.7); if (mine) { this.input.pitch = 0; this.say('Your body is finished. You are not'); } break;
+      case Ev.MARK: if (view && allied(view.team, this.session.team) || mine) { this.marks.add(e.other, e.x, e.y, e.z); if (e.bits === 0 || mine) snd.play('switch', 0.4, 1.6); } break;
+      case Ev.CARRY: snd.play('switch', 0.5, e.value ? 1.1 : 0.8, e, 18); if (e.other === this.session.id) this.say(e.value ? `${nameOf(e.who, view?.team ?? 0)} has you` : 'Put down'); break;
+      case Ev.LEND: { if (body) body.shownMask |= e.bits; snd.play('reload_in', 0.8, 0.7, e, 20); if (mine) this.say(`${nameOf(e.other, 0)} lent you a ${limbName(e.bits)}`); else if (e.other === this.session.id) this.say(`${nameOf(e.who, view?.team ?? 0)} wears your ${limbName(e.bits)}`); break; }
+      case Ev.WAKE: snd.play('bolt', 0.8, 0.7, e, 25); this.fx.puff(e.x, e.y, e.z, 0.2, 2); if (mine) this.say('Running again'); break;
       case Ev.FIRE: {
         const s = this.session.s, def = this.session.loadoutOf(e.who).guns[e.other], n = this.shots.shoot(e.who, e.other, def, e.bits, e.x, e.y, e.z, e.yaw, e.pitch, e.value);
         const cp = Math.cos(e.pitch), dx = Math.sin(e.yaw) * cp, dy = -Math.sin(e.pitch), dz = Math.cos(e.yaw) * cp;
@@ -516,12 +595,13 @@ export class Game {
         break;
       }
       case Ev.SEVER: {
-        if (isPlate(e.bits) || !this.gore.on) this.fx.puff(e.x, e.y, e.z, 0.5, isPlate(e.bits) ? 2 : 6, 1.2);
+        const gently = e.value > 0;
+        if (!gently && (isPlate(e.bits) || !this.gore.on)) this.fx.puff(e.x, e.y, e.z, 0.5, isPlate(e.bits) ? 2 : 6, 1.2);
         snd.play('impact_plate', 0.6, isPlate(e.bits) ? 1 : 0.7, e, 25);
         if (!body) break;
         const old = this.loose.get(e.other);
         if (old) this.dropLoose(old);
-        if (!isPlate(e.bits)) {
+        if (!isPlate(e.bits) && !gently) {
           body.stump(e.bits, v3, w3);
           const live = body.id, bit = e.bits;
           this.gore.sever(body.human, v3.x, v3.y, v3.z, (p, d) => { const b = this.soldierOf(live), w = this.viewOf(live); if (!b || !w || w.mask & bit) return false; b.stump(bit, p, d); return true; });
@@ -537,7 +617,8 @@ export class Game {
         // The sim has already moved it by the time the event is drawn; start from the body.
         const p = this.session.parts[e.other];
         p.mode = Math.max(1, p.mode); p.owner = e.who; p.bit = e.bits;
-        if (mine && !isPlate(e.bits)) this.say(LOST[e.bits] ?? '');
+        if (mine && gently) this.say(e.bits === LimbBit.HEAD ? `Your body waits. Hold ${keyName(settings.binds.magnet)} to call your head back` : e.bits === LimbBit.ARM_R ? `The arm stands guard. Hold ${keyName(settings.binds.magnet)} to call it back` : '');
+        else if (mine && !isPlate(e.bits)) this.say(LOST[e.bits] ?? '');
         break;
       }
       case Ev.DOCK: {
@@ -587,11 +668,30 @@ export class Game {
   private condition(v: View): string {
     const s = this.session.s, lines: string[] = [];
     if (!v.alive) return '';
+    if (this.bare) return s.on >= 256 ? 'Looking through a camera' : v.move === Move.CARRIED ? 'In the bag' : `Only your head is left. A friend can carry it to the locker\n${this.squad.on ? `${keyName(settings.binds.command)}: take over another machine, ` : ''}${keyName(settings.binds.reset)}: give up`;
+    if (s.power < 40) lines.push(`Battery ${Math.ceil(s.power)}%`);
+    if (s.load > 0) lines.push(s.load > 50 ? 'Carrying a body: slow, no grapple' : 'Carrying heads');
     if (isDown(s)) lines.push(s.fluid <= 0 ? 'Out of fluid: shut down' : 'Out of power: shut down');
     else if (s.fluid < 0.995) lines.push(`Fluid ${Math.ceil(s.fluid * 100)}%`);
     if (s.legHurt >= 0.67) lines.push('Leg damaged: no sprint');
     if (s.cover && s.peek === 0) lines.push(`In cover: hold ${keyName(settings.binds.aim)} to ${s.cover === 1 ? 'look over' : 'lean out'}`);
     return lines.join('\n');
+  }
+  /** What interact would do, in words. */
+  private offer(): string {
+    const s = this.session.s, kind = s.offer & 15, id = (s.offer >> 4) & 63, key = keyName(settings.binds.interact), v = this.viewOf(id), who = id === this.session.id ? 'yourself' : nameOf(id, v?.team ?? 0);
+    const done = s.useT > 0 ? ` ${Math.round(s.useT * 100)}%` : '';
+    switch (kind) {
+      case Use.HEAD: return `${key}: pick up ${who}`;
+      case Use.BODY: return `${key}: carry ${who}`;
+      case Use.WAKE: return `Hold ${key}: start ${who} again${done}\nTap ${key}: carry ${who}`;
+      case Use.PLUG: return `Hold ${key}: put ${who} on a new body${done}`;
+      case Use.LEND: return `${key}: lend ${who} your ${limbName(1 << (s.offer >> 10))}`;
+      case Use.CAMERA: return `${key}: look through a camera`;
+      case Use.LEAVE: return `${key}: leave the camera`;
+      case Use.DROP: return `${key}: put down what you carry`;
+      default: return '';
+    }
   }
   private waveSeen = 0;
   private say(text: string): void { this.message = text; this.messageT = 3; }
@@ -621,12 +721,13 @@ export class Game {
       solveAim(s, aimYaw(s), aimPitch(s), this.col, seen, this.aimAt);
       stop = lineOfFire(s, this.aimAt, this.col, seen, this.stopAt) < 1 && this.project(this.stopAt);
     }
+    this.marks.update(dt, (id) => this.viewOf(id), (p) => (this.project(p) ? this.onScreen : null));
     this.hud.blocked(this.onScreen.x, this.onScreen.y, stop);
     if (this.squad.on) this.squad.update(dt, this.views(), c.team, (p) => (this.project(p) ? this.onScreen : null), (o) => Math.hypot(o.x - v.x, o.z - v.z), !v.alive, keyName(settings.binds.interact), keyName(settings.binds.reset));
     this.hud.update(dt, {
       parts: v.parts, body: this.condition(v), worn: v.alive ? Math.min(1, Math.max(faint(s), s.torsoHurt * 0.7, partState(v.parts, 0) / 3)) : 0, charge: s.charge, mask: v.mask, ammo: ammoOf(s), gun: w, scope: first && w.zoom < 0.6 && v.ads > 0.86, dot: first && w.zoom >= 0.6 && v.ads > 0.8 && this.arms.gun.glass.some((m) => m.isEnabled()), busy: v.act ? (v.act >= Act.CLEAR ? 'Clearing jam' : 'Reloading') : v.jam ? 'Jammed' : s.hot & (1 << v.weapon) ? 'Overheated' : v.heat > 0.7 ? 'Barrel hot' : '', gap: clamp(spread * px * 0.75, 3, 80),
       aiming: (v.ads > 0.6 && !this.third) || !v.alive, message: this.messageT > 0 ? this.message : '',
-      note: c.waiting ? 'New guns are waiting at the locker' : '',
+      note: c.waiting ? 'New guns are waiting at the locker' : '', ask: v.alive ? this.offer() : '',
       info: this.hud.showInfo ? `${Math.round(e.getFps())} fps  cpu ${this.frameMs.toFixed(1)} ms  gpu ${this.stage.gpuMs().toFixed(1)} ms  sim ${this.link.tickMs.toFixed(2)} ms (${this.link.tickWorst.toFixed(1)})  draws ${this.draws()}\n${MOVE_NAMES[v.move]}  ${Math.hypot(v.vx, v.vz).toFixed(1)} m/s\ncorrections ${c.corrections}` : '',
     });
   }
@@ -665,6 +766,9 @@ const JOINT: Record<number, string> = {
   [LimbBit.HEAD]: 'Head', [LimbBit.ARM_L]: 'lowerarm_l', [LimbBit.ARM_R]: 'lowerarm_r', [LimbBit.LEG_L]: 'calf_l', [LimbBit.LEG_R]: 'calf_r',
   [LimbBit.PLATE_SH_L]: 'upperarm_l', [LimbBit.PLATE_SH_R]: 'upperarm_r', [LimbBit.PLATE_ARM_L]: 'lowerarm_l', [LimbBit.PLATE_ARM_R]: 'lowerarm_r',
 };
+/** Seconds a fallen body stays. */
+const HUSK = 60;
+const limbName = (bit: number): string => ({ [LimbBit.ARM_L]: 'left arm', [LimbBit.ARM_R]: 'right arm', [LimbBit.LEG_L]: 'left leg', [LimbBit.LEG_R]: 'right leg' } as Record<number, string>)[bit] ?? 'part';
 const LOST: Record<number, string> = {
   [LimbBit.ARM_L]: 'Left arm off. Hold F to pull it back', [LimbBit.ARM_R]: 'Right arm off. Hold F to pull it back',
   [LimbBit.LEG_L]: 'Left leg off. Hold F to pull it back', [LimbBit.LEG_R]: 'Right leg off. Hold F to pull it back',

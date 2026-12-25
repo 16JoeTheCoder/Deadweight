@@ -5,10 +5,13 @@ import { nextSeed, rand } from './math.ts';
 import { Nav } from './nav.ts';
 import { Squad, command } from './squad.ts';
 import { DT, TICK_HZ } from './tuning.ts';
+import { isHead, standing } from './arsenal.ts';
 import type { Player, World } from './world.ts';
 
 /** What `Ev.MODE` carries: phase in `value`, wave in `bits`, enemies left in `other`, seconds to the next phase in `x`, waves in all in `y`. */
 export const Phase = { READY: 0, FIGHT: 1, PAUSE: 2, WON: 3, LOST: 4 } as const;
+/** Seconds until a machine whose head was destroyed is rebuilt, and how long bare heads may hold out before all is lost. */
+const BACK = 20, ALONE = 45;
 const WAVES = [5, 7, 9, 11, 14], CAP = 16, FRIENDS = 3, FIRETEAM_SIZE = 4;
 
 const kit = (long: number, other: number): Loadout => loadout([encode(PRESETS[long].build), encode(PRESETS[other].build), encode(STOCK[2])])!;
@@ -43,6 +46,7 @@ export class Skirmish {
     w.onOp = (p, op, arg) => { if (op >= Op.ORDER_MOVE && op <= Op.ORDER_RECOVER) command(w, this.squads.slice(0, 2), p, op, arg); };
     this.tell();
   }
+  private barred = 0;
   private readonly doors: number[] = [];
   private rnd(): number { this.seed = nextSeed(this.seed); return rand(this.seed); }
   private beside(s: Player['spawn'], i: number): Player['spawn'] { return { x: s.x + (i % 4) * 1.4 - 2.1, y: s.y, z: s.z - 1.5 - Math.floor(i / 4) * 1.5, yaw: s.yaw }; }
@@ -52,15 +56,20 @@ export class Skirmish {
   /** Somewhere to walk in from: far from everyone on our side and out of their sight. */
   private entry(): Player['spawn'] | null {
     const { nav, w, doors } = this;
+    let far = 14, last = -1;
     for (let tries = 0; tries < 60; tries++) {
       const i = doors[Math.floor(this.rnd() * doors.length)];
-      let ok = true;
+      let ok = true, room = 99;
       for (const p of w.players) {
         const dx = p.s.x - nav.x[i], dz = p.s.z - nav.z[i], d = Math.hypot(dx, dz);
-        if (allied(p.team, 0) ? p.s.alive && (d < 28 || (d < 80 && w.col.clear(p.s.x, p.s.y + 1.7, p.s.z, nav.x[i], nav.y[i] + 1.5, nav.z[i]))) : p.s.alive && d < 1.2) { ok = false; break; }
+        if (p.s.alive && allied(p.team, 0)) room = Math.min(room, d); else if (p.s.alive && d < 1.2) room = 0;
+        if (allied(p.team, 0) ? p.s.alive && (d < 28 || (d < 80 && w.col.clear(p.s.x, p.s.y + 1.7, p.s.z, nav.x[i], nav.y[i] + 1.5, nav.z[i]))) : p.s.alive && d < 1.2) ok = false;
       }
+      if (room > far) { far = room; last = i; }
       if (ok) return { x: nav.x[i], y: nav.y[i], z: nav.z[i], yaw: Math.atan2(-nav.x[i], -nav.z[i]) };
     }
+    // Everything is watched. Wait a little, then come in at the far end anyway.
+    if (++this.barred > 9 && last >= 0) { this.barred = 0; return { x: nav.x[last], y: nav.y[last], z: nav.z[last], yaw: Math.atan2(-nav.x[last], -nav.z[last]) }; }
     return null;
   }
   private bring(): void {
@@ -78,9 +87,29 @@ export class Skirmish {
     this.owed--;
   }
 
+  /** Seconds since any of our machines stood on its feet. */
+  private alone = 0;
+  /** True death: twenty seconds, then a new body at the locker. */
+  private returns(): void {
+    const { w } = this, home = w.level.resupply?.[0];
+    let up = 0;
+    for (const p of w.players) {
+      if (p.team !== 0) continue;
+      if (standing(p)) up++;
+      else if (!p.s.alive && w.tick - p.fell > BACK * TICK_HZ && home) this.rebuild(p);
+    }
+    this.alone = up ? 0 : this.alone + DT;
+  }
+  private rebuild(p: Player): void {
+    const { w, nav } = this, h = w.level.resupply![0], i = nav.nearest(h.x + (this.rnd() - 0.5) * 3, h.y, h.z + 1 + this.rnd() * 1.5);
+    this.w.arsenal.plug(p, i < 0 ? h.x : nav.x[i], i < 0 ? h.y : nav.y[i] + 0.02, i < 0 ? h.z : nav.z[i], w.level.spawn.yaw);
+    for (const q of this.squads) q.mind(p.id)?.reset();
+  }
+
   /** Before the world steps. */
   tick(): void {
     const { w } = this;
+    if (this.phase < Phase.WON) this.returns();
     for (const q of this.squads) q.update(w);
     this.squads[0].keepUp(); this.squads[1].keepUp();
     if (this.phase >= Phase.WON) return;
@@ -99,9 +128,9 @@ export class Skirmish {
       this.timer = this.phase === Phase.PAUSE ? 18 : 0;
       this.left = 0;
       // The dead of our side are replaced at the locker while it is quiet.
-      if (this.phase === Phase.PAUSE) for (const p of w.players) if (allied(p.team, 0) && !p.s.alive) w.respawn(p);
+      if (this.phase === Phase.PAUSE) for (const p of w.players) if (allied(p.team, 0) && (!p.s.alive || (isHead(p) && p.brain))) w.respawn(p);
       this.tell();
     } else if (left !== this.left) { this.left = left; this.tell(); }
-    if (!w.players.some((p) => p.team === 0 && p.s.alive)) { this.phase = Phase.LOST; this.tell(); }
+    if (this.alone > ALONE || !w.players.some((p) => p.team === 0 && p.s.alive)) { this.phase = Phase.LOST; this.tell(); }
   }
 }

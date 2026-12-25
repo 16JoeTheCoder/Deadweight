@@ -117,7 +117,7 @@ export class Menu {
     p.append(el('h2', '', 'Sandbox'), el('p', '', `Dummies appear where you are looking. ${keyName(settings.binds.spawn)} adds one of the chosen kind while playing.`));
     // The world stands still behind the menu, so let it take one step to show the change.
     const later = () => void g.link.step().then(() => { g.session.poll(); if (this.open) this.render(); });
-    const kinds: [DummyKind, string][] = [['still', 'Still'], ['walking', 'Walking'], ['armoured', 'Armoured']];
+    const kinds: [DummyKind, string][] = [['still', 'Still'], ['walking', 'Walking'], ['armoured', 'Armoured'], ['friend', 'Friendly machine']];
     for (const [k, name] of kinds) {
       const row = el('div', 'row');
       row.append(button(`Add ${name.toLowerCase()}`, () => { g.dummyKind = k; g.addDummy(); later(); }), el('span', '', g.dummyKind === k ? `chosen for ${keyName(settings.binds.spawn)}` : ''));

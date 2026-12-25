@@ -1,8 +1,8 @@
 // One running game on the server side: level, world, host and the control messages a menu or a test may send.
 // The browser runs it in a worker (client/src/host.worker.ts); Node tests run it directly.
-import { isDown } from './player.ts';
+import { standing } from './arsenal.ts';
 import { Skirmish } from './skirmish.ts';
-import { LIMB_NAMES, LimbBit, Op } from './contracts.ts';
+import { LIMB_NAMES, LimbBit, Move, Op } from './contracts.ts';
 import type { Level } from './collide.ts';
 import { COMPOUND } from './compound.ts';
 import { YARD } from './yard.ts';
@@ -13,7 +13,7 @@ import { Brains, World, type Player } from './world.ts';
 
 export type Mode = 'range' | 'yard' | 'sandbox' | 'skirmish';
 export const MODES: readonly Mode[] = ['range', 'yard', 'sandbox', 'skirmish'];
-export type DummyKind = 'still' | 'walking' | 'armoured';
+export type DummyKind = 'still' | 'walking' | 'armoured' | 'friend';
 export const levelOf = (mode: Mode): Level => (mode === 'yard' ? YARD : COMPOUND);
 
 export interface MatchOptions {
@@ -68,8 +68,8 @@ export class Match {
   /** The next living machine becomes the player's; the old body gets its mind when it returns. */
   private takeOver(p: Player): void {
     const c = this.host.clients.find((q) => q.player === p), sk = this.skirmish;
-    if (!c || !sk || p.s.alive) return;
-    const q = sk.squads[0], m = q.minds.find((n) => n.p.s.alive && !isDown(n.p.s));
+    if (!c || !sk || (p.s.alive && p.s.move !== Move.HEAD)) return;
+    const q = sk.squads[0], m = q.minds.find((n) => standing(n.p));
     if (!m) return;
     q.drop(m.p.id);
     this.host.possess(c, m.p);
@@ -92,13 +92,14 @@ export class Match {
       case 'clear': for (const p of [...w.players]) if (p !== me) w.remove(p.id); break;
       case 'dummy': {
         if (w.players.length > 24) break;
-        const p = w.add(1, { x: m.x, y: m.y, z: m.z, yaw: m.yaw }, Brains.dummy(m.kind === 'walking'), true);
+        // A friend: a machine that stands there, to lend to, carry and start again.
+        const p = m.kind === 'friend' ? w.add(0, { x: m.x, y: m.y, z: m.z, yaw: m.yaw }, Brains.still) : w.add(1, { x: m.x, y: m.y, z: m.z, yaw: m.yaw }, Brains.dummy(m.kind === 'walking'), true);
         if (m.kind === 'armoured') { p.tough = 2; p.armour = 5; p.mass = 150; w.respawn(p); }
         break;
       }
       case 'sever': { const p = w.byId(m.id < 0 ? me.id : m.id); if (p) w.sever(p, m.bit); break; }
       case 'hurt': w.damage(me, me.id, m.bit, m.amount, me.s.x, me.s.y + 1.3, me.s.z, 0, 0, -1, 0); break;
-      case 'teleport': Object.assign(me.s, { x: m.x, y: m.y, z: m.z, vx: 0, vy: 0, vz: 0, move: 0, grounded: 0, rope: 0 }); break;
+      case 'teleport': Object.assign(me.s, { x: m.x, y: m.y, z: m.z, vx: 0, vy: 0, vz: 0, move: me.s.move >= Move.HEAD ? me.s.move : Move.GROUND, grounded: 0, rope: 0 }); break;
       case 'net': this.link.latency = m.rttMs / 2000; this.link.loss = m.lossPct / 100; break;
       case 'tune': tune(m.group, m.key, m.value); break;
     }

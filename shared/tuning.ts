@@ -150,6 +150,15 @@ export const BODY = {
   down: 20, repair: 1.5,
 };
 
+/** A head on its own: size, strength, speeds, how far it sees and how far its radio reaches a camera. */
+export const HEAD = { height: 0.3, eye: 0.24, strength: 45, roll: 1.5, dash: 2.2, hop: 3.2, thrown: 13, sight: 45, radio: 15 };
+/** The interact key: reach, seconds for the slow things, heads in a bag. */
+export const USE = { reach: 2.2, time: 2, heads: 4 };
+/** An arm left on guard. */
+export const SENTRY = { height: 0.6, range: 38, arc: 0.95, turn: 2.4, wobble: 0.03, spread: 0.012, pause: 0.16, strength: 60 };
+/** Battery used per second: calling parts back, a sentry out, a body on the shoulders, open wounds. */
+export const POWER = { recall: 1.6, sentry: 0.2, carry: 0.35, leak: 25 };
+
 /** Automatic cover: how far beyond the body it is felt, how squarely you face it, heights that must be solid and open. */
 export const COVER = { reach: 0.5, facing: 0.7, top: 1, head: 1.55, width: 0.26, tuck: 0.3, time: 0.18, fire: 0.9, eye: 0.8 };
 

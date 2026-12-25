@@ -1,11 +1,11 @@
 // The predicted half of the game: one player's movement, grapple, weapon handling and magnet charge.
 // Everything it needs to continue lives in PlayerState, so a client can copy it, rewind and replay.
-import { machine, Act, Btn, DARK, Ev, FULL_BODY_MASK, LimbBit, Move, Op, PARENT_LIMB, Rope, type Cmd } from './contracts.ts';
+import { machine, Act, Btn, DARK, Ev, SENTRY_OUT, FULL_BODY_MASK, LimbBit, Move, Op, PARENT_LIMB, Rope, type Cmd } from './contracts.ts';
 import { newTrace, type Collider, type Level, type Trace } from './collide.ts';
 import { approach, clamp, lerp, nextSeed, rand, smooth, wrapAngle } from './math.ts';
 import { newAim, solveAim, type Target, type Targets } from './aim.ts';
 import { LEAN, eyeX, eyeZ, isLow, legCount, limbPoint, nearLimb } from './poses.ts';
-import { AIM, BODY, COMBAT, COVER, DT, GRAPPLE, GUN, MAGNET, MANTLE, MOVE, SLIDE, WALL, WEAPONS, type WeaponDef } from './tuning.ts';
+import { AIM, BODY, COMBAT, COVER, DT, GRAPPLE, GUN, HEAD, MAGNET, MANTLE, MOVE, POWER, SLIDE, WALL, WEAPONS, type WeaponDef } from './tuning.ts';
 
 const makeState = () => ({
   /** Feet position. */
@@ -20,6 +20,8 @@ const makeState = () => ({
   crouched: 0,
   /** Shoulder camera: 0 first person, 1 third. */
   cam: 0,
+  /** Which way the body stands while its head is elsewhere. */
+  faceYaw: 0,
   stun: 0,
   coyote: 0,
   jumpBuf: 0,
@@ -55,6 +57,8 @@ const makeState = () => ({
   cover: 0, peek: 0, lean: 0,
   /** Kilograms carried on top of an ordinary body: gear, heads, a teammate. */
   load: 0,
+  /** How far a slow use of the interact key has come (0 to 1). */
+  useT: 0,
   // Magnet.
   charge: MAGNET.charge, chargeWait: 0, magHeld: -1, recalling: 0,
   // Decided by the server only.
@@ -65,6 +69,8 @@ const makeState = () => ({
   parts: 0,
   /** `Upgrade` bits, and who carries this body (id + 1, 0 for nobody). */
   gear: 0, on: 0,
+  /** What interact would do now (see `Use`); decided by the server. */
+  offer: 0,
   /** Limbs worn from another body, and whose they are: a byte each, head first, three to a number. */
   foreign: 0, from0: 0, from1: 0,
 });
@@ -72,7 +78,7 @@ export type PlayerState = ReturnType<typeof makeState>;
 
 const KEYS = Object.keys(makeState()) as (keyof PlayerState)[];
 /** Fields sent as uint32; everything before them is sent as float32. */
-export const STATE_U32 = 9;
+export const STATE_U32 = 10;
 export const STATE_KEYS: readonly (keyof PlayerState)[] = KEYS;
 /** Every float field holds a fraction once, so the engine settles on one layout now and not in the middle of a fight. */
 export function newPlayerState(): PlayerState {
@@ -84,7 +90,7 @@ export function newPlayerState(): PlayerState {
 export function copyState(to: PlayerState, from: PlayerState): void {
   to.x = from.x; to.y = from.y; to.z = from.z; to.vx = from.vx; to.vy = from.vy; to.vz = from.vz; to.yaw = from.yaw;
   to.pitch = from.pitch; to.move = from.move; to.height = from.height; to.eye = from.eye; to.grounded = from.grounded; to.gnx = from.gnx; to.gny = from.gny;
-  to.gnz = from.gnz; to.crouched = from.crouched; to.cam = from.cam; to.stun = from.stun; to.coyote = from.coyote; to.jumpBuf = from.jumpBuf; to.slideCd = from.slideCd;
+  to.gnz = from.gnz; to.crouched = from.crouched; to.cam = from.cam; to.faceYaw = from.faceYaw; to.stun = from.stun; to.coyote = from.coyote; to.jumpBuf = from.jumpBuf; to.slideCd = from.slideCd;
   to.fall = from.fall; to.landSpeed = from.landSpeed; to.sinceLand = from.sinceLand; to.sinceJump = from.sinceJump; to.stride = from.stride; to.wnx = from.wnx; to.wnz = from.wnz;
   to.wtx = from.wtx; to.wtz = from.wtz; to.wsgn = from.wsgn; to.wspd = from.wspd; to.wtime = from.wtime; to.wturn = from.wturn; to.wlock = from.wlock;
   to.lnx = from.lnx; to.lnz = from.lnz; to.wcoyote = from.wcoyote; to.mt = from.mt; to.mdur = from.mdur; to.m0x = from.m0x; to.m0y = from.m0y;
@@ -95,9 +101,9 @@ export function copyState(to: PlayerState, from: PlayerState): void {
   to.ammo2 = from.ammo2; to.fireCd = from.fireCd; to.reloadT = from.reloadT; to.ads = from.ads; to.sprintT = from.sprintT; to.recP = from.recP; to.recY = from.recY;
   to.sinceShot = from.sinceShot; to.kickCd = from.kickCd; to.act = from.act; to.actT = from.actT; to.trig = from.trig; to.spray = from.spray; to.heat0 = from.heat0;
   to.heat1 = from.heat1; to.heat2 = from.heat2; to.hot = from.hot; to.jam = from.jam; to.armHurt = from.armHurt; to.legHurt = from.legHurt; to.torsoHurt = from.torsoHurt;
-  to.fluid = from.fluid; to.power = from.power; to.cover = from.cover; to.peek = from.peek; to.lean = from.lean; to.load = from.load; to.charge = from.charge;
+  to.fluid = from.fluid; to.power = from.power; to.cover = from.cover; to.peek = from.peek; to.lean = from.lean; to.load = from.load; to.useT = from.useT; to.charge = from.charge;
   to.chargeWait = from.chargeWait; to.magHeld = from.magHeld; to.recalling = from.recalling; to.alive = from.alive; to.respawnT = from.respawnT; to.prev = from.prev; to.rng = from.rng;
-  to.mask = from.mask; to.parts = from.parts; to.gear = from.gear; to.on = from.on; to.foreign = from.foreign; to.from0 = from.from0; to.from1 = from.from1;
+  to.mask = from.mask; to.parts = from.parts; to.gear = from.gear; to.on = from.on; to.offer = from.offer; to.foreign = from.foreign; to.from0 = from.from0; to.from1 = from.from1;
 }
 /** Round to what the wire carries, so a replay from a received state matches the server bit for bit. */
 export function roundState(s: PlayerState): void {
@@ -105,7 +111,7 @@ export function roundState(s: PlayerState): void {
   const f = Math.fround;
   s.x = f(s.x); s.y = f(s.y); s.z = f(s.z); s.vx = f(s.vx); s.vy = f(s.vy); s.vz = f(s.vz); s.yaw = f(s.yaw);
   s.pitch = f(s.pitch); s.move = f(s.move); s.height = f(s.height); s.eye = f(s.eye); s.grounded = f(s.grounded); s.gnx = f(s.gnx); s.gny = f(s.gny);
-  s.gnz = f(s.gnz); s.crouched = f(s.crouched); s.cam = f(s.cam); s.stun = f(s.stun); s.coyote = f(s.coyote); s.jumpBuf = f(s.jumpBuf); s.slideCd = f(s.slideCd);
+  s.gnz = f(s.gnz); s.crouched = f(s.crouched); s.cam = f(s.cam); s.faceYaw = f(s.faceYaw); s.stun = f(s.stun); s.coyote = f(s.coyote); s.jumpBuf = f(s.jumpBuf); s.slideCd = f(s.slideCd);
   s.fall = f(s.fall); s.landSpeed = f(s.landSpeed); s.sinceLand = f(s.sinceLand); s.sinceJump = f(s.sinceJump); s.stride = f(s.stride); s.wnx = f(s.wnx); s.wnz = f(s.wnz);
   s.wtx = f(s.wtx); s.wtz = f(s.wtz); s.wsgn = f(s.wsgn); s.wspd = f(s.wspd); s.wtime = f(s.wtime); s.wturn = f(s.wturn); s.wlock = f(s.wlock);
   s.lnx = f(s.lnx); s.lnz = f(s.lnz); s.wcoyote = f(s.wcoyote); s.mt = f(s.mt); s.mdur = f(s.mdur); s.m0x = f(s.m0x); s.m0y = f(s.m0y);
@@ -116,7 +122,7 @@ export function roundState(s: PlayerState): void {
   s.ammo2 = f(s.ammo2); s.fireCd = f(s.fireCd); s.reloadT = f(s.reloadT); s.ads = f(s.ads); s.sprintT = f(s.sprintT); s.recP = f(s.recP); s.recY = f(s.recY);
   s.sinceShot = f(s.sinceShot); s.kickCd = f(s.kickCd); s.act = f(s.act); s.actT = f(s.actT); s.trig = f(s.trig); s.spray = f(s.spray); s.heat0 = f(s.heat0);
   s.heat1 = f(s.heat1); s.heat2 = f(s.heat2); s.hot = f(s.hot); s.jam = f(s.jam); s.armHurt = f(s.armHurt); s.legHurt = f(s.legHurt); s.torsoHurt = f(s.torsoHurt);
-  s.fluid = f(s.fluid); s.power = f(s.power); s.cover = f(s.cover); s.peek = f(s.peek); s.lean = f(s.lean); s.load = f(s.load); s.charge = f(s.charge);
+  s.fluid = f(s.fluid); s.power = f(s.power); s.cover = f(s.cover); s.peek = f(s.peek); s.lean = f(s.lean); s.load = f(s.load); s.useT = f(s.useT); s.charge = f(s.charge);
   s.chargeWait = f(s.chargeWait); s.magHeld = f(s.magHeld); s.recalling = f(s.recalling); s.alive = f(s.alive); s.respawnT = f(s.respawnT);
 }
 
@@ -219,7 +225,15 @@ export function stepPlayer(s: PlayerState, c: Cmd, env: PlayerEnv): void {
   s.cam += (third - s.cam) * (1 - Math.exp(-AIM.rate * DT));
   if (Math.abs(third - s.cam) < 0.004) s.cam = third;
 
+  if (s.move === Move.CARRIED) { roundState(s); return; }
+  if (s.move === Move.HEAD) { rollHead(s, c, pressed, env); return; }
   bleed(s, env);
+  drain(s, env);
+  // The head is off scouting: the body stands and waits, and can only call it back.
+  if (machine(env.team) && !(s.mask & LimbBit.HEAD)) {
+    const magnet = c.buttons & Btn.MAGNET;
+    c = idle(c); c.buttons = magnet; c.yaw = s.yaw = s.faceYaw; c.pitch = s.pitch = 0; pressed &= Btn.MAGNET;
+  } else s.faceYaw = s.yaw;
   // Shut down: the machine sits there until somebody helps.
   if (machine(env.team) && isDown(s)) { c = idle(c); pressed = 0; s.recalling = 0; s.magHeld = -1; }
   if (c.op === Op.LIGHT) s.gear ^= DARK;
@@ -244,7 +258,7 @@ export function stepPlayer(s: PlayerState, c: Cmd, env: PlayerEnv): void {
 }
 
 const still: Cmd = { seq: 0, mx: 0, mz: 0, yaw: 0, pitch: 0, buttons: 0, slot: 0, op: 0, opArg: 0, viewTick: -1 };
-function idle(c: Cmd): Cmd { still.seq = c.seq; still.yaw = c.yaw; still.pitch = c.pitch; still.slot = c.slot; return still; }
+function idle(c: Cmd): Cmd { still.buttons = 0; still.seq = c.seq; still.yaw = c.yaw; still.pitch = c.pitch; still.slot = c.slot; return still; }
 /** Out of fluid or power. Only machines come back from it. */
 export const isDown = (s: PlayerState): boolean => s.fluid <= 0 || s.power <= 0;
 export const partState = (parts: number, i: number): number => (parts >>> (i * 2)) & 3;
@@ -254,12 +268,35 @@ export const faint = (s: PlayerState): number => clamp(1 - s.fluid / BODY.low, 0
 const pace = (s: PlayerState): number => (1 - BODY.limp * s.legHurt) * (1 - 0.2 * s.torsoHurt) * (1 - 0.35 * faint(s)) / (1 + s.load / 150);
 const sound = (s: PlayerState): boolean => s.legHurt < 0.67;
 
+/** The battery runs down only through what costs effort, never through moving about. */
+function drain(s: PlayerState, env: PlayerEnv): void {
+  if (!machine(env.team) || !env.rules.hurt) return;
+  let use = (s.recalling ? POWER.recall : 0) + (s.gear & SENTRY_OUT ? POWER.sentry : 0) + (s.load > 50 ? POWER.carry : 0);
+  for (let i = 0; i < 6; i++) if (s.mask & (1 << i) && partState(s.parts, i) >= 2) use += BODY.robot.limb * POWER.leak;
+  if (use) s.power = Math.max(0, s.power - use * DT);
+}
+
+/** A head on its own rolls slowly, hops a little, and looks about. */
+function rollHead(s: PlayerState, c: Cmd, pressed: number, env: PlayerEnv): void {
+  s.height = HEAD.height; s.eye = HEAD.eye;
+  // Looking through a camera, it lies still.
+  if (s.on) { s.vx = s.vz = 0; roundState(s); return; }
+  const sin = Math.sin(s.yaw), cos = Math.cos(s.yaw), l = Math.max(1, Math.hypot(c.mx, c.mz)), top = c.buttons & Btn.SPRINT ? HEAD.dash : HEAD.roll;
+  const wx = ((c.mx * cos + c.mz * sin) / l) * top, wz = ((c.mz * cos - c.mx * sin) / l) * top, k = 1 - Math.exp(-(s.grounded ? 5 : 0.6) * DT);
+  s.vx += (wx - s.vx) * k; s.vz += (wz - s.vz) * k;
+  if (pressed & Btn.JUMP && s.grounded) { s.vy = HEAD.hop; s.grounded = 0; s.sinceJump = 0; }
+  integrate(s, env, 1);
+  s.move = Move.HEAD;
+  roundState(s);
+}
+
 /** Open wounds and torn hoses drain the body. People run dry far sooner. */
 function bleed(s: PlayerState, env: PlayerEnv): void {
   if ((s.parts === 0 && (s.mask & 63) === 63) || (!env.rules.hurt && machine(env.team))) return;
   const k = machine(env.team) ? BODY.robot : BODY.human;
   let rate = 0;
-  for (let i = 0; i < 6; i++) rate += !(s.mask & (1 << i)) ? k.gone : partState(s.parts, i) >= 2 ? (i === 1 ? k.torso : k.limb) : 0;
+  // A head sent out is not a wound.
+  for (let i = machine(env.team) ? 1 : 0; i < 6; i++) rate += !(s.mask & (1 << i)) ? k.gone : partState(s.parts, i) >= 2 ? (i === 1 ? k.torso : k.limb) : 0;
   s.fluid = Math.max(0, s.fluid - rate * DT);
 }
 
@@ -885,7 +922,7 @@ function grapple(s: PlayerState, c: Cmd, pressed: number, env: PlayerEnv): boole
   s.rcd = Math.max(0, s.rcd - DT);
   const held = (c.buttons & Btn.GRAPPLE) !== 0;
   if (s.rope === Rope.IDLE) {
-    if (!(pressed & Btn.GRAPPLE) || s.rcd > 0 || !(s.mask & LimbBit.ARM_L) || s.stun > 0 || s.move === Move.MANTLE) return false;
+    if (!(pressed & Btn.GRAPPLE) || s.rcd > 0 || s.load > 50 || !(s.mask & LimbBit.ARM_L) || s.stun > 0 || s.move === Move.MANTLE) return false;
     if (!findHook(s, env.col, env.level, env.see(), hook)) return false;
     s.rope = Rope.FLYING;
     s.rx = s.x; s.ry = s.y + s.eye - 0.15; s.rz = s.z;

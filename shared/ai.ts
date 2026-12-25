@@ -1,6 +1,6 @@
 // One fighter's senses, memory and decisions. A mind knows only what it saw, heard or was told,
 // and it acts only by filling in the same command a player sends.
-import { Act, Btn, Ev, LimbBit, Move, Op, allied, bitIndex, machine } from './contracts.ts';
+import { Act, Btn, Ev, LimbBit, Move, Op, allied, bitIndex, machine, type Cmd } from './contracts.ts';
 import { newTrace } from './collide.ts';
 import { clamp, nextSeed, rand, wrapAngle } from './math.ts';
 import { LinkKind, PathQuery, arrived, steer, type CoverPoint, type Nav } from './nav.ts';
@@ -9,6 +9,7 @@ import { eyeX, eyeZ } from './poses.ts';
 import { In, Out, Tactics, brainFor, type Brain } from './tactics.ts';
 import { BODY, COMBAT, DT, TICK_HZ } from './tuning.ts';
 import { PartMode, type Player, type World } from './world.ts';
+import { isHead } from './arsenal.ts';
 
 export const Bark = {
   CONTACT: 1, LOST: 2, RELOAD: 3, HURT: 4, MAN_DOWN: 5, COVER_ME: 6, FLANKING: 7, PINNING: 8, FALLING_BACK: 9, HOLDING: 10, PUSHING: 11, BAITING: 12, NOISE: 13,
@@ -125,7 +126,8 @@ export class Mind {
     for (const o of w.players) {
       if (o === this.p || allied(o.team, this.p.team)) continue;
       const k = this.known[o.id], t = o.s;
-      if (!t.alive) {
+      if (o.markedBy >= 0 && allied(o.markedBy, this.p.team) && w.tick - o.marked < LOOK) this.tell(o.id, t.x, t.y, t.z, w.tick, 0.9);
+      if (!t.alive || t.move === Move.CARRIED) {
         // Seeing somebody fall, or having had them in sight: they are no longer a worry.
         if (k.visible || (k.at > NEVER && w.tick - k.at > sec(2) && w.col.clear(ex, ey, ez, t.x, t.y + 0.3, t.z))) { k.at = NEVER; k.aware = 0; }
         k.visible = false; k.since = 0;
@@ -134,7 +136,7 @@ export class Mind {
       const tx = eyeX(t), tz = eyeZ(t), dx = tx - ex, dz = tz - ez, dy = t.y + t.height * 0.7 - ey, d = Math.sqrt(dx * dx + dy * dy + dz * dz) || 1;
       const lit = Mind.sight < 0.8 && t.weapon >= 0 && o.guns[t.weapon].light && !(t.gear & 8);
       let sees = 0;
-      if (d < range * (lit ? 1.6 : 1) * blind) {
+      if (d < range * (lit ? 1.6 : 1) * blind * (t.move === Move.HEAD ? 0.3 : 1)) {
         const ahead = (dx * fx + dz * fz) / Math.hypot(dx, dz);
         if (ahead > 0.25 || d < 2.5) {
           k.head = false;
@@ -191,7 +193,7 @@ export class Mind {
       const k = this.known[o.id];
       if (o === this.p || k.at === NEVER || allied(o.team, this.p.team)) continue;
       const d = Math.hypot(k.x - s.x, k.z - s.z), age = (w.tick - k.at) / TICK_HZ;
-      const u = (k.visible ? 3 : 1.2) - d / 45 - age / 14 + (k.head ? -0.4 : 0) + (o.id === was ? 0.5 : 0) + (o.id === this.side.focus ? 0.4 + this.tactics.out[Out.FOCUS] * 0.8 : 0) + (d < 7 ? 1 : 0);
+      const u = (k.visible ? 3 : 1.2) - d / 45 - age / 14 + (k.head ? -0.4 : 0) + (o.id === was ? 0.5 : 0) + (o.id === this.side.focus ? 0.4 + this.tactics.out[Out.FOCUS] * 0.8 : 0) + (d < 7 ? 1 : 0) - (o.s.move === Move.HEAD ? 1.2 : 0);
       if (u > best) { best = u; this.target = o.id; }
     }
     const sees = this.target >= 0 && this.known[this.target].visible;
@@ -364,17 +366,49 @@ export class Mind {
     }
   }
 
+  // ---------------------------------------------------------------- helping friends
+
+  /** A friend whose head lies about, or who has shut down. */
+  fetch = -1;
+  private bare = 0;
+  /** 0: nothing to do, 1: on the way, 2: there, and busy with the hands. */
+  private errand(w: World, c: Cmd): number {
+    const { p } = this, s = p.s, o = this.fetch >= 0 ? w.byId(this.fetch) : undefined;
+    const head = !!o && isHead(o), mine = !!o && o.s.on > 0 && (o.s.on & 63) - 1 === p.id;
+    if (!o || !o.s.alive || (!head && !isDown(o.s)) || (o.s.on > 0 && !mine)) { this.fetch = -1; return 0; }
+    let goal: { x: number; y: number; z: number } = o.s;
+    if (mine) {
+      let best = 9e9;
+      for (const q of [...(w.level.resupply ?? []), ...(w.level.chassis ?? [])]) { const d = Math.hypot(q.x - s.x, q.z - s.z); if (d < best) { best = d; goal = q; } }
+      if (best > 8e9) { this.fetch = -1; return 0; }
+    }
+    const dx = goal.x - s.x, dz = goal.z - s.z, d = Math.hypot(dx, dz);
+    if (d < 1.6 && Math.abs(goal.y - s.y) < 1.5) {
+      this.walking = false;
+      c.yaw = this.yaw = Math.atan2(dx, dz); c.pitch = this.pitch = head && !mine ? 0.8 : 0.4;
+      // Slow things want the key held; picking up is one press.
+      if (mine || !head || w.tick % 30 < 6) c.buttons |= Btn.USE;
+      if (s.vx * s.vx + s.vz * s.vz < 1) c.buttons |= Btn.SLIDE;
+      this.bark(w, Bark.RECOVERING, 10);
+      return 2;
+    }
+    if (!this.walking || Math.hypot(this.gx - goal.x, this.gz - goal.z) > 1.5) { this.leaveCover(); if (!this.goTo(goal.x, goal.y, goal.z)) { this.fetch = -1; return 0; } }
+    return 1;
+  }
+
   // ---------------------------------------------------------------- acting
 
   /** Fill in this tick's command. */
   drive(w: World): void {
     const { p } = this, s = p.s, c = p.cmd;
     c.mx = c.mz = 0; c.buttons = 0; c.op = Op.NONE; c.opArg = 0;
-    if (!s.alive || (this.robot && isDown(s)) || s.move === Move.CARRIED || s.move === Move.HEAD) { c.yaw = s.yaw; c.pitch = s.pitch; if (!s.alive && this.cover >= 0) this.leaveCover(); this.walking = false; return; }
+    if (!s.alive || (this.robot && isDown(s)) || s.move === Move.CARRIED || s.move === Move.HEAD) { c.yaw = s.yaw; c.pitch = s.pitch; if (!s.alive && this.cover >= 0) this.leaveCover(); this.walking = false; this.fetch = -1; if (s.alive && isHead(p) && !s.on) { if ((this.bare += DT) > 45) { c.op = Op.GIVE_UP; this.bare = 0; } } else this.bare = 0; return; }
     this.pinned = Math.max(0, this.pinned - DT * 0.35);
     this.listen(w);
     if ((w.tick + p.id) % LOOK === 0) { this.look(w); this.pick(w); }
-    if (w.tick >= this.decideAt && !this.rooted) this.decide(w);
+    const busy = this.fetch >= 0 && !(this.target >= 0 && this.known[this.target].visible) ? this.errand(w, c) : 0;
+    if (busy === 2) return;
+    if (w.tick >= this.decideAt && !this.rooted && !busy) this.decide(w);
     if (this.path.state === 1) this.path.step(120);
 
     const k = this.target >= 0 ? this.known[this.target] : null, sees = !!k?.visible, fresh = !!k && w.tick - k.at < sec(4);
@@ -475,7 +509,7 @@ export class Mind {
     return false;
   }
   /** Some limb of ours lies around. */
-  private loose(w: World): boolean { for (const q of w.parts) if (q.live && q.owner === this.p.id && q.bit < LimbBit.PLATE_SH_L && q.mode !== PartMode.FLIGHT) return true; return false; }
+  private loose(w: World): boolean { for (const q of w.parts) if (q.live && q.origin === this.p.id && q.bit < LimbBit.PLATE_SH_L && q.mode !== PartMode.FLIGHT && q.mode !== PartMode.SENTRY) return true; return false; }
   /** A friend stands in the line of fire. */
   private friendAhead(w: World, yaw: number, d: number): boolean {
     const s = this.p.s, fx = Math.sin(yaw), fz = Math.cos(yaw), ex = eyeX(s), ez = eyeZ(s);

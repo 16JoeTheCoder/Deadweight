@@ -46,6 +46,8 @@ export const Btn = {
   JUMP: 1, SPRINT: 2, SLIDE: 4, FIRE: 8, ADS: 16, RELOAD: 32, GRAPPLE: 64, MAGNET: 128, KICK: 256,
   /** View state, not a key: the player is looking through the shoulder camera. */
   THIRD: 512,
+  /** Interact: a tap or a hold. */
+  USE: 1024,
 } as const;
 
 /** HOOKED: biting an enemy, either about to tear a limb off or waiting to see whether E stays held. */
@@ -55,6 +57,18 @@ export const Rope = { IDLE: 0, FLYING: 1, ATTACHED: 2, HOOKED: 3 } as const;
 export const Upgrade = { SHIELD: 1, OPTICS: 2, ACTUATORS: 4 } as const;
 /** The same number also says that the gun's laser and light are switched off. */
 export const DARK = 8;
+/** And that the gun arm stands guard somewhere. */
+export const SENTRY_OUT = 16;
+
+/** What interact would do, as the server sees it: kind, then a body (or camera) at bit 4, then a limb's index at bit 10. */
+export const Use = { NONE: 0, HEAD: 1, BODY: 2, WAKE: 3, PLUG: 4, LEND: 5, CAMERA: 6, LEAVE: 7, DROP: 8 } as const;
+export const useOf = (kind: number, id: number, limb = 0): number => kind | (id << 4) | (limb << 10);
+
+export const PartMode = {
+  REST: 0, LOOSE: 1, RECALL: 2, GRAB: 3, FLIGHT: 4,
+  /** A gun arm standing guard; a head bowled out to scout. */
+  SENTRY: 5, THROWN: 6,
+} as const;
 
 /** Whose limb a body wears at LimbBit index `i` (0 to 5). */
 export interface Worn { foreign: number; from0: number; from1: number }
@@ -71,7 +85,7 @@ export const Act = { NONE: 0, TACTICAL: 1, EMPTY: 4, CLEAR: 7 } as const;
 /** Discrete requests, applied exactly once. `opArg` picks the unit group for orders. Not `Act`: that is the reload kind. */
 export const Op = {
   NONE: 0, INTERACT: 1, DROP: 2, LEND_ARM_L: 3, LEND_ARM_R: 4, LEND_LEG_L: 5, LEND_LEG_R: 6,
-  EMOTE_1: 7, EMOTE_2: 8, EMOTE_3: 9, EMOTE_4: 10, PING: 11, REBUILD: 12, THROW_HEAD: 13, SENTRY: 14, TAKE_OVER: 15, LIGHT: 16,
+  EMOTE_1: 7, EMOTE_2: 8, EMOTE_3: 9, EMOTE_4: 10, PING: 11, REBUILD: 12, THROW_HEAD: 13, SENTRY: 14, TAKE_OVER: 15, LIGHT: 16, GIVE_UP: 17,
   ORDER_MOVE: 20, ORDER_HOLD: 21, ORDER_FOLLOW: 22, ORDER_COVER: 23, ORDER_SUPPRESS: 24, ORDER_FLANK: 25,
   ORDER_BREACH: 26, ORDER_GRAPPLE: 27, ORDER_REGROUP: 28, ORDER_RECOVER: 29,
 } as const;
@@ -104,6 +118,8 @@ export const Ev = {
   REPAIR: 26, DOWN: 27,
   /** Someone calls out (`bits` is a `Bark`); the state of the mode changed (see shared/skirmish.ts). */
   BARK: 28, MODE: 29,
+  /** A head left its ruined body; somebody or some place was pointed out; picked up or put down; a limb changed hands; started again; a sentry fired (as FIRE). */
+  POP: 30, MARK: 31, CARRY: 32, LEND: 33, WAKE: 34, SHOT: 35,
 } as const;
 /** Event types raised by predicted code: the owning client has already played them. */
 export const PREDICTED = new Uint8Array(256);

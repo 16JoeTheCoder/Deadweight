@@ -250,4 +250,7 @@ export interface Level {
   dummies: { x: number; y: number; z: number; yaw: number }[];
   /** Lockers that repair, reload and hand out other guns. */
   resupply?: { x: number; y: number; z: number }[];
+  /** Bodies without a head, waiting for one, and cameras a head can look through. */
+  chassis?: { x: number; y: number; z: number; yaw: number }[];
+  cameras?: { x: number; y: number; z: number; yaw: number }[];
 }

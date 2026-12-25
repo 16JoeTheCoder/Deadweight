@@ -149,6 +149,8 @@ deco('canvas', 5.2, 1.9, -21.2, 1.9, 0.06, 0.9, { tint: -0.1 });
 
 export const COMPOUND: Level = {
   resupply: [{ x: 5.4, y: 0, z: -19.9 }],
+  chassis: [{ x: -16.5, y: 0, z: 1.2, yaw: 3.14 }],
+  cameras: [{ x: -4, y: 6.2, z: -0.35, yaw: 3.14 }, { x: 3.5, y: 6.2, z: 6.65, yaw: 3.14 }, { x: -7, y: 6.2, z: 20.65, yaw: 3.14 }],
   brushes: B,
   anchors,
   spawn: { x: 0, y: 0, z: -19, yaw: 0 },

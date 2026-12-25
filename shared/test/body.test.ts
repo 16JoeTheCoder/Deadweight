@@ -106,7 +106,8 @@ test('people bleed out from a lost limb; a machine that runs dry stops, and can 
   bot.s.fluid = 0.5; bot.run(60);
   assert.ok(bot.s.z > z + 1);
   bot.s.fluid = 0; bot.run(60 * (BODY.down + 1));
-  assert.equal(bot.count(Ev.DEATH), 1);
+  // Nobody came: the head gives up on the body and carries on alone.
+  assert.equal(bot.count(Ev.POP), 1); assert.ok(bot.s.alive && bot.s.mask === LimbBit.HEAD);
 });
 test('the torso never comes off, and is the end of the body', () => {
   for (const bit of [LimbBit.TORSO, LimbBit.HEAD]) {
