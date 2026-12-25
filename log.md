@@ -213,7 +213,7 @@ Resume from the first item not listed here.
 - Shipping: loading bar, soft shade at the foot of walls, a sky per place and stars, a sound mix that thins out in big fights, rain.
 
 ### Slice 6, checked
-- 148 Node tests, and 3 against the real server in its own process with real sockets. Typecheck of all three parts and the build are clean.
+- 149 Node tests, and 6 against the real server in its own process with real sockets. Typecheck of all three parts and the build are clean.
 - Two Chromium windows on one machine: room, wrong code, ready, truck, a road leg, Skirmish, Holdout, pause, end for all, a page reloaded in the middle (same body again), a cut line, the host leaving. No console errors.
 - 4,000 packets of random bytes and a list of nonsense truck actions: the match goes on, nothing changes.
 - 100 generated maps with six frantic people each: nobody in a wall, under the ground, off the map or stuck. Before the fix people could swing over the rim and fall for ever.
@@ -222,9 +222,12 @@ Resume from the first item not listed here.
 |---|---|
 | Six people, 24 bodies, 120 to 180 ms there and back, 3% lost | 11 to 14 KB/s per person, largest packet 842 bytes, corrections of 0.3 m at most |
 | Server tick in that fight | 0.9 ms (16.7 is the limit) |
-| One fight on the server | about 100 MB, 10 to 15% of one core |
+| One fight on the server | about 100 MB, 10 to 25% of one core between runs |
 | Processor slowed four times, Low and High | 60 fps, a third to a half of the time idle |
 | Download | 9.9 MB, nothing from other sites |
+
+### Slice 6, critique at the end
+A separate reviewer went through the server. Fixed and tested: a malformed address stopped the whole server; a page taking over its own seat could not move; a line that died silently was never noticed (now about 11 s); broken downloads left files open; a full server threw out every briefly empty room; a made-up save could carry a false contract; short packets read leftover bytes; one address could take all rooms; the end card could lose its numbers. The reviewer did not get to the client's frame cost and graphics: that is stage 1 of `SLICE-7-PROMPT.md`.
 
 ### Slice 6, known
 - WebSocket keeps order: on a very lossy line (over about 5%) movement of others will hitch.

@@ -228,13 +228,13 @@ export function load(text: string): RunState | null {
     const kind = (x: unknown) => x === 'standard' || x === 'heavy' || x === 'scout';
     if (r?.version !== 1 || !num(r.seed, 0, 0xffffffff) || !num(r.heat, 0, 100) || !num(r.scrap, 0, 1e6) || !num(r.fuel, 0, 9)) return null;
     const route = makeRoute(r.seed), node = (n: unknown) => num(n, 0, route.length - 1) && Number.isInteger(n);
-    if (!(r.node === -1 || node(r.node)) || !list(r.done, node) || !list(r.parts, (n) => num(n, 0, PARTS.length - 1)) || !list(r.upgrades, (n) => n === 1 || n === 2 || n === 4) || !list(r.chassis, kind)) return null;
-    if (!Array.isArray(r.crew) || r.crew.length < CREW || r.crew.length > MOST || !r.crew.every((c, i) => c.slot === i && kind(c.chassis) && num(c.mask, 0, FULL_BODY_MASK) && num(c.parts, 0, 0xffffff) && num(c.power, 0, 100) && num(c.gear, 0, 7) && ['body', 'head', 'lost'].includes(c.state) && Array.isArray(c.limbs) && c.limbs.length === 4 && c.limbs.every((o) => num(o, 0, r.crew.length - 1) && Number.isInteger(o)))) return null;
+    if (!(r.node === -1 || node(r.node)) || !list(r.done, node) || !list(r.parts, (n) => num(n, 0, PARTS.length - 1) && Number.isInteger(n)) || !list(r.upgrades, (n) => n === 1 || n === 2 || n === 4) || !list(r.chassis, kind)) return null;
+    if (!Array.isArray(r.crew) || r.crew.length < CREW || r.crew.length > MOST || !r.crew.every((c, i) => c.slot === i && kind(c.chassis) && num(c.mask, 0, FULL_BODY_MASK) && [c.mask, c.parts, c.gear].every(Number.isInteger) && num(c.parts, 0, 0xffffff) && num(c.power, 0, 100) && num(c.gear, 0, 7) && ['body', 'head', 'lost'].includes(c.state) && Array.isArray(c.limbs) && c.limbs.length === 4 && c.limbs.every((o) => num(o, 0, r.crew.length - 1) && Number.isInteger(o)))) return null;
     const fresh = newRun(r.seed, []), stats = { ...fresh.stats };
     for (const k of Object.keys(stats) as (keyof typeof stats)[]) if (num(r.stats?.[k], 0, 1e9)) stats[k] = r.stats[k];
     const nicknames: Record<number, string> = {};
     for (let i = 0; i < r.crew.length; i++) if (typeof r.nicknames?.[i] === 'string') nicknames[i] = r.nicknames[i].slice(0, 24);
     // Quitting in the middle of a leg means starting that leg again.
-    return { ...fresh, route, node: r.node, done: r.done, heat: r.heat, scrap: r.scrap, fuel: r.fuel, parts: r.parts, upgrades: r.upgrades, chassis: r.chassis, crew: r.crew.map((c, i) => ({ ...body(i, c.chassis), mask: c.mask, parts: c.parts, power: c.power, gear: c.gear, limbs: c.limbs, state: c.state })), contract: r.contract && CONTRACTS[r.contract] ? r.contract : null, stats, nicknames, phase: r.phase === 'over' ? 'over' : 'truck', won: r.won === true };
+    return { ...fresh, route, node: r.node, done: r.done, heat: r.heat, scrap: r.scrap, fuel: r.fuel, parts: r.parts, upgrades: r.upgrades, chassis: r.chassis, crew: r.crew.map((c, i) => ({ ...body(i, c.chassis), mask: c.mask, parts: c.parts, power: c.power, gear: c.gear, limbs: c.limbs, state: c.state })), contract: typeof r.contract === 'string' && Object.hasOwn(CONTRACTS, r.contract) ? r.contract : null, stats, nicknames, phase: r.phase === 'over' ? 'over' : 'truck', won: r.won === true };
   } catch { return null; }
 }

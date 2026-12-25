@@ -8,13 +8,15 @@ import type { LegResult, RunState } from '../../shared/road-types.ts';
 /** Somebody's connection. */
 export interface Line { say(m: FromRoom): void; game(data: Uint8Array): void; drop(): void }
 /** A fight in progress. */
-export interface Fight { join(seat: number): void; gone(seat: number): void; input(seat: number, data: Uint8Array): void; stop(): void }
+export interface Fight { join(seat: number, fresh: boolean): void; gone(seat: number): void; input(seat: number, data: Uint8Array): void; stop(): void }
 export interface FightEvents { out(seat: number, data: Uint8Array): void; who(bodies: number[]): void; over(result: LegResult | null, won: boolean, wave: number, progress: number): void; crash(): void }
 export type StartFight = (options: MatchOptions, gen: number, seats: number[], on: FightEvents) => Fight;
 
 interface Person extends Seat { key: string; line: Line | null; away: number }
+/** Rooms one address may have. */
+const OWN = 2;
 /** Minutes a seat waits for its owner, and an empty room for anybody. */
-const KEEP = 3 * 60_000, EMPTY = 10 * 60_000;
+const KEEP = 3 * 60_000, EMPTY = 30 * 60_000;
 const RULES = { hurt: true, jams: true, heat: true };
 
 export class Room {
@@ -30,7 +32,9 @@ export class Room {
   private start: Start | null = null;
   private bodies: number[] = [];
   private gen = 0;
-  private emptyAt: number;
+  emptyAt: number;
+  /** Address it was made from. */
+  maker = '';
   private readonly begin: StartFight;
   private readonly clock: () => number;
   constructor(code: string, begin: StartFight, clock: () => number = Date.now) { this.code = code; this.begin = begin; this.clock = clock; this.emptyAt = clock(); }
@@ -43,6 +47,7 @@ export class Room {
   /** Take a seat: your own again if the key fits, else a free one. -1 when full. */
   enter(line: Line, name: string, key = ''): number {
     let i = key ? this.seats.findIndex((p) => p?.key === key) : -1;
+    const fresh = i < 0;
     if (i >= 0) { const p = this.seats[i]!; if (p.line && p.line !== line) p.line.drop(); p.line = line; p.here = true; p.name = cleanName(name); }
     else {
       i = this.seats.indexOf(null);
@@ -53,7 +58,7 @@ export class Room {
     line.say({ t: 'seat', seat: i, key: this.seats[i]!.key, code: this.code });
     if (this.run && this.phase === 'truck') enlist(this.run, i + 1);
     this.tell();
-    if (this.fight && this.start) { line.say({ t: 'start', start: this.start }); this.fight.join(i); if (this.bodies.length) line.say({ t: 'who', bodies: this.bodies }); }
+    if (this.fight && this.start) { line.say({ t: 'start', start: this.start }); this.fight.join(i, fresh); if (this.bodies.length) line.say({ t: 'who', bodies: this.bodies }); }
     return i;
   }
   /** `kept`: the line broke, so the seat waits. */
@@ -153,15 +158,19 @@ export class Rooms {
   private readonly begin: StartFight;
   readonly most: number;
   constructor(begin: StartFight, most: number) { this.begin = begin; this.most = most; }
-  make(): Room | null {
-    if (this.list.size >= this.most) this.sweep(true);
+  make(maker = ''): Room | null {
+    const now = Date.now(), empty = (r: Room): boolean => !r.people && now - r.emptyAt > 60_000, drop = (r?: Room): void => { if (r) { r.close(); this.list.delete(r.code); } }, all = () => [...this.list.values()].sort((a, b) => a.emptyAt - b.emptyAt);
+    if (maker && all().filter((r) => r.maker === maker).length >= OWN) drop(all().find((r) => r.maker === maker && !r.people));
+    if (maker && all().filter((r) => r.maker === maker).length >= OWN) return null;
+    // Full: only the room that has stood empty longest goes, and only if its people had time to come back.
+    if (this.list.size >= this.most) drop(all().find(empty));
     if (this.list.size >= this.most) return null;
     let code = '';
     do code = Array.from({ length: ROOM.code }, () => ROOM.letters[randomInt(ROOM.letters.length)]).join(''); while (this.list.has(code));
     const r = new Room(code, this.begin);
+    r.maker = maker;
     this.list.set(code, r);
     return r;
   }
-  /** `hard`: somebody needs the place, so any empty room goes. */
-  sweep(hard = false): void { for (const [code, r] of this.list) { r.sweep(); if (r.stale || (hard && !r.people)) { r.close(); this.list.delete(code); } } }
+  sweep(): void { for (const [code, r] of this.list) { r.sweep(); if (r.stale) { r.close(); this.list.delete(code); } } }
 }

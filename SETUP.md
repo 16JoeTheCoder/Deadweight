@@ -16,10 +16,10 @@ npm test            # simulation tests in Node, about 15 s (Node 22.18 or newer)
 npm run typecheck   # shared/, client/ and server/
 npm run build       # builds client/dist/
 npm run serve       # room server on http://localhost:2567, also hands out client/dist (build first)
-npm run test:server # rooms with real sockets and six players, about 40 s
+npm run test:server # rooms with real sockets and six players, about 50 s
 ```
 
-Playing with friends on your own computer: `npm run build`, then `npm run serve`, then open http://localhost:2567 in two tabs. With `npm run dev` the page looks for the server on port 2567; without one the game is simply single player and shows no room buttons.
+Playing with friends on your own computer: `npm run build`, then `npm run serve`, then open http://localhost:2567 in two tabs. `npm run dev` is enough for single player. Run `npm run serve` in a second terminal as well and the room buttons appear there too.
 
 Address options: `?mode=range`, `?mode=yard`, `?mode=sandbox` or `?mode=skirmish` skips the menu; `&wave=5` starts a skirmish at a later wave; `?net=100,5` fakes 100 ms round trip and 5% loss; `?bots=8` is the load test. `window.__DW__` holds the test hooks (`client/src/debug.ts`).
 
@@ -37,7 +37,7 @@ The simulation runs in a web worker. If a page policy (CSP) is ever added, it mu
 
 ### Room server (Tencent Lighthouse, 2 cores, 2 GB)
 
-One Node process: the page, the rooms, one thread per fight. It keeps nothing on disk, needs no database and no secrets. Measured on a desktop: about 100 MB and 10 to 15% of one core per fight, plus 100 MB for itself, so 4 rooms (24 players) are the default limit. Pick a region close to the players: every 100 ms of distance is felt.
+One Node process: the page, the rooms, one thread per fight. It keeps nothing on disk, needs no database and no secrets. Measured on a desktop: about 100 MB and 10 to 25% of one core per fight, plus 100 MB for itself, so 4 rooms (24 players) are the default limit. The Lighthouse machine itself has not been measured yet. Pick a region close to the players: every 100 ms of distance is felt.
 
 Needed: SSH access as a user with sudo, ports 80 and 443 open **in the Lighthouse firewall as well as on the machine**, Node 22.18 or newer. For `https` a domain with an A record to the machine. In mainland China regions a domain must have an ICP filing; Hong Kong, Singapore and others need none.
 
@@ -45,7 +45,7 @@ Needed: SSH access as a user with sudo, ports 80 and 443 open **in the Lighthous
 # on the server
 sudo apt-get update && sudo apt-get install -y git curl
 curl -fsSL https://deb.nodesource.com/setup_22.x | sudo -E bash - && sudo apt-get install -y nodejs
-sudo git clone https://github.com/16JoeTheCoder/Deadweight.git /opt/deadweight   # a private repository needs a read-only deploy key
+sudo git clone -b slice-6 https://github.com/16JoeTheCoder/Deadweight.git /opt/deadweight   # leave out -b slice-6 once it is merged into main; a private repository needs a read-only deploy key
 cd /opt/deadweight && sudo npm ci && sudo npm run build
 
 sudo tee /etc/systemd/system/deadweight.service >/dev/null <<'UNIT'
@@ -55,7 +55,7 @@ After=network.target
 [Service]
 WorkingDirectory=/opt/deadweight
 ExecStart=/usr/bin/node server/src/main.ts
-Environment=PORT=2567 ROOMS=4 PROXY=1 NODE_ENV=production
+Environment=PORT=2567 HOST=127.0.0.1 ROOMS=4 PROXY=1 NODE_ENV=production
 DynamicUser=yes
 Restart=always
 RestartSec=2
@@ -77,11 +77,11 @@ printf '%s\n' '<your-domain> {' '  reverse_proxy 127.0.0.1:2567' '}' | sudo tee 
 sudo systemctl reload caddy
 ```
 
-Keep port 2567 closed in the firewall then: `PROXY=1` trusts the address the proxy reports, and without a proxy in front anybody could make one up.
+Keep port 2567 closed in the firewall then (`HOST=127.0.0.1` closes it on the machine as well): `PROXY=1` trusts the address the proxy reports, and without a proxy in front anybody could make one up.
 
-**Without a domain, to try it:** set `Environment=PORT=2567 ROOMS=4` (no `PROXY`), open port 2567, and play at `http://<ip>:2567`. Names and codes then travel unencrypted.
+**Without a domain, to try it:** set `Environment=PORT=2567 ROOMS=4` (no `PROXY`, no `HOST`), open port 2567, and play at `http://<ip>:2567`. Names and codes then travel unencrypted.
 
-Settings: `PORT` (2567), `ROOMS` (4), `PROXY=1` (behind a proxy only), `ORIGIN=https://<your-domain>` (refuse pages from elsewhere), `SITE` (another folder to hand out).
+Settings: `PORT` (2567), `HOST` (all addresses), `ROOMS` (4), `PROXY=1` (behind a proxy only), `ORIGIN=https://<your-domain>` (refuse pages from elsewhere), `SITE` (another folder to hand out).
 
 Update: `cd /opt/deadweight && sudo git pull --ff-only && sudo npm ci && sudo npm run build && sudo systemctl restart deadweight`. A restart ends the fights in progress; the host's browser still holds the run from the last truck and offers `Continue` in a new room.
 

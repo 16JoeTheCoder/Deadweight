@@ -7,7 +7,7 @@ import { icon, logo, safe, type Icon } from './icons';
 import * as runs from './runs';
 import { Online } from './online';
 import { nameFriends } from './squad';
-import { ROOM, cleanCode, type FromRoom, type RoomMode, type Start } from '@shared/lobby';
+import { ROOM, cleanCode, type FromRoom, type RoomMode, type RoomState, type Start } from '@shared/lobby';
 import { EndCard, PLACE, Truck } from './truck';
 import { choices, depart, finishLeg, newRun, setupFor } from '@shared/run';
 import type { LegResult, RoadMode } from '@shared/road-types';
@@ -168,7 +168,7 @@ export class Menu {
       truck.names = names; truck.drives = o.first;
       truck.act = (op, ...args) => { o.say({ t: 'truck', op, args }); return true; };
       truck.reply = (node, choice) => { o.say({ t: 'answer', node, choice }); return ''; };
-      if (this.ended && room.phase !== 'play') { const e = this.ended; this.ended = null; void e.image.then((image) => this.after(e.m, image)); return; }
+      if (this.ended && room.phase !== 'play') { const e = this.ended; this.ended = null; void e.image.then((image) => this.after(e.m, image, room)); return; }
       if (this.ended || this.end.open) return;
       if (room.phase === 'truck') {
         if (truck.open) truck.refresh(room.run!, room.news);
@@ -197,21 +197,26 @@ export class Menu {
     this.play();
   }
   /** The fight is over for everybody. */
-  private after(m: Extract<FromRoom, { t: 'over' }>, image: Awaited<ReturnType<Game['postcard']>>): void {
-    const { room } = this.online, run = room?.run;
-    if (!room || room.phase === 'play') return;
+  private after(m: Extract<FromRoom, { t: 'over' }>, image: Awaited<ReturnType<Game['postcard']>>, room: RoomState): void {
+    // The room as it was at the end; by now it may have moved on.
+    const { run } = room, now = this.online.room;
+    if (!now || now.phase === 'play') return;
     if (run && run.node >= 0 && image) void runs.cards.add({ name: run.route[run.node].name, image });
-    if (room.phase === 'truck') { this.toTruck(room.news); return; }
+    if (now.phase === 'truck') { this.toTruck(now.news); return; }
     this.stop();
     const t = run?.stats.seconds ?? m.result?.seconds ?? 0, time = `${Math.floor(t / 60)}:${String(t % 60).padStart(2, '0')}`;
     this.end.show(m.won, run ? (m.won ? 'Home' : 'End of the road') : m.won ? 'Got away' : m.wave ? 'Overrun' : 'All lost', [...(run ? [['road', run.stats.legs, 'Legs']] as [Icon, number, string][] : m.wave ? [['wave', m.wave, 'Waves']] as [Icon, number, string][] : []), ['foe', run?.stats.kills ?? m.result?.stats.kills ?? 0, 'Beaten'], ['clock', time, 'Time']], [['people', 'Room', () => this.home2()]], !!run);
   }
+  /** The room's code; a click copies it. */
+  private code(pick: (cls: string, i: Icon, name: string, line: string, on: () => void) => HTMLButtonElement): HTMLButtonElement {
+    const text = this.online.room!.code, b = pick('big', 'people', text, '', () => { void copy(text).then((ok) => { if (ok) b.lastElementChild!.outerHTML = icon('ready'); }); });
+    b.title = 'Copy the code'; b.insertAdjacentHTML('beforeend', icon('copy'));
+    return b;
+  }
   /** The start menu in a room: the code, what to play, ready or go. */
   private lobby(modes: HTMLElement, pick: (cls: string, i: Icon, name: string, line: string, on: () => void) => HTMLButtonElement): void {
     const { online: o } = this, room = o.room!, me = room.seats[o.seat], where = el('div', 'where');
-    const code = pick('big', 'people', room.code, '', () => { void copy(room.code).then((ok) => { if (ok) code.lastElementChild!.outerHTML = icon('ready'); }); });
-    code.title = 'Copy the code'; code.insertAdjacentHTML('beforeend', icon('copy'));
-    where.append(code, pick('', 'leave', 'Leave', '', () => { o.leave(); this.home2(); }));
+    where.append(this.code(pick), pick('', 'leave', 'Leave', '', () => { o.leave(); this.home2(); }));
     modes.append(where);
     const four = el('div', 'modes four');
     for (const [id, i, name] of [['road', 'road', 'Road'], ['extract', 'extract', 'Extract'], ['holdout', 'holdout', 'Holdout'], ['skirmish', 'skirmish', 'Skirmish']] as [RoomMode, Icon, string][]) {
@@ -284,6 +289,7 @@ export class Menu {
     if (paused) {
       const list = el('div', 'list'), leave = () => { this.leg = -1; this.show('start'); };
       list.append(pick('go', 'play', 'Resume', '', () => this.play()));
+      if (game.online && this.online.room) list.append(this.code(pick));
       if (game.online) { if (this.online.first) list.append(pick('', 'back', 'End for all', '', () => this.online.say({ t: 'lobby' }))); }
       else if (this.leg >= 0) list.append(pick('', 'road', 'Back to the truck', '', () => this.toTruck()));
       else list.append(pick('', 'again', 'Restart', '', () => { if (game.trip?.road) this.single(game.trip.road.mode); else this.play(game.mode!); }));

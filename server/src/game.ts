@@ -8,30 +8,35 @@ import type { LegResult } from '../../shared/road-types.ts';
 import { DT } from '../../shared/tuning.ts';
 
 export interface GameData { options: MatchOptions; gen: number; seats: number[] }
-export type ToGame = { t: 'in'; seat: number; data: Uint8Array } | { t: 'join'; seat: number } | { t: 'gone'; seat: number };
+export type ToGame = { t: 'in'; seat: number; data: Uint8Array } | { t: 'join'; seat: number; fresh: boolean } | { t: 'gone'; seat: number };
 export type FromGame =
   | { t: 'out'; seat: number; data: Uint8Array } | { t: 'ready' } | { t: 'who'; bodies: number[] } | { t: 'load'; ms: number; worst: number }
   | { t: 'over'; result: LegResult | null; won: boolean; wave: number; progress: number };
 
+/** The body each seat drove last, for when its owner comes back. */
+const had = new Map<number, Client['player']>();
 const port = parentPort!, { options, gen, seats } = workerData as GameData;
 const match = new Match(options), sat = new Map<number, { client: Client; inbox: Uint8Array[] }>();
 const say = (m: FromGame, move: ArrayBuffer[] = []): void => port.postMessage(m, move);
 
-function join(seat: number): void {
-  if (sat.has(seat)) return;
+function gone(seat: number): void { const s = sat.get(seat); if (s) { had.set(seat, s.client.player); match.detach(s.client); sat.delete(seat); } }
+/** `slot`: at the start everyone gets the machine of their seat; later a newcomer gets the best one and somebody returning their own. */
+function join(seat: number, slot = -1, fresh = true): void {
+  // A new page counts its commands from the start again, so the old line has to go first.
+  gone(seat);
   const inbox: Uint8Array[] = [], link: Transport = {
     // The first byte says which game this belongs to, so nothing old is mixed into the next one.
     send: (d) => { const data = new Uint8Array(d.length + 1); data[0] = gen & 255; data.set(d, 1); say({ t: 'out', seat, data }, [data.buffer]); },
     receive: () => inbox.shift() ?? null,
   };
-  sat.set(seat, { client: match.attach(link, seat), inbox });
+  sat.set(seat, { client: match.attach(link, slot, fresh ? null : had.get(seat) ?? null), inbox });
 }
 port.on('message', (m: ToGame) => {
-  if (m.t === 'join') join(m.seat);
-  else if (m.t === 'gone') { const s = sat.get(m.seat); if (s) { match.detach(s.client); sat.delete(m.seat); } }
+  if (m.t === 'join') join(m.seat, -1, m.fresh);
+  else if (m.t === 'gone') gone(m.seat);
   else { const s = sat.get(m.seat); if (s && s.inbox.length < 30) s.inbox.push(m.data); }
 });
-for (const s of seats) join(s);
+for (const s of seats) join(s, s);
 say({ t: 'ready' });
 
 let last = performance.now(), owed = 0, who = '', over = false, spent = 0, worst = 0, ticks = 0, end = 0;

@@ -68,6 +68,13 @@ const round = (n: number) => +n.toFixed(3);
 /** Load-test bodies never run dry or die. */
 const endless = (p: Player, w: World): void => { p.s.ammo0 = 30; w.restore(p); Brains.busy(p, w); };
 
+/** How good a body is to step into: standing first, then limbs, then how whole and how charged. */
+const fitness = (p: Player): number => {
+  let limbs = 0, whole = 0;
+  for (let i = 0; i < p.integrity.length; i++) if (p.s.mask & (1 << i)) { limbs++; whole += p.integrity[i]; }
+  return (standing(p) ? 1e6 : 0) + limbs * 1e4 + whole + p.s.power;
+};
+
 export class Match {
   readonly world: World;
   readonly host: ServerHost;
@@ -107,12 +114,13 @@ export class Match {
     const sk = this.sides, me = this.world.players[0];
     if (sk) sk.squads[0].add(me, sk.nav, 1.35).leash = 9;
   }
-  /** Sit somebody down: in the machine of that crew slot if nobody has it, else any machine that stands, else a head, else a new one. */
-  attach(link: Transport, slot = -1): Client {
+  /** Sit somebody down: in the body they had, or the machine of that crew slot, if nobody else has it; otherwise in the best machine there is, a head at worst, or a new one. */
+  attach(link: Transport, slot = -1, own: Player | null = null): Client {
     const sk = this.sides!, q = sk.squads[0], { road } = this;
-    const m = (road && slot >= 0 ? q.minds.find((n) => n.p.s.alive && road.slotOf(n.p) === slot) : undefined) ?? q.minds.find((n) => standing(n.p)) ?? q.minds.find((n) => n.p.s.alive);
-    let p = m?.p;
-    if (p) q.drop(p.id);
+    const m = (own ? q.minds.find((n) => n.p === own && own.s.alive) : undefined) ?? (road && slot >= 0 ? q.minds.find((n) => n.p.s.alive && road.slotOf(n.p) === slot) : undefined)
+      ?? q.minds.filter((n) => n.p.s.alive).sort((a, b) => fitness(b.p) - fitness(a.p))[0];
+    let p = m?.p ?? own ?? undefined;
+    if (p) q.drop(p.id); // With nobody left to take over, they watch from where they fell.
     else {
       const by = this.host.clients.find((c) => c.player.s.alive)?.player.s ?? this.world.level.spawn;
       p = this.world.add(0, { x: by.x, y: by.y + 0.1, z: by.z, yaw: by.yaw });

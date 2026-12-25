@@ -4,7 +4,7 @@ import type { FromRoom, RoomState, Start, ToRoom } from '@shared/lobby';
 import type { Transport } from '@shared/net';
 
 const SEAT = 'deadweight.seat', TRY = 60_000;
-const base = (import.meta.env.VITE_SERVER as string | undefined) || (import.meta.env.DEV ? `http://${location.hostname}:2567` : location.origin);
+const base = (import.meta.env.VITE_SERVER as string | undefined) || (location.origin);
 const kept = (): { code: string; key: string } | null => { try { const s = JSON.parse(sessionStorage.getItem(SEAT) ?? 'null'); return typeof s?.code === 'string' && typeof s?.key === 'string' ? s : null; } catch { return null; } };
 const keep = (s: { code: string; key: string } | null): void => { try { if (s) sessionStorage.setItem(SEAT, JSON.stringify(s)); else sessionStorage.removeItem(SEAT); } catch { /* private window */ } };
 
@@ -26,12 +26,14 @@ export class Online implements Transport {
   onNo: (why: string) => void = () => {};
   onGone: () => void = () => {};
   private ws: WebSocket | null = null;
+  /** Pings since anything was heard: a line can die without a word. */
+  private quiet = 0;
   private code = ''; private key = ''; private name = '';
   private gen = -1; private since = 0;
   private readonly box: Uint8Array[] = [];
   private readonly out = new Uint8Array(WIRE);
 
-  constructor() { setInterval(() => { if (this.ws?.readyState === 1) this.say({ t: 'ping', at: performance.now() }); }, 3000); }
+  constructor() { setInterval(() => { if (this.ws?.readyState === 1) { if (++this.quiet > 3) this.broke(this.ws); else this.say({ t: 'ping', at: performance.now() }); } }, 3000); }
   async look(): Promise<boolean> {
     try { const h = await (await fetch(`${base}/health`, { signal: AbortSignal.timeout(4000) })).json(); this.there = typeof h.rooms === 'number'; } catch { this.there = false; }
     return this.there;
@@ -49,18 +51,19 @@ export class Online implements Transport {
   private open(hello: ToRoom): void {
     const old = this.ws; this.ws = null; old?.close();
     const ws = this.ws = new WebSocket(`${base.replace(/^http/, 'ws')}/ws`);
-    ws.binaryType = 'arraybuffer';
+    ws.binaryType = 'arraybuffer'; this.quiet = 0;
     ws.onopen = () => ws.send(JSON.stringify(hello));
-    ws.onmessage = (e) => { if (this.ws === ws) { if (typeof e.data === 'string') this.hear(JSON.parse(e.data) as FromRoom); else this.take(new Uint8Array(e.data as ArrayBuffer)); } };
-    ws.onclose = (e) => {
-      if (this.ws !== ws) return;
-      this.ws = null;
-      // Another tab took the seat, or there never was one.
-      if (!this.key || e.code === 4000) { const had = !!this.key; this.end(); if (had) this.onGone(); else this.onNo('line'); return; }
-      if (!this.lost) { this.lost = true; this.since = performance.now(); this.onRoom(); }
-      if (performance.now() - this.since > TRY) { this.end(); this.onGone(); return; }
-      setTimeout(() => { if (!this.ws && this.key) this.open({ t: 'join', name: this.name, code: this.code, key: this.key }); }, 1500);
-    };
+    ws.onmessage = (e) => { if (this.ws === ws) { this.quiet = 0; if (typeof e.data === 'string') this.hear(JSON.parse(e.data) as FromRoom); else this.take(new Uint8Array(e.data as ArrayBuffer)); } };
+    ws.onclose = (e) => this.broke(ws, e.code);
+  }
+  private broke(ws: WebSocket, code = 0): void {
+    if (this.ws !== ws) return;
+    this.ws = null; ws.close();
+    // Another tab took the seat, or there never was one.
+    if (!this.key || code === 4000) { const had = !!this.key; this.end(); if (had) this.onGone(); else this.onNo('line'); return; }
+    if (!this.lost) { this.lost = true; this.since = performance.now(); this.onRoom(); }
+    if (performance.now() - this.since > TRY) { this.end(); this.onGone(); return; }
+    setTimeout(() => { if (!this.ws && this.key) this.open({ t: 'join', name: this.name, code: this.code, key: this.key }); }, 1500);
   }
   private hear(m: FromRoom): void {
     switch (m.t) {

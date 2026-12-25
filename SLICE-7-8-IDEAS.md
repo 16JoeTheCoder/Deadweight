@@ -1,5 +1,7 @@
 # Ideas for slices 7 and 8
 
+What was picked is in `SLICE-7-PROMPT.md` and `SLICE-8-PROMPT.md`. This is the list behind it, with the reasons.
+
 Every idea was judged against what Deadweight is: a squad of machines on the run, bodies that come apart, short clear screens, light on weak computers. **Do** means worth building. **Try** means build the smallest version and judge it by playing. **No** is listed so nobody proposes it again.
 
 ## Before anything new
@@ -17,14 +19,14 @@ Every idea was judged against what Deadweight is: a squad of machines on the run
 10. **A hundred guns. (No)** The bench already makes more than anybody tries. Better: three parts that change how you play.
 
 ## Slice 7: enemies and squad
-Today: every fighter senses, scores a handful of actions and picks one; squads run plays from a list; paths come from a precomputed net over the map. Aim is deliberately human. No learned network is installed: a trained one was tried and did not beat the hand-written tactics.
+Today: every fighter senses, scores a handful of actions and picks one; squads run plays from a list; paths come from a precomputed net over the map. Aim is deliberately human. No learned network is installed: two rounds of training did not beat the hand-written tactics on unseen maps.
 
 11. **One path budget for the whole fight. (Do)** Searches should queue and share a fixed time per tick, nearest to a player first. Keeps the worst tick flat, which matters most on the server.
 12. **One search for many. (Do)** Six fighters heading for the same place can share one distance field. Fewer searches and better flanks, since each can pick a different way down the same slope.
 13. **Think less often when far. (Do)** Beyond 60 m and unseen, decide four times less often. Must never show: test it by comparing fights with and without.
 14. **Fear and nerve. (Do)** Losing the leader, an arm or two friends should make some run, some hide and some surrender the ground. It makes fights readable and gives sneaking a payoff.
 15. **Reading your habits. (Try)** Count per run where the player attacks from (roof, grapple, long range) and let later squads favour an answer. A table of six numbers, not a network.
-16. **Machines that learn between runs. (Try)** The training tool exists. What failed was the goal: it rewarded winning, which rewards hiding. Reward pressure, spread and time to contact, score on maps it never saw, and only let it nudge the choice of plays. Install it only if it wins blind against the hand-written one.
+16. **Machines that learn between runs. (Try)** The training tool exists. A guess worth testing: rewarding only the win teaches hiding. Reward pressure, spread and time to contact, score on maps it never saw, and only let it nudge the choice of plays. Install it only if it wins blind against the hand-written one.
 17. **Squad that acts on its surroundings. (Do)** Use the power cell, the camera, a parked truck as cover, a door as a choke. Label such places when the map is made, so it costs nothing in the fight.
 18. **Better aim for enemies. (No)** Harder should mean cleverer, never faster hands.
 
@@ -42,6 +44,4 @@ Today: every fighter senses, scores a handful of actions and picks one; squads r
 27. **Controller. (Do)** The order wheel suits it. Needs aim help that is honest online.
 28. **Phone. (No)** Aim, grapple and orders at once do not fit on glass.
 29. **Accounts, ranks, shop. (No)** Against the whole idea of name, code, play.
-
-## Order
-1, 2, 3, then 11 to 14, 4, 5, 8, 17. Slice 8 begins with 24 and 23.
+30. **A list of open rooms. (Try)** While few people play, a stranger's room one click away helps. Needs a switch per room, since a code is a promise of privacy.

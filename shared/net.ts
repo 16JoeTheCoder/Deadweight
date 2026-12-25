@@ -236,6 +236,8 @@ export class ServerHost {
     const n = b.ru8(), first = b.ru32();
     const newest = c.queue.length ? c.queue[c.queue.length - 1].seq : c.lastSeq;
     for (let i = 0; i < n; i++) {
+      // Shorter than it says: what follows would be left over from an earlier packet.
+      if (b.at + 9 > b.end) { this.bad++; return; }
       const cmd = spareCmds.pop() ?? newCmd();
       cmd.seq = first + i;
       cmd.mx = (b.ru8() - 127) / 127;
@@ -257,6 +259,7 @@ export class ServerHost {
       } else spareCmds.push(cmd);
     }
     // A request for other guns, repeated until answered. Anything that breaks the bench's rules is ignored.
+    if (b.at >= b.end) return;
     const ask = b.ru8();
     if (!ask || ask === c.asked) return;
     c.asked = ask;

@@ -1,6 +1,8 @@
 // The real server in a process of its own, with real sockets.
 import assert from 'node:assert/strict';
 import { spawn, type ChildProcess } from 'node:child_process';
+import { existsSync, readdirSync } from 'node:fs';
+import { connect } from 'node:net';
 import { after, before, test } from 'node:test';
 import { WebSocket } from 'ws';
 import { Collider } from '../../shared/collide.ts';
@@ -15,7 +17,7 @@ import { DT } from '../../shared/tuning.ts';
 const PORT = 25671, URL_ = `ws://127.0.0.1:${PORT}/ws`;
 let server: ChildProcess;
 before(async () => {
-  server = spawn(process.execPath, [new URL('../src/main.ts', import.meta.url).pathname], { env: { ...process.env, PORT: String(PORT), ROOMS: '3', PROXY: '1' }, stdio: ['ignore', 'pipe', 'inherit'] });
+  server = spawn(process.execPath, [new URL('../src/main.ts', import.meta.url).pathname], { env: { ...process.env, PORT: String(PORT), ROOMS: '8', PROXY: '1' }, stdio: ['ignore', 'pipe', 'inherit'] });
   await new Promise<void>((ok) => server.stdout!.once('data', () => ok()));
 });
 const all: Friend[] = [];
@@ -85,6 +87,35 @@ test('two friends on a leg: both drive a machine, one drops out and gets the sam
   for (let i = 0; i < 100; i++) { const d = new Uint8Array(1 + Math.floor(Math.random() * 90)).map(() => Math.random() * 256); d[0] = c.begun!.gen & 255; c.ws.send(d); }
   const t = a.s!.road && a.down; await wait(500); assert.ok(a.down > (t as number) + 1000, 'still going');
   a.close(); c.close();
+});
+
+test('the host leaves mid-fight and in the truck: the room goes on, and somebody new walks straight in', async () => {
+  const a = await new Friend('Host').open(), b = await new Friend('Stays').open();
+  a.say({ t: 'make', name: 'Host' }); await until(() => !!a.code, 'code'); const { code } = a; b.say({ t: 'join', name: 'Stays', code }); await until(() => b.seat === 1, 'seat');
+  b.say({ t: 'ready', on: true }); await until(() => !!a.room!.seats[1]?.ready, 'ready'); a.say({ t: 'start' }); await until(() => b.room!.phase === 'truck', 'truck');
+  a.say({ t: 'leave' }); await until(() => b.room!.host === 1 && !b.room!.seats[0], 'new host in the truck'); assert.equal(b.room!.phase, 'truck');
+  b.say({ t: 'drive', node: choices(b.room!.run!)[0].id }); await until(() => !!b.s?.ready, 'the new host drives');
+  const c = await new Friend('Newcomer').open(); c.say({ t: 'join', name: 'New', code }); await until(() => !!c.s?.ready && b.bodies[c.seat] >= 0, 'in the fight');
+  assert.notEqual(c.s!.id, b.s!.id); const { x, z } = c.s!.s; c.cmd.mz = 1; await wait(1200); assert.ok(Math.hypot(c.s!.s.x - x, c.s!.s.z - z) > 2, 'walks'); c.cmd.mz = 0;
+  b.say({ t: 'leave' }); await until(() => c.room!.host === c.seat, 'host again'); const d = c.down; await wait(500); assert.ok(c.down > d + 1000, 'the fight goes on');
+  // Everybody gone: the code still works.
+  c.close(); await wait(300); const e = await new Friend('Late').open(); e.say({ t: 'join', name: 'Late', code }); await until(() => !!e.s?.ready, 'still there'); e.close();
+});
+test('a second page takes over a seat while the old line is still open, and can walk', async () => {
+  const a = await new Friend('Twice').open(); a.say({ t: 'make', name: 'T' }); await until(() => !!a.code, 'code'); a.say({ t: 'mode', mode: 'holdout' }); a.say({ t: 'start' }); await until(() => !!a.s?.ready, 'in'); await wait(2500);
+  const id = a.s!.id, b = await new Friend('Twice').open(); b.say({ t: 'join', name: 'T', code: a.code, key: a.key }); await until(() => !!b.s?.ready, 'taken over'); assert.equal(b.s!.id, id);
+  await wait(300); const { x, z } = b.s!.s; b.cmd.mz = 1; await wait(1200); assert.ok(Math.hypot(b.s!.s.x - x, b.s!.s.z - z) > 2, 'the server listens'); b.close();
+});
+test('broken requests and downloads do no harm', async () => {
+  const raw = (text: string) => new Promise<void>((ok) => { const s = connect(PORT, '127.0.0.1', () => s.write(text)); s.on('error', () => ok()); s.on('close', () => ok()); setTimeout(() => { s.destroy(); ok(); }, 150); });
+  for (const p of ['//', 'http://[', '/ws/../..', '/%', '*']) for (const up of ['', 'Connection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n']) await raw(`GET ${p} HTTP/1.1\r\nHost: x\r\n${up}\r\n`);
+  assert.equal((await fetch(`http://127.0.0.1:${PORT}/health`)).status, 200);
+  assert.equal((await fetch(`http://127.0.0.1:${PORT}/..%2f..%2fpackage.json`)).status, 404);
+  if (process.platform === 'linux' && existsSync(new URL('../../client/dist/assets/guns/parts.glb', import.meta.url))) {
+    const files = () => readdirSync(`/proc/${server.pid}/fd`).length, before = files();
+    for (let i = 0; i < 30; i++) await raw('GET /assets/guns/parts.glb HTTP/1.1\r\nHost: x\r\n\r\n');
+    await wait(300); assert.ok(files() < before + 8, `${before} files open, then ${files()}`);
+  }
 });
 
 test('six people, 24 bodies, 150 ms there and back with 3% lost: small packets, few corrections, a light server', { timeout: 60_000 }, async () => {

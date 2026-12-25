@@ -19,6 +19,12 @@ test('each friend gets the machine of their seat, a sixth included, and leaving 
   for (const q of [...m.host.clients]) m.detach(q);
   for (let i = 0; i < 90; i++) m.tick();
 });
+test('a newcomer gets the best machine, somebody returning their own', () => {
+  const m = match(), a = m.attach(quiet(), 0), [, one, two, three, four] = m.road!.crew;
+  one.s.mask &= ~4; two.s.power = 20; four.integrity[1] *= 0.5;
+  const b = m.attach(quiet()); assert.equal(b.player, three);
+  m.detach(b); m.detach(a); assert.equal(m.attach(quiet(), -1, one).player, one);
+});
 test('random bytes never stop a match', () => {
   const m = match(), a = quiet(); m.attach(a, 0);
   let r = 12345; const next = (): number => (r = (Math.imul(r, 1103515245) + 12345) >>> 0) >>> 16;
@@ -29,6 +35,8 @@ test('nonsense at the truck does nothing', () => {
   const r = R.newRun(9, []), before = R.save(r);
   for (const [op, a] of [['toString', []], ['repair', [-1]], ['repair', [99]], ['repair', [1.5]], ['moveLimb', [0, 0, 0]], ['moveLimb', [0, 9, 1]], ['fit', [0, 'x']], ['rebuild', [0, '__proto__']], ['buyLimb', [0, 99]], ['takeContract', ['toString']], ['repair', 'no'], ['charge', [null]]] as [string, unknown][]) { let ok = true; assert.doesNotThrow(() => { ok = R.work(r, op, a); }, op); assert.equal(ok, false, `${op} ${JSON.stringify(a)}`); }
   assert.equal(R.save(r), before);
+  for (const contract of ['toString', '__proto__', 7, {}]) assert.equal(R.load(JSON.stringify({ ...r, contract }))!.contract, null);
+  assert.equal(R.load(JSON.stringify({ ...r, parts: [1.5] })), null);
   R.enlist(r, 6); assert.equal(r.crew.length, 6); assert.deepEqual(R.load(R.save(r)), r);
 });
 test('names and codes', () => { assert.equal(cleanName('<img src=x>  Zoë'), 'img srcx Zoë'); assert.equal(cleanName(7), 'Player'); assert.equal(cleanName('x'.repeat(50)).length, 14); assert.equal(cleanCode(' ab-c9 99zz'), 'ABC999'); });
