@@ -46,7 +46,7 @@ const pistolClear = (g: readonly number[], twice: boolean): Take => ({
 });
 const PISTOL: Take[] = [pistolSwap(PT, true, 1), pistolSwap(PU, true, 1.05), pistolSwap(PF, true, 0.95), pistolEmpty(PT, true, 1), pistolEmpty(PU, false, 1.05), pistolEmpty(PF, true, 0.95), pistolClear(PT, false), pistolClear(PF, true)];
 /** Belly up for feeding shells: three slightly different leans. */
-const FEED = [[-0.07, 0.11, 0.02, -0.3, -0.12, 0.75], [-0.06, 0.12, 0.01, -0.42, 0, 0.5], [-0.085, 0.105, 0.03, -0.2, -0.22, 0.95]];
+const FEED = [[-0.05, 0.1, 0.0, -0.34, -0.12, -0.95], [-0.04, 0.11, 0.0, -0.44, 0, -0.8], [-0.06, 0.1, 0.01, -0.26, -0.2, -1.1]];
 
 const PLACES: Record<Place, (g: GunPoints, o: number[]) => void> = {
   fore: (g, o) => { o[0] = g.foregrip[0]; o[1] = g.foregrip[1]; o[2] = g.foregrip[2]; },
