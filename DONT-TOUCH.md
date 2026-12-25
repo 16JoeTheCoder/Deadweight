@@ -66,6 +66,36 @@ Done when: it moves at least as well as Slice 1, limbs sever and return cleanly,
 Third-person aim fix, rebinds and FOV, grapple test yard, high-ready sprint, automatic cover mount with peek, part damage instead of health, navigation and smart AI, squad and Tab command wheel, skirmish. It absorbs the old slices 4 and 5 in part.
 Done when: a fight while outnumbered is tense, readable and winnable, and orders are obeyed.
 
+### Slice 4: your body is your arsenal (brainstormed 25 Dec 2026)
+Aim: our own kind of shooter, not a copy of AAA ones. **Core rule (agreed): every part is a tool, and every tool you deploy is one your body no longer has.** Cut anything that fails this test.
+"Josef" lines are what he asked for. "Proposal" lines come from the planning chat and are open to change.
+
+**Live limbs**
+- Josef (agreed): pull off your own arm, plant it with its gun to hold an angle while you flank; throw your head to scout. No left arm, no grapple.
+- Proposal: build the arm sentry first and judge the fun. Limited ammo; enemies can shoot it or carry it off; you can recall it.
+- Possible, lower priority: Trojan limb (an enemy carries your arm into cover, you wake it). Josef doubts players think of it in the moment, so only build it if it happens naturally, with a clear prompt.
+- Proposal: tripwire (cable between a planted arm and you clotheslines runners).
+- Proposal: salvage (bolt on a fallen squadmate's limb).
+- **Dropped:** unrecovered parts returning on enemy mechs (Josef: too many possible bugs).
+
+**Body upgrades (Josef: a little Iron Man; upgrades can be destroyed)**
+- Proposal: each upgrade sits on one part, is visible, and breaks or leaves with that part. Examples: forearm shield, head optics that mark enemies, leg actuators, back-mounted recon drone, chest reserve cell for leaks.
+- Proposal: each adds weight, so more gear means slower movement (the "Deadweight" trade). Start with three. No flight or lasers.
+
+**Enemy squad tactics (Josef: smart, get smarter, vary attack and defence)**
+- Proposal: a leader picks from a playbook (pin and flank, bounding advance, bait, ambush, fall back to a kill zone, hold a chokepoint), with seeded variations so fights differ.
+- Proposal: they adapt to your habits (e.g. start shooting abandoned limbs after being fooled), but only from what survivors saw or heard, with barks so you notice. Cap it so it stays beatable. Killing the leader breaks coordination.
+- No cheating: same senses and commands as the Slice 3 AI rules.
+
+**Your squad (Josef: make them smarter)**
+- Proposal: shared memory of sightings; roles (breacher, overwatch, recovery who brings back parts); act sensibly without orders and call out what they will do.
+- Proposal: they work with your tools: cover your planted arm, protect you while you are missing parts, offer a spare limb.
+- Proposal: judge AI by headless fights over many seeds, then by Josef playing.
+
+**Other proposals**
+- Share a fight as a replay link (test first that browsers replay identically).
+- Keep the Slice 3 gunsmith small: a Tarkov-style bench competes head-on with specialist games.
+
 ### Later (proposals, not agreed)
 Grenades, kick finisher and disarm, weapon pickup, jams, mag check, crouch and prone, roll, airstrike tablet.
 
@@ -116,6 +146,11 @@ Best bets:
 4. Momentum meter: kick and spear damage grow with speed, rewarding movement.
 
 Others: rope between two objects or people; enemies can shoot the cable; a severed arm keeps firing for a second; overclock that trades heat for speed; squadmate throws you by grapple; grapple time trial with your ghost; slow-motion killcam replay (single player only); destructible cover; dust storms; suppressors that affect AI hearing; salvage as gunsmith currency; recon drone; mechs that humans climb out of and fight on foot.
+
+### Game modes backlog (Josef, 25 Dec 2026; later, not for Slice 4)
+- **Holdout:** defend a supercomputer extracting top secret data for as long as you can. The enemy knows you are there and sends waves of humans. You and a robot squad of about 10 to 20 form a perimeter; you plan, command and fight. `M` opens a tactical map; cameras give views of the field.
+- **Extraction:** go in, grab something, get out, and keep your squad alive.
+- Planning-chat notes, not agreed: a squad of 10 to 20 plus hordes exceeds the 24-active-character budget, so re-budget and test performance first. The map may show only what cameras and squadmates can see; enemies can knock cameras out. Waves should probe, then commit, with breathers to repair and reposition.
 
 ## 9. Starting a new chat
 Paste: "Read DONT-TOUCH.md, log.md and decision.md in my Deadweight folder. I played the last slice and here is what I think: ... Plan the next pass. Don't build until I say."
