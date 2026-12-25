@@ -7,7 +7,7 @@ import { clamp, lerp, lerpAngle, nextSeed, rand } from './math.ts';
 import { STATE_KEYS, STATE_U32, copyState, heatOf, newPlayerState, quantiseCmd, stepPlayer, type PlayerEnv, type PlayerState, type Rules } from './player.ts';
 import { PARTS, newCmd, type Player, type World } from './world.ts';
 import { CODE_MAX, STOCK_LOADOUT, loadout, type Loadout } from './gunsmith.ts';
-import { COMBAT, DT, MOVE, NET, TICK_HZ, type WeaponDef } from './tuning.ts';
+import { BODY, COMBAT, DT, MOVE, NET, TICK_HZ, type WeaponDef } from './tuning.ts';
 
 /** The whole surface between a client and the simulation. A WebSocket version would implement this. */
 export interface Transport {
@@ -364,12 +364,12 @@ const X = { MASS: 1, COVER: 2, UPGRADES: 4, WEAK: 8, DISGUISE: 16, FOREIGN: 32, 
 export const LOW_POWER = 20;
 
 function writeRemote(b: Buf, p: Player): void {
-  const s = p.s, moving = Math.abs(s.vx) + Math.abs(s.vy) + Math.abs(s.vz) > 0.01, whole = s.mask === FULL_BODY_MASK && s.health >= 100;
+  const s = p.s, moving = Math.abs(s.vx) + Math.abs(s.vy) + Math.abs(s.vz) > 0.01, whole = s.mask === FULL_BODY_MASK;
   b.u8(p.id);
   // Which of the fields below are away from rest; most bodies leave out most of them.
   const heat = Math.min(127, Math.round(heatOf(s) * 120));
   const foreign = s.foreign & s.mask;
-  const extra = (p.mass !== COMBAT.bodyMass ? X.MASS : 0) | (s.cover || s.lean ? X.COVER : 0) | (s.gear ? X.UPGRADES : 0) | (s.power < LOW_POWER ? X.WEAK : 0) | (foreign ? X.FOREIGN : 0) | (s.parts ? X.PARTS : 0);
+  const extra = (p.mass !== COMBAT.bodyMass ? X.MASS : 0) | (s.cover || s.lean ? X.COVER : 0) | (s.gear ? X.UPGRADES : 0) | (s.power < LOW_POWER || s.fluid < BODY.low ? X.WEAK : 0) | (foreign ? X.FOREIGN : 0) | (s.parts & 0xfff ? X.PARTS : 0);
   const flags = (moving ? 1 : 0) | (s.ads || s.sprintT ? 2 : 0) | (heat > 40 || s.jam & (1 << s.weapon) ? 4 : 0) | (s.reloadT ? 8 : 0) | (s.switchT ? 16 : 0) | (Math.abs(s.height - STAND) > 0.005 ? 32 : 0) | (whole ? 0 : 64) | (extra ? 128 : 0);
   b.u8(flags);
   b.i16(s.x * POS); b.i16(s.y * POS); b.i16(s.z * POS);
@@ -386,7 +386,7 @@ function writeRemote(b: Buf, p: Player): void {
   if (flags & 8) { b.u8((1 - s.reloadT / s.actT) * 255); b.u8(s.act | (Math.min(15, Math.round(s.actT * 2)) << 4)); }
   if (flags & 16) b.u8((s.switchT / 0.5) * 255);
   if (flags & 32) b.u8((s.height / 2.5) * 255);
-  if (flags & 64) { b.u16(s.mask); b.u8(Math.max(0, s.health)); }
+  if (flags & 64) { b.u16(s.mask); }
   if (extra) {
     b.u8(extra);
     if (extra & X.MASS) b.u8(p.mass / 10);
@@ -406,7 +406,7 @@ export interface View {
   vx: number; vy: number; vz: number;
   yaw: number; pitch: number;
   move: number; alive: number; grounded: number; crouched: number;
-  weapon: number; mask: number; mass: number; health: number;
+  weapon: number; mask: number; mass: number;
   ads: number; sprintT: number; switchT: number; height: number;
   /** Reload or jam clearing: which one (0 for none), how far along (0 to 1) and how long it takes. */
   act: number; actU: number; actT: number;
@@ -423,7 +423,7 @@ export interface View {
 }
 export const newView = (id: number): View => ({
   id, team: 0, x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, yaw: 0, pitch: 0, move: 0, alive: 1, grounded: 1, crouched: 0,
-  weapon: 0, mask: 0xfff, mass: 90, health: 100, ads: 0, sprintT: 0, act: 0, actU: 0, actT: 1, heat: 0, jam: 0, switchT: 0, height: 1.9, wsgn: 1, wallYaw: 0, recalling: 0,
+  weapon: 0, mask: 0xfff, mass: 90, ads: 0, sprintT: 0, act: 0, actU: 0, actT: 1, heat: 0, jam: 0, switchT: 0, height: 1.9, wsgn: 1, wallYaw: 0, recalling: 0,
   rope: Rope.IDLE, rx: 0, ry: 0, rz: 0, cover: 0, peek: 0, lean: 0, gear: 0, weak: 0, parts: 0, foreign: 0, from0: 0, from1: 0, present: true,
 });
 const VIEW_KEYS = Object.keys(newView(0)) as (keyof View)[];
@@ -448,8 +448,8 @@ function readRemote(b: Buf, v: View): void {
   if (flags & 8) { v.actU = b.ru8() / 255; const k = b.ru8(); v.act = k & 15; v.actT = Math.max(0.5, (k >> 4) / 2); }
   v.switchT = flags & 16 ? (b.ru8() / 255) * 0.5 : 0;
   v.height = flags & 32 ? (b.ru8() / 255) * 2.5 : STAND;
-  v.mask = FULL_BODY_MASK; v.health = 100;
-  if (flags & 64) { v.mask = b.ru16(); v.health = b.ru8(); }
+  v.mask = FULL_BODY_MASK;
+  if (flags & 64) { v.mask = b.ru16(); }
   const extra = flags & 128 ? b.ru8() : 0;
   v.mass = extra & X.MASS ? b.ru8() * 10 : COMBAT.bodyMass;
   v.cover = v.peek = v.lean = v.foreign = v.from0 = v.from1 = 0;
@@ -787,13 +787,13 @@ export class ClientSession implements PlayerEnv {
     v.vx = s.vx; v.vy = s.vy; v.vz = s.vz;
     v.yaw = s.yaw; v.pitch = s.pitch;
     v.move = s.move; v.alive = s.alive; v.grounded = s.grounded; v.crouched = s.crouched;
-    v.weapon = s.weapon; v.mask = s.mask; v.health = s.health;
+    v.weapon = s.weapon; v.mask = s.mask;
     v.ads = lerp(a.ads, s.ads, alpha); v.sprintT = lerp(a.sprintT, s.sprintT, alpha);
     v.act = s.reloadT > 0 ? s.act : 0; v.actU = s.reloadT > 0 ? 1 - s.reloadT / s.actT : 0; v.actT = s.actT || 1;
     v.heat = heatOf(s); v.jam = (s.jam >> s.weapon) & 1;
     v.switchT = s.switchT; v.height = s.height;
     v.wsgn = s.wsgn; v.wallYaw = Math.atan2(s.wnx, s.wnz); v.recalling = s.recalling;
-    v.cover = s.cover; v.peek = lerp(a.peek, s.peek, alpha); v.lean = lerp(a.lean, s.lean, alpha); v.parts = s.parts; v.gear = s.gear; v.foreign = s.foreign; v.from0 = s.from0; v.from1 = s.from1; v.weak = s.power < LOW_POWER ? 1 : 0;
+    v.cover = s.cover; v.peek = lerp(a.peek, s.peek, alpha); v.lean = lerp(a.lean, s.lean, alpha); v.parts = s.parts; v.gear = s.gear; v.foreign = s.foreign; v.from0 = s.from0; v.from1 = s.from1; v.weak = s.power < LOW_POWER || s.fluid < BODY.low ? 1 : 0;
     v.rope = s.rope; v.rx = s.rx; v.ry = s.ry; v.rz = s.rz;
     const t = this.renderTick - 1 + alpha;
     for (const r of this.remotes.values()) {

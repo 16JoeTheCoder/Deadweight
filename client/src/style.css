@@ -22,6 +22,11 @@ canvas { display: block; width: 100%; height: 100%; outline: none; }
 .ammo span { opacity: .75; }
 .vitals { left: 28px; bottom: 24px; display: flex; gap: 14px; align-items: flex-end; }
 .vitals svg { width: 58px; height: 100px; filter: drop-shadow(0 1px 2px #0008); }
+.vitals svg [data-hurt='1'] { fill: #e0a33c; }
+.vitals svg [data-hurt='2'] { fill: #dd5a2b; }
+.vitals svg [data-hurt='3'] { fill: #7c2415; }
+.vitals .body { color: #ffb27a; margin-bottom: 6px; white-space: pre-line; }
+.worn { inset: 0; opacity: 0; background: radial-gradient(ellipse at center, #0000 62%, #120b06b0 100%); }
 .vitals svg .off { fill: none; stroke: #fff5; stroke-dasharray: 2 2; }
 .bar { width: 170px; height: 7px; background: #0006; margin-top: 5px; }
 .bar div { height: 100%; background: #f0e2c4; transform-origin: left; }

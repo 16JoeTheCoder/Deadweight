@@ -35,9 +35,18 @@ const PRONE: Pose = {
   thigh: [0.1, 0.14, -0.2], knee: [0.12, 0.1, -0.6], foot: [0.12, 0.08, -1],
 };
 
+/** Ducked behind something chest high: all of it stays under a metre. */
+const TUCK: Pose = {
+  head: [0, 0.84, 0.1], neck: [0, 0.66, -0.02], hip: [0, 0.36, -0.12],
+  shoulder: [0.2, 0.63, -0.02], elbow: [0.26, 0.42, 0.1], hand: [0.08, 0.56, 0.26],
+  thigh: [0.11, 0.36, -0.08], knee: [0.17, 0.42, 0.26], foot: [0.15, 0.06, -0.02],
+};
 const BALL: Pose = { ...PRONE, neck: [0, 0.13, 0], head: [0, 0.15, 0], hip: [0, 0.1, 0] };
 /** How far the head and shoulders move sideways at a full lean, metres. */
-export const LEAN = 0.62;
+export const LEAN = 0.8;
+/** Where the eye is on the ground plan: beside the body while leaning out of cover. */
+export const eyeX = (s: { x: number; yaw: number; lean: number }): number => (s.lean === 0 ? s.x : s.x + Math.cos(s.yaw) * s.lean * LEAN);
+export const eyeZ = (s: { z: number; yaw: number; lean: number }): number => (s.lean === 0 ? s.z : s.z - Math.sin(s.yaw) * s.lean * LEAN);
 
 export interface PoseInput { x: number; y: number; z: number; yaw: number; pitch: number; move: number; height: number; mask: number; cover: number; peek: number; lean: number }
 
@@ -55,8 +64,9 @@ function put(i: number, x: number, y: number, z: number, upper: number): void {
     const ny = waist + dy * (1 + (cp - 1) * k) - z * sp * k;
     z = z * (1 + (cp - 1) * k) + dy * sp * k;
     y = ny;
-    x += shift * k;
   }
+  // The feet follow a lean halfway, as a side step.
+  x += shift * (0.45 + 0.55 * upper);
   out[i] = ox + x * cy + z * sy;
   out[i + 1] = oy + y;
   out[i + 2] = oz + z * cy - x * sy;
@@ -89,7 +99,7 @@ export function nearLimb(p: PoseInput, x: number, y: number, z: number): number 
 
 export function poseCapsules(p: PoseInput | PlayerState, to: Float64Array): void {
   const ball = p.move === Move.HEAD, low = legCount(p.mask) === 0;
-  const q = ball ? BALL : low ? PRONE : p.move === Move.SLIDE ? SLIDING : isLow(p) ? CROUCH : STAND;
+  const q = ball ? BALL : low ? PRONE : p.move === Move.SLIDE ? SLIDING : isLow(p) ? (p.cover === 1 ? TUCK : CROUCH) : STAND;
   out = to;
   ox = p.x; oy = p.y; oz = p.z;
   sy = Math.sin(p.yaw); cy = Math.cos(p.yaw);

@@ -106,7 +106,7 @@ test('lag compensation: aiming at what you see hits a moving target', () => {
       cmd.yaw = Math.atan2(v.x + (v.vx * dist) / 880 - me.x, v.z - me.z);
       cmd.pitch = Math.atan2(me.y + me.eye - 1.15, dist);
       cmd.buttons = Btn.ADS | (i % 20 === 0 && c.s.recP < 0.002 ? Btn.FIRE : 0);
-      d.s.health = 100; d.integrity.fill(1e9);
+      d.s.fluid = 1; d.integrity.fill(1e9);
       if (i % 20 === 0) shots++;
     });
     const hits = events.filter((e) => e.type === Ev.HIT && e.who === d.id).length;
@@ -132,7 +132,7 @@ for (const [bodies, what] of [[8, 'busy'], [24, 'fighting']] as const) test(`bud
   const { w, host, clients, step } = setup(0.1, 0, 1);
   // A full skirmish: a third of the bodies running, jumping and firing without pause, the rest on the move.
   for (let i = 7; i < bodies - 1; i++) w.add(1, { x: -24 + (i - 7) * 3, y: 0, z: 26, yaw: 0 }, Brains.pace, true);
-  for (let i = 0; i < 7; i++) w.add(1, { x: -20 + i * 5, y: 0, z: 20, yaw: 0 }, (p, q) => { p.s.ammo0 = 30; p.s.health = 100; Brains.busy(p, q); });
+  for (let i = 0; i < 7; i++) w.add(1, { x: -20 + i * 5, y: 0, z: 20, yaw: 0 }, (p, q) => { p.s.ammo0 = 30; p.s.fluid = 1; p.integrity.fill(1e9); Brains.busy(p, q); });
   step(120, thrash(clients));
   const { link } = clients[0];
   link.down.bytes = link.up.bytes = 0;

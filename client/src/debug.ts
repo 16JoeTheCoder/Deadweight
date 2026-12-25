@@ -42,7 +42,7 @@ export function installDebug(game: Game): void {
       const { session } = game, s = session.s, truth = await link.report();
       return {
         move: MOVE_NAMES[s.move], pos: [s.x, s.y, s.z].map(round), vel: [s.vx, s.vy, s.vz].map(round), speed: round(Math.hypot(s.vx, s.vz)),
-        yaw: round(s.yaw), pitch: round(s.pitch), grounded: !!s.grounded, crouched: !!s.crouched, rope: s.rope, health: round(s.health), alive: !!s.alive,
+        yaw: round(s.yaw), pitch: round(s.pitch), grounded: !!s.grounded, crouched: !!s.crouched, rope: s.rope, fluid: round(s.fluid), parts: s.parts, cover: s.cover, peek: round(s.peek), lean: round(s.lean), alive: !!s.alive,
         weapon: s.weapon, ammo: [s.ammo0, s.ammo1, s.ammo2], reloading: round(s.reloadT), ads: round(s.ads), charge: round(s.charge),
         missing: LIMB_NAMES.filter((n) => !(s.mask & LimbBit[n])), whole: s.mask === FULL_BODY_MASK, corrections: session.corrections,
 others: truth.bodies.filter((p) => p.id !== session.id), self: truth.bodies.find((p) => p.id === session.id), tick: truth.tick,

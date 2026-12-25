@@ -147,7 +147,7 @@ test('tap launches a loose limb at an enemy', () => {
   run(w, p, c, 4);
   c.buttons = 0;
   run(w, p, c, 60);
-  assert.ok(d.s.health < 100, `health ${d.s.health}`);
+  assert.ok(d.integrity[1] < 100, `torso ${d.integrity[1]}`);
 });
 
 test('grapple: reeling in to a roof edge puts you on the roof', () => {

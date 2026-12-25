@@ -93,6 +93,8 @@ export const Ev = {
   /** A round stuck, the barrel cooked itself shut, a reload or clearing was broken off. */
   JAM: 16, OVERHEAT: 17, CANCEL: 18,
   HIT: 19, SEVER: 20, DOCK: 21, DEATH: 22, SPAWN: 23, TAP: 24, TEAR: 25,
+  /** Made whole at a locker; a machine ran dry and stopped. */
+  REPAIR: 26, DOWN: 27,
 } as const;
 /** Event types raised by predicted code: the owning client has already played them. */
 export const PREDICTED = new Uint8Array(256);

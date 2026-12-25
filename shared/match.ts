@@ -34,7 +34,7 @@ export type Control =
 
 const round = (n: number) => +n.toFixed(3);
 /** Load-test bodies never run dry or die. */
-const endless = (p: Player, w: World): void => { p.s.ammo0 = 30; p.s.health = 100; Brains.busy(p, w); };
+const endless = (p: Player, w: World): void => { p.s.ammo0 = 30; w.restore(p); Brains.busy(p, w); };
 
 export class Match {
   readonly world: World;
@@ -71,7 +71,7 @@ export class Match {
       case 'dummy': {
         if (w.players.length > 24) break;
         const p = w.add(1, { x: m.x, y: m.y, z: m.z, yaw: m.yaw }, Brains.dummy(m.kind === 'walking'), true);
-        if (m.kind === 'armoured') { p.hp = 200; p.armour = 5; p.mass = 150; w.respawn(p); }
+        if (m.kind === 'armoured') { p.tough = 2; p.armour = 5; p.mass = 150; w.respawn(p); }
         break;
       }
       case 'sever': { const p = w.byId(m.id < 0 ? me.id : m.id); if (p) w.sever(p, m.bit); break; }
@@ -87,7 +87,7 @@ export class Match {
     return {
       tick: this.world.tick, seconds: round(this.world.tick / TICK_HZ),
       bodies: this.world.players.map((p) => ({
-        id: p.id, team: p.team, pos: [p.s.x, p.s.y, p.s.z].map(round), move: p.s.move, health: round(p.s.health), alive: !!p.s.alive,
+        id: p.id, team: p.team, pos: [p.s.x, p.s.y, p.s.z].map(round), move: p.s.move, fluid: round(p.s.fluid), parts: p.s.parts, integrity: Array.from(p.integrity, (n) => Math.round(n)), cover: p.s.cover, peek: round(p.s.peek), alive: !!p.s.alive,
         missing: LIMB_NAMES.filter((n) => !(p.s.mask & LimbBit[n])),
       })),
     };

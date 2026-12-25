@@ -7,6 +7,7 @@ import { SubMesh } from '@babylonjs/core/Meshes/subMesh';
 import { TransformNode } from '@babylonjs/core/Meshes/transformNode';
 import { VertexData } from '@babylonjs/core/Meshes/mesh.vertexData';
 import { Act, FULL_BODY_MASK, LimbBit, isPlate, Move, Rope, bitIndex } from '@shared/contracts';
+import { LEAN } from '@shared/poses';
 import { clamp, smooth, wrapAngle } from '@shared/math';
 import { legCount } from '@shared/player';
 import { GUN, type WeaponDef } from '@shared/tuning';
@@ -371,6 +372,7 @@ export class Soldier {
   private warp = 0;
   private roll = 0;
   private landDip = 0;
+  private tuck = 0;
   private kickT = 9;
   private hx = 0; private hz = 0; private hvx = 0; private hvz = 0;
   private readonly stage: Stage;
@@ -493,6 +495,10 @@ export class Soldier {
     pose.turn(J.spine_02, pitch * 0.25 + this.hz * 0.5, twist * 0.33, -this.hx * 0.5);
     pose.turn(J.spine_03, pitch * 0.3 + this.hz * 0.4, twist * 0.33, -this.hx * 0.4);
     pose.turn(J.neck_01, pitch * 0.2, -blade, 0);
+    // Out of cover the spine bends over the stepping leg; ducked, everything folds under a metre.
+    if (v.lean) { const b = -v.lean * 0.2; pose.turn(J.spine_01, 0, 0, b); pose.turn(J.spine_02, 0, 0, b); pose.turn(J.spine_03, 0, 0, b * 0.6); pose.turn(J.neck_01, 0, 0, -b * 1.4); }
+    this.tuck += ((v.cover === 1 && v.crouched && !v.peek ? 1 : 0) - this.tuck) * ease(14, dt);
+    if (this.tuck > 0.01) { pose.pelvis[1] -= 0.12 * this.tuck; pose.turn(J.spine_01, 0.25 * this.tuck, 0, 0); pose.turn(J.neck_01, -0.2 * this.tuck, 0, 0); }
     if (armed && long && v.ads > 0.01) pose.turn(J.Head, 0.06 * v.ads, 0, -0.16 * v.ads);
     if (crawl > 0.01) pose.pelvis[1] += (0.2 - pose.pelvis[1]) * crawl;
     if (legs === 1 && state === S.ground) pose.pelvis[1] += Math.abs(Math.sin(this.phase * Math.PI * 2)) * 0.07 * clamp(raw, 0, 1) - 0.03;
@@ -509,7 +515,8 @@ export class Soldier {
     else if (state === S.ground) roll = -clamp(lx * 0.012, -0.08, 0.08);
     this.roll += (roll - this.roll) * ease(9, dt);
     const root = this.skin.root;
-    root.position.set(v.x, v.y, v.z);
+    const step = v.lean * LEAN * 0.45;
+    root.position.set(v.x + cos * step, v.y, v.z - sin * step);
     qEuler(tmpQ, state === S.hang ? clamp(lz * 0.03, -0.35, 0.35) : 0, v.yaw, this.roll);
     root.rotationQuaternion!.set(tmpQ[0], tmpQ[1], tmpQ[2], tmpQ[3]);
 

@@ -134,3 +134,5 @@ Resume from the first item not listed here.
 - Item 4 done: a click during an empty reload fires when it ends.
 - Item 5 done: graphics time in the H readout, High and Low graphics.
 - Item 6 done: a far gun is one mesh while nothing on it moves.
+- Item 7 done: automatic cover (`takeCover` in `shared/player.ts`, `shared/test/body.test.ts`). A tucked body behind a 1.1 m wall or a corner cannot be hit from in front.
+- Item 10 done (before 8 and 9): part damage replaces health. Lost limbs bleed people out; a machine that runs dry shuts down for 20 s before it is lost.

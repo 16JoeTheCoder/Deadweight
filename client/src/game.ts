@@ -10,7 +10,8 @@ import { levelOf, tune, type DummyKind, type Mode } from '@shared/match';
 import { Act, Btn, DARK, Ev, FULL_BODY_MASK, LimbBit, MOVE_NAMES, Move, Op, Rope, isPlate, type GameEvent } from '@shared/contracts';
 import { clamp, lerp, smooth, wrapAngle } from '@shared/math';
 import { ClientSession, type View } from '@shared/net';
-import { aimPitch, aimYaw, ammoOf, findHook, newHook, wallSide } from '@shared/player';
+import { aimPitch, aimYaw, ammoOf, faint, findHook, isDown, newHook, partState, wallSide } from '@shared/player';
+import { eyeX, eyeZ } from '@shared/poses';
 import { newCmd } from '@shared/world';
 import { HostLink } from './link';
 import { DT, GRAPPLE, GUN, type WeaponDef } from '@shared/tuning';
@@ -269,10 +270,10 @@ export class Game {
 
     c.yaw = v.yaw + s.recY;
     c.pitch = aimPitch(s) - s.pitch + v.pitch;
-    c.roll = this.roll + Math.sin(this.now * 60) * this.shake * 0.02;
-    c.x = v.x;
+    c.roll = this.roll - v.lean * 0.14 * own + Math.sin(this.now * 60) * this.shake * 0.02;
+    c.x = eyeX(v);
     c.y = v.y + eye;
-    c.z = v.z;
+    c.z = eyeZ(v);
     if (this.boom > 0.01) {
       shoulder(this.col, c.x, c.y, c.z, c.yaw, c.pitch, this.boom, v.ads, c);
     }
@@ -364,7 +365,7 @@ export class Game {
     t.act = v.act; t.u = v.actU;
     // Fluid or blood on the barrel boils off, so a wounded shooter steams far more.
     if (v.heat < 0.4 || rig.weapon < 0 || !v.alive) return;
-    const wet = v.health < 60 ? 2.2 : 1, burst = rig.shot < 0.12 ? 0.35 : 1;
+    const wet = v.parts & 0xaaa ? 2.2 : 1, burst = rig.shot < 0.12 ? 0.35 : 1;
     if (Math.random() > dt * 26 * (v.heat - 0.3) * wet * burst) return;
     rig.world('muzzle', w3); rig.world('foregrip', v3);
     const u = Math.random() * 0.6, z = v.heat * 0.34;
@@ -535,12 +536,28 @@ export class Game {
       case Ev.SWITCH: snd.play('switch', 0.4, 1, at, 10); break;
       case Ev.KICK: body?.kick(); snd.play('kick', 0.5, 1, at, 15); if (mine) this.shake += 0.4; break;
       case Ev.DEATH: this.gore.bleedOut(body?.human ?? false, e.x, e.y, e.z, body?.human ? 0.95 : 0.7); if (mine) this.say('You are down'); break;
+      case Ev.DOWN: snd.play('switch', 0.7, 0.4, at, 25); if (mine) this.say('Shut down. A teammate can start you again'); break;
+      case Ev.REPAIR: snd.play('reload_in', 0.8, 0.8, at, 20); if (body) body.soak(false); this.clearLimbs(e.who, body); if (mine) this.say('Repaired'); break;
       case Ev.SPAWN:
-        for (const l of this.loose.values()) if (l.owner === e.who) this.dropLoose(l);
-        if (body) { body.shownMask = FULL_BODY_MASK; body.soak(false); }
+        this.clearLimbs(e.who, body);
+        body?.soak(false);
         if (mine) { this.input.yaw = e.yaw; this.input.pitch = 0; this.message = ''; }
         break;
     }
+  }
+  private clearLimbs(who: number, body?: Soldier): void {
+    for (const l of this.loose.values()) if (l.owner === who) this.dropLoose(l);
+    if (body) body.shownMask = FULL_BODY_MASK;
+  }
+  /** The body in words: only what the silhouette cannot show. */
+  private condition(v: View): string {
+    const s = this.session.s, lines: string[] = [];
+    if (!v.alive) return '';
+    if (isDown(s)) lines.push(s.fluid <= 0 ? 'Out of fluid: shut down' : 'Out of power: shut down');
+    else if (s.fluid < 0.995) lines.push(`Fluid ${Math.ceil(s.fluid * 100)}%`);
+    if (s.legHurt >= 0.67) lines.push('Leg damaged: no sprint');
+    if (s.cover && s.peek === 0) lines.push(`In cover: hold ${keyName(settings.binds.aim)} to ${s.cover === 1 ? 'look over' : 'lean out'}`);
+    return lines.join('\n');
   }
   private say(text: string): void { this.message = text; this.messageT = 3; }
 
@@ -571,7 +588,7 @@ export class Game {
     }
     this.hud.blocked(this.onScreen.x, this.onScreen.y, stop);
     this.hud.update(dt, {
-      health: v.health, charge: s.charge, mask: v.mask, ammo: ammoOf(s), gun: w, scope: first && w.zoom < 0.6 && v.ads > 0.86, dot: first && w.zoom >= 0.6 && v.ads > 0.8 && this.arms.gun.glass.some((m) => m.isEnabled()), busy: v.act ? (v.act >= Act.CLEAR ? 'Clearing jam' : 'Reloading') : v.jam ? 'Jammed' : s.hot & (1 << v.weapon) ? 'Overheated' : v.heat > 0.7 ? 'Barrel hot' : '', gap: clamp(spread * px * 0.75, 3, 80),
+      parts: v.parts, body: this.condition(v), worn: v.alive ? Math.min(1, Math.max(faint(s), s.torsoHurt * 0.7, partState(v.parts, 0) / 3)) : 0, charge: s.charge, mask: v.mask, ammo: ammoOf(s), gun: w, scope: first && w.zoom < 0.6 && v.ads > 0.86, dot: first && w.zoom >= 0.6 && v.ads > 0.8 && this.arms.gun.glass.some((m) => m.isEnabled()), busy: v.act ? (v.act >= Act.CLEAR ? 'Clearing jam' : 'Reloading') : v.jam ? 'Jammed' : s.hot & (1 << v.weapon) ? 'Overheated' : v.heat > 0.7 ? 'Barrel hot' : '', gap: clamp(spread * px * 0.75, 3, 80),
       aiming: (v.ads > 0.6 && !this.third) || !v.alive, message: this.messageT > 0 ? this.message : '',
       note: c.waiting ? 'New guns are waiting at the locker' : '',
       info: this.hud.showInfo ? `${Math.round(e.getFps())} fps  cpu ${this.frameMs.toFixed(1)} ms  gpu ${this.stage.gpuMs().toFixed(1)} ms  sim ${this.link.tickMs.toFixed(2)} ms (${this.link.tickWorst.toFixed(1)})  draws ${this.draws()}\n${MOVE_NAMES[v.move]}  ${Math.hypot(v.vx, v.vz).toFixed(1)} m/s\ncorrections ${c.corrections}` : '',

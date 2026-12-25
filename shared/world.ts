@@ -6,10 +6,10 @@ import { Collider, newTrace, type Level } from './collide.ts';
 import { Targets, bodyHit, castBody } from './aim.ts';
 import { Bullets } from './bullets.ts';
 import { lerp, segSeg } from './math.ts';
-import { copyState, newPlayerState, stepPlayer, type PlayerEnv, type PlayerState, type Rules } from './player.ts';
-import { CAPS, newCapsules, poseCapsules } from './poses.ts';
+import { copyState, isDown, newPlayerState, stepPlayer, type PlayerEnv, type PlayerState, type Rules } from './player.ts';
+import { CAPS, eyeX, eyeZ, newCapsules, poseCapsules } from './poses.ts';
 import { STOCK_LOADOUT, type Loadout } from './gunsmith.ts';
-import { COMBAT, DT, GRAPPLE, MAGNET, MOVE, NET, TICK_HZ, WEAPONS, type WeaponDef } from './tuning.ts';
+import { BODY, COMBAT, DT, GRAPPLE, MAGNET, MOVE, NET, TICK_HZ, WEAPONS, type WeaponDef } from './tuning.ts';
 
 export const PartMode = { REST: 0, LOOSE: 1, RECALL: 2, GRAB: 3, FLIGHT: 4 } as const;
 
@@ -28,6 +28,8 @@ export interface Part {
   vx: number; vy: number; vz: number;
   t: number;
   power: number;
+  /** Strength left in it: what it goes back on with. */
+  hp: number;
   /** Bodies already hurt by this flight, as bits: ids 0 to 31, then 32 to 62. */
   hitLo: number; hitHi: number;
   /** Tick of the last change worth sending. */
@@ -47,8 +49,10 @@ export interface Player {
   dummy: boolean;
   /** Kilograms, for knockback. Anything far heavier than a person cannot be kicked over. */
   mass: number;
-  /** Health at spawn, and how much tougher than normal the plates are. */
-  hp: number; armour: number;
+  /** How much tougher than normal the torso and the plates are. */
+  tough: number; armour: number;
+  /** Seconds spent resting at a locker; who last drew blood. */
+  rest: number; hurtBy: number;
   /** Rifle, long gun, sidearm, as this body carries them. */
   guns: readonly WeaponDef[];
   loadout: Loadout;
@@ -111,7 +115,7 @@ export class World implements PlayerEnv {
     this.level = level;
     this.col = new Collider(level.brushes);
     for (let id = 0; id < PARTS; id++) {
-      this.parts.push({ id, live: false, owner: 0, origin: 0, bit: 0, mode: 0, by: -1, x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, t: 0, power: 0, hitLo: 0, hitHi: 0, changed: 0 });
+      this.parts.push({ id, live: false, owner: 0, origin: 0, bit: 0, mode: 0, by: -1, x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, t: 0, power: 0, hp: 0, hitLo: 0, hitHi: 0, changed: 0 });
     }
   }
 
@@ -121,7 +125,7 @@ export class World implements PlayerEnv {
     let id = 0;
     while (used.has(id)) id++;
     const p: Player = {
-      id, team, s: newPlayerState(), cmd: newCmd(), integrity: new Float64Array(LIMB_COUNT), spawn, brain, dummy, mass: COMBAT.bodyMass, hp: COMBAT.health, armour: 1, guns: STOCK_LOADOUT.guns, loadout: STOCK_LOADOUT, equipped: this.tick, wants: null,
+      id, team, s: newPlayerState(), cmd: newCmd(), integrity: new Float64Array(LIMB_COUNT), spawn, brain, dummy, mass: COMBAT.bodyMass, tough: 1, armour: 1, rest: 0, hurtBy: id, guns: STOCK_LOADOUT.guns, loadout: STOCK_LOADOUT, equipped: this.tick, wants: null,
       hist: new Float64Array(HN * HF),
     };
     p.s.rng = (id * 7919 + 17) >>> 0;
@@ -145,7 +149,7 @@ export class World implements PlayerEnv {
     if (p.wants) this.equip(p, p.wants);
     const s = p.s, rng = s.rng, prev = s.prev, weapon = s.weapon;
     copyState(s, FRESH);
-    s.rng = rng; s.prev = prev; s.health = p.hp; s.weapon = s.nextWeapon = weapon;
+    s.rng = rng; s.prev = prev; s.weapon = s.nextWeapon = weapon;
     s.x = p.spawn.x; s.y = p.spawn.y; s.z = p.spawn.z;
     s.yaw = p.cmd.yaw = p.spawn.yaw;
     s.ammo0 = p.guns[0].mag; s.ammo1 = p.guns[1].mag; s.ammo2 = p.guns[2].mag;
@@ -159,10 +163,12 @@ export class World implements PlayerEnv {
     for (const q of this.level.resupply ?? []) if (Math.hypot(p.s.x - q.x, p.s.z - q.z) < RESUPPLY && Math.abs(p.s.y - q.y) < 1.5) return true;
     return false;
   }
-  /** Standing at a locker: the guns asked for, and full magazines. */
+  /** Standing at a locker: the guns asked for, full magazines, and after a quiet moment a whole body. */
   private resupply(p: Player): void {
     if (p.wants) this.equip(p, p.wants);
     const s = p.s, g = p.guns;
+    p.rest = s.sinceShot > 1 && Math.hypot(s.vx, s.vz) < 1 ? p.rest + DT : 0;
+    if (p.rest > BODY.repair && (s.parts || s.fluid < 1 || s.power < 100 || s.mask !== FULL_BODY_MASK)) { this.restore(p); this.event(Ev.REPAIR, p.id, 0, 0, 0, s.x, s.y, s.z, 0, 0); }
     if (s.reloadT === 0 && s.sinceShot > 1) { s.ammo0 = Math.max(s.ammo0, g[0].mag); s.ammo1 = Math.max(s.ammo1, g[1].mag); s.ammo2 = Math.max(s.ammo2, g[2].mag); }
   }
 
@@ -177,11 +183,15 @@ export class World implements PlayerEnv {
     s.heat0 = s.heat1 = s.heat2 = 0; s.hot = s.jam = 0; s.act = 0; s.reloadT = 0; s.spray = 0;
   }
 
-  /** Give back every limb. */
+  /** Strength of a part when new. */
+  full(p: Player, i: number): number { return COMBAT.integrity[i] * (i === 1 ? p.tough : i > 5 ? p.armour : 1); }
+  /** Give back every limb, as new. */
   restore(p: Player): void {
     p.s.mask = FULL_BODY_MASK;
     p.s.foreign = p.s.from0 = p.s.from1 = 0;
-    for (let i = 0; i < LIMB_COUNT; i++) p.integrity[i] = COMBAT.integrity[i] * (isPlate(1 << i) ? p.armour : 1);
+    p.s.fluid = 1; p.s.power = 100;
+    for (let i = 0; i < LIMB_COUNT; i++) p.integrity[i] = this.full(p, i);
+    this.wounds(p);
     for (const q of this.parts) if (q.live && q.owner === p.id) { q.live = false; q.changed = this.tick; }
   }
 
@@ -203,7 +213,7 @@ export class World implements PlayerEnv {
 
   fire(s: PlayerState, seed: number, yaw: number, pitch: number, spread: number): void {
     const p = this.actor;
-    const ex = s.x, ey = s.y + s.eye, ez = s.z;
+    const ex = eyeX(s), ey = s.y + s.eye, ez = eyeZ(s);
     this.event(Ev.FIRE, p.id, s.weapon, seed, spread, ex, ey, ez, yaw, pitch);
     const n = this.bullets.shoot(p.id, s.weapon, p.guns[s.weapon], seed, ex, ey, ez, yaw, pitch, spread);
     // Catch the new shot up through the past the shooter was looking at.
@@ -330,29 +340,27 @@ export class World implements PlayerEnv {
     }
     // A hit breaks a recall, so F must be held again.
     if (s.recalling) { s.recalling = 0; s.magHeld = -1; }
-    p.integrity[k] -= amount;
-    this.armHurt(p);
-    if (!isPlate(bit)) {
-      const core = bit === LimbBit.TORSO || bit === LimbBit.HEAD;
-      s.health -= amount * (bit === LimbBit.HEAD ? COMBAT.headMultiplier : core ? 1 : COMBAT.limbHealth);
-    }
-    const kills = s.health <= 0 || (bit === LimbBit.HEAD && p.integrity[k] <= 0);
+    p.integrity[k] -= amount * (bit === LimbBit.HEAD ? COMBAT.headMultiplier : 1);
+    p.hurtBy = by;
+    this.wounds(p);
+    const kills = k < 2 && p.integrity[k] <= 0;
     this.event(Ev.HIT, p.id, by, bit, kills ? 1 : 0, x, y, z, Math.atan2(dx, dz), -Math.asin(Math.max(-1, Math.min(1, dy))));
     if (p.integrity[k] <= 0 && bit !== LimbBit.TORSO) this.sever(p, bit, dx * 3, 2.5, dz * 3);
     if (kills && s.alive) this.kill(p, by);
   }
 
-  /** How ruined the arms still attached are, 0 to 1: shaky aim and fumbled rounds. */
-  private armHurt(p: Player): void {
-    const a = bitIndex(LimbBit.ARM_L), b = bitIndex(LimbBit.ARM_R), full = COMBAT.integrity;
-    const l = p.s.mask & LimbBit.ARM_L ? 1 - p.integrity[a] / full[a] : 0, r = p.s.mask & LimbBit.ARM_R ? 1 - p.integrity[b] / full[b] : 0;
-    p.s.armHurt = Math.fround(Math.max(0, Math.min(1, Math.max(l, r))));
+  /** Tell the predicted state how ruined each part still attached is. */
+  wounds(p: Player): void {
+    const s = p.s, lost = (i: number) => (s.mask & (1 << i) ? Math.max(0, Math.min(1, 1 - p.integrity[i] / this.full(p, i))) : 0);
+    let parts = 0;
+    for (let i = 0; i < LIMB_COUNT; i++) { const left = 1 - lost(i); parts |= (left > BODY.damaged ? 0 : left > BODY.leaking ? 1 : left > 0 ? 2 : 3) << (i * 2); }
+    s.parts = parts;
+    s.torsoHurt = Math.fround(lost(1)); s.armHurt = Math.fround(Math.max(lost(2), lost(3))); s.legHurt = Math.fround(Math.max(lost(4), lost(5)));
   }
 
   kill(p: Player, by: number): void {
     const s = p.s;
     s.alive = 0;
-    s.health = 0;
     s.respawnT = COMBAT.respawn;
     this.event(Ev.DEATH, p.id, by, 0, 0, s.x, s.y, s.z, s.yaw, 0);
   }
@@ -376,7 +384,8 @@ export class World implements PlayerEnv {
     q.x = (c[i] + c[i + 3]) / 2; q.y = (c[i + 1] + c[i + 4]) / 2; q.z = (c[i + 2] + c[i + 5]) / 2;
     const out = COMBAT.detachSpeed, rx = q.x - p.s.x, rz = q.z - p.s.z, l = Math.hypot(rx, rz) || 1;
     q.vx = p.s.vx * 0.5 + vx + (rx / l) * out; q.vy = vy; q.vz = p.s.vz * 0.5 + vz + (rz / l) * out;
-    q.t = 0; q.changed = this.tick;
+    q.t = 0; q.changed = this.tick; q.hp = p.integrity[bitIndex(bit)];
+    this.wounds(p);
     this.event(Ev.SEVER, p.id, q.id, bit, 0, q.x, q.y, q.z, 0, 0);
     if (bit === LimbBit.HEAD && p.s.alive) this.kill(p, p.id);
   }
@@ -386,8 +395,10 @@ export class World implements PlayerEnv {
     if (parent && !(p.s.mask & parent)) return false;
     p.s.mask |= q.bit;
     if (!isPlate(q.bit)) setOrigin(p.s, bitIndex(q.bit), q.origin, p.id);
-    p.integrity[bitIndex(q.bit)] = COMBAT.integrity[bitIndex(q.bit)] / 2;
-    this.armHurt(p);
+    const k = bitIndex(q.bit), full = this.full(p, k);
+    // Damage stays until a locker mends it.
+    p.integrity[k] = Math.max(full * BODY.mended, Math.min(full, q.hp));
+    this.wounds(p);
     q.live = false;
     q.changed = this.tick;
     this.event(Ev.DOCK, p.id, q.id, q.bit, 0, q.x, q.y, q.z, 0, 0);
@@ -513,7 +524,17 @@ export class World implements PlayerEnv {
     }
     this.bodyCount = n;
     stepPlayer(p.s, cmd, this);
+    if (p.s.alive && isDown(p.s)) this.drained(p); else if (p.s.alive) p.s.respawnT = 0;
     if (p.s.y < -12 || Math.abs(p.s.x) > BOUNDS || Math.abs(p.s.z) > BOUNDS) this.respawn(p);
+  }
+
+  /** Out of blood: dead. A machine only stops, and has a while for somebody to start it again. */
+  private drained(p: Player): void {
+    const s = p.s;
+    if (p.team !== 0) { this.kill(p, p.hurtBy); return; }
+    if (s.respawnT <= 0) { s.respawnT = BODY.down; this.event(Ev.DOWN, p.id, p.hurtBy, 0, 0, s.x, s.y, s.z, s.yaw, 0); }
+    s.respawnT -= DT;
+    if (s.respawnT <= 0) this.kill(p, p.hurtBy);
   }
 
   /** Brains, bullets and loose parts. Call once per tick, after the players' own commands. */
