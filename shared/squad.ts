@@ -50,6 +50,8 @@ export class Squad implements Command {
     return m;
   }
   drop(id: number): void {
+    // Nobody fell: somebody else leads, without a word.
+    if (this.mind(id)?.p.s.alive) { this.alive = Math.max(0, this.alive - 1); if (id === this.leader) this.leader = this.minds.find((m) => m.p.id !== id && m.p.s.alive)?.p.id ?? -1; }
     const i = this.minds.findIndex((m) => m.p.id === id);
     if (i >= 0) this.minds.splice(i, 1);
     for (const [c, who] of this.claims) if (who === id) this.claims.delete(c);

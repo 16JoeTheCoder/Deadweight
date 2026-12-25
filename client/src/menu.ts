@@ -5,6 +5,9 @@ import { Bench } from './bench';
 import type { Game, Mode, DummyKind } from './game';
 import { icon, logo, safe, type Icon } from './icons';
 import * as runs from './runs';
+import { Online } from './online';
+import { nameFriends } from './squad';
+import { ROOM, cleanCode, type FromRoom, type RoomMode, type Start } from '@shared/lobby';
 import { EndCard, PLACE, Truck } from './truck';
 import { choices, depart, finishLeg, newRun, setupFor } from '@shared/run';
 import type { LegResult, RoadMode } from '@shared/road-types';
@@ -26,8 +29,17 @@ const TUNE: Record<string, [string, number, number]> = {
   releaseHop: ['Hop on release, m/s', 0, 10], cooldown: ['Cooldown, s', 0, 1], range: ['Range, m', 10, 80], assist: ['Aim assist, rad', 0, 0.4], windup: ['Spear windup, s', 0, 1],
 };
 
+/** Over plain http the browser has no clipboard, so fall back to the old way. */
+const copy = async (s: string): Promise<boolean> => {
+  try { await navigator.clipboard.writeText(s); return true; } catch {
+    const t = Object.assign(document.createElement('textarea'), { value: s }); document.body.append(t); t.select();
+    const ok = document.execCommand('copy'); t.remove(); return ok;
+  }
+};
 /** Every part of a build, by number. */
 const partsIn = (b: Build): number[] => [PARTS.indexOf(partOf(b)), ...Object.values(b.on).flatMap(partsIn)];
+
+const NO: Record<string, string> = { code: 'No room with that code', full: 'That room is full', busy: 'The server is full', slow: 'Wait a minute', line: 'No connection' };
 
 export class Menu {
   private readonly root = el('div', 'menu');
@@ -36,6 +48,11 @@ export class Menu {
   private view: 'start' | 'pause' | 'settings' = 'start';
   readonly truck = new Truck();
   readonly end = new EndCard();
+  readonly online = new Online();
+  /** A line about the room, for the start menu. */
+  private say = '';
+  private ended: { m: Extract<FromRoom, { t: 'over' }>; image: ReturnType<Game['postcard']> } | null = null;
+  private readonly lineOut = el('div', 'line-out');
   /** The node being driven, or -1 outside a run. */
   private leg = -1;
   /** Action waiting for its new key. */
@@ -46,9 +63,11 @@ export class Menu {
     document.body.append(this.root);
     this.bench = new Bench(game);
     this.bench.onClose = () => { this.bench.hide(); if (this.bench.owned) this.toTruck(); else this.show(game.mode ? 'pause' : 'start'); };
-    this.truck.onDrive = (n) => this.drive(n);
+    this.lineOut.innerHTML = `${icon('again')}Reconnecting`; this.lineOut.hidden = true; document.body.append(this.lineOut);
+    this.together();
+    this.truck.onDrive = (n) => { if (this.online.room) this.online.say({ t: 'drive', node: n }); else this.drive(n); };
     this.truck.onLeave = () => { this.truck.hide(); this.show('start'); };
-    this.truck.onGuns = () => { this.truck.hide(); void game.sound.start(); this.bench.owned = new Set([...STOCK_LOADOUT.builds.flatMap(partsIn), ...settings.loadout.flatMap((c) => { const b = decode(c); return b ? partsIn(b) : []; }), ...(runs.run?.parts ?? [])]); this.bench.show(); };
+    this.truck.onGuns = () => { this.truck.hide(); void game.sound.start(); this.bench.owned = new Set([...STOCK_LOADOUT.builds.flatMap(partsIn), ...settings.loadout.flatMap((c) => { const b = decode(c); return b ? partsIn(b) : []; }), ...((this.online.room?.run ?? runs.run)?.parts ?? [])]); this.bench.show(); };
     this.truck.sound = (n) => { void game.sound.start().then(() => game.sound.play(n as never, 0.5)); };
     game.onLeg = (r) => this.over(r);
     window.addEventListener('keydown', (e) => {
@@ -95,6 +114,13 @@ export class Menu {
   }
   /** Who stands there: you, and the machines of the run in progress as they are, missing arms and all. */
   private squad(): void {
+    const { room, seat } = this.online;
+    if (room) {
+      const spare = room.run?.crew ?? newRun(1, [], 6).crew, many = Math.max(5, ...room.seats.map((p, i) => (p ? i + 1 : 0)));
+      const all = room.seats.slice(0, many).map((p, i) => (p ? { name: i === seat ? settings.name || p.name : p.name, you: i === seat, bot: !p.here, ready: p.ready || i === room.host, i } : { name: spare[i]?.name ?? '', bot: true, i }));
+      this.game.lineup.show(all.sort((a, b) => Number(b.i === seat) - Number(a.i === seat) || Number(!!a.bot) - Number(!!b.bot)));
+      return;
+    }
     const crew = runs.run?.crew ?? newRun(1, []).crew, nick = runs.run?.nicknames ?? {};
     this.game.lineup.show(crew.filter((c) => c.slot === 0 || c.state === 'body').map((c) => (c.slot ? { name: nick[c.slot] ?? c.name, bot: true, mask: c.mask } : { name: settings.name, you: true, mask: c.state === 'body' ? c.mask : undefined })));
   }
@@ -115,10 +141,90 @@ export class Menu {
 
   private render(): void {
     const r = this.root, at = r.scrollTop;
+    const f = document.activeElement, typing = f instanceof HTMLInputElement && r.contains(f) && f.dataset.keep ? [f.dataset.keep, f.selectionStart, f.selectionEnd] as const : null;
     r.replaceChildren();
     r.className = `menu ${this.view}`;
     if (this.view === 'settings') this.settings(); else this.home();
     r.scrollTop = at;
+    if (typing) { const n = r.querySelector<HTMLInputElement>(`[data-keep=${typing[0]}]`); n?.focus(); n?.setSelectionRange(typing[1], typing[2]); }
+  }
+
+  // ---------------------------------------------------------------- with friends
+  private together(): void {
+    const { online: o, truck } = this, alone = { act: truck.act, reply: truck.reply };
+    const lobby = (): boolean => this.open && this.view === 'start';
+    o.onNo = (why) => { this.say = NO[why] ?? ''; if (lobby()) { this.squad(); this.render(); } };
+    o.onGone = () => { this.say = NO.line; this.lineOut.hidden = true; this.home2(); };
+    o.onStart = (s) => this.begin(s);
+    o.onOver = (m) => { this.ended = { m, image: this.game.postcard() }; };
+    o.onRoom = () => {
+      const { room } = o;
+      this.lineOut.hidden = !o.lost;
+      if (!room) return;
+      this.say = '';
+      const names = room.seats.map((p) => (p?.here ? p.name : ''));
+      nameFriends(new Map(o.bodies.flatMap((id, i) => (id >= 0 && names[i] ? [[id, names[i]] as [number, string]] : []))));
+      if (room.run && room.phase !== 'play') runs.shared.set(room.run);
+      truck.names = names; truck.drives = o.first;
+      truck.act = (op, ...args) => { o.say({ t: 'truck', op, args }); return true; };
+      truck.reply = (node, choice) => { o.say({ t: 'answer', node, choice }); return ''; };
+      if (this.ended && room.phase !== 'play') { const e = this.ended; this.ended = null; void e.image.then((image) => this.after(e.m, image)); return; }
+      if (this.ended || this.end.open) return;
+      if (room.phase === 'truck') {
+        if (truck.open) truck.refresh(room.run!, room.news);
+        else if (!this.aboard) this.toTruck(room.news);
+      } else if (room.phase === 'lobby' && (truck.open || this.game.online)) { this.home2(); return; }
+      this.aboard = room.phase === 'truck';
+      if (lobby()) { this.squad(); this.render(); }
+    };
+    this.alone = () => { truck.act = alone.act; truck.reply = alone.reply; truck.names = []; truck.drives = true; this.aboard = false; };
+    void o.look().then((there) => { if (!there) return; if (o.old) o.join(settings.name, o.old); if (lobby()) this.render(); });
+  }
+  private alone: () => void = () => {};
+  /** The truck has been shown since it was reached; after that it opens only when asked. */
+  private aboard = false;
+  /** Out of whatever was going on, to the start menu. */
+  private home2(): void {
+    if (!this.online.room) this.alone();
+    this.aboard = false; this.leg = -1; this.ended = null;
+    this.truck.hide(); if (this.bench.open) this.bench.hide(); this.end.hide();
+    this.show('start');
+  }
+  private begin(s: Start): void {
+    this.truck.hide(); if (this.bench.open) this.bench.hide(); this.end.hide(); this.ended = null; this.leg = -1; this.aboard = false;
+    this.scene(false);
+    this.game.start(s.mode, { leg: s.leg, road: s.road, online: this.online });
+    this.play();
+  }
+  /** The fight is over for everybody. */
+  private after(m: Extract<FromRoom, { t: 'over' }>, image: Awaited<ReturnType<Game['postcard']>>): void {
+    const { room } = this.online, run = room?.run;
+    if (!room || room.phase === 'play') return;
+    if (run && run.node >= 0 && image) void runs.cards.add({ name: run.route[run.node].name, image });
+    if (room.phase === 'truck') { this.toTruck(room.news); return; }
+    this.stop();
+    const t = run?.stats.seconds ?? m.result?.seconds ?? 0, time = `${Math.floor(t / 60)}:${String(t % 60).padStart(2, '0')}`;
+    this.end.show(m.won, run ? (m.won ? 'Home' : 'End of the road') : m.won ? 'Got away' : m.wave ? 'Overrun' : 'All lost', [...(run ? [['road', run.stats.legs, 'Legs']] as [Icon, number, string][] : m.wave ? [['wave', m.wave, 'Waves']] as [Icon, number, string][] : []), ['foe', run?.stats.kills ?? m.result?.stats.kills ?? 0, 'Beaten'], ['clock', time, 'Time']], [['people', 'Room', () => this.home2()]], !!run);
+  }
+  /** The start menu in a room: the code, what to play, ready or go. */
+  private lobby(modes: HTMLElement, pick: (cls: string, i: Icon, name: string, line: string, on: () => void) => HTMLButtonElement): void {
+    const { online: o } = this, room = o.room!, me = room.seats[o.seat], where = el('div', 'where');
+    const code = pick('big', 'people', room.code, '', () => { void copy(room.code).then((ok) => { if (ok) code.lastElementChild!.outerHTML = icon('ready'); }); });
+    code.title = 'Copy the code'; code.insertAdjacentHTML('beforeend', icon('copy'));
+    where.append(code, pick('', 'leave', 'Leave', '', () => { o.leave(); this.home2(); }));
+    modes.append(where);
+    const four = el('div', 'modes four');
+    for (const [id, i, name] of [['road', 'road', 'Road'], ['extract', 'extract', 'Extract'], ['holdout', 'holdout', 'Holdout'], ['skirmish', 'skirmish', 'Skirmish']] as [RoomMode, Icon, string][]) {
+      const b = pick(`mode${room.mode === id ? ' on' : ''}`, i, name, '', () => o.say({ t: 'mode', mode: id }));
+      b.disabled = !o.first || room.phase !== 'lobby'; b.setAttribute('aria-pressed', String(room.mode === id)); four.append(b);
+    }
+    modes.append(four);
+    if (room.phase === 'truck') { modes.append(pick('main', 'road', 'To the truck', '', () => this.toTruck(room.news))); if (o.first) modes.append(pick('fresh', 'back', 'End the trip', '', () => o.say({ t: 'lobby' }))); return; }
+    if (!o.first) { modes.append(pick(`main${me?.ready ? ' set' : ''}`, me?.ready ? 'ready' : 'play', me?.ready ? 'Ready' : 'Ready up', me?.ready ? `Waiting for ${safe(room.seats[room.host]?.name ?? '')}` : '', () => o.say({ t: 'ready', on: !me?.ready }))); return; }
+    const wait = room.seats.filter((p, i) => p?.here && i !== o.seat && !p.ready).map((p) => p!.name), old = room.mode === 'road' && runs.shared.text;
+    const go = pick('main', 'play', old ? 'Continue' : 'Start', wait.length ? `Waiting for ${safe(wait.join(', '))}` : '', () => { void this.game.sound.start(); o.say({ t: 'start', save: old || undefined }); });
+    go.disabled = wait.length > 0; modes.append(go);
+    if (old) { const b = pick('fresh', 'fresh', 'New run', '', () => { if (b.classList.contains('sure')) { runs.shared.set(null); this.render(); } else { b.classList.add('sure'); b.querySelector('b')!.textContent = 'Drop this run?'; } }); modes.append(b); }
   }
 
   // ---------------------------------------------------------------- the road trip
@@ -127,9 +233,11 @@ export class Menu {
     this.toTruck(r.node < 0 ? '' : 'Where next?');
   }
   private toTruck(news = ''): void {
-    if (!runs.run) runs.begin();
-    this.stop(); this.root.hidden = true;
-    this.truck.show(runs.run!, news);
+    const { room } = this.online;
+    if (!room && !runs.run) runs.begin();
+    if (room && !room.run) { this.home2(); return; }
+    this.stop(); this.root.hidden = true; this.end.hide(); this.aboard = !!room;
+    this.truck.show(room?.run ?? runs.run!, news);
   }
   /** Freeze the world and give the mouse back. */
   private stop(): void {
@@ -152,7 +260,7 @@ export class Menu {
     this.play();
   }
   private over(l: LegResult): void {
-    const { game, leg: node } = this, r = runs.run, mode = game.trip?.road.mode ?? 'road', time = `${Math.floor(l.seconds / 60)}:${String(l.seconds % 60).padStart(2, '0')}`;
+    const { game, leg: node } = this, r = runs.run, mode = game.trip?.road?.mode ?? 'road', time = `${Math.floor(l.seconds / 60)}:${String(l.seconds % 60).padStart(2, '0')}`;
     if (r && node >= 0) {
       const place = r.route[node].name;
       void game.postcard().then((image) => { if (image) return runs.cards.add({ name: place, image }); }).then(() => {
@@ -176,20 +284,28 @@ export class Menu {
     if (paused) {
       const list = el('div', 'list'), leave = () => { this.leg = -1; this.show('start'); };
       list.append(pick('go', 'play', 'Resume', '', () => this.play()));
-      if (this.leg >= 0) list.append(pick('', 'road', 'Back to the truck', '', () => this.toTruck()));
-      else list.append(pick('', 'again', 'Restart', '', () => { if (game.trip) this.single(game.trip.road.mode); else this.play(game.mode!); }));
+      if (game.online) { if (this.online.first) list.append(pick('', 'back', 'End for all', '', () => this.online.say({ t: 'lobby' }))); }
+      else if (this.leg >= 0) list.append(pick('', 'road', 'Back to the truck', '', () => this.toTruck()));
+      else list.append(pick('', 'again', 'Restart', '', () => { if (game.trip?.road) this.single(game.trip.road.mode); else this.play(game.mode!); }));
       if (game.mode !== 'road') list.append(pick('', 'guns', 'Guns', '', () => this.smith()));
-      list.append(pick('', 'settings', 'Settings', '', () => this.show('settings')), pick('', 'leave', 'Menu', '', leave));
+      list.append(pick('', 'settings', 'Settings', '', () => this.show('settings')), game.online ? pick('', 'leave', 'Leave room', '', () => { this.online.leave(); this.home2(); }) : pick('', 'leave', 'Menu', '', leave));
       box.append(list);
     } else {
       const head = el('div', 'head'), who = el('label', 'name'), field = Object.assign(document.createElement('input'), { value: settings.name, maxLength: NAME, placeholder: 'Your name', spellcheck: false, autocomplete: 'off' });
-      field.setAttribute('aria-label', 'Your name');
+      field.setAttribute('aria-label', 'Your name'); field.dataset.keep = 'name';
+      field.onchange = () => { if (this.online.room) this.online.say({ t: 'name', name: settings.name }); };
       field.oninput = () => { settings.name = field.value.trim(); save(); this.squad(); };
       field.onkeydown = (e) => { e.stopPropagation(); if (e.key === 'Enter') box.querySelector<HTMLElement>('.main')?.focus(); };
       who.innerHTML = icon('people'); who.append(field);
       head.innerHTML = logo(); head.append(who); box.append(head);
       if (!settings.name) setTimeout(() => field.focus(), 0);
       const modes = el('div', 'modes'), next = r && r.node >= 0 ? `${r.route[r.node].column + 1}/6` : '';
+      if (this.online.room) {
+        this.lobby(modes, pick);
+        const more = el('div', 'more'); more.append(pick('', 'guns', 'Guns', '', () => this.smith()), pick('', 'settings', 'Settings', '', () => this.show('settings')));
+        box.append(modes, more); this.root.append(box);
+        return;
+      }
       // How far the run has come, as the row of places passed.
       const way = r && r.done.length ? `<span class="way">${r.done.map((n) => icon(PLACE[r.route[n].kind][0])).join('')}${choices(r).length ? icon('road', 'now') : ''}</span>` : 'Get your crew home';
       const main = pick('main', 'road', r ? 'Continue' : 'Road trip', way, () => this.road());
@@ -197,6 +313,15 @@ export class Menu {
       modes.append(main);
       if (r) { const b = pick('fresh', 'fresh', 'New run', '', () => { if (b.classList.contains('sure')) { runs.begin(); this.road(); } else { b.classList.add('sure'); b.querySelector('b')!.textContent = 'Drop this run?'; } }); modes.append(b); }
       modes.append(pick('mode', 'extract', 'Extraction', 'Grab it, get out', () => this.single('extract')), pick('mode', 'holdout', 'Holdout', 'Last stand', () => this.single('holdout')), pick('mode', 'skirmish', 'Skirmish', 'Five waves', () => this.play('skirmish')));
+      if (this.online.there) {
+        const with_ = el('div', 'friends'), code = el('div', 'code'), box2 = Object.assign(document.createElement('input'), { maxLength: 7, placeholder: 'Room code', spellcheck: false, autocomplete: 'off' });
+        const join = (): void => { const c = cleanCode(box2.value); if (c.length === ROOM.code) this.online.join(settings.name, c); else box2.focus(); };
+        box2.setAttribute('aria-label', 'Room code'); box2.dataset.keep = 'code'; box2.value = this.typed; box2.oninput = () => { this.typed = box2.value; }; box2.onkeydown = (e) => { e.stopPropagation(); if (e.key === 'Enter') join(); };
+        code.append(box2, pick('', 'play', 'Join', '', join));
+        with_.append(pick('', 'people', 'Create room', '', () => this.online.make(settings.name)), code);
+        const note = el('p', 'note', this.say); note.setAttribute('role', 'status');
+        modes.append(with_, note);
+      }
       const more = el('div', 'more');
       for (const [id, i, name] of PRACTICE) more.append(pick('', i, name, '', () => this.play(id)));
       more.append(el('hr'), pick('', 'guns', 'Guns', '', () => this.smith()), pick('', 'settings', 'Settings', '', () => this.show('settings')));
@@ -207,6 +332,7 @@ export class Menu {
     if (paused && game.mode === 'sandbox') this.root.append(this.sandbox());
     if (paused || settings.name) box.querySelector<HTMLElement>('.go, .main')?.focus({ preventScroll: true });
   }
+  private typed = '';
   private smith(): void { this.root.hidden = true; void this.game.sound.start(); this.bench.owned = null; this.bench.show(); }
 
   private tuning(): HTMLElement {
@@ -261,18 +387,18 @@ export class Menu {
     if (lost.length) keys.append(el('p', 'note', `No key yet: ${lost.map((a) => ACTIONS[a][0]).join('; ')}.`));
     for (const a of ACTION_LIST) {
       const row = el('div', 'row');
-      const b = button(this.catching === a ? 'Press a key' : keyName(settings.binds[a]), () => { this.catching = a; this.note = ''; this.render(); }, this.catching === a ? 'key wait' : 'key');
+      const b = button(this.catching === a ? 'Press a key' : keyName(settings.binds[a]), () => { this.catching = a; this.word = ''; this.render(); }, this.catching === a ? 'key wait' : 'key');
       row.append(el('span', '', ACTIONS[a][0]), b);
       keys.append(row);
     }
-    keys.append(el('p', 'note', this.note), button('Restore default keys', () => { resetBinds(); this.render(); }));
+    keys.append(el('p', 'note', this.word), button('Restore default keys', () => { resetBinds(); this.render(); }));
     this.root.append(col, keys);
   }
-  private note = '';
+  private word = '';
   private caught(code: string): void {
     const a = this.catching!;
     this.catching = null;
-    if (code !== 'Escape') this.note = canBind(code) && bind(a, code) ? '' : `${code.startsWith('Control') ? 'Ctrl' : keyName(code)} cannot be used.`;
+    if (code !== 'Escape') this.word = canBind(code) && bind(a, code) ? '' : `${code.startsWith('Control') ? 'Ctrl' : keyName(code)} cannot be used.`;
     this.render();
   }
 }
