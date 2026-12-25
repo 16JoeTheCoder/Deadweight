@@ -947,7 +947,9 @@ function weapons(s: PlayerState, c: Cmd, pressed: number, env: PlayerEnv): void 
   if (s.sinceShot > 0.16) s.spray = Math.max(0, s.spray - GUN.settle * DT);
   // Leftover cooldown carries over so automatic fire keeps its true rate.
   s.fireCd = s.fireCd > 0 ? s.fireCd - DT : 0;
-  s.trig = pressed & Btn.FIRE ? GUN.buffer + (s.sprintT > GUN.ready ? GUN.lower : 0) : Math.max(0, s.trig - DT);
+  // A click while loading an empty gun waits for the reload to finish.
+  const loading = s.reloadT > 0 && s.act >= Act.EMPTY && s.act < Act.CLEAR;
+  s.trig = pressed & Btn.FIRE ? GUN.buffer + (s.sprintT > GUN.ready ? GUN.lower : 0) : loading ? s.trig : Math.max(0, s.trig - DT);
 
   s.heat0 = cooled(s.heat0, guns[0].cool); s.heat1 = cooled(s.heat1, guns[1].cool); s.heat2 = cooled(s.heat2, guns[2].cool);
   if (s.hot) s.hot &= (s.heat0 > GUN.unlock ? 1 : 0) | (s.heat1 > GUN.unlock ? 2 : 0) | (s.heat2 > GUN.unlock ? 4 : 0);
@@ -1007,7 +1009,7 @@ function weapons(s: PlayerState, c: Cmd, pressed: number, env: PlayerEnv): void 
   // The sights only come up once the gun is down from the run.
   s.ads = approach(s.ads, aiming && s.sprintT < 0.5 ? 1 : 0, DT / w.adsTime);
 
-  const trigger = w.auto ? firing : s.trig > 0;
+  const trigger = s.trig > 0 || (w.auto && firing);
   if (!trigger || arms === 0 || (roped && !(s.mask & LimbBit.ARM_R)) || s.switchT > 0 || s.reloadT > 0 || s.move === Move.MANTLE || s.fireCd > 0 || s.sprintT > GUN.ready) return;
   if (ammo === 0 || jammed || s.hot & bit) {
     if (pressed & Btn.FIRE) env.emit(Ev.DRY, s, jammed ? 1 : s.hot & bit ? 2 : 0, s.x, s.y, s.z);
