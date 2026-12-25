@@ -26,8 +26,8 @@ export function installDebug(game: Game): void {
     /** Stop the clock; then step(n) runs n ticks and draws one frame. */
     pause: (on = true) => { game.paused = on; game.hold(); },
     step: async (ticks = 1) => { for (let i = 0; i < ticks; i++) { game.tick(); await link.step(); if (i < ticks - 1) game.settle(); } game.frame(1 / 60); },
-    teleport: (x: number, y: number, z: number, yaw = 0, pitch = 0) => {
-      link.control({ k: 'teleport', x, y, z });
+    teleport: (x: number, y: number, z: number, yaw = 0, pitch = 0, all = false) => {
+      link.control({ k: 'teleport', x, y, z, all });
       input.yaw = yaw; input.pitch = pitch;
     },
     look: (yaw: number, pitch = 0) => { input.yaw = yaw; input.pitch = pitch; },

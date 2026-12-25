@@ -49,6 +49,8 @@ const ROWS: [string, (d: WeaponDef) => number, (v: number) => string, boolean, n
 ];
 
 export class Bench {
+  /** Part numbers in the truck: only those can be fitted on the road. Null: everything. */
+  owned: Set<number> | null = null;
   /** Called to leave. */
   onClose = (): void => {};
   private readonly game: Game;
@@ -395,7 +397,7 @@ export class Bench {
     if (!m) return;
     box.push(el('h2', '', m.slot.id === 'left' ? 'Left side' : m.slot.id === 'right' ? 'Right side' : KINDS[m.slot.kind]));
     const rank = (p: Part) => (this.refusal(p) ? 1 : 0), base = here ? partOf(here).mods : null;
-    const all = PARTS.filter((p) => !misfit(p, m.slot)).map((p) => ({ p, k: rank(p) })).sort((a, b) => a.k - b.k);
+    const all = PARTS.filter((p, i) => !misfit(p, m.slot) && (!this.owned || this.owned.has(i))).map((p) => ({ p, k: rank(p) })).sort((a, b) => a.k - b.k);
     for (const { p, k } of all) {
       const on = here?.part === p.id, why = k ? this.refusal(p) : '', b = button('', () => this.fit(p), `part${on ? ' on' : ''}${k ? ' no' : ''}`);
       b.append(el('b', '', p.name), why ? el('small', '', why) : chips(p, base));

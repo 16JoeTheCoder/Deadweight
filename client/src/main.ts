@@ -24,6 +24,7 @@ async function main(): Promise<void> {
   await Promise.race([stage.scene.whenReadyAsync(), new Promise((r) => setTimeout(r, 6000))]);
   stage.engine.runRenderLoop(() => {
     const dt = Math.min(0.1, stage.engine.getDeltaTime() / 1000);
+    if (menu.truck.open) return; // Nothing of the world shows behind it.
     if (menu.bench.open) menu.bench.frame(dt); else if (!game.paused) game.frame(dt);
   });
 }

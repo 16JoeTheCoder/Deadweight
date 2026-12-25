@@ -29,6 +29,8 @@ export class Gore {
   private readonly pools: Pool[] = [];
   private poolAt = 0;
   private readonly stumps: Stump[] = [];
+  /** Rain: cut cables keep shorting out. */
+  wet = false;
   private readonly p: P3 = { x: 0, y: 0, z: 0 };
   private readonly d: P3 = { x: 0, y: 0, z: 0 };
 
@@ -116,7 +118,7 @@ export class Gore {
 
   update(dt: number): void {
     for (let i = this.stumps.length - 1; i >= 0; i--) {
-      const s = this.stumps[i], { p, d } = this, last = s.human ? 5 : 3.5;
+      const s = this.stumps[i], { p, d } = this, last = s.human ? 5 : this.wet ? 14 : 3.5;
       s.t += dt;
       if (s.t > last || !s.at(p, d)) { this.stumps.splice(i, 1); continue; }
       const fade = 1 - s.t / last;
@@ -126,7 +128,7 @@ export class Gore {
       const n = Math.floor(s.next);
       s.next -= n;
       if (n) this.drops(s.human, p.x, p.y, p.z, d.x, d.y + 0.25, d.z, n, 1 + beat * 3.6, 0.35);
-      if (!s.human && Math.random() < dt * 9 * fade) this.sparks(p.x, p.y, p.z, 5);
+      if (!s.human && Math.random() < dt * (this.wet ? 16 : 9) * fade) this.sparks(p.x, p.y, p.z, this.wet ? 9 : 5);
       s.drip -= dt;
       if (s.drip <= 0) {
         s.drip = 0.16 + Math.random() * 0.2;

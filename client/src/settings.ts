@@ -10,7 +10,7 @@ export const ACTIONS = {
   weapon1: ['First gun', 'Digit1'], weapon2: ['Second gun', 'Digit2'], weapon3: ['Sidearm', 'Digit3'],
   grapple: ['Grapple: hold to fly, tap an enemy to spear', 'KeyE'], kick: ['Kick (harder at speed)', 'KeyV'], magnet: ['Limbs: tap to throw, hold to recall', 'KeyF'],
   interact: ['Interact: pick up, lend, carry, plug in', 'KeyX'], sentry: ['Plant your gun arm, take it back', 'KeyN'], head: ['Throw your head to scout', 'KeyJ'],
-  ping: ['Ping', 'KeyQ'], emote: ['Gesture: high five, salute, wave, shrug', 'KeyZ'], command: ['Command wheel (hold)', 'Tab'], light: ['Laser and light', 'KeyL'],
+  map: ['Map', 'KeyM'], ping: ['Ping', 'KeyQ'], emote: ['Gesture: high five, salute, wave, shrug', 'KeyZ'], command: ['Orders: hold to choose, tap to send them', 'Tab'], light: ['Laser and light', 'KeyL'],
   camera: ['Switch camera', 'KeyT'], reset: ['Back to start', 'KeyG'], spawn: ['Sandbox: add a dummy', 'KeyB'], help: ['Show controls', 'KeyH'],
 } as const;
 export type Action = keyof typeof ACTIONS;

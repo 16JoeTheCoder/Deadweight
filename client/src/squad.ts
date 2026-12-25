@@ -1,18 +1,23 @@
 // Your squad on screen: the command wheel, who is with you and how they are, what people shout, and how the fight stands.
-import { FIRETEAM, FULL_BODY_MASK, LIMB_NAMES, LimbBit, Op, allied, machine, type GameEvent } from '@shared/contracts';
+import { FIRETEAM, LIMB_NAMES, LimbBit, Op, allied, machine, type GameEvent } from '@shared/contracts';
 import { Bark } from '@shared/ai';
 import { Phase } from '@shared/skirmish';
 import type { View } from '@shared/net';
+import { figure } from './figure';
+import { icon, safe, type Icon } from './icons';
 
-/** Clockwise from the top. */
-const ORDERS: [number, string, string][] = [
-  [Op.ORDER_MOVE, 'Move there', 'Moving'], [Op.ORDER_COVER, 'Take cover there', 'Taking cover'], [Op.ORDER_SUPPRESS, 'Suppress', 'Suppressing'], [Op.ORDER_FLANK, 'Flank', 'Flanking'],
-  [Op.ORDER_BREACH, 'Breach', 'Breaching'], [Op.ORDER_GRAPPLE, 'Get up there', 'Going up'], [Op.ORDER_RECOVER, 'Recover parts', 'Recovering parts'], [Op.ORDER_REGROUP, 'Regroup on me', 'Regrouping'],
-  [Op.ORDER_FOLLOW, 'Follow me', 'Following'], [Op.ORDER_HOLD, 'Hold', 'Holding'],
+/** Clockwise from the top: going there, fighting there, staying, and coming back. */
+const ORDERS: [number, Icon, string][] = [
+  [Op.ORDER_MOVE, 'move', 'Go'], [Op.ORDER_BREACH, 'breach', 'Breach'], [Op.ORDER_FLANK, 'flank', 'Flank'], [Op.ORDER_SUPPRESS, 'suppress', 'Suppress'],
+  [Op.ORDER_FOLLOW, 'follow', 'Follow'], [Op.ORDER_RECOVER, 'recover', 'Recover'], [Op.ORDER_HOLD, 'hold', 'Hold'], [Op.ORDER_COVER, 'cover', 'Cover'],
 ];
-const GROUPS = ['All', 'Machines', 'Fireteam'];
-const MACHINES = ['Rook', 'Tin', 'Mortar', 'Hinge', 'Spare', 'Bolt'], PEOPLE = ['Vega', 'Moss', 'Ibex', 'Dune', 'Finch', 'Crow'];
-export const nameOf = (id: number, team: number): string => (machine(team) ? MACHINES : PEOPLE)[id % 6];
+/** Who an order is for. */
+const WHO: Icon[] = ['follow', 'chassis', 'people'];
+const MACHINES = ['Rook', 'Tin', 'Mortar', 'Hinge', 'Spare', 'Bolt', 'Shim', 'Washer', 'Cog', 'Rivet', 'Latch', 'Spring'], PEOPLE = ['Vega', 'Moss', 'Ibex', 'Dune', 'Finch', 'Crow'];
+/** On the road the crew have names of their own, some of them earned. */
+let crew: string[] = [];
+export const nameCrew = (names: string[]): void => { crew = names; };
+export const nameOf = (id: number, team: number): string => (machine(team) ? crew[id] ?? MACHINES[id % MACHINES.length] : PEOPLE[id % PEOPLE.length]);
 const SHOUTS: Record<number, string> = {
   [Bark.CONTACT]: 'Contact!', [Bark.LOST]: 'Lost them', [Bark.RELOAD]: 'Reloading!', [Bark.HURT]: 'I am hit!', [Bark.MAN_DOWN]: 'Man down!', [Bark.COVER_ME]: 'Moving, cover me!', [Bark.FLANKING]: 'Going around the side!',
   [Bark.PINNING]: 'Keeping their heads down!', [Bark.FALLING_BACK]: 'Fall back!', [Bark.HOLDING]: 'Holding here', [Bark.PUSHING]: 'Push up!', [Bark.BAITING]: 'Let them come', [Bark.NOISE]: 'I heard something', [Bark.LEADER_DOWN]: 'The boss is down!',
@@ -28,7 +33,7 @@ const el = (cls: string, text = ''): HTMLElement => Object.assign(document.creat
 
 export class SquadHud {
   private readonly root = el('squad');
-  private readonly wheel = el('wheel'); private readonly items: HTMLElement[]; private readonly who = el('who');
+  private readonly wheel = el('wheel'); private readonly items: Element[]; private readonly who = el('who'); private readonly ring: Element[];
   private readonly list = el('mates'); private readonly talk = el('talk'); private readonly wave = el('wave'); private readonly goal = el('goal');
   private readonly rows = new Map<number, HTMLElement>();
   private readonly tags = new Map<number, HTMLElement>();
@@ -41,8 +46,12 @@ export class SquadHud {
   phase = -1; private count = 0; private left = 0; private timer = 0; private waves = 0;
 
   constructor(parent: HTMLElement) {
-    this.items = ORDERS.map(([, text], i) => { const d = el('', text), a = (i / ORDERS.length) * 2 * Math.PI; d.style.left = `${Math.sin(a) * 210}px`; d.style.top = `${-Math.cos(a) * 150}px`; return d; });
-    this.wheel.append(this.who, ...this.items);
+    // A ring of eight slices; the word shows only for the one you are on.
+    const n = ORDERS.length, p = (r: number, a: number) => `${(Math.sin(a) * r).toFixed(1)} ${(-Math.cos(a) * r).toFixed(1)}`, wide = Math.PI / n - 0.03;
+    this.wheel.innerHTML = `<svg viewBox="-170 -170 340 340">${ORDERS.map((_, i) => { const a = (i / n) * 2 * Math.PI; return `<path d="M${p(74, a - wide)}L${p(160, a - wide)}A160 160 0 0 1 ${p(160, a + wide)}L${p(74, a + wide)}A74 74 0 0 0 ${p(74, a - wide)}z"/>`; }).join('')}</svg>${ORDERS.map(([, i], k) => { const a = (k / n) * 2 * Math.PI; return `<span style="left:${(Math.sin(a) * 117).toFixed(0)}px;top:${(-Math.cos(a) * 117).toFixed(0)}px">${icon(i)}</span>`; }).join('')}`;
+    this.ring = [...this.wheel.querySelectorAll('path')].filter((q) => q.parentElement!.parentElement === this.wheel);
+    this.items = [...this.wheel.querySelectorAll('span')];
+    this.wheel.append(this.who);
     this.wheel.hidden = true; this.goal.hidden = true;
     this.root.append(this.wheel, this.list, this.talk, this.wave, this.goal);
     parent.append(this.root);
@@ -55,37 +64,49 @@ export class SquadHud {
     this.close(); this.phase = -1; this.mark.t = 0; this.group = 0;
     for (const m of [this.rows, this.tags]) { for (const e of m.values()) e.remove(); m.clear(); }
     for (const l of this.lines) l.el.remove();
-    this.lines.length = 0; this.cache.clear(); this.wave.textContent = '';
+    this.lines.length = 0; this.cache.clear(); this.wave.textContent = ''; this.people = false;
   }
   get on(): boolean { return !this.root.hidden; }
 
   // ---------------------------------------------------------------- the wheel
-  show(): void { this.open = true; this.x = this.y = 0; this.wheel.hidden = false; this.point(0, 0); }
+  /** `people`: there is a fireteam to tell apart. */
+  private people = false; private at = 0; private tapped = -9;
+  show(now: number): void { this.open = true; this.at = now; this.x = this.y = 0; this.pick = -1; this.wheel.hidden = false; this.point(0, 0); }
   close(): void { this.open = false; this.wheel.hidden = true; }
   point(dx: number, dy: number): void {
     this.x += dx; this.y += dy;
-    const l = Math.hypot(this.x, this.y);
-    if (l > 120) { this.x *= 120 / l; this.y *= 120 / l; }
-    const n = ORDERS.length, was = this.pick;
-    this.pick = l < 24 ? -1 : Math.round(((Math.atan2(this.x, -this.y) + 2 * Math.PI) % (2 * Math.PI)) / ((2 * Math.PI) / n)) % n;
-    if (was !== this.pick || dx === 0) this.items.forEach((e, i) => e.classList.toggle('on', i === this.pick));
-    this.who.textContent = `${GROUPS[this.group]}\n${this.pick < 0 ? 'Move the mouse to choose' : ORDERS[this.pick][1]}\n1 machines  2 fireteam  3 all`;
+    const l = Math.hypot(this.x, this.y), n = ORDERS.length;
+    if (l > 90) { this.x *= 90 / l; this.y *= 90 / l; }
+    if (dx || dy) this.pick = l < 18 ? this.pick : Math.round(((Math.atan2(this.x, -this.y) + 2 * Math.PI) % (2 * Math.PI)) / ((2 * Math.PI) / n)) % n;
+    this.paint();
   }
-  choose(group: number): void { this.group = group; this.point(0, 0); }
-  /** Let go: the order, or null when nothing was chosen. */
-  release(): { op: number; group: number; text: string } | null {
+  /** The mouse wheel goes round as well. */
+  cycle(by: number): void { const n = ORDERS.length; this.pick = this.pick < 0 ? (by > 0 ? 0 : n - 1) : (this.pick + by + n) % n; this.x = this.y = 0; this.paint(); }
+  private paint(): void {
+    this.items.forEach((e, i) => e.classList.toggle('on', i === this.pick)); this.ring.forEach((e, i) => e.classList.toggle('on', i === this.pick));
+    this.who.innerHTML = `<b>${this.pick < 0 ? 'Orders' : ORDERS[this.pick][2]}</b>${this.people ? `<div>${[1, 2, 0].map((g, i) => `<i class="${this.group === g ? 'on' : ''}">${icon(WHO[g])}<small>${i + 1}</small></i>`).join('')}</div>` : ''}`;
+  }
+  choose(group: number): void { this.group = group; this.paint(); }
+  /** Let go: the order, or null when nothing was chosen. A quick tap sends them where you look (at an enemy: at him), a second one calls them back. */
+  release(now: number, foe: boolean): { op: number; group: number; icon: Icon; text: string } | null {
     this.close();
-    if (this.pick < 0) return null;
-    const [op, , text] = ORDERS[this.pick];
-    return { op, group: this.group, text: `${GROUPS[this.group]}: ${text.toLowerCase()}` };
+    if (this.pick < 0) {
+      if (now - this.at > 0.25) return null;
+      const again = now - this.tapped < 0.7, op = again ? Op.ORDER_FOLLOW : foe ? Op.ORDER_SUPPRESS : Op.ORDER_MOVE;
+      this.tapped = again ? -9 : now;
+      this.pick = ORDERS.findIndex(([o]) => o === op);
+    }
+    const [op, i, text] = ORDERS[this.pick];
+    return { op, group: this.people ? this.group : 0, icon: i, text };
   }
 
   // ---------------------------------------------------------------- news
-  say(text: string, foe = false): void {
+  say(text: string, foe = false, sign?: Icon): void {
     const e = el(foe ? 'foe' : '', text);
+    if (sign) e.innerHTML = icon(sign) + safe(text);
     this.talk.append(e);
     this.lines.push({ el: e, t: 4 });
-    if (this.lines.length > 5) this.lines.shift()!.el.remove();
+    if (this.lines.length > 3) this.lines.shift()!.el.remove();
   }
   bark(e: GameEvent, v: View | undefined, team: number, far: number): void {
     const text = SHOUTS[e.bits];
@@ -103,12 +124,19 @@ export class SquadHud {
     for (const v of remotes) {
       if (!allied(v.team, team)) continue;
       let row = this.rows.get(v.id), tag = this.tags.get(v.id);
-      if (!row) { this.rows.set(v.id, row = el(v.team === FIRETEAM ? 'man' : 'bot')); this.list.append(row); }
-      if (!tag) { this.tags.set(v.id, tag = el(`tag ${v.team === FIRETEAM ? 'man' : 'bot'}`)); this.root.append(tag); }
-      const name = nameOf(v.id, v.team), lost = LIMB_NAMES.filter((n) => !n.startsWith('PLATE') && LimbBit[n] & FULL_BODY_MASK && !(v.mask & LimbBit[n])).length;
-      const worst = Math.max((v.parts >> 2) & 3, v.parts & 3);
-      this.set(row, `r${v.id}`, v.alive ? `${name}${lost ? `, ${lost} ${lost > 1 ? 'limbs' : 'limb'} off` : worst > 1 ? ', badly hurt' : worst ? ', hurt' : ''}` : `${name}, down`);
-      row.classList.toggle('dead', !v.alive);
+      const human = v.team === FIRETEAM;
+      if (human) this.people = true;
+      if (!row) { this.rows.set(v.id, row = el(human ? 'man' : 'bot')); row.innerHTML = `${human ? icon('people', 'figure') : figure()}<b></b>`; this.list.append(row); }
+      if (!tag) { this.tags.set(v.id, tag = el(`tag ${human ? 'man' : 'bot'}`)); this.root.append(tag); }
+      // How they are, on a little figure of each: no words needed.
+      const name = nameOf(v.id, v.team), looks = `${v.mask}/${v.parts}/${v.alive}/${v.weak}/${v.disguise}`;
+      if (this.cache.get(`r${v.id}`) !== looks) {
+        this.cache.set(`r${v.id}`, looks);
+        row.querySelectorAll<SVGElement>('[data-part]').forEach((q) => { const p = q.dataset.part as keyof typeof LimbBit, i = LIMB_NAMES.indexOf(p); q.classList.toggle('off', !(v.mask & LimbBit[p])); if (i < 6) q.dataset.hurt = String((v.parts >> (i * 2)) & 3); });
+        row.classList.toggle('dead', !v.alive); row.classList.toggle('weak', !!v.weak); row.classList.toggle('dressed', !!v.disguise);
+        row.classList.toggle('hurt', human && Math.max((v.parts >> 2) & 3, v.parts & 3) > 1);
+      }
+      this.set(row.lastElementChild as HTMLElement, `n${v.id}`, name);
       if (v.alive && machine(v.team)) others++;
       const p = v.alive ? at({ x: v.x, y: v.y + v.height + 0.25, z: v.z }) : null, d = far(v);
       tag.hidden = !p;
@@ -118,8 +146,9 @@ export class SquadHud {
     this.goal.hidden = !g;
     if (g) this.goal.style.transform = `translate(${g.x.toFixed(0)}px,${g.y.toFixed(0)}px)`;
     const t = Math.ceil(this.timer);
-    const text = this.phase === Phase.READY ? `First wave in ${t}` : this.phase === Phase.FIGHT ? `Wave ${this.count} of ${this.waves}, ${this.left} left` : this.phase === Phase.PAUSE ? `Wave ${this.count} beaten. Next in ${t}\nThe locker repairs you and holds your guns`
-      : this.phase === Phase.WON ? `The compound is yours\nPress ${resetKey} to play again` : this.phase === Phase.LOST ? `All machines lost in wave ${this.count}\nPress ${resetKey} to try again` : '';
-    this.set(this.wave, 'wave', dead && this.phase < Phase.WON ? `${text}\n${others ? `Press ${takeKey} to take over another machine` : 'No machine left to take over'}` : text);
+    const key = (k: string) => `<kbd>${safe(k)}</kbd>`, n = (i: Icon, v: string | number) => `${icon(i)}<b>${v}</b>`;
+    const html = dead && this.phase < Phase.WON ? (others ? `${key(takeKey)}${n('chassis', 'Take over')}` : '') : this.phase === Phase.READY ? n('clock', t) : this.phase === Phase.FIGHT ? n('wave', `${this.count}/${this.waves}`) + n('foe', this.left) : this.phase === Phase.PAUSE ? n('wave', `${this.count}/${this.waves}`) + n('repair', t)
+      : this.phase === Phase.WON ? `${n('finale', 'Held')}${key(resetKey)}${icon('again')}` : this.phase === Phase.LOST ? `${n('lost', `Wave ${this.count}`)}${key(resetKey)}${icon('again')}` : '';
+    if (this.cache.get('wave') !== html) { this.cache.set('wave', html); this.wave.innerHTML = html; }
   }
 }

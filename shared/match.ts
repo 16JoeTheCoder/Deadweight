@@ -58,7 +58,7 @@ export type Control =
   | { k: 'respawn' } | { k: 'reset' } | { k: 'clear' }
   | { k: 'dummy'; kind: DummyKind; x: number; y: number; z: number; yaw: number }
   | { k: 'sever'; id: number; bit: number } | { k: 'hurt'; bit: number; amount: number }
-  | { k: 'teleport'; x: number; y: number; z: number }
+  | { k: 'teleport'; x: number; y: number; z: number; /** Bring the crew. */ all?: boolean }
   | { k: 'net'; rttMs: number; lossPct: number }
   | { k: 'tune'; group: string; key: string; value: number };
 
@@ -136,7 +136,7 @@ export class Match {
       }
       case 'sever': { const p = w.byId(m.id < 0 ? me.id : m.id); if (p) w.sever(p, m.bit); break; }
       case 'hurt': w.damage(me, me.id, m.bit, m.amount, me.s.x, me.s.y + 1.3, me.s.z, 0, 0, -1, 0); break;
-      case 'teleport': Object.assign(me.s, { x: m.x, y: m.y, z: m.z, vx: 0, vy: 0, vz: 0, move: me.s.move >= Move.HEAD ? me.s.move : Move.GROUND, grounded: 0, rope: 0 }); break;
+      case 'teleport': for (const p of m.all ? this.road?.crew ?? [me] : [me]) if (p === me || standing(p)) { Object.assign(p.s, { x: m.x, y: m.y, z: m.z, vx: 0, vy: 0, vz: 0, move: p.s.move >= Move.HEAD ? p.s.move : Move.GROUND, grounded: 0, rope: 0 }); } break;
       case 'net': this.link.latency = m.rttMs / 2000; this.link.loss = m.lossPct / 100; break;
       case 'tune': tune(m.group, m.key, m.value); break;
     }

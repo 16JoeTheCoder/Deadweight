@@ -230,7 +230,7 @@ export function container(k: Kit, x: number, z: number, axis: 'x' | 'z', y = 0, 
   c.anchor(W / 2, H, L / 2); c.anchor(-W / 2, H, -L / 2);
 }
 export function car(k: Kit, x: number, z: number, axis: 'x' | 'z', wreck = k.r.chance(0.6)): void {
-  const c = k.at(x, z, axis === 'x' ? 1 : 0), m: Mat = wreck ? 'dark' : k.r.pick(['metal', 'plaster', 'canvas'] as const), o = { tint: wreck ? 0.05 : k.r.cm(-0.4, 0.1) };
+  const c = k.at(x, z, axis === 'x' ? 1 : 0), m: Mat = wreck ? 'metal' : k.r.pick(['metal', 'plaster', 'canvas'] as const), o = { tint: wreck ? -0.34 : k.r.cm(-0.4, 0.1) };
   c.put(m, 0, 0.4, 0, 1.84, 0.6, 4.4, o);
   c.put(m, 0, 1, -0.3, 1.6, 0.6, 2.1, { tint: o.tint - 0.1 });
   c.deco('dark', 0, 1.12, -0.3, 1.64, 0.36, 1.9, { tint: -0.1 });
