@@ -37,3 +37,6 @@ Slice 1's code and notes are kept at the git tag `slice1`. Every number below li
 - Gunshots come from `Prepared SFX Library`, which has no licence file. It appears to be The Free Firearm Sound Library (CC0). Confirm before a public release; the note is in `client/public/assets/sfx/`.
 - Reload sounds are built from Kenney impacts, as the library has none.
 - `tools/` holds the scripts that made the assets. They need the raw packs, which are deleted after this slice; download them again to rerun. No build step uses them.
+
+## Rendering fix worth knowing
+- Babylon's unused contact-hardening shadow code fails to compile on Chrome's OpenGL backend with an NVIDIA card, which left the screen blank. `client/src/stage.ts` cuts it out before any shader is built. If a Babylon upgrade changes that file, test with `--use-angle=gl`.

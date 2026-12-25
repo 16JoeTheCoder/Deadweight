@@ -1,4 +1,6 @@
 // Engine, sun, sky, haze and the level mesh.
+import { ShaderStore } from '@babylonjs/core/Engines/shaderStore';
+import { shadowsFragmentFunctions } from '@babylonjs/core/Shaders/ShadersInclude/shadowsFragmentFunctions';
 import { Engine } from '@babylonjs/core/Engines/engine';
 import { Scene } from '@babylonjs/core/scene';
 import { FreeCamera } from '@babylonjs/core/Cameras/freeCamera';
@@ -25,6 +27,13 @@ export interface Stage {
   /** Vertex-coloured, lit, shared by bodies, guns and loose parts. */
   solid: StandardMaterial;
   tile: Texture;
+}
+
+// Babylon always ships its contact-hardening (PCSS) shadow functions with the shadow code. We never use them, and
+// Chrome's OpenGL backend refuses to compile them on some drivers, which leaves the screen blank. Cut them out.
+{
+  const { name, shader } = shadowsFragmentFunctions, from = shader.indexOf('const vec3 PoissonSamplers32'), to = shader.lastIndexOf('#endif', shader.lastIndexOf('#endif') - 1);
+  if (from > 0 && to > from) ShaderStore.IncludesShadersStore[name] = shader.slice(0, from) + shader.slice(to);
 }
 
 const HAZE = new Color3(0.86, 0.72, 0.54);
