@@ -1,6 +1,6 @@
 // The predicted half of the game: one player's movement, grapple, weapon handling and magnet charge.
 // Everything it needs to continue lives in PlayerState, so a client can copy it, rewind and replay.
-import { Act, Btn, DARK, Ev, FULL_BODY_MASK, LimbBit, Move, Op, PARENT_LIMB, Rope, type Cmd } from './contracts.ts';
+import { machine, Act, Btn, DARK, Ev, FULL_BODY_MASK, LimbBit, Move, Op, PARENT_LIMB, Rope, type Cmd } from './contracts.ts';
 import { newTrace, type Collider, type Level, type Trace } from './collide.ts';
 import { approach, clamp, lerp, nextSeed, rand, smooth, wrapAngle } from './math.ts';
 import { newAim, solveAim, type Target, type Targets } from './aim.ts';
@@ -190,7 +190,7 @@ export function stepPlayer(s: PlayerState, c: Cmd, env: PlayerEnv): void {
 
   bleed(s, env);
   // Shut down: the machine sits there until somebody helps.
-  if (env.team === 0 && isDown(s)) { c = idle(c); pressed = 0; s.recalling = 0; s.magHeld = -1; }
+  if (machine(env.team) && isDown(s)) { c = idle(c); pressed = 0; s.recalling = 0; s.magHeld = -1; }
   if (c.op === Op.LIGHT) s.gear ^= DARK;
   weapons(s, c, pressed, env);
   // Jumping off the rope uses up the key press.
@@ -225,8 +225,8 @@ const sound = (s: PlayerState): boolean => s.legHurt < 0.67;
 
 /** Open wounds and torn hoses drain the body. People run dry far sooner. */
 function bleed(s: PlayerState, env: PlayerEnv): void {
-  if ((s.parts === 0 && (s.mask & 63) === 63) || (!env.rules.hurt && env.team === 0)) return;
-  const k = env.team === 0 ? BODY.robot : BODY.human;
+  if ((s.parts === 0 && (s.mask & 63) === 63) || (!env.rules.hurt && machine(env.team))) return;
+  const k = machine(env.team) ? BODY.robot : BODY.human;
   let rate = 0;
   for (let i = 0; i < 6; i++) rate += !(s.mask & (1 << i)) ? k.gone : partState(s.parts, i) >= 2 ? (i === 1 ? k.torso : k.limb) : 0;
   s.fluid = Math.max(0, s.fluid - rate * DT);
@@ -299,7 +299,7 @@ function movement(s: PlayerState, c: Cmd, pressed: number, env: PlayerEnv): void
     if (s.move === Move.SLIDE) s.move = s.grounded ? Move.GROUND : Move.AIR;
   }
 
-  const wantLow = (c.buttons & Btn.SLIDE) !== 0 || (s.cover === 1 && !(c.buttons & Btn.ADS)) || (env.team === 0 && isDown(s)), able = legs === 2 && sound(s);
+  const wantLow = (c.buttons & Btn.SLIDE) !== 0 || (s.cover === 1 && !(c.buttons & Btn.ADS)) || (machine(env.team) && isDown(s)), able = legs === 2 && sound(s);
   const roped = s.rope === Rope.ATTACHED;
   if (s.grounded) s.boost = 0;
 
@@ -366,6 +366,8 @@ function movement(s: PlayerState, c: Cmd, pressed: number, env: PlayerEnv): void
       s.vx += dx * k;
       s.vz += dz * k;
     } else friction(s, MOVE.groundFriction * DT);
+    // On solid ground: a climb left over from the rope is done.
+    if (s.rope === Rope.IDLE) s.rt = 0;
     integrate(s, env, 1);
     return;
   }
@@ -1098,7 +1100,7 @@ function weapons(s: PlayerState, c: Cmd, pressed: number, env: PlayerEnv): void 
   if (lone) spread *= GUN.oneArmSpread;
   solveAim(s, aimYaw(s), aimPitch(s), env.col, env.see(), aim);
   env.fire(s, seed, aim.yaw, aim.pitch, spread);
-  recoil(s, w, (lone ? 1.6 : 1) * (s.crouched ? 0.8 : 1) * (env.team === 0 ? GUN.robotSteady : GUN.humanSteady) * (1 + s.armHurt * GUN.hurtArm));
+  recoil(s, w, (lone ? 1.6 : 1) * (s.crouched ? 0.8 : 1) * (machine(env.team) ? GUN.robotSteady : GUN.humanSteady) * (1 + s.armHurt * GUN.hurtArm));
   s.sinceShot = 0;
   if (rules.heat) {
     setHeat(s, Math.min(1.1, heat + w.heat));

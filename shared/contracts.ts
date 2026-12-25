@@ -32,6 +32,13 @@ export const PARENT_LIMB: Record<number, number> = {
   [LimbBit.PLATE_ARM_R]: LimbBit.ARM_R,
 };
 
+/** Teams: 0 the robots, 4 the people who fight beside them, everyone else for themselves. */
+export const FIRETEAM = 4;
+/** A second crew of machines, hostile to the first. */
+export const ROGUES = 5;
+export const machine = (team: number): boolean => team === 0 || team === ROGUES;
+export const allied = (a: number, b: number): boolean => a === b || (a === 0 && b === FIRETEAM) || (a === FIRETEAM && b === 0);
+
 export const Move = { GROUND: 0, AIR: 1, SLIDE: 2, WALLRUN: 3, MANTLE: 4, /** A live head rolling on its own. */ HEAD: 5, /** On someone's back or in their bag; the server places it. */ CARRIED: 6 } as const;
 export const MOVE_NAMES = ['GROUND', 'AIR', 'SLIDE', 'WALLRUN', 'MANTLE', 'HEAD', 'CARRIED'] as const;
 
@@ -95,6 +102,8 @@ export const Ev = {
   HIT: 19, SEVER: 20, DOCK: 21, DEATH: 22, SPAWN: 23, TAP: 24, TEAR: 25,
   /** Made whole at a locker; a machine ran dry and stopped. */
   REPAIR: 26, DOWN: 27,
+  /** Someone calls out (`bits` is a `Bark`); the state of the mode changed (see shared/skirmish.ts). */
+  BARK: 28, MODE: 29,
 } as const;
 /** Event types raised by predicted code: the owning client has already played them. */
 export const PREDICTED = new Uint8Array(256);
