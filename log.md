@@ -94,3 +94,28 @@ Learnable recoil, barrel heat, jams, staged reloads with variations, one-armed h
 
 ## Slice 3, part A3 (branch `slice-3-a3`)
 Gunsmith: guns built from parts, a bench on the start and pause menus, seven platforms modelled in code. The three old gun models and `tools/assets/guns.mjs` are gone (still in git).
+
+Changed at Josef's request during the work: the scope blurs its surroundings and has a bold crosshair, the gunsmith screen has far less text, and the gun stands on a real workbench with a free camera on the right button.
+
+### Checked
+- 54 Node tests, among them: every preset is complete and legal, part mounts line up, wrong fits are refused, triangle limits hold, builds survive saving and the network.
+- Real Chromium on an RTX 3060 with real mouse and keyboard, by a Haiku playtest agent. Mounting, refusing, undo, saving across a reload and equipping from both menus all work. For all seven platforms bullet speed in the game matches the bench, and magazine sizes match on the three guns compared.
+- That agent found the bench showing 1.4 times the recoil the player feels, because robots hold steadier. The bench now shows the felt recoil. Its other findings, the crowded 1024x700 layout and the unexplained disabled button, are fixed, and the sprint pose no longer covers the crosshair.
+
+### Budgets (24 bodies, 1280x720, production build, 16 limbs severed in 5 s)
+| | Limit | Measured (three runs) |
+|---|---|---|
+| CPU frame | 8 ms median, 16 ms p99 | 6.6 to 7.7 ms median, 7.9 to 9.1 ms p99 |
+| Simulation tick | 4 ms | 0.67 ms median, 1.6 ms p99 |
+| Draw calls | 250 | 239 at most |
+| Download | 30 MB | 9.4 MB, before compression |
+| Network per client, 24 fighting | 20 KB/s | 18.7 down, 4.8 up |
+
+CPU time and draw calls are close to their limits, so part B has little room there.
+
+### Known
+- Lasers and lights change numbers only. A changed gun arrives at once with full ammunition.
+- A fire click during an empty reload is not remembered.
+
+### Not checked
+- Firefox, Safari, other graphics cards, how the sounds come across, and how it feels to a person.
