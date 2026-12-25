@@ -5,6 +5,7 @@ import type { ChassisKind, CrewBody, NodeKind, RunState } from '@shared/road-typ
 import { figure } from './figure';
 import { icon, safe, type Icon } from './icons';
 import { cards, keep } from './runs';
+import { settings } from './settings';
 
 export const PLACE: Record<NodeKind, [Icon, string]> = { town: ['town', 'Town'], wadi: ['wadi', 'Dry river'], depot: ['depot', 'Depot'], checkpoint: ['checkpoint', 'Checkpoint'], radio: ['radio', 'Radio call'], ambush: ['ambush', 'Ambush'], finale: ['finale', 'Home'] };
 const UP: Record<number, [Icon, string]> = { [Upgrade.SHIELD]: ['shield', 'Arm shield'], [Upgrade.OPTICS]: ['optics', 'Head optics'], [Upgrade.ACTUATORS]: ['actuators', 'Leg actuators'] };
@@ -122,7 +123,7 @@ export class Truck {
 
   private bot(c: CrewBody): string {
     const { r } = this, nick = r.nicknames[c.slot], cost = R.repairCost(c), here = `data-bot="${c.slot}"`;
-    const name = `<b>${safe(c.name)}</b>${nick ? `<small class="nick">${safe(nick)}</small>` : ''}`;
+    const name = `<b>${safe((!c.slot && settings.name) || c.name)}</b>${nick ? `<small class="nick">${safe(nick)}</small>` : ''}`;
     if (c.state === 'lost') return `<div class="bot lost">${icon('lost', 'big')}${name}</div>`;
     if (c.state === 'head') return `<div class="bot head ${this.held?.k === 'frame' ? 'wants' : ''}" ${here}>${icon('head', 'big')}${name}<span class="hint">${icon('chassis')}</span></div>`;
     const svg = figure(c.chassis).replace(/<path data-part="(\w+)"/g, (_, p: string) => {

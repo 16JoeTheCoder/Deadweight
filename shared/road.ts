@@ -279,7 +279,7 @@ export class Road implements Extra {
     this.view.phase = this.holding ? RoadPhase.HOLD : this.quiet < 12 ? RoadPhase.ALARM : RoadPhase.SNEAK;
   }
   private called = 0; private callAt = -9999;
-  private get most(): number { return ROAD.most[this.leg.act - 1] + (this.holding ? 3 : 0); }
+  private get most(): number { return ROAD.most[this.leg.act - 1] + (this.holding ? 2 : 0); }
 
   // ---------------------------------------------------------------- drones and cameras
 
@@ -439,12 +439,12 @@ export class Road implements Extra {
   private wave(): void {
     const v = this.view, n = ++v.wave, endless = this.setup.mode === 'holdout';
     // Probe, then commit: every third wave comes in force, and after it there is time to mend.
-    const force = n % 3 === 0, size = Math.min(this.most, (force ? 8 : 4) + Math.floor(n * 0.8)), guests: number[] = Array(size).fill(0);
+    const force = n % 3 === 0, size = Math.min(this.most, (force ? 6 : 3) + Math.floor(n * 0.7)), guests: number[] = Array(size).fill(0);
     if (n > 1) guests[0] = Guest.HUNTER;
     if (force) { guests[1] = Guest.HEAVY; guests[2] = Guest.ROCKET; }
     if (n > 3) guests[3] = this.pick([Guest.JAMMER, Guest.MARKSMAN]);
     this.call(guests);
-    this.nextWave = this.seconds + (force ? 60 : 42);
+    this.nextWave = this.seconds + (force ? 70 : 48);
     if (endless) v.timer = force ? 25 : 12;
     this.note(Note.WAVE, n);
   }

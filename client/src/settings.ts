@@ -17,6 +17,8 @@ export type Action = keyof typeof ACTIONS;
 export const ACTION_LIST = Object.keys(ACTIONS) as Action[];
 
 const defaults = () => ({
+  /** What friends see over your head. */
+  name: '',
   binds: Object.fromEntries(ACTION_LIST.map((a) => [a, ACTIONS[a][1]])) as Record<Action, string>,
   /** Vertical field of view in degrees; the menu shows the horizontal angle. */
   fov: 63,
@@ -33,6 +35,8 @@ const defaults = () => ({
 });
 export type Settings = ReturnType<typeof defaults>;
 
+/** The longest name. */
+export const NAME = 14;
 const KEY = 'deadweight.settings';
 /** The shipped grapple numbers, for the reset button. */
 export const GRAPPLE_STOCK: Record<string, number> = { ...GRAPPLE };
@@ -46,6 +50,7 @@ function load(): Settings {
       if (k === 'binds') d.binds = mergeBinds(d.binds, saved.binds); else (d as Record<string, unknown>)[k] = saved[k];
     }
   } catch { /* private window or damaged data: use the defaults */ }
+  d.name = d.name.slice(0, NAME);
   if (d.graphics !== 'low') d.graphics = 'high';
   for (const [k, v] of Object.entries(d.grapple)) if (k in GRAPPLE && Number.isFinite(v)) (GRAPPLE as Record<string, number>)[k] = v;
   return d;

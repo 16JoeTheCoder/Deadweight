@@ -144,3 +144,16 @@ Items 4 (reloads, jams, heat) and 5 (recoil, high-ready run) landed in one commi
 - The simulation and all minds run in a web worker, so a slow drawing frame does not slow the fight.
 - Sight checks are the main cost of the minds. They are spread over ticks and use a cheaper test than bullets do.
 - Far bodies are sent every second snapshot and far guns are drawn as one mesh.
+
+## The road trip
+- A leg is named by four numbers. Every browser builds it from those; no level is ever sent.
+- Fuel makes the route a choice: it is always marked and always there twice, so running dry is the player's doing.
+- Lying low is one rule, not a mode: crouch and hold fire, heat falls, and the squad copies you.
+- Nobody drives off without their friends. The exit sign counts who has arrived.
+- Teammates shoot better than any enemy (1.35 against 0.42 to 0.7). They are there to help, not to be protected.
+- Two rounds of evolved networks did not beat the hand-written tactics on unseen maps, so none ships. The hooks stay.
+- Signs over words: one hand-drawn icon set for menus, truck, map and field. A word appears only where the icon alone would be a guess.
+
+## Friends
+- Josef has a small server (2 cores, 2 GB), so rooms run there and the server decides everything. This replaces browsers connecting to each other, and with it the relay and signalling services. At most 6 people in a room; machines fill the rest.
+- No accounts. A name and settings live in the browser.

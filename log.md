@@ -178,5 +178,30 @@ Resume from the first item not listed here.
 Resume from the first item not listed here.
 - Items 1 to 3 done: the world reaches 158 m each way, with a network test at the far corner; the compound is unchanged by hash; big levels are drawn in 50 m chunks, and only near ones cast shadows. Eight generated legs drew at 60 fps with 72 to 85 draws, no other bodies present.
 - Items 4 to 6 done (built during Slice 4): 31 blocks, legs that are the same twice over 200 seeds, and checks on foot. A leg has 1,632 to 2,745 brushes. The check takes about 95 ms, on top of about 20 ms to build.
-- Item 7 done in part: time of day and weather change the light and how far fighters see. The enemy mix and twists come with the mission.
+- Items 7 to 11 done: enemy mix and twists, the rules of a leg on the host, route map, truck, saving after every leg, the finale. The `bridge-out` twist is a different set of blocks, not a scripted collapse.
+- Items 12 to 15 done: heat, drones, cameras, disguises, lying low (crouch and hold fire, and the squad does the same).
+- Items 16 to 24 done: loot with signs, the power cell, contracts, radio calls, nicknames, postcards, unlocks, Extraction, Holdout, the map on `M`.
+- Added on request: fuel (each drive burns one can, two cans lie in every leg, without fuel you walk and arrive hot), one icon set, a new start menu with the squad standing in 3D under their names, a player name kept in the browser.
 - `?mode=road&leg=7&kind=wadi&act=1` opens one leg.
+
+### Slice 5, checked
+- 143 Node tests pass, among them 17 for runs and legs. Typecheck and build are clean.
+- In a browser: a run from the first town to the end card, with a radio call, a reload in the middle and postcards. The player was moved to each exit by a test hook and the finale's victory was handed in by the test, so nobody has played a whole run by hand.
+- 60 generated legs: none with a problem, 1.03 tries each, 15 ms to build on average. The crew's truck fitted at 53 of 60 starts and exits.
+- 576 paths over 144 legs: none failed (before the parked truck was added; every leg is still checked for reach when it is made).
+
+| | |
+|---|---|
+| Leg in town, 1280 by 720, RTX 3060 | 60 fps, main thread 4.1 ms, graphics 4.5 ms, 160 draws |
+| Holdout, up to 18 bodies alive | tick median 0.18 ms, 99 of 100 under 0.65 ms, worst 5.7 ms |
+| Load to a drawn menu | 2.7 s including a 1.5 s wait in the test |
+
+### Slice 5, known
+- Bots alone, going in loud, win 10 of 40 legs (7 of 20 in act 1) and lose the finale at 57% and 93% of its time. A player adds a lot, and sneaking is meant to be the easier way, but the balance needs hands on it.
+- Boxes joined into one mesh showed only their first box since Slice 4 (shields, jammers, hunter packs). Fixed here.
+- Postcards need IndexedDB; in a private window there are none.
+- Losing your last fuel can and walking adds 25 heat. Whether that stings enough is a matter of taste.
+
+### Slice 5, not checked
+- A leg sneaked from end to end under 25 heat, by hand.
+- A slow graphics card, a laptop, any browser but Chromium.

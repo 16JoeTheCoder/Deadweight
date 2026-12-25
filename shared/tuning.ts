@@ -199,7 +199,7 @@ export const AIM = { back: 2.9, backAds: 1.5, side: 0.6, sideAds: 0.45, up: 0.18
 export const ROAD = {
   heavy: 22, scout: -18, plates: [4, 8, 4, 8, 16, 32],
   heat: { human: 3, drone: 6, camera: 4, shot: 2, body: 5, fall: 0.35, low: 5 }, scrap: { body: 1, drone: 4, cell: 20 },
-  gate: 300, cell: 20, cool: 12, most: [8, 11], drones: 8, alone: 12, between: 45,
+  gate: 240, cell: 20, cool: 12, most: [8, 10], drones: 8, alone: 12, between: 60,
 };
 
 export const NET = { snapshotEvery: 2, interpTicks: 4, maxRewindTicks: 12, maxQueuedCmds: 15, resendTicks: 24 };

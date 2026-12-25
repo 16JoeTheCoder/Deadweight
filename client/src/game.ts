@@ -2,6 +2,7 @@
 import type { Mesh } from '@babylonjs/core/Meshes/mesh';
 import { SquadHud, nameCrew, nameOf } from './squad';
 import { RoadHud } from './roadview';
+import { Lineup } from './lineup';
 import { icon, safe, type Icon } from './icons';
 import type { LegResult, RoadSetup } from '@shared/road-types';
 import { newRun } from '@shared/run';
@@ -88,7 +89,7 @@ export class Game {
   readonly perf: SceneInstrumentation;
   private readonly net: NetOptions;
   readonly assets: Assets;
-  private readonly models: Models;
+  readonly models: Models;
   private readonly hidden = new Set<import('@babylonjs/core/Meshes/abstractMesh').AbstractMesh>();
   private shots = new Bullets();
   /** Muzzle offset per bullet slot, so tracers leave the barrel although shots start at the eye. */
@@ -112,6 +113,7 @@ export class Game {
   readonly marks: Marks;
   readonly rockets: RocketsView;
   readonly road: RoadHud;
+  readonly lineup = new Lineup(this);
   /** A leg is over; said a moment after it ends. */
   onLeg: (r: LegResult) => void = () => {};
   trip: Trip | undefined;
@@ -326,6 +328,12 @@ export class Game {
       q.update(r.view, dt);
       this.drawRope(q, r.view, false, dt);
     }
+    if (this.lineup.on) {
+      // On the menu the squad stands in for whoever is really there.
+      this.me.skin.root.setEnabled(false);
+      for (const q of this.soldiers.values()) q.skin.root.setEnabled(false);
+      this.lineup.update(dt);
+    }
     this.drawRope(this.me, v, first, dt);
     for (let i = this.hooksUsed; i < 8; i++) this.hooks[i].setEnabled(false);
     this.hooksUsed = 0;
@@ -370,7 +378,7 @@ export class Game {
     }
     if (me.alive && isDown(this.session.s) && this.beep <= 0) { this.beep = 1.1; this.sound.play('dry_fire', 0.4, 2.2); }
   }
-  private stopCasting(q: Soldier): void { for (const m of q.meshes) this.stage.shadows.removeShadowCaster(m); }
+  stopCasting(q: Soldier): void { for (const m of q.meshes) this.stage.shadows.removeShadowCaster(m); }
 
   /** How far the shoulder camera is out: the simulation's own value, or fully out when dead. */
   private boom = 0;
@@ -412,11 +420,11 @@ export class Game {
     cam.fov = this.fov;
     this.input.zoom = zoom ** 1.3;
     if (this.orbit) {
-      const [yaw, pitch, d] = this.orbit;
+      const [yaw, pitch, d] = this.orbit, v = this.lineup.on ? this.lineup.at : this.session.self;
       cam.position.set(v.x - Math.sin(yaw) * Math.cos(pitch) * d, v.y + 1 + Math.sin(pitch) * d, v.z - Math.cos(yaw) * Math.cos(pitch) * d);
       cam.rotation.set(pitch, yaw, 0);
-      // Behind the menu the crew stands to the right of it.
-      if (this.beside) { cam.position.x -= Math.cos(yaw) * this.beside; cam.position.z += Math.sin(yaw) * this.beside; }
+      // Behind the menu the squad stands to the right of it, seen through a longer lens.
+      if (this.beside) { cam.fov = this.fov = 0.6; cam.position.x -= Math.cos(yaw) * this.beside; cam.position.z += Math.sin(yaw) * this.beside; }
     }
     cam.computeWorldMatrix();
   }
@@ -872,9 +880,9 @@ export class Game {
   private hideNav(): void { for (const m of this.navLines) m.dispose(); this.navLines = []; this.ways?.dispose(); this.ways = null; }
   private readonly aimAt = newAim();
   private readonly stopAt = { x: 0, y: 0, z: 0 };
-  private readonly onScreen = { x: 0, y: 0 };
+  readonly onScreen = { x: 0, y: 0 };
   /** World point to CSS pixels in `onScreen`; false when behind the camera. */
-  private project(p: { x: number; y: number; z: number }): boolean {
+  project(p: { x: number; y: number; z: number }): boolean {
     const cam = this.stage.camera;
     hookV.set(p.x, p.y, p.z);
     cam.getViewMatrix().multiplyToRef(cam.getProjectionMatrix(), hookM);

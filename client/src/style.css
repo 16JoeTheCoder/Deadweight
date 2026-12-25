@@ -139,12 +139,12 @@ kbd { display: inline-block; font: inherit; font-weight: 800; min-width: 1.1em; 
 .figure [data-hurt='1'] { fill: #e0a33c; } .figure [data-hurt='2'] { fill: #dd5a2b; } .figure [data-hurt='3'] { fill: #7c2415; }
 .figure .off { fill: none; stroke: #fff5; stroke-dasharray: 2 2; }
 
-.menu { position: fixed; inset: 0; display: flex; gap: 48px; align-items: flex-start; padding: 7vh 5vw; box-sizing: border-box; overflow: auto; background: linear-gradient(90deg, #17110bf5 0, #17110bd0 38%, #17110b00 78%); font-size: 14px; scrollbar-color: var(--seam) #0000; }
+.menu { position: fixed; inset: 0; display: flex; gap: 48px; align-items: flex-start; padding: 7vh 5vw; box-sizing: border-box; overflow: auto; background: linear-gradient(90deg, #17110bf0 0, #17110bb0 32%, #17110b00 50%); font-size: 14px; scrollbar-color: var(--seam) #0000; }
 .menu.settings { background: #17110be8; }
 .menu .col { display: grid; gap: 10px; width: 340px; flex: none; }
 .menu input:focus-visible, .truck :focus-visible, .endcard :focus-visible { outline: 2px solid var(--amber); outline-offset: 2px; }
-.logo { display: block; width: min(560px, 80vw); height: auto; color: var(--cream); }
-.home { width: min(560px, 90vw); min-height: 86vh; display: flex; flex-direction: column; justify-content: space-between; gap: 5vh; }
+.logo { display: block; width: 100%; height: auto; color: var(--cream); }
+.home { width: min(440px, 90vw); min-height: 86vh; display: flex; flex-direction: column; justify-content: space-between; gap: 5vh; }
 .home button { display: flex; align-items: center; gap: 14px; background: #2a1f14e6; border: 0; padding: 14px 18px; font-size: 17px; font-weight: 700; transition: background .15s, color .15s; }
 .home button b { display: block; font-weight: 800; } .home button small { display: block; font-size: 13px; font-weight: 500; color: var(--dust); margin-top: 1px; }
 .home button:hover, .home button:focus-visible { background: var(--amber); color: var(--ink); outline: none; }
@@ -160,6 +160,9 @@ kbd { display: inline-block; font: inherit; font-weight: 800; min-width: 1.1em; 
 .home .more hr { width: 1px; height: 22px; border: 0; background: #f4ead840; margin: 0 8px; }
 .home .list { display: grid; gap: 6px; width: 300px; margin: auto 0; } .home .go { background: #c98b3a; color: var(--ink); font-size: 24px; padding: 20px 18px; }
 
+.home .head { display: grid; gap: 16px; } .home .name { display: flex; align-items: center; gap: 12px; background: #17110bcc; box-shadow: inset 0 0 0 1px var(--seam); padding: 0 14px; font-size: 17px; } .home .name:focus-within { box-shadow: inset 0 0 0 2px var(--amber); }
+.home input { flex: 1; min-width: 0; font: inherit; font-weight: 700; color: var(--cream); background: none; border: 0; padding: 12px 0; outline: none; } .home .name input:focus-visible { outline: none; } .home input::placeholder { color: #a8957a; font-weight: 500; }
+.lineup div { position: fixed; left: 0; top: 0; display: flex; align-items: center; gap: 6px; font-size: 14px; color: var(--cream); white-space: nowrap; text-shadow: 0 1px 3px #000c; pointer-events: none; } .lineup .you { font-size: 19px; color: var(--amber); } .lineup .bot { color: #e3d4b6; font-weight: 500; } .lineup .ok { color: #a6d47c; }
 .truck { position: fixed; inset: 0; box-sizing: border-box; padding: 18px 3vw; display: grid; grid-template-rows: auto minmax(210px, 1fr) minmax(250px, 1.05fr); gap: 14px; background: var(--ink); font-size: 14px; overflow: auto; }
 .truck[hidden], .endcard[hidden] { display: none; }
 .truck button { font: inherit; color: var(--cream); background: var(--hide); border: 0; cursor: pointer; padding: 8px 10px; } .truck button:disabled { cursor: default; opacity: .4; }

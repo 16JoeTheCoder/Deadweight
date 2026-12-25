@@ -1,4 +1,5 @@
 // Start menu, pause menu, settings and the test-mode panels. Plain DOM over the canvas; nothing here touches the simulation.
+import { legOf } from '@shared/match';
 import { GRAPPLE } from '@shared/tuning';
 import { Bench } from './bench';
 import type { Game, Mode, DummyKind } from './game';
@@ -9,9 +10,11 @@ import { choices, depart, finishLeg, newRun, setupFor } from '@shared/run';
 import type { LegResult, RoadMode } from '@shared/road-types';
 import { STOCK_LOADOUT, decode, partOf, type Build } from '@shared/gunsmith';
 import { PARTS } from '@shared/parts';
-import { ACTIONS, ACTION_LIST, GRAPPLE_STOCK, bind, canBind, keyName, resetBinds, save, settings, type Action } from './settings';
+import { NAME, ACTIONS, ACTION_LIST, GRAPPLE_STOCK, bind, canBind, keyName, resetBinds, save, settings, type Action } from './settings';
 
 /** What there is to play. The road comes first and largest; the last three are for practice. */
+/** Roadsides wide enough for the squad to stand abreast. */
+const SCENES = [[11, 'wadi'], [31, 'wadi'], [50, 'checkpoint'], [72, 'town'], [107, 'wadi'], [124, 'town'], [133, 'depot'], [139, 'wadi'], [142, 'checkpoint'], [143, 'wadi'], [144, 'town'], [150, 'checkpoint'], [164, 'town'], [190, 'checkpoint']] as const;
 const PRACTICE: [Mode, Icon, string][] = [['range', 'range', 'Range'], ['yard', 'yard', 'Grapple'], ['sandbox', 'sandbox', 'Sandbox']];
 const el = <K extends keyof HTMLElementTagNameMap>(tag: K, cls = '', text = ''): HTMLElementTagNameMap[K] => Object.assign(document.createElement(tag), { className: cls, textContent: text });
 const button = (text: string, on: () => void, cls = ''): HTMLButtonElement => { const b = el('button', cls, text); b.type = 'button'; b.onclick = on; return b; };
@@ -78,13 +81,22 @@ export class Menu {
   private scene(on: boolean): void {
     const { game } = this;
     document.body.classList.toggle('home-up', on);
-    if (!on) { game.orbit = null; game.beside = 0; return; }
+    if (!on) { game.orbit = null; game.beside = 0; game.lineup.hide(); return; }
+    this.squad();
     if (game.orbit) return;
-    // By day and in clear air, so that you can see them.
-    const [seed, kind] = ([[6, 'town'], [9, 'town'], [12, 'town'], [18, 'town'], [24, 'town'], [4, 'depot'], [10, 'depot'], [22, 'depot']] as const)[Math.floor(Math.random() * 8)];
+    // By day, in clear air, with room to stand.
+    const [seed, kind] = SCENES[Math.floor(Math.random() * SCENES.length)];
     game.start('road', { leg: { seed, node: 0, kind, act: 1 }, road: { mode: 'road', heat: 0, crew: newRun(seed, []).crew, contract: null, nicknames: {} } });
     game.mode = null;
-    game.orbit = [game.input.yaw + Math.PI + 0.45, 0.05, 4.6]; game.beside = 1.5;
+    // Down the road from the gate, looking back at it, with the sun on their faces.
+    const { start: q } = legOf({ seed, node: 0, kind, act: 1 });
+    game.lineup.at = { x: q.x + Math.sin(q.yaw) * 7.4, y: q.y, z: q.z + Math.cos(q.yaw) * 7.4, yaw: q.yaw + Math.PI };
+    game.orbit = [q.yaw, 0.02, 6.6]; game.beside = 1.45;
+  }
+  /** Who stands there: you, and the machines of the run in progress as they are, missing arms and all. */
+  private squad(): void {
+    const crew = runs.run?.crew ?? newRun(1, []).crew, nick = runs.run?.nicknames ?? {};
+    this.game.lineup.show(crew.filter((c) => c.slot === 0 || c.state === 'body').map((c) => (c.slot ? { name: nick[c.slot] ?? c.name, bot: true, mask: c.mask } : { name: settings.name, you: true, mask: c.state === 'body' ? c.mask : undefined })));
   }
   play(mode?: Mode): void {
     this.scene(false);
@@ -170,7 +182,13 @@ export class Menu {
       list.append(pick('', 'settings', 'Settings', '', () => this.show('settings')), pick('', 'leave', 'Menu', '', leave));
       box.append(list);
     } else {
-      box.insertAdjacentHTML('beforeend', logo());
+      const head = el('div', 'head'), who = el('label', 'name'), field = Object.assign(document.createElement('input'), { value: settings.name, maxLength: NAME, placeholder: 'Your name', spellcheck: false, autocomplete: 'off' });
+      field.setAttribute('aria-label', 'Your name');
+      field.oninput = () => { settings.name = field.value.trim(); save(); this.squad(); };
+      field.onkeydown = (e) => { e.stopPropagation(); if (e.key === 'Enter') box.querySelector<HTMLElement>('.main')?.focus(); };
+      who.innerHTML = icon('people'); who.append(field);
+      head.innerHTML = logo(); head.append(who); box.append(head);
+      if (!settings.name) setTimeout(() => field.focus(), 0);
       const modes = el('div', 'modes'), next = r && r.node >= 0 ? `${r.route[r.node].column + 1}/6` : '';
       // How far the run has come, as the row of places passed.
       const way = r && r.done.length ? `<span class="way">${r.done.map((n) => icon(PLACE[r.route[n].kind][0])).join('')}${choices(r).length ? icon('road', 'now') : ''}</span>` : 'Get your crew home';
@@ -178,7 +196,7 @@ export class Menu {
       if (next) main.append(el('em', '', next));
       modes.append(main);
       if (r) { const b = pick('fresh', 'fresh', 'New run', '', () => { if (b.classList.contains('sure')) { runs.begin(); this.road(); } else { b.classList.add('sure'); b.querySelector('b')!.textContent = 'Drop this run?'; } }); modes.append(b); }
-      modes.append(pick('mode', 'extract', 'Extraction', 'Grab it, get out', () => this.single('extract')), pick('mode', 'holdout', 'Holdout', 'Keep the lights on', () => this.single('holdout')), pick('mode', 'skirmish', 'Skirmish', 'Five waves', () => this.play('skirmish')));
+      modes.append(pick('mode', 'extract', 'Extraction', 'Grab it, get out', () => this.single('extract')), pick('mode', 'holdout', 'Holdout', 'Last stand', () => this.single('holdout')), pick('mode', 'skirmish', 'Skirmish', 'Five waves', () => this.play('skirmish')));
       const more = el('div', 'more');
       for (const [id, i, name] of PRACTICE) more.append(pick('', i, name, '', () => this.play(id)));
       more.append(el('hr'), pick('', 'guns', 'Guns', '', () => this.smith()), pick('', 'settings', 'Settings', '', () => this.show('settings')));
@@ -187,7 +205,7 @@ export class Menu {
     this.root.append(box);
     if (paused && game.mode === 'yard') this.root.append(this.tuning());
     if (paused && game.mode === 'sandbox') this.root.append(this.sandbox());
-    box.querySelector<HTMLElement>('.go, .main')?.focus({ preventScroll: true });
+    if (paused || settings.name) box.querySelector<HTMLElement>('.go, .main')?.focus({ preventScroll: true });
   }
   private smith(): void { this.root.hidden = true; void this.game.sound.start(); this.bench.owned = null; this.bench.show(); }
 
