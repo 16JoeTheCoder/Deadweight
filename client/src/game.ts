@@ -10,7 +10,7 @@ import { SceneInstrumentation } from '@babylonjs/core/Instrumentation/sceneInstr
 import { lineOfFire, newAim, shoulder, solveAim } from '@shared/aim';
 import { Bullets } from '@shared/bullets';
 import { Collider, newTrace, type Level, type Mat } from '@shared/collide';
-import { levelOf, tune, type DummyKind, type Mode } from '@shared/match';
+import { legOf, levelOf, type LegSpec, tune, type DummyKind, type Mode } from '@shared/match';
 import { Act, Btn, DARK, Ev, Kit, Upgrade, FULL_BODY_MASK, LimbBit, MOVE_NAMES, Move, Op, PartMode, Rope, Use, isPlate, type GameEvent, machine, allied } from '@shared/contracts';
 import { clamp, lerp, smooth, wrapAngle } from '@shared/math';
 import { ClientSession, newView, type View } from '@shared/net';
@@ -31,9 +31,9 @@ import { keyName, settings } from './settings';
 import { Arms, GunRig, Models, Soldier } from './soldier';
 import { propsOf } from './props';
 import { RocketsView } from './rockets';
-import { buildLevelMesh, useDrawList, type Stage } from './stage';
+import { LevelView, useDrawList, type Stage } from './stage';
 
-export interface NetOptions { rttMs: number; lossPct: number; bots: number; wave?: number }
+export interface NetOptions { rttMs: number; lossPct: number; bots: number; wave?: number; leg?: LegSpec }
 export type { DummyKind, Mode };
 interface Loose { id: number; owner: number; bit: number; mesh: Mesh; rot: Quaternion; axis: Vector3; spin: number; x: number; y: number; z: number; dock: number; bled: boolean; gun?: GunRig; /** Which way it was built. */ yaw: number }
 
@@ -57,7 +57,7 @@ export class Game {
   me!: Soldier;
   mode: Mode | null = null;
   level!: Level;
-  private levelMesh: Mesh | null = null;
+  private view: LevelView | null = null;
   private col!: Collider;
   /** Third person when true. */
   third = false;
@@ -168,17 +168,19 @@ export class Game {
     this.tails.clear();
     this.acc = 0;
     this.message = '';
-    const level = levelOf(mode), { net } = this;
+    const { net } = this, leg = mode === 'road' ? net.leg ?? { seed: 1, node: 0, kind: 'town' as const, act: 1 as const } : undefined, level = levelOf(mode, leg);
     if (level !== this.level) {
-      if (this.levelMesh) { this.stage.shadows.removeShadowCaster(this.levelMesh); this.levelMesh.material?.dispose(); this.levelMesh.dispose(); }
-      this.levelMesh = buildLevelMesh(this.stage, [...level.brushes, ...propsOf(level)]);
+      this.view?.dispose();
+      this.view = new LevelView(this.stage, [...level.brushes, ...propsOf(level)]);
     }
+    const made = leg && legOf(leg);
+    this.stage.mood(made?.time ?? 'day', made?.weather ?? 'clear');
     this.mode = mode;
     this.squad.reset(mode === 'skirmish');
     this.input.onMove = null;
     this.level = level;
     this.col = this.gore.col = new Collider(level.brushes);
-    this.link.start({ mode, rttMs: net.rttMs, lossPct: net.lossPct, bots: net.bots, wave: net.wave, seed: Math.floor(Math.random() * 1e9), rules: this.rules, tuning: { GRAPPLE: { ...GRAPPLE } } });
+    this.link.start({ mode, rttMs: net.rttMs, lossPct: net.lossPct, bots: net.bots, wave: net.wave, leg, seed: Math.floor(Math.random() * 1e9), rules: this.rules, tuning: { GRAPPLE: { ...GRAPPLE } } });
     this.session = new ClientSession(level, this.col, this.link);
     this.session.onEvent = (e) => this.event(e);
     this.me = new Soldier(this.models, 0, 0, true);
@@ -290,6 +292,8 @@ export class Game {
     this.drawTracers(alpha);
     this.rockets.update(this.held ? 0 : dt);
     this.warn(dt);
+    this.stage.follow(this.cam.x, this.cam.z);
+    this.view?.update(this.cam.x, this.cam.z, settings.graphics === 'low');
     this.drawBeams(first);
     if (this.navShown) this.showNav();
     if (v.alive && !this.held) { const go = Math.hypot(v.vx, v.vy, v.vz); if (go > 15) this.fx.rush(v.vx, v.vy, v.vz, clamp((go - 15) / 18, 0, 1)); }

@@ -5,16 +5,33 @@ import { Skirmish } from './skirmish.ts';
 import { LIMB_NAMES, LimbBit, Move, Op } from './contracts.ts';
 import type { Level } from './collide.ts';
 import { COMPOUND } from './compound.ts';
+import { Mind } from './ai.ts';
 import { YARD } from './yard.ts';
+import { makeLeg, type Leg, type LegKind } from './gen/leg.ts';
 import { Loopback, ServerHost } from './net.ts';
 import type { Rules } from './player.ts';
 import { DT, TICK_HZ, TUNING } from './tuning.ts';
 import { Brains, World, type Player } from './world.ts';
 
-export type Mode = 'range' | 'yard' | 'sandbox' | 'skirmish';
-export const MODES: readonly Mode[] = ['range', 'yard', 'sandbox', 'skirmish'];
+export type Mode = 'range' | 'yard' | 'sandbox' | 'skirmish' | 'road';
+export const MODES: readonly Mode[] = ['range', 'yard', 'sandbox', 'skirmish', 'road'];
+/** Names a generated leg: both sides build it from this. */
+export interface LegSpec { seed: number; node: number; kind: LegKind; act: 1 | 2 }
 export type DummyKind = 'still' | 'walking' | 'armoured' | 'friend';
-export const levelOf = (mode: Mode): Level => (mode === 'yard' ? YARD : COMPOUND);
+/** How much of a clear day's range is left to anybody's eyes. */
+const SIGHT = { day: 1, dusk: 0.85, night: 0.5, clear: 1, dust: 0.55, rain: 0.8 };
+let made: { key: string; leg: Leg } | null = null;
+/** The leg for these numbers; the last one is kept. */
+export function legOf(s: LegSpec): Leg {
+  const key = `${s.seed}/${s.node}/${s.kind}/${s.act}`;
+  if (made?.key !== key) {
+    const leg = makeLeg(s.seed, s.node, s.kind, s.act);
+    leg.level.chassis = leg.chassis; leg.level.cameras = leg.cameras;
+    made = { key, leg };
+  }
+  return made.leg;
+}
+export const levelOf = (mode: Mode, leg?: LegSpec): Level => (leg ? legOf(leg).level : mode === 'yard' ? YARD : COMPOUND);
 
 export interface MatchOptions {
   mode: Mode; rttMs: number; lossPct: number;
@@ -23,6 +40,8 @@ export interface MatchOptions {
   seed?: number;
   /** Skirmish: begin at this wave. */
   wave?: number;
+  /** The generated leg to play on, instead of a fixed level. */
+  leg?: LegSpec;
   rules: Partial<Rules>;
   /** Numbers of `TUNING` that differ from the shipped ones. */
   tuning: Record<string, Record<string, number>>;
@@ -53,8 +72,10 @@ export class Match {
   constructor(o: MatchOptions) {
     this.mode = o.mode;
     for (const [g, values] of Object.entries(o.tuning)) for (const [k, v] of Object.entries(values)) tune(g, k, v);
-    const level = levelOf(o.mode), w = this.world = new World(level);
+    const level = levelOf(o.mode, o.leg), w = this.world = new World(level);
     Object.assign(w.rules, o.rules);
+    const leg = o.leg && legOf(o.leg);
+    Mind.sight = leg ? SIGHT[leg.time] * SIGHT[leg.weather] : 1;
     this.host = new ServerHost(w);
     this.link = new Loopback(o.rttMs / 2000, o.lossPct / 100);
     this.host.join(this.link.server, 0, level.spawn);

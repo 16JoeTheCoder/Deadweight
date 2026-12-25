@@ -94,7 +94,8 @@ const EVENTS = 512;
 /** How close to a locker counts. */
 const RESUPPLY = 2.2;
 /** Metres from the middle; further out the wire format runs out of room. */
-const BOUNDS = 140;
+/** Half the width of the world. Positions are sent with 16 bits at 200 steps a metre, which reaches 163 m. */
+export const BOUNDS = 158;
 
 export const newCmd = (): Cmd => ({ seq: 0, mx: 0, mz: 0, yaw: 0, pitch: 0, buttons: 0, slot: 0, op: 0, opArg: 0, viewTick: -1 });
 

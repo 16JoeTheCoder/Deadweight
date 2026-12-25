@@ -6,6 +6,7 @@ import { ACTIONS, ACTION_LIST, GRAPPLE_STOCK, bind, canBind, keyName, resetBinds
 
 const MODES: [Mode, string, string][] = [
   ['skirmish', 'Skirmish', 'Your machines and a fireteam against five waves.'],
+  ['road', 'Road, one leg', 'A stretch of generated country. Nobody shoots yet.'],
   ['range', 'Range', 'The desert compound with still targets. Nobody shoots.'],
   ['yard', 'Grapple Yard', 'Towers, gaps, overhangs and swing bars, with live tuning.'],
   ['sandbox', 'Sandbox', 'An empty compound. Add dummies one at a time.'],

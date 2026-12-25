@@ -148,3 +148,10 @@ Resume from the first item not listed here.
 - Item 25 done: four gestures on `Z`, three tempers for squad callouts, and friendly fire that costs a limb at worst.
 - Item 26 skipped: standing on each other needs moving floors in the prediction code, which is not cheap.
 - The level generator for Slice 5 came in early (`shared/gen`), because training on one map taught habits for one map.
+
+## Slice 5 progress
+Resume from the first item not listed here.
+- Items 1 to 3 done: the world reaches 158 m each way, with a network test at the far corner; the compound is unchanged by hash; big levels are drawn in 50 m chunks, and only near ones cast shadows. Eight generated legs drew at 60 fps with 72 to 85 draws, no other bodies present.
+- Items 4 to 6 done (built during Slice 4): 31 blocks, legs that are the same twice over 200 seeds, and checks on foot. A leg has 1,632 to 2,745 brushes. The check takes about 95 ms, on top of about 20 ms to build.
+- Item 7 done in part: time of day and weather change the light and how far fighters see. The enemy mix and twists come with the mission.
+- `?mode=road&leg=7&kind=wadi&act=1` opens one leg.
