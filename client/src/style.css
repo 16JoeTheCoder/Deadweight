@@ -113,3 +113,10 @@ canvas { display: block; width: 100%; height: 100%; outline: none; }
 .bench .foot .slide { grid-template-columns: auto 120px; margin: 0; }
 .bench .foot .main:not(:disabled) { background: #c98b3a; border-color: #ffd894; color: #1d140a; }
 .bench .say { position: absolute; left: 0; right: 0; bottom: 104px; margin: auto; width: fit-content; max-width: 460px; text-align: center; font-size: 15px; pointer-events: none; text-shadow: 0 1px 3px #000; }
+@media (max-width: 1150px) {
+  .bench { grid-template-columns: 236px 1fr 172px; gap: 8px; padding: 8px; font-size: 12px; }
+  .bench .node { grid-template-columns: 70px 1fr; padding: 1px 4px; }
+  .bench .foot input:not([type=range]) { width: 110px; }
+}
+.bench .node.missing.on b { color: #a02c06; }
+.bench .tree, .bench .fits { align-self: start; max-height: 100%; box-sizing: border-box; }

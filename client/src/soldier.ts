@@ -630,8 +630,8 @@ const CARRY_LONG = hold(-0.13, -0.14, 0.14, -1.02, 0.12, -0.12), CARRY_PISTOL = 
 const EYE = [0, 1.64, 0.12];
 /** Hip, aimed eye distance from the rear sight, and sprint holds, per kind of gun. */
 const FP = {
-  rifle: { hip: hold(0.115, -0.2, 0.36, 0, 0, 0), run: hold(0.085, -0.235, 0.27, -0.92, -0.1, 0.12), push: 0.24 },
-  pump: { hip: hold(0.115, -0.175, 0.35, 0, 0, 0), run: hold(0.085, -0.225, 0.27, -0.92, -0.1, 0.12), push: 0.32 },
+  rifle: { hip: hold(0.115, -0.2, 0.36, 0, 0, 0), run: hold(0.12, -0.31, 0.3, -0.86, -0.1, 0.12), push: 0.24 },
+  pump: { hip: hold(0.115, -0.175, 0.35, 0, 0, 0), run: hold(0.12, -0.3, 0.3, -0.86, -0.1, 0.12), push: 0.32 },
   pistol: { hip: hold(0.09, -0.155, 0.43, 0, -0.03, 0), run: hold(0.07, -0.18, 0.34, -0.85, -0.08, 0.05), push: 0.05 },
 };
 /** Eye to sight: arms out for a pistol, close behind a scope, otherwise where the stock puts the head. */

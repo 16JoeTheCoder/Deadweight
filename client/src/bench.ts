@@ -12,6 +12,7 @@ import { TransformNode } from '@babylonjs/core/Meshes/transformNode';
 import { Scene } from '@babylonjs/core/scene';
 import { PRESETS, boltOf, clone, decode, defOf, encode, faults, loadout, misfit, modelOf, partOf, type Build, type WeaponDef } from '@shared/gunsmith';
 import { KINDS, PARTS, type Part, type Slot } from '@shared/parts';
+import { GUN } from '@shared/tuning';
 import type { Game } from './game';
 import { Armoury, glassMaterial, gunMaterial } from './guns';
 import { save, settings } from './settings';
@@ -28,9 +29,9 @@ const OFF: Partial<Record<Part['kind'], [number, number, number]>> = {
 };
 interface Piece { path: string; part: Part; node: TransformNode; meshes: Mesh[]; home: Vector3; off: Vector3; /** 1 while coming on or going away, 0 in place. */ out: number; leaving: boolean; radius: number }
 
-/** The numbers: label, value, text, whether more is better, and the value of a full bar. The first eight always show. */
+/** The numbers, recoil as a robot feels it: label, value, text, whether more is better, and the value of a full bar. The first eight always show. */
 const ROWS: [string, (d: WeaponDef) => number, (v: number) => string, boolean, number][] = [
-  ['Recoil', (d) => d.kickP * 1000, (v) => v.toFixed(1), false, 30],
+  ['Recoil', (d) => d.kickP * 1000 * GUN.robotSteady, (v) => v.toFixed(1), false, 22],
   ['Handling', (d) => d.ergo, (v) => v.toFixed(0), true, 100],
   ['Aim time', (d) => d.adsTime * 1000, (v) => `${v.toFixed(0)} ms`, false, 400],
   ['Spread', (d) => d.moa, (v) => `${v.toFixed(v < 10 ? 2 : 0)} MOA`, false, 10],
@@ -38,7 +39,7 @@ const ROWS: [string, (d: WeaponDef) => number, (v: number) => string, boolean, n
   ['Fire rate', (d) => 60 / d.interval, (v) => v.toFixed(0), true, 1000],
   ['Magazine', (d) => d.mag, (v) => v.toFixed(0), true, 100],
   ['Reload', (d) => (d.shell || d.reload), (v) => `${v.toFixed(2)} s`, false, 5],
-  ['Side recoil', (d) => d.kickY * 1000, (v) => v.toFixed(1), false, 15],
+  ['Side recoil', (d) => d.kickY * 1000 * GUN.robotSteady, (v) => v.toFixed(1), false, 11],
   ['Hip spread', (d) => d.hip * 1000, (v) => v.toFixed(1), false, 50],
   ['Velocity', (d) => d.speed, (v) => `${v.toFixed(0)} m/s`, true, 1000],
   ['Heat', (d) => d.heat * 100, (v) => `${v.toFixed(2)} %`, false, 8],
@@ -317,7 +318,7 @@ export class Bench {
     this.change(b, 'off');
     
   }
-  private undo(): void { const b = this.past.pop(); if (!b) return; this.build = b; if (this.sel && !this.mount(this.sel)) this.sel = ''; this.sync(true); this.game.sound.play('switch', 0.4, 0.8); this.render(); }
+  private undo(): void { const b = this.past.pop(); if (!b) return; this.build = b; if (this.sel && !this.mount(this.sel)) this.sel = ''; this.say.textContent = ''; this.sync(true); this.game.sound.play('switch', 0.4, 0.8); this.render(); }
   private choose(path: string): void { if (path === '-') return; this.sel = path; if (this.alone) this.focus(); this.render(); this.game.sound.play('switch', 0.15, 1.5); }
   private explode(to: number): void { this.apart = to; if (this.alone) this.focus(); else this.recentre(); this.render(); }
   private inspect(on: boolean): void { this.alone = on && !!this.node(this.sel); if (this.alone) this.focus(); else this.recentre(); this.render(); }
@@ -408,7 +409,7 @@ export class Bench {
   private renderFoot(): void {
     const bad = faults(this.build), row = el('div', 'row'), name = el('input');
     const carried = encode(this.build).join() === settings.loadout[this.carry].join();
-    const eq = button(carried ? 'Equipped' : 'Equip', () => this.equip(), 'main');
+    const eq = button(bad.length ? bad[0].replace(/\.$/, '') : carried ? 'Equipped' : 'Equip', () => this.equip(), 'main');
     eq.disabled = carried || bad.length > 0;
     const off = button('Remove', () => this.remove()); off.disabled = !this.sel || !this.node(this.sel);
     const un = button('Undo', () => this.undo()); un.disabled = !this.past.length;
