@@ -74,7 +74,7 @@ export function createStage(canvas: HTMLCanvasElement): Stage {
   const flash = new PointLight('flash', Vector3.Zero(), scene);
   flash.diffuse = new Color3(1, 0.75, 0.4);
   flash.specular = Color3.Black();
-  flash.range = 9;
+  flash.range = 6;
   flash.intensity = 0;
 
   const solid = new StandardMaterial('solid', scene);

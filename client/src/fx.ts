@@ -141,7 +141,10 @@ export class Effects {
 
   muzzle(x: number, y: number, z: number, dx: number, dy: number, dz: number, weapon: number, scale: number): void {
     const s = (weapon === 1 ? 1.5 : weapon === 2 ? 0.7 : 1) * scale, j = () => (Math.random() - 0.5) * 0.6;
-    this.spawn(Cell.MUZZLE + Math.floor(Math.random() * 3), true, x + dx * 0.06, y + dy * 0.06, z + dz * 0.06, 0, 0, 0, 0.13 * s, 1.5, 0.045, 1, 0.8, 0.5, 1);
+    // The flame points along the barrel as seen on screen, or up when looking straight down it.
+    const m = this.stage.camera.getWorldMatrix().m, right = dx * m[0] + dy * m[1] + dz * m[2], up = dx * m[4] + dy * m[5] + dz * m[6], flat = Math.hypot(right, up), o = 0.04 + 0.05 * s * flat, lift = 0.09 * s * (1 - flat);
+    this.spawn(Cell.MUZZLE + Math.floor(Math.random() * 3), true, x + dx * o + m[4] * lift, y + dy * o + m[5] * lift, z + dz * o + m[6] * lift, 0, 0, 0, 0.18 * s, 2, 0.05, 1, 0.85, 0.6, 1);
+    this.spin[this.n - 1] = flat > 0.35 ? Math.atan2(-right, up) : j() * 0.8;
     this.spawn(Cell.GLOW, true, x, y, z, 0, 0, 0, 0.3 * s, 0, 0.05, 1, 0.6, 0.25, 0.5);
     for (let k = 0; k < 2; k++) this.spawn(Cell.SMOKE + k, false, x + dx * 0.1, y + dy * 0.1, z + dz * 0.1, dx * 2 + j(), dy * 2 + 0.5 + j(), dz * 2 + j(), 0.05 * s, 0.7, 0.4 + Math.random() * 0.25, 0.75, 0.7, 0.62, 0.2, -0.5, 3);
     this.stage.flash.position.set(x, y, z);
@@ -154,7 +157,7 @@ export class Effects {
     for (let i = 0; i < (small ? 1 : 3); i++) this.spawn(Cell.SMOKE + (i & 1), false, x + nx * 0.05, y + ny * 0.05, z + nz * 0.05, nx * 1.6 + j(1), ny * 1.6 + 0.4 + j(1), nz * 1.6 + j(1), 0.07 * k, 0.9 * k, 0.5 + Math.random() * 0.4, r, g, b, metal ? 0.2 : 0.5, 0.6, 3.5);
     if (!metal && !small) this.spawn(Cell.DIRT + Math.floor(Math.random() * 3), false, x + nx * 0.06, y + ny * 0.06, z + nz * 0.06, nx * 2.4, ny * 2.4 + 0.8, nz * 2.4, 0.09, 1.1, 0.28, r * 0.8, g * 0.8, b * 0.8, 0.85, -4, 2);
     for (let i = 0; i < (metal ? 7 : small ? 1 : 3); i++) this.spawn(Cell.STREAK, true, x, y, z, nx * 5 + j(7), ny * 5 + j(7), nz * 5 + j(7), 0.012, 0, 0.14 + Math.random() * 0.2, 1, 0.72, 0.35, metal ? 1 : 0.6, -12, 1, 0.03);
-    this.decal(x, y, z, nx, ny, nz, Cell.HOLE + (Math.random() > 0.5 ? 1 : 0), metal ? 0.045 : 0.075 * k + 0.015, 1, 1, 1);
+    this.decal(x, y, z, nx, ny, nz, Cell.HOLE + (Math.random() > 0.5 ? 1 : 0), metal ? 0.045 : 0.075 * k + 0.015, r * 0.5, g * 0.5, b * 0.5);
   }
   /** Cloth-and-plate dust where a body is hit. No blood in this game. */
   bodyHit(x: number, y: number, z: number, dx: number, dy: number, dz: number, plate: boolean): void {
@@ -234,11 +237,13 @@ export class Effects {
     }
     this.ropes = 0;
     this.flashT -= dt;
-    this.stage.flash.intensity = this.flashT > 0 ? 1.4 : 0;
+    this.stage.flash.intensity = Math.max(0, this.flashT) * 11;
   }
   private kill(i: number): void {
     const l = --this.n;
     if (i === l) return;
-    for (const a of [this.x, this.y, this.z, this.vx, this.vy, this.vz, this.size, this.grow, this.life, this.full, this.r, this.g, this.b, this.a, this.spin, this.grav, this.drag, this.streak, this.cell, this.add]) a[i] = a[l];
+    for (const a of this.floats) a[i] = a[l];
+    this.cell[i] = this.cell[l]; this.add[i] = this.add[l];
   }
+  private readonly floats = [this.x, this.y, this.z, this.vx, this.vy, this.vz, this.size, this.grow, this.life, this.full, this.r, this.g, this.b, this.a, this.spin, this.grav, this.drag, this.streak];
 }

@@ -9,7 +9,7 @@ import { VertexData } from '@babylonjs/core/Meshes/mesh.vertexData';
 import { FULL_BODY_MASK, LimbBit, Move, Rope, bitIndex } from '@shared/contracts';
 import { clamp, smooth, wrapAngle } from '@shared/math';
 import { legCount } from '@shared/player';
-import { GUN, MOVE, WEAPONS } from '@shared/tuning';
+import { GUN, WEAPONS } from '@shared/tuning';
 import type { View } from '@shared/net';
 import type { Assets, Clip, GunPoints, MeshData } from './assets';
 import { Pose, qEuler, qHand, qMul, qRot, type Q } from './pose';
@@ -579,4 +579,3 @@ export class Arms {
     pose.reach(J.upperarm_l, J.lowerarm_l, J.hand_l, J.clavicle_r, gx, gy, gz, -0.8, -0.8, wp[u] * 0, tmpQ);
   }
 }
-export const STANDING = MOVE.standHeight;

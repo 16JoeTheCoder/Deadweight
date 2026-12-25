@@ -293,7 +293,7 @@ export class Game {
       case Ev.FIRE: {
         const s = this.session.s, n = this.shots.shoot(e.who, e.other, e.bits, e.x, e.y, e.z, e.yaw, e.pitch, e.value);
         const cp = Math.cos(e.pitch), dx = Math.sin(e.yaw) * cp, dy = -Math.sin(e.pitch), dz = Math.cos(e.yaw) * cp;
-        const first = mine && this.boom < 0.35;
+        const first = mine && this.boom < 0.35 && !this.orbit;
         const rig = first ? this.arms.gun : body?.gun;
         if (rig && rig.weapon >= 0) rig.world('muzzle', w3); else { w3.x = e.x + dx * 0.5; w3.y = e.y + dy * 0.5; w3.z = e.z + dz * 0.5; }
         for (let k = this.shots.count - n; k < this.shots.count; k++) {
