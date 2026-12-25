@@ -29,8 +29,9 @@ export class Hud {
     this.cache.set(key, value);
     apply(value);
   }
-  toggleHelp(on = this.el.help.hidden): void {
+  toggleHelp(on: boolean = this.el.help.hidden === true): void {
     this.el.help.hidden = !on;
+    this.showInfo = on;
     if (on) this.el.help.replaceChildren(...ACTION_LIST.flatMap((a) => [Object.assign(document.createElement('b'), { textContent: keyName(settings.binds[a]) }), Object.assign(document.createElement('span'), { textContent: ACTIONS[a][0] })]));
   }
   hit(kill: boolean): void { this.markT = kill ? 0.45 : 0.2; this.el.mark.classList.toggle('kill', kill); }

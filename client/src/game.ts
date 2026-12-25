@@ -1,18 +1,18 @@
-// Ties a client session to the screen: one local server in this process, one player, and everything drawn from views.
+// Ties a client session to the screen: a local server in a worker, one player, and everything drawn from views.
 import type { Mesh } from '@babylonjs/core/Meshes/mesh';
 import { Quaternion, Vector3 } from '@babylonjs/core/Maths/math.vector';
 import { Matrix } from '@babylonjs/core/Maths/math';
 import { SceneInstrumentation } from '@babylonjs/core/Instrumentation/sceneInstrumentation';
 import { lineOfFire, newAim, shoulder, solveAim } from '@shared/aim';
 import { Bullets } from '@shared/bullets';
-import { newTrace, type Collider, type Level, type Mat } from '@shared/collide';
-import { COMPOUND } from '@shared/compound';
-import { YARD } from '@shared/yard';
+import { Collider, newTrace, type Level, type Mat } from '@shared/collide';
+import { levelOf, tune, type DummyKind, type Mode } from '@shared/match';
 import { Act, Btn, Ev, FULL_BODY_MASK, LimbBit, MOVE_NAMES, Move, Rope, isPlate, type GameEvent } from '@shared/contracts';
 import { clamp, lerp, smooth, wrapAngle } from '@shared/math';
-import { ClientSession, Loopback, ServerHost, type View } from '@shared/net';
+import { ClientSession, type View } from '@shared/net';
 import { aimPitch, aimYaw, ammoOf, findHook, newHook, wallSide } from '@shared/player';
-import { Brains, World, newCmd, type Player } from '@shared/world';
+import { newCmd } from '@shared/world';
+import { HostLink } from './link';
 import { DT, GRAPPLE, GUN, type WeaponDef } from '@shared/tuning';
 import { loadout } from '@shared/gunsmith';
 import type { Assets } from './assets';
@@ -27,8 +27,7 @@ import { Arms, Models, Soldier } from './soldier';
 import { buildLevelMesh, useDrawList, type Stage } from './stage';
 
 export interface NetOptions { rttMs: number; lossPct: number; bots: number }
-export type Mode = 'range' | 'yard' | 'sandbox';
-export type DummyKind = 'still' | 'walking' | 'armoured';
+export type { DummyKind, Mode };
 interface Loose { id: number; owner: number; bit: number; mesh: Mesh; rot: Quaternion; axis: Vector3; spin: number; x: number; y: number; z: number; dock: number; bled: boolean }
 
 const v3 = { x: 0, y: 0, z: 0 }, w3 = { x: 0, y: 0, z: 0 };
@@ -46,9 +45,7 @@ export class Game {
   readonly arms: Arms;
   readonly soldiers = new Map<number, Soldier>();
   // Everything about the current level; `start` replaces it.
-  world!: World;
-  host!: ServerHost;
-  link!: Loopback;
+  readonly link = new HostLink();
   session!: ClientSession;
   me!: Soldier;
   mode: Mode | null = null;
@@ -61,8 +58,12 @@ export class Game {
   orbit: [number, number, number] | null = null;
   /** Set by tests to step frames by hand. */
   paused = false;
+  private menuUp = true;
   /** A menu is up: draw, but let no time pass. */
-  held = true;
+  get held(): boolean { return this.menuUp; }
+  set held(on: boolean) { this.menuUp = on; this.hold(); }
+  /** The worker's world stands still whenever ours does. */
+  hold(): void { this.link.pause(this.menuUp || this.paused); }
   dummyKind: DummyKind = 'still';
   now = 0;
   simMs = 0;
@@ -107,7 +108,7 @@ export class Game {
     input.onAction = (a) => {
       if (a === 'camera') this.third = !this.third;
       else if (a === 'help') hud.toggleHelp();
-      else if (a === 'reset') this.world.respawn(this.player);
+      else if (a === 'reset') this.link.control({ k: 'respawn' });
       else if (a === 'spawn' && this.mode === 'sandbox') this.addDummy();
     };
     // Something to look at behind the start menu.
@@ -127,57 +128,50 @@ export class Game {
     this.tails.clear();
     this.acc = 0;
     this.message = '';
-    const level = mode === 'yard' ? YARD : COMPOUND, { net } = this;
+    const level = levelOf(mode), { net } = this;
     if (level !== this.level) {
       if (this.levelMesh) { this.stage.shadows.removeShadowCaster(this.levelMesh); this.levelMesh.material?.dispose(); this.levelMesh.dispose(); }
       this.levelMesh = buildLevelMesh(this.stage, level.brushes);
     }
     this.mode = mode;
     this.level = level;
-    this.world = new World(level);
-    this.col = this.gore.col = this.world.col;
-    this.host = new ServerHost(this.world);
-    this.link = new Loopback(net.rttMs / 2000, net.lossPct / 100);
-    const player = this.host.join(this.link.server, 0, level.spawn);
-    if (net.bots) for (let i = 0; i < net.bots; i++) this.world.add(i % 2 ? 1 : 2, { x: -8 + (i % 8) * 2.6, y: 0, z: -7 + (i % 3) * 3 + (i >> 3) * 5, yaw: 0 }, endless);
-    else if (mode !== 'sandbox') level.dummies.forEach((d, i) => this.world.add(1, d, Brains.dummy(i === 2), true));
-    this.session = new ClientSession(level, this.col, this.link.client);
+    this.col = this.gore.col = new Collider(level.brushes);
+    this.link.start({ mode, rttMs: net.rttMs, lossPct: net.lossPct, bots: net.bots, rules: this.rules, tuning: { GRAPPLE: { ...GRAPPLE } } });
+    this.session = new ClientSession(level, this.col, this.link);
     this.session.onEvent = (e) => this.event(e);
-    this.me = new Soldier(this.models, player.id, 0, true);
+    this.me = new Soldier(this.models, 0, 0, true);
     this.carry();
     this.input.yaw = level.spawn.yaw;
     this.input.pitch = 0;
     this.applySettings();
-    // A few ticks so there is a first snapshot to draw behind a menu.
-    for (let i = 0; i < 4; i++) this.tick();
   }
-  applySettings(): void { Object.assign(this.world.rules, { hurt: settings.hurt, jams: settings.jams, heat: settings.heat }); this.gore.on = settings.gore; if (!settings.gore) this.gore.clear(); }
+  private get rules() { return { hurt: settings.hurt, jams: settings.jams, heat: settings.heat }; }
+  /** Change a tuning number on both sides. */
+  tune(group: string, key: string, value: number): void { tune(group, key, value); this.link.control({ k: 'tune', group, key, value }); }
+  applySettings(): void { this.link.control({ k: 'rules', rules: this.rules }); this.gore.on = settings.gore; if (!settings.gore) this.gore.clear(); }
 
   /** Ask the server for the guns chosen at the bench. */
   carry(): void { const l = loadout(settings.loadout); if (l) this.session.request(l); }
 
   /** Sandbox: one more dummy, on the ground where the player is looking. */
   addDummy(): void {
-    if (this.world.players.length > 24) { this.say('That is enough dummies'); return; }
+    if (this.others > 23) { this.say('That is enough dummies'); return; }
     const s = this.session.s, a = solveAim(s, s.yaw, Math.max(0.02, s.pitch), this.col, this.session.see(), newAim());
     const back = 0.8 / Math.max(1, Math.hypot(a.x - s.x, a.z - s.z)), far = Math.min(1, 25 / Math.max(1, Math.hypot(a.x - s.x, a.z - s.z))) - back;
     const x = s.x + (a.x - s.x) * far, z = s.z + (a.z - s.z) * far, top = Math.max(a.y, s.y) + 1.5;
     const drop = this.col.sweep(x, top, z, 0, -30, 0, 0.35, 0, newTrace()).t * 30;
-    const tough = this.dummyKind === 'armoured';
-    const p = this.world.add(1, { x, y: top - drop - 0.35, z, yaw: Math.atan2(s.x - x, s.z - z) }, Brains.dummy(this.dummyKind === 'walking'), true);
-    if (tough) { p.hp = 200; p.armour = 5; p.mass = 150; this.world.respawn(p); }
+    this.link.control({ k: 'dummy', kind: this.dummyKind, x, y: top - drop - 0.35, z, yaw: Math.atan2(s.x - x, s.z - z) });
   }
-  clearDummies(): void { for (const p of this.world.players.slice(1)) this.world.remove(p.id); }
+  clearDummies(): void { this.link.control({ k: 'clear' }); }
+  /** Other bodies in play. */
+  get others(): number { let n = 0; for (const r of this.session.remotes.values()) n += Number(r.view.present); return n; }
 
-  get player(): Player { return this.world.players[0]; }
-
-  /** Advance the simulation one tick, exactly as the frame loop does. */
+  /** Advance our own side one tick, exactly as the frame loop does. The server keeps its own time. */
   tick(): void {
     const t0 = performance.now();
     this.input.fill(this.cmd);
     if (this.third) this.cmd.buttons |= Btn.THIRD;
     this.session.tick(this.now, this.cmd);
-    this.host.tick(this.now);
     this.now += DT;
     this.simMs = lerp(this.simMs, performance.now() - t0, 0.05);
     this.flyShots();
@@ -189,7 +183,7 @@ export class Game {
     if (!this.paused && !this.held) {
       this.acc = Math.min(this.acc + dt, 0.1);
       while (this.acc >= DT) { this.tick(); this.acc -= DT; }
-    }
+    } else if (!this.session.ready || this.link.pending) this.session.poll();
     this.draw(dt, this.paused || this.held ? 1 : this.acc / DT);
     this.stage.scene.render();
     this.frameMs = lerp(this.frameMs, performance.now() - t0, 0.05);
@@ -557,7 +551,7 @@ export class Game {
     this.hud.update(dt, {
       health: v.health, charge: s.charge, mask: v.mask, ammo: ammoOf(s), gun: w, scope: first && w.zoom < 0.6 && v.ads > 0.86, dot: first && w.zoom >= 0.6 && v.ads > 0.8 && this.arms.gun.glass.some((m) => m.isEnabled()), busy: v.act ? (v.act >= Act.CLEAR ? 'Clearing jam' : 'Reloading') : v.jam ? 'Jammed' : s.hot & (1 << v.weapon) ? 'Overheated' : v.heat > 0.7 ? 'Barrel hot' : '', gap: clamp(spread * px * 0.75, 3, 80),
       aiming: (v.ads > 0.6 && !this.third) || !v.alive, message: this.messageT > 0 ? this.message : '',
-      info: this.hud.showInfo ? `${Math.round(e.getFps())} fps  cpu ${this.frameMs.toFixed(1)} ms  sim ${this.simMs.toFixed(2)} ms  draws ${this.draws()}\n${MOVE_NAMES[v.move]}  ${Math.hypot(v.vx, v.vz).toFixed(1)} m/s\nrtt ${(this.link.latency * 2000).toFixed(0)} ms  loss ${(this.link.loss * 100).toFixed(0)}%  corrections ${c.corrections}` : '',
+      info: this.hud.showInfo ? `${Math.round(e.getFps())} fps  cpu ${this.frameMs.toFixed(1)} ms  sim ${this.link.tickMs.toFixed(2)} ms (${this.link.tickWorst.toFixed(1)})  draws ${this.draws()}\n${MOVE_NAMES[v.move]}  ${Math.hypot(v.vx, v.vz).toFixed(1)} m/s\ncorrections ${c.corrections}` : '',
     });
   }
   private readonly aimAt = newAim();
@@ -576,8 +570,6 @@ export class Game {
   aim(): { yaw: number; pitch: number } { return { yaw: aimYaw(this.session.s), pitch: aimPitch(this.session.s) }; }
 }
 const spinQ = Quaternion.Identity(), hookV = Vector3.Zero(), hookM = Matrix.Identity();
-/** Load-test bodies never run dry or die. */
-const endless = (p: Player, w: World): void => { p.s.ammo0 = 30; p.s.health = 100; Brains.busy(p, w); };
 const JOINT: Record<number, string> = {
   [LimbBit.HEAD]: 'Head', [LimbBit.ARM_L]: 'lowerarm_l', [LimbBit.ARM_R]: 'lowerarm_r', [LimbBit.LEG_L]: 'calf_l', [LimbBit.LEG_R]: 'calf_r',
   [LimbBit.PLATE_SH_L]: 'upperarm_l', [LimbBit.PLATE_SH_R]: 'upperarm_r', [LimbBit.PLATE_ARM_L]: 'lowerarm_l', [LimbBit.PLATE_ARM_R]: 'lowerarm_r',

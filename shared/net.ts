@@ -605,6 +605,9 @@ export class ClientSession implements PlayerEnv {
   spear(): void { /* and tears the limbs */ }
   tap(): void { /* the server picks the part */ }
 
+  /** Take packets without letting time pass: behind a menu. */
+  poll(): void { for (let d = this.link.receive(0); d; d = this.link.receive(0)) this.read(d); }
+
   /** One 60 Hz tick: take packets, predict `input`, send it. `input` is copied. */
   tick(now: number, input: Cmd): void {
     for (let d = this.link.receive(now); d; d = this.link.receive(now)) this.read(d);
