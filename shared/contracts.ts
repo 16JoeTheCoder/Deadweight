@@ -59,6 +59,10 @@ export const Upgrade = { SHIELD: 1, OPTICS: 2, ACTUATORS: 4 } as const;
 export const DARK = 8;
 /** And that the gun arm stands guard somewhere. */
 export const SENTRY_OUT = 16;
+/** What sets a special enemy apart, in the same number. */
+export const Kit = { HUNTER: 32, JAMMER: 64, ROCKET: 128 } as const;
+/** The upgrade that sits on a part. */
+export const upgradeOn = (bit: number): number => (bit === LimbBit.ARM_L ? Upgrade.SHIELD : bit === LimbBit.HEAD ? Upgrade.OPTICS : bit === LimbBit.LEG_R ? Upgrade.ACTUATORS : 0);
 
 /** What interact would do, as the server sees it: kind, then a body (or camera) at bit 4, then a limb's index at bit 10. */
 export const Use = { NONE: 0, HEAD: 1, BODY: 2, WAKE: 3, PLUG: 4, LEND: 5, CAMERA: 6, LEAVE: 7, DROP: 8 } as const;
@@ -68,6 +72,8 @@ export const PartMode = {
   REST: 0, LOOSE: 1, RECALL: 2, GRAB: 3, FLIGHT: 4,
   /** A gun arm standing guard; a head bowled out to scout. */
   SENTRY: 5, THROWN: 6,
+  /** On a scrap hunter's back. */
+  HAULED: 7,
 } as const;
 
 /** Whose limb a body wears at LimbBit index `i` (0 to 5). */
@@ -120,6 +126,8 @@ export const Ev = {
   BARK: 28, MODE: 29,
   /** A head left its ruined body; somebody or some place was pointed out; picked up or put down; a limb changed hands; started again; a sentry fired (as FIRE). */
   POP: 30, MARK: 31, CARRY: 32, LEND: 33, WAKE: 34, SHOT: 35,
+  /** A rocket leaves (`other` is its number) and bursts; a limb is stolen (`value` 1) or gone for good (0); a gesture; new gear. */
+  ROCKET: 36, BLAST: 37, HAUL: 38, EMOTE: 39, UPGRADE: 40,
 } as const;
 /** Event types raised by predicted code: the owning client has already played them. */
 export const PREDICTED = new Uint8Array(256);

@@ -1,8 +1,9 @@
 // The authoritative game: every player, bullet and loose limb. Only a server runs this.
 import {
-  Btn, Ev, FULL_BODY_MASK, LIMB_COUNT, LimbBit, Move, PARENT_LIMB, PartMode, allied, bitIndex, isPlate, machine, originOf, setOrigin, type Cmd, type GameEvent,
+  Btn, Ev, FULL_BODY_MASK, Kit, LIMB_COUNT, LimbBit, Move, PARENT_LIMB, PartMode, Rope, Upgrade, upgradeOn, allied, bitIndex, isPlate, machine, originOf, setOrigin, type Cmd, type GameEvent,
 } from './contracts.ts';
 import { Arsenal, isHead } from './arsenal.ts';
+import { Foes } from './foes.ts';
 import { Collider, newTrace, type Level } from './collide.ts';
 import { Targets, bodyHit, castBody } from './aim.ts';
 import { Bullets } from './bullets.ts';
@@ -10,7 +11,7 @@ import { lerp, segSeg } from './math.ts';
 import { copyState, isDown, newPlayerState, stepPlayer, type PlayerEnv, type PlayerState, type Rules } from './player.ts';
 import { CAPS, eyeX, eyeZ, newCapsules, poseCapsules } from './poses.ts';
 import { STOCK_LOADOUT, type Loadout } from './gunsmith.ts';
-import { BODY, COMBAT, DT, GRAPPLE, MAGNET, MOVE, NET, TICK_HZ, WEAPONS, type WeaponDef } from './tuning.ts';
+import { BODY, COMBAT, DT, GEAR, GRAPPLE, MAGNET, MOVE, NET, TICK_HZ, WEAPONS, type WeaponDef } from './tuning.ts';
 
 export { PartMode };
 
@@ -35,6 +36,8 @@ export interface Part {
   hitLo: number; hitHi: number;
   /** Tick of the last change worth sending. */
   changed: number;
+  /** The upgrade fixed to it. */
+  gear: number;
   /** A sentry: the way it was planted, where it points now, its gun, rounds and next shot, whom it sees. */
   yaw: number; pitch: number; aimYaw: number; aimPitch: number; weapon: number; ammo: number; wait: number; seen: number; seed: number;
 }
@@ -67,6 +70,8 @@ export interface Player {
   /** Tick it died. */
   fell: number;
   /** Interact in progress (see `Use`; -1: done, waiting for the key to come up); when and by which team it was last pointed out; its own last ping. */
+  /** Upgrades waiting for it at the locker; tick of its last rocket. */
+  due: number; launched: number;
   using: number; marked: number; markedBy: number; pinged: number;
   /** Rifle, long gun, sidearm, as this body carries them. */
   guns: readonly WeaponDef[];
@@ -124,6 +129,7 @@ export class World implements PlayerEnv {
   /** Discrete requests the world does not handle itself (orders, taking over). */
   onOp: ((p: Player, op: number, arg: number) => void) | null = null;
   readonly arsenal = new Arsenal(this);
+  readonly foes = new Foes(this);
   private actor!: Player;
   private rewind = 0;
   private catchUp = 0;
@@ -138,7 +144,7 @@ export class World implements PlayerEnv {
     this.level = level;
     this.col = new Collider(level.brushes);
     for (let id = 0; id < PARTS; id++) {
-      this.parts.push({ id, live: false, owner: 0, origin: 0, bit: 0, mode: 0, by: -1, x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, t: 0, power: 0, hp: 0, hitLo: 0, hitHi: 0, changed: 0, yaw: 0, pitch: 0, aimYaw: 0, aimPitch: 0, weapon: 0, ammo: 0, wait: 0, seen: -1, seed: 0 });
+      this.parts.push({ id, live: false, owner: 0, origin: 0, bit: 0, mode: 0, by: -1, x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, t: 0, power: 0, hp: 0, hitLo: 0, hitHi: 0, changed: 0, gear: 0, yaw: 0, pitch: 0, aimYaw: 0, aimPitch: 0, weapon: 0, ammo: 0, wait: 0, seen: -1, seed: 0 });
     }
   }
 
@@ -148,7 +154,7 @@ export class World implements PlayerEnv {
     let id = 0;
     while (used.has(id)) id++;
     const p: Player = {
-      id, team, s: newPlayerState(), cmd: newCmd(), integrity: new Float64Array(LIMB_COUNT), spawn, brain, dummy, mass: COMBAT.bodyMass, tough: 1, armour: 1, rest: 0, hurtBy: id, fell: 0, using: 0, marked: -9999, markedBy: -1, pinged: -9999, guns: STOCK_LOADOUT.guns, loadout: STOCK_LOADOUT, equipped: this.tick, wants: null,
+      id, team, s: newPlayerState(), cmd: newCmd(), integrity: new Float64Array(LIMB_COUNT), spawn, brain, dummy, mass: COMBAT.bodyMass, tough: 1, armour: 1, rest: 0, hurtBy: id, fell: 0, due: this.freeGuns ? 7 : 0, launched: -9999, using: 0, marked: -9999, markedBy: -1, pinged: -9999, guns: STOCK_LOADOUT.guns, loadout: STOCK_LOADOUT, equipped: this.tick, wants: null,
       hist: new Float64Array(HN * HF),
     };
     p.s.rng = (id * 7919 + 17) >>> 0;
@@ -202,6 +208,7 @@ export class World implements PlayerEnv {
     if (p.wants) this.equip(p, p.wants);
     const s = p.s, g = p.guns;
     if (s.move === Move.CARRIED || s.move === Move.HEAD || this.arsenal.headOf(p)) return;
+    if (p.due && machine(p.team)) { s.gear |= p.due; this.event(Ev.UPGRADE, p.id, 0, p.due, 0, s.x, s.y + 1, s.z, 0, 0); p.due = 0; }
     p.rest = s.sinceShot > 1 && Math.hypot(s.vx, s.vz) < 1 ? p.rest + DT : 0;
     if (p.rest > BODY.repair && (s.parts || s.fluid < 1 || s.power < 100 || s.mask !== FULL_BODY_MASK)) { this.restore(p); this.event(Ev.REPAIR, p.id, 0, 0, 0, s.x, s.y, s.z, 0, 0); }
     if (s.reloadT === 0 && s.sinceShot > 1) { s.ammo0 = Math.max(s.ammo0, g[0].mag); s.ammo1 = Math.max(s.ammo1, g[1].mag); s.ammo2 = Math.max(s.ammo2, g[2].mag); }
@@ -255,6 +262,7 @@ export class World implements PlayerEnv {
 
   fire(s: PlayerState, seed: number, yaw: number, pitch: number, spread: number): void {
     const p = this.actor;
+    if (s.gear & Kit.ROCKET && s.weapon === 1) { this.foes.launch(p, eyeX(s), s.y + s.eye, eyeZ(s), yaw, pitch); return; }
     const ex = eyeX(s), ey = s.y + s.eye, ez = eyeZ(s);
     this.event(Ev.FIRE, p.id, s.weapon, seed, spread, ex, ey, ez, yaw, pitch);
     const cp = Math.cos(pitch);
@@ -301,10 +309,33 @@ export class World implements PlayerEnv {
     if (speed > k.sever && bit !== LimbBit.TORSO) this.sever(p, bit, (dx / d) * speed * 0.4, 4, (dz / d) * speed * 0.4);
   }
 
+  sling(s: PlayerState, who: number): void {
+    const p = this.byId(who);
+    if (!p || !p.s.alive || !allied(p.team, this.actor.team) || p.s.move === Move.CARRIED) return;
+    const f = p.s;
+    f.vx = s.vx * 0.9 + Math.sin(s.yaw) * 6; f.vz = s.vz * 0.9 + Math.cos(s.yaw) * 6; f.vy = Math.max(6, s.vy * 0.5 + 5); f.grounded = 0; f.y += 0.02;
+  }
+
   spear(s: PlayerState, who: number, bit: number, tear: boolean): void {
     const p = this.byId(who), me = this.actor;
     if (!p || !p.s.alive) return;
     const dx = s.x - s.rx, dy = s.y + 1.2 - s.ry, dz = s.z - s.rz, d = Math.hypot(dx, dy, dz) || 1;
+    if (allied(p.team, me.team)) {
+      // A friend is not torn but fetched: thrown so that they land beside you.
+      if (!tear || p.s.move === Move.CARRIED) return;
+      const f = p.s, T = 0.35 + d * 0.022, k = Math.max(0, d - 1.6) / d / T;
+      f.vx = dx * k; f.vz = dz * k; f.vy = (s.y - f.y) / T - 0.5 * MOVE.gravity * T; f.grounded = 0; f.y += 0.02;
+      if (f.move !== Move.HEAD) f.move = Move.AIR;
+      return;
+    }
+    // Two lines on one enemy: both limbs go at once, one each way.
+    if (tear) for (const o of this.players) if (o !== me && (o.s.rope === Rope.HOOKED || o.s.rope === Rope.ATTACHED) && o.s.rwho === who && o.s.rbit !== bit && allied(o.team, me.team)) {
+      const ox = o.s.x - p.s.x, oz = o.s.z - p.s.z, od = Math.hypot(ox, oz) || 1;
+      this.event(Ev.TEAR, p.id, o.id, o.s.rbit, 0, o.s.rx, o.s.ry, o.s.rz, Math.atan2(ox, oz), 0);
+      this.sever(p, o.s.rbit, (ox / od) * 9, 5, (oz / od) * 9);
+      this.damage(p, me.id, LimbBit.TORSO, 40, p.s.x, p.s.y + 1.2, p.s.z, 0, 0, 0, 0);
+      if (!p.s.alive) return;
+    }
     if (!tear) { this.damage(p, me.id, bit, GRAPPLE.hitDamage, s.rx, s.ry, s.rz, -dx / d, 0, -dz / d, 0); return; }
     this.event(Ev.TEAR, p.id, me.id, bit, 0, s.rx, s.ry, s.rz, Math.atan2(dx, dz), 0);
     const alive = p.s.alive;
@@ -375,8 +406,14 @@ export class World implements PlayerEnv {
       if (got && got.t * maxT < best) { const t = got.t * maxT; this.arsenal.hurt(got.q, owner, w.damage, px + dx * t, py + dy * t, pz + dz * t, Math.atan2(dx, dz)); return true; }
     }
     if (!v) return false;
-    if (!allied(team, v.team)) {
-      this.damage(v, owner, this.hitBit, w.damage, px + dx * best, py + dy * best, pz + dz * best, b.vx[i] / sp, b.vy[i] / sp, b.vz[i] / sp, w.push * 0.4);
+    const mine = this.byId(owner);
+    if (allied(team, v.team)) {
+      // Your own stray rounds cost a friendly machine a limb at worst, never its life.
+      if (mine && !mine.brain && machine(v.team) && this.hitBit >= LimbBit.ARM_L && this.hitBit <= LimbBit.LEG_R) this.damage(v, owner, this.hitBit, w.damage * 0.35, px + dx * best, py + dy * best, pz + dz * best, b.vx[i] / sp, b.vy[i] / sp, b.vz[i] / sp, 0);
+    } else {
+      // A forearm shield stops most of what comes from the front, except at the head and legs.
+      const guard = v.s.gear & Upgrade.SHIELD && v.s.sprintT < 0.3 && (this.hitBit & (LimbBit.HEAD | LimbBit.LEG_L | LimbBit.LEG_R)) === 0 && (b.vx[i] * Math.sin(v.s.yaw) + b.vz[i] * Math.cos(v.s.yaw)) / sp < -0.75;
+      this.damage(v, owner, this.hitBit, w.damage * (guard ? GEAR.shield : 1), px + dx * best, py + dy * best, pz + dz * best, b.vx[i] / sp, b.vy[i] / sp, b.vz[i] / sp, w.push * 0.4);
     }
     return true;
   };
@@ -450,6 +487,7 @@ export class World implements PlayerEnv {
     q.x = (c[i] + c[i + 3]) / 2; q.y = (c[i + 1] + c[i + 4]) / 2; q.z = (c[i + 2] + c[i + 5]) / 2;
     const out = COMBAT.detachSpeed, rx = q.x - p.s.x, rz = q.z - p.s.z, l = Math.hypot(rx, rz) || 1;
     q.vx = p.s.vx * 0.5 + vx + (rx / l) * out; q.vy = vy; q.vz = p.s.vz * 0.5 + vz + (rz / l) * out;
+    q.gear = p.s.gear & upgradeOn(bit); p.s.gear &= ~q.gear;
     q.t = 0; q.changed = this.tick; q.hp = p.integrity[bitIndex(bit)];
     if (!isPlate(bit)) setOrigin(p.s, bitIndex(bit), p.id, p.id);
     this.wounds(p);
@@ -460,7 +498,7 @@ export class World implements PlayerEnv {
   private dock(p: Player, q: Part): boolean {
     const parent = PARENT_LIMB[q.bit];
     if (parent && !(p.s.mask & parent)) return false;
-    p.s.mask |= q.bit;
+    p.s.mask |= q.bit; p.s.gear |= q.gear;
     if (!isPlate(q.bit)) setOrigin(p.s, bitIndex(q.bit), q.origin, p.id);
     const k = bitIndex(q.bit), full = this.full(p, k);
     // Damage stays until a locker mends it.
@@ -478,10 +516,11 @@ export class World implements PlayerEnv {
       // Only robots pull themselves back together.
       if (!s.recalling || !machine(p.team)) continue;
       if (!s.alive || s.charge <= 0) { s.recalling = 0; continue; }
+      if (this.foes.jammed(p)) continue;
       let pulling = false;
       for (const q of this.parts) {
         if (!q.live || q.origin !== p.id) continue;
-        if (q.mode <= PartMode.LOOSE || q.mode >= PartMode.SENTRY) {
+        if (q.mode <= PartMode.LOOSE || q.mode === PartMode.SENTRY || q.mode === PartMode.THROWN) {
           // A sentry comes home with the rounds it has left.
           if (q.mode === PartMode.SENTRY) { const s = p.s; if (q.weapon === 0) s.ammo0 = Math.max(s.ammo0, q.ammo); else if (q.weapon === 1) s.ammo1 = Math.max(s.ammo1, q.ammo); else s.ammo2 = Math.max(s.ammo2, q.ammo); } q.mode = PartMode.RECALL; q.by = p.id; q.t = 0; q.hitLo = q.hitHi = 0; q.changed = this.tick; }
         pulling ||= q.mode === PartMode.RECALL;
@@ -490,7 +529,7 @@ export class World implements PlayerEnv {
       if (pulling) { s.charge = Math.max(0, s.charge - MAGNET.holdDrain * DT); s.chargeWait = MAGNET.regenDelay; }
     }
     for (const q of this.parts) {
-      if (!q.live || q.mode === PartMode.REST || q.mode === PartMode.SENTRY) continue;
+      if (!q.live || q.mode === PartMode.REST || q.mode === PartMode.SENTRY || q.mode === PartMode.HAULED) continue;
       const free = q.mode === PartMode.LOOSE || q.mode === PartMode.THROWN;
       q.t += DT;
       let r = 0.12, bounce = true;
@@ -622,6 +661,7 @@ export class World implements PlayerEnv {
     for (let k = this.bullets.count - 1; k >= 0; k--) if (!this.bullets.advance(k, this.col, this.strike, null)) this.bullets.remove(k);
     this.stepParts();
     this.arsenal.step();
+    this.foes.step();
     if (this.level.resupply) for (const p of this.players) if (p.s.alive && this.atLocker(p)) this.resupply(p);
     this.record();
     this.tick++;

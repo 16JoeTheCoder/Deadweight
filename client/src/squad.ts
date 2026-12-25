@@ -18,6 +18,12 @@ const SHOUTS: Record<number, string> = {
   [Bark.PINNING]: 'Keeping their heads down!', [Bark.FALLING_BACK]: 'Fall back!', [Bark.HOLDING]: 'Holding here', [Bark.PUSHING]: 'Push up!', [Bark.BAITING]: 'Let them come', [Bark.NOISE]: 'I heard something', [Bark.LEADER_DOWN]: 'The boss is down!',
   [Bark.ROGER]: 'On it', [Bark.ARRIVED]: 'In position', [Bark.CANNOT]: 'Cannot get there', [Bark.RECOVERING]: 'Getting my parts back', [Bark.GOT_ONE]: 'Got one', [Bark.HELPING]: 'Coming to you',
 };
+/** Three tempers, by body: sure of itself, never satisfied, and a man of few words. */
+const TEMPER: Record<number, [string, string, string]> = {
+  [Bark.CONTACT]: ['Oh good, visitors!', 'Of course. More of them', 'Contact'], [Bark.RELOAD]: ['Reloading. Miss me?', 'Empty again. Typical', 'Loading'], [Bark.HURT]: ['Barely felt that!', 'I liked that part', 'Hit'],
+  [Bark.ROGER]: ['Easy', 'If I must', 'Yes'], [Bark.PUSHING]: ['Watch and learn!', 'This will end badly', 'Going'], [Bark.FALLING_BACK]: ['Just drawing them in!', 'Told you so', 'Back'], [Bark.RECOVERING]: ['Heads up. Literally', 'Always picking up after you', 'Got it'],
+  [Bark.HOLDING]: ['Nobody gets past me', 'Fine, I will wait here', 'Holding'], [Bark.MAN_DOWN]: ['We can still win this!', 'And then there were fewer', 'Man down'], [Bark.NOISE]: ['Something wants to meet me', 'What now', 'Noise'],
+};
 const el = (cls: string, text = ''): HTMLElement => Object.assign(document.createElement('div'), { className: cls, textContent: text });
 
 export class SquadHud {
@@ -84,7 +90,7 @@ export class SquadHud {
   bark(e: GameEvent, v: View | undefined, team: number, far: number): void {
     const text = SHOUTS[e.bits];
     if (!text || !v) return;
-    if (allied(v.team, team)) this.say(`${nameOf(v.id, v.team)}: ${text}`); else if (far < 35) this.say(`Enemy: ${text}`, true);
+    if (allied(v.team, team)) this.say(`${nameOf(v.id, v.team)}: ${TEMPER[e.bits]?.[v.id % 3] ?? text}`); else if (far < 35) this.say(`Enemy: ${text}`, true);
   }
   mode(e: GameEvent): void { this.phase = e.value; this.count = e.bits; this.left = e.other; this.timer = e.x; this.waves = e.y; }
 

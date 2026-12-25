@@ -1,7 +1,7 @@
 // Heads that outlive bodies, bags, lent limbs, sentries: Slice 4 stage 4.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { Btn, Ev, FULL_BODY_MASK, LimbBit, Move, Op, PartMode, Use, originOf } from '../contracts.ts';
+import { Btn, Ev, FULL_BODY_MASK, Kit, LimbBit, Move, Op, PartMode, Rope, Use, originOf } from '../contracts.ts';
 import { COMPOUND } from '../compound.ts';
 import { Collider } from '../collide.ts';
 import { ClientSession, Loopback, ServerHost } from '../net.ts';
@@ -148,4 +148,68 @@ test('a head at a camera looks from there and marks whom it sees', () => {
   assert.equal(foe.markedBy, 0);
   assert.ok(w.events.some((e) => e.type === Ev.MARK && e.other === foe.id));
   assert.equal(PartMode.SENTRY, 5);
+});
+test('a tap of the grapple fetches a friend whole, and a jump off one flings them', () => {
+  const { w, p: [a, b] } = setup([0, -20], [0, -8, Math.PI]);
+  run(w, 10);
+  run(w, 90, new Map([[a, { buttons: 0 }]]));
+  for (let i = 0; i < 90; i++) { for (const p of w.players) w.stepPlayer(p, Object.assign(newCmd(), { yaw: p.s.yaw, buttons: p === a && i < 3 ? Btn.GRAPPLE : 0 }), 0); w.step(); }
+  assert.equal(b.s.mask, FULL_BODY_MASK);
+  assert.ok(Math.abs(b.integrity[1] - w.full(b, 1)) < 1e-6 && b.s.z < -15, `landed at ${b.s.z}`);
+  const vy = b.s.vy; w['actor'] = a; w.sling(a.s, b.id);
+  assert.ok(b.s.vy > vy + 4);
+});
+test('upgrades sit on their part: lost with it, back with it', () => {
+  const { w, p: [a] } = setup([5.4, -19]);
+  run(w, 5);
+  assert.equal(a.s.gear & 7, 7, 'fitted at the locker');
+  a.s.z = -10; a.s.x = 0;
+  w.sever(a, LimbBit.LEG_R);
+  assert.equal(a.s.gear & 7, 3);
+  run(w, 240, new Map([[a, { buttons: Btn.MAGNET }]]));
+  assert.equal(a.s.gear & 7, 7);
+});
+test('a scrap hunter takes a limb and drops it when he falls; a jammer keeps it from coming back', () => {
+  const { w, p: [a] } = setup([0, -20]);
+  const foe = w.add(1, spot(0, -17));
+  run(w, 5);
+  w.sever(a, LimbBit.ARM_L); run(w, 90);
+  const q = w.parts.find((o) => o.live && o.bit === LimbBit.ARM_L)!;
+  foe.s.gear |= Kit.JAMMER; foe.s.x = 3; foe.s.z = -17;
+  run(w, 60, new Map([[a, { buttons: Btn.MAGNET }]]));
+  assert.equal(a.s.mask & LimbBit.ARM_L, 0, 'jammed');
+  foe.s.gear = Kit.HUNTER; foe.s.x = q.x; foe.s.z = q.z; run(w, 2);
+  run(w, 3, new Map([[foe, { buttons: Btn.USE }]]));
+  assert.equal(q.mode, PartMode.HAULED);
+  run(w, 60, new Map([[a, { buttons: Btn.MAGNET }]]));
+  assert.equal(q.mode, PartMode.HAULED, 'out of reach');
+  w.kill(foe, a.id); run(w, 200, new Map([[a, { buttons: Btn.MAGNET }]]));
+  assert.ok(a.s.mask & LimbBit.ARM_L, 'home again');
+});
+test('a rocket flies slowly enough to dodge and takes limbs where it bursts', () => {
+  const { w, p: [a] } = setup([0, 0]);
+  const foe = w.add(1, spot(0, -22));
+  run(w, 5);
+  w.foes.launch(foe, 0, 1.4, -21, 0, 0);
+  run(w, 30); assert.equal(a.s.mask, FULL_BODY_MASK, 'still on its way');
+  run(w, 60);
+  assert.notEqual(a.s.mask & 63, 63);
+  assert.ok(w.events.some((e) => e.type === Ev.BLAST));
+});
+test('two spears on one enemy tear both limbs at once, one each way', () => {
+  const { w, p: [a, b] } = setup([-6, 0], [6, 0]);
+  const foe = w.add(1, spot(0, 0));
+  run(w, 5);
+  for (const [p, bit] of [[a, LimbBit.ARM_L], [b, LimbBit.ARM_R]] as const) Object.assign(p.s, { rope: Rope.HOOKED, rwho: foe.id, rbit: bit, rx: 0, ry: 1.2, rz: 0 });
+  w['actor'] = a; w.spear(a.s, foe.id, LimbBit.ARM_L, true);
+  assert.equal(foe.s.mask & (LimbBit.ARM_L | LimbBit.ARM_R), 0);
+  const l = w.parts.find((q) => q.live && q.bit === LimbBit.ARM_L)!, r = w.parts.find((q) => q.live && q.bit === LimbBit.ARM_R)!;
+  assert.ok(l.vx < -2 && r.vx > 2, `${l.vx} ${r.vx}`);
+});
+test('your own stray rounds can cost a friend a limb, never their life', () => {
+  const { w, p: [a, b] } = setup([0, -20], [0, -14, Math.PI]);
+  run(w, 60);
+  for (let i = 0; i < 900; i++) { a.s.ammo0 = 30; for (const p of w.players) w.stepPlayer(p, Object.assign(newCmd(), { yaw: p.s.yaw, buttons: p === a && i % 8 < 4 ? Btn.FIRE : 0 }), 0); w.step(); }
+  assert.equal(b.s.alive, 1);
+  assert.ok(b.integrity[1] >= w.full(b, 1) - 1e-6, 'torso untouched');
 });

@@ -21,6 +21,8 @@ export interface MatchOptions {
   /** Load-test bodies, instead of the mode's own. */
   bots: number;
   seed?: number;
+  /** Skirmish: begin at this wave. */
+  wave?: number;
   rules: Partial<Rules>;
   /** Numbers of `TUNING` that differ from the shipped ones. */
   tuning: Record<string, Record<string, number>>;
@@ -57,7 +59,7 @@ export class Match {
     this.link = new Loopback(o.rttMs / 2000, o.lossPct / 100);
     this.host.join(this.link.server, 0, level.spawn);
     if (o.bots) for (let i = 0; i < o.bots; i++) w.add(i % 2 ? 1 : 2, { x: -8 + (i % 8) * 2.6, y: 0, z: -7 + (i % 3) * 3 + (i >> 3) * 5, yaw: 0 }, endless);
-    else if (o.mode === 'skirmish') { this.skirmish = new Skirmish(w, this.host.clients[0].player, o.seed ?? 1); w.onOp = this.orders(w.onOp!); }
+    else if (o.mode === 'skirmish') { this.skirmish = new Skirmish(w, this.host.clients[0].player, o.seed ?? 1); this.skirmish.wave = Math.max(0, Math.min(4, (o.wave ?? 1) - 1)); w.onOp = this.orders(w.onOp!); }
     else if (o.mode !== 'sandbox') level.dummies.forEach((d, i) => w.add(1, d, Brains.dummy(i === 2), true));
   }
 

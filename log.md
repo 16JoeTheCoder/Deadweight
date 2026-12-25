@@ -142,4 +142,9 @@ Resume from the first item not listed here.
 - Items 13 and 14 done: command wheel on `Tab`, squad list, callouts, taking over a machine with interact, and Skirmish with five waves.
 - Items 15 to 20 and most of 22 done together, because they share one file (`shared/arsenal.ts`) and one key (interact, tap or hold): heads outlive the body, roll, hop, mark enemies and use cameras; heads and shut-down or legless friends can be carried; heads can be thrown to scout; the gun arm can stand guard; limbs can be lent and show their owner's paint; a held key starts a dead battery. Squad robots fetch heads by themselves. Sandbox has a friendly machine to practise on.
 - Found while testing: a wave could wait for ever when every entrance was watched. It now comes in at the far end after a few seconds.
+- Items 21 and 22 done: a grapple tap fetches a friend whole, a jump off one flings them, and two spears on one enemy tear both ways. A machine that shuts down beeps.
+- Item 23 done: leg actuators, head optics and a forearm shield, fitted at the locker, one per wave beaten; each stays with its part when the part is lost.
+- Item 24 done (`shared/foes.ts`): scrap hunter, jammer, rockets and a marksman whose scope glints. They come with waves 2 to 5. `?mode=skirmish&wave=5` starts at a later wave.
+- Item 25 done: four gestures on `Z`, three tempers for squad callouts, and friendly fire that costs a limb at worst.
+- Item 26 skipped: standing on each other needs moving floors in the prediction code, which is not cheap.
 - The level generator for Slice 5 came in early (`shared/gen`), because training on one map taught habits for one map.

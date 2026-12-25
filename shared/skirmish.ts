@@ -1,5 +1,5 @@
 // Skirmish: your machines and a fireteam against waves of people, with a locker to go back to.
-import { Ev, FIRETEAM, Op, allied } from './contracts.ts';
+import { Ev, FIRETEAM, Kit, Op, Upgrade, allied } from './contracts.ts';
 import { PRESETS, STOCK, encode, loadout, type Loadout } from './gunsmith.ts';
 import { nextSeed, rand } from './math.ts';
 import { Nav } from './nav.ts';
@@ -12,10 +12,13 @@ import type { Player, World } from './world.ts';
 export const Phase = { READY: 0, FIGHT: 1, PAUSE: 2, WON: 3, LOST: 4 } as const;
 /** Seconds until a machine whose head was destroyed is rebuilt, and how long bare heads may hold out before all is lost. */
 const BACK = 20, ALONE = 45;
+/** Who comes along with each wave: 1 a scrap hunter, 2 a jammer, 3 rockets, 4 a marksman. */
+const GUESTS = [[], [1], [1, 4], [3, 2, 4], [3, 1, 2, 4, 3]];
+const EARNED = [Upgrade.ACTUATORS, Upgrade.OPTICS, Upgrade.SHIELD];
 const WAVES = [5, 7, 9, 11, 14], CAP = 16, FRIENDS = 3, FIRETEAM_SIZE = 4;
 
 const kit = (long: number, other: number): Loadout => loadout([encode(PRESETS[long].build), encode(PRESETS[other].build), encode(STOCK[2])])!;
-const KITS = [kit(3, 6), kit(3, 6), kit(4, 6), kit(5, 6)];
+const KITS = [kit(3, 6), kit(3, 6), kit(4, 6), kit(5, 6)], MARKSMAN = kit(7, 5);
 
 export class Skirmish {
   readonly w: World;
@@ -79,8 +82,12 @@ export class Skirmish {
     const q = this.squads[2 + (this.owed & 1)];
     if (gone) { for (const s of this.squads) s.drop(gone.id); w.remove(gone.id); }
     const p = w.add(1, at), skill = this.skill * (1 + this.wave * 0.06);
-    w.equip(p, KITS[Math.floor(this.rnd() * KITS.length)]);
+    const guest = GUESTS[this.wave - 1][WAVES[this.wave - 1] - this.owed] ?? 0;
+    w.equip(p, guest === 4 ? MARKSMAN : KITS[Math.floor(this.rnd() * KITS.length)]);
     const m = q.add(p, this.nav, skill);
+    p.s.gear |= guest === 1 ? Kit.HUNTER : guest === 2 ? Kit.JAMMER : guest === 3 ? Kit.ROCKET : 0;
+    if (guest === 1) m.exit = at;
+    if (guest === 4) m.far = 40;
     // They came for a reason: roughly where the noise is.
     const goal = w.players.find((o) => o.team === 0 && o.s.alive);
     if (goal) { m.ox = goal.s.x + (this.rnd() - 0.5) * 14; m.oy = goal.s.y; m.oz = goal.s.z + (this.rnd() - 0.5) * 14; m.oddAt = w.tick; m.hunt = 5; }
@@ -100,9 +107,15 @@ export class Skirmish {
     }
     this.alone = up ? 0 : this.alone + DT;
   }
+  private reward(p: Player): void {
+    let all = 0;
+    for (let i = 0; i < Math.min(this.wave, EARNED.length); i++) all |= EARNED[i];
+    if (p.brain) p.s.gear |= all; else p.due = all & ~p.s.gear;
+  }
   private rebuild(p: Player): void {
     const { w, nav } = this, h = w.level.resupply![0], i = nav.nearest(h.x + (this.rnd() - 0.5) * 3, h.y, h.z + 1 + this.rnd() * 1.5);
     this.w.arsenal.plug(p, i < 0 ? h.x : nav.x[i], i < 0 ? h.y : nav.y[i] + 0.02, i < 0 ? h.z : nav.z[i], w.level.spawn.yaw);
+    this.reward(p);
     for (const q of this.squads) q.mind(p.id)?.reset();
   }
 
@@ -129,6 +142,8 @@ export class Skirmish {
       this.left = 0;
       // The dead of our side are replaced at the locker while it is quiet.
       if (this.phase === Phase.PAUSE) for (const p of w.players) if (allied(p.team, 0) && (!p.s.alive || (isHead(p) && p.brain))) w.respawn(p);
+      // Each wave beaten earns the machines an upgrade: yours waits at the locker, theirs is fitted at once.
+      if (this.phase === Phase.PAUSE) for (const p of w.players) if (p.team === 0) this.reward(p);
       this.tell();
     } else if (left !== this.left) { this.left = left; this.tell(); }
     if (this.alone > ALONE || !w.players.some((p) => p.team === 0 && p.s.alive)) { this.phase = Phase.LOST; this.tell(); }

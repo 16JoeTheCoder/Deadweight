@@ -11,14 +11,14 @@ import { lineOfFire, newAim, shoulder, solveAim } from '@shared/aim';
 import { Bullets } from '@shared/bullets';
 import { Collider, newTrace, type Level, type Mat } from '@shared/collide';
 import { levelOf, tune, type DummyKind, type Mode } from '@shared/match';
-import { Act, Btn, DARK, Ev, FULL_BODY_MASK, LimbBit, MOVE_NAMES, Move, Op, PartMode, Rope, Use, isPlate, type GameEvent, machine, allied } from '@shared/contracts';
+import { Act, Btn, DARK, Ev, Kit, Upgrade, FULL_BODY_MASK, LimbBit, MOVE_NAMES, Move, Op, PartMode, Rope, Use, isPlate, type GameEvent, machine, allied } from '@shared/contracts';
 import { clamp, lerp, smooth, wrapAngle } from '@shared/math';
 import { ClientSession, newView, type View } from '@shared/net';
 import { aimPitch, aimYaw, ammoOf, faint, findHook, isDown, newHook, partState, wallSide } from '@shared/player';
 import { eyeX, eyeZ } from '@shared/poses';
 import { newCmd } from '@shared/world';
 import { HostLink } from './link';
-import { DT, GRAPPLE, GUN, type WeaponDef } from '@shared/tuning';
+import { DT, FOES, GRAPPLE, GUN, type WeaponDef } from '@shared/tuning';
 import { loadout } from '@shared/gunsmith';
 import type { Assets } from './assets';
 import { Sound, surfaceSound } from './audio';
@@ -30,11 +30,12 @@ import type { Input } from './input';
 import { keyName, settings } from './settings';
 import { Arms, GunRig, Models, Soldier } from './soldier';
 import { propsOf } from './props';
+import { RocketsView } from './rockets';
 import { buildLevelMesh, useDrawList, type Stage } from './stage';
 
-export interface NetOptions { rttMs: number; lossPct: number; bots: number }
+export interface NetOptions { rttMs: number; lossPct: number; bots: number; wave?: number }
 export type { DummyKind, Mode };
-interface Loose { id: number; owner: number; bit: number; mesh: Mesh; rot: Quaternion; axis: Vector3; spin: number; x: number; y: number; z: number; dock: number; bled: boolean; gun?: GunRig }
+interface Loose { id: number; owner: number; bit: number; mesh: Mesh; rot: Quaternion; axis: Vector3; spin: number; x: number; y: number; z: number; dock: number; bled: boolean; gun?: GunRig; /** Which way it was built. */ yaw: number }
 
 const v3 = { x: 0, y: 0, z: 0 }, w3 = { x: 0, y: 0, z: 0 };
 const ease = (rate: number, dt: number) => 1 - Math.exp(-rate * dt);
@@ -99,6 +100,7 @@ export class Game {
 
   readonly squad: SquadHud;
   readonly marks: Marks;
+  readonly rockets: RocketsView;
   /** Bodies whose head went its own way: they fall and stay for a while. The same few are used again and again. */
   private readonly husks: { body: Soldier; view: View; t: number }[] = [];
   private husk = 0;
@@ -113,6 +115,7 @@ export class Game {
     this.models = new Models(stage, assets);
     this.fx = new Effects(stage);
     this.gore = new Gore(stage, this.fx);
+    this.rockets = new RocketsView(this.fx, this.sound);
     for (let i = 0; i < 8; i++) { const m = this.models.copy(this.models.hook, `hook${i}`, null); m.rotationQuaternion = Quaternion.Identity(); m.setEnabled(false); this.hooks.push(m); }
     this.arms = new Arms(this.models, 0);
     useDrawList(stage.scene, this.hidden);
@@ -126,6 +129,7 @@ export class Game {
       else if (a === 'command' && this.squad.on && this.bare) input.op(Op.TAKE_OVER);
       else if (a === 'command') { if (this.squad.on && this.session.self.alive) { this.squad.show(); input.onMove = (x, y) => this.squad.point(x, y); } }
       else if (a === 'interact') { if (this.mode === 'skirmish' && !this.session.self.alive) input.op(Op.TAKE_OVER); }
+      else if (a === 'emote') { input.op(Op.EMOTE_1 + this.emote); this.emote = (this.emote + 1) % 4; }
       else if (a === 'ping') input.op(Op.PING);
       else if (a === 'sentry') { if (this.session.s.mask & LimbBit.ARM_R) input.op(Op.SENTRY); else this.say(`Hold ${keyName(settings.binds.magnet)} to call the arm back`); }
       else if (a === 'head') { if (this.session.s.mask & LimbBit.HEAD) input.op(Op.THROW_HEAD); else this.say(`Hold ${keyName(settings.binds.magnet)} to call your head back`); }
@@ -159,6 +163,7 @@ export class Game {
     this.fx.clear();
     this.gore.clear();
     this.marks.clear();
+    this.rockets.clear();
     for (const h of this.husks) { h.t = 0; h.body.skin.root.setEnabled(false); }
     this.tails.clear();
     this.acc = 0;
@@ -173,7 +178,7 @@ export class Game {
     this.input.onMove = null;
     this.level = level;
     this.col = this.gore.col = new Collider(level.brushes);
-    this.link.start({ mode, rttMs: net.rttMs, lossPct: net.lossPct, bots: net.bots, seed: Math.floor(Math.random() * 1e9), rules: this.rules, tuning: { GRAPPLE: { ...GRAPPLE } } });
+    this.link.start({ mode, rttMs: net.rttMs, lossPct: net.lossPct, bots: net.bots, wave: net.wave, seed: Math.floor(Math.random() * 1e9), rules: this.rules, tuning: { GRAPPLE: { ...GRAPPLE } } });
     this.session = new ClientSession(level, this.col, this.link);
     this.session.onEvent = (e) => this.event(e);
     this.me = new Soldier(this.models, 0, 0, true);
@@ -283,6 +288,8 @@ export class Game {
     this.hooksUsed = 0;
     this.drawLoose(dt);
     this.drawTracers(alpha);
+    this.rockets.update(this.held ? 0 : dt);
+    this.warn(dt);
     this.drawBeams(first);
     if (this.navShown) this.showNav();
     if (v.alive && !this.held) { const go = Math.hypot(v.vx, v.vy, v.vz); if (go > 15) this.fx.rush(v.vx, v.vy, v.vz, clamp((go - 15) / 18, 0, 1)); }
@@ -298,16 +305,40 @@ export class Game {
     this.sound.loop('slide', v.move === Move.SLIDE ? 0.4 : 0);
     this.sound.loop('rope', v.rope === Rope.ATTACHED ? 0.25 : 0, 0.8 + sp * 0.02);
   }
+  private beep = 0;
+  private readonly glints = new Map<number, number>();
+  /** Signs worth a second look: a scope glinting before it fires, and a machine beeping for help. */
+  private warn(dt: number): void {
+    const c = this.cam, me = this.session.self;
+    this.beep -= dt;
+    for (const [id, r] of this.session.remotes) {
+      const v = r.view;
+      if (!v.present || !v.alive) continue;
+      if (v.weak && machine(v.team) && allied(v.team, this.session.team) && v.vx === 0 && this.beep <= 0) { this.beep = 1.1; this.sound.play('dry_fire', 0.5, 2.2, v, 30); }
+      if (allied(v.team, this.session.team) || v.ads < 0.7 || this.session.loadoutOf(id).guns[v.weapon].zoom > 0.45) continue;
+      const dx = c.x - v.x, dy = c.y - v.y - v.height + 0.15, dz = c.z - v.z, d = Math.hypot(dx, dy, dz) || 1;
+      if ((dx * Math.sin(v.yaw) + dz * Math.cos(v.yaw)) / d < 0.985 || d < 12) continue;
+      const last = this.glints.get(id) ?? 0;
+      if (this.now - last < 0.22 || !this.col.clear(v.x, v.y + v.height - 0.15, v.z, c.x, c.y, c.z)) continue;
+      this.glints.set(id, this.now);
+      this.fx.spawn(Cell.SMOKE, true, v.x + (dx / d) * 0.6, v.y + v.height - 0.14, v.z + (dz / d) * 0.6, 0, 0, 0, 0.12 + d * 0.006, 0.4, 0.26, 1, 0.95, 0.8, 1, 0, 0);
+    }
+    if (me.alive && isDown(this.session.s) && this.beep <= 0) { this.beep = 1.1; this.sound.play('dry_fire', 0.4, 2.2); }
+  }
   private stopCasting(q: Soldier): void { for (const m of q.meshes) this.stage.shadows.removeShadowCaster(m); }
 
   /** How far the shoulder camera is out: the simulation's own value, or fully out when dead. */
   private boom = 0;
+  private boomFor = 0; private aside = 0;
   /** Short widening of the view when the rope bites or a boost fires. */
   private pop = 0;
   private moveCamera(v: View, alpha: number, dt: number): void {
     const s = this.session.s, was = this.session.prev, c = this.cam, cam = this.stage.camera;
     this.dead = v.alive ? 0 : this.dead + (1 - this.dead) * ease(10, dt);
-    this.boom = Math.max(this.dead, lerp(was.cam, s.cam, alpha));
+    // A gesture is no fun unseen: step back for a moment.
+    this.boomFor -= dt;
+    this.aside += ((this.boomFor > 0 ? 1 : 0) - this.aside) * ease(9, dt);
+    this.boom = Math.max(this.dead, this.aside > 0.02 ? this.aside : 0, lerp(was.cam, s.cam, alpha));
     const eye = lerp(was.eye, s.eye, alpha), own = 1 - this.boom;
     this.dip *= Math.exp(-9 * dt);
     this.shake *= Math.exp(-10 * dt);
@@ -498,11 +529,12 @@ export class Game {
       g.show(v?.weapon ?? 0, true);
       g.node.setParent(null);
     }
-    const turn = Quaternion.RotationYawPitchRoll(p.yaw, 0, 0), g = l.gun.node;
+    // On its elbow, hand up, as if it still held the gun for somebody.
+    const turn = Quaternion.RotationYawPitchRoll(p.yaw, -1.35, 0).multiply(Quaternion.RotationYawPitchRoll(-l.yaw, 0, 0)), g = l.gun.node;
     Quaternion.SlerpToRef(l.rot, turn, k, l.rot);
     m.rotationQuaternion!.copyFrom(l.rot);
-    g.position.set(l.x - Math.sin(p.yaw) * 0.12, l.y - 0.02, l.z - Math.cos(p.yaw) * 0.12);
-    g.rotationQuaternion!.copyFrom(l.rot);
+    Quaternion.RotationYawPitchRollToRef(p.yaw, 0, 0, g.rotationQuaternion!);
+    g.position.set(l.x - Math.sin(p.yaw) * 0.12, l.y - 0.13, l.z - Math.cos(p.yaw) * 0.12);
   }
   private dropLoose(l: Loose): void {
     l.gun?.node.dispose();
@@ -560,6 +592,11 @@ export class Game {
         snd.play(`${def.sound}_mid`, 0.7, 1.05, e, 55);
         break;
       }
+      case Ev.ROCKET: this.rockets.launch(e); break;
+      case Ev.BLAST: { this.rockets.blast(e); const d = Math.hypot(e.x - this.cam.x, e.y - this.cam.y, e.z - this.cam.z); this.shake += clamp(1.6 - d / 12, 0, 1.4); break; }
+      case Ev.HAUL: if (e.other === this.session.id) this.say(e.value ? `A scrap hunter has your ${limbName(e.bits)}. Stop him` : `Your ${limbName(e.bits)} is gone. The locker can make another`); snd.play('switch', 0.6, 0.6, e, 20); break;
+      case Ev.EMOTE: body?.gesture(e.bits); if (mine) this.boomFor = 1.7; break;
+      case Ev.UPGRADE: snd.play('reload_in', 0.8, 0.8, at, 20); if (mine) this.say(`Fitted: ${[[Upgrade.ACTUATORS, 'leg actuators'], [Upgrade.OPTICS, 'head optics'], [Upgrade.SHIELD, 'forearm shield']].filter(([b]) => e.bits & Number(b)).map(([, n]) => n).join(', ')}`); break;
       case Ev.POP: this.leave(e, body); this.gore.bleedOut(false, e.x, e.y, e.z, 0.7); if (mine) { this.input.pitch = 0; this.say('Your body is finished. You are not'); } break;
       case Ev.MARK: if (view && allied(view.team, this.session.team) || mine) { this.marks.add(e.other, e.x, e.y, e.z); if (e.bits === 0 || mine) snd.play('switch', 0.4, 1.6); } break;
       case Ev.CARRY: snd.play('switch', 0.5, e.value ? 1.1 : 0.8, e, 18); if (e.other === this.session.id) this.say(e.value ? `${nameOf(e.who, view?.team ?? 0)} has you` : 'Put down'); break;
@@ -611,7 +648,7 @@ export class Game {
         }
         const mesh = body.bake(e.bits, this.stage), a = Math.random() * 6.28;
         body.shownMask |= e.bits;
-        this.loose.set(e.other, { id: e.other, owner: e.who, bit: e.bits, mesh, rot: Quaternion.Identity(), axis: new Vector3(Math.sin(a), 0.4, Math.cos(a)).normalize(), spin: 8, x: mesh.position.x, y: mesh.position.y, z: mesh.position.z, dock: 0, bled: false });
+        this.loose.set(e.other, { id: e.other, owner: e.who, bit: e.bits, mesh, rot: Quaternion.Identity(), axis: new Vector3(Math.sin(a), 0.4, Math.cos(a)).normalize(), spin: 8, x: mesh.position.x, y: mesh.position.y, z: mesh.position.z, dock: 0, bled: false, yaw: view?.yaw ?? 0 });
         // Under a heap of parts only the newest few keep their shadows.
         if (this.loose.size > 12) { let n = this.loose.size - 12; for (const l of this.loose.values()) { if (n-- <= 0) break; this.stage.shadows.removeShadowCaster(l.mesh); } }
         // The sim has already moved it by the time the event is drawn; start from the body.
@@ -670,9 +707,10 @@ export class Game {
     if (!v.alive) return '';
     if (this.bare) return s.on >= 256 ? 'Looking through a camera' : v.move === Move.CARRIED ? 'In the bag' : `Only your head is left. A friend can carry it to the locker\n${this.squad.on ? `${keyName(settings.binds.command)}: take over another machine, ` : ''}${keyName(settings.binds.reset)}: give up`;
     if (s.power < 40) lines.push(`Battery ${Math.ceil(s.power)}%`);
-    if (s.load > 0) lines.push(s.load > 50 ? 'Carrying a body: slow, no grapple' : 'Carrying heads');
+    if (s.load > 50) lines.push('Carrying a body: slow, no grapple'); else if (s.load % 4) lines.push('Carrying heads');
     if (isDown(s)) lines.push(s.fluid <= 0 ? 'Out of fluid: shut down' : 'Out of power: shut down');
     else if (s.fluid < 0.995) lines.push(`Fluid ${Math.ceil(s.fluid * 100)}%`);
+    if (s.recalling && this.drowned) lines.push('Your magnet is jammed. Find the man with the antennas');
     if (s.legHurt >= 0.67) lines.push('Leg damaged: no sprint');
     if (s.cover && s.peek === 0) lines.push(`In cover: hold ${keyName(settings.binds.aim)} to ${s.cover === 1 ? 'look over' : 'lean out'}`);
     return lines.join('\n');
@@ -693,6 +731,8 @@ export class Game {
       default: return '';
     }
   }
+  private emote = 0;
+  private get drowned(): boolean { const v = this.session.self; for (const r of this.session.remotes.values()) if (r.view.present && r.view.alive && r.view.gear & Kit.JAMMER && !allied(r.view.team, this.session.team) && Math.hypot(r.view.x - v.x, r.view.z - v.z) < FOES.jam) return true; return false; }
   private waveSeen = 0;
   private say(text: string): void { this.message = text; this.messageT = 3; }
 

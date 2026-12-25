@@ -744,7 +744,7 @@ const FRESH = newPlayerState();
 /** Just enough of a world to fly one body through the level. */
 function tryout(level: Level, col: Collider): PlayerEnv {
   const none = () => {};
-  return { col, level, emit: none, fire: none, kick: none, spear: none, tap: none, see: () => NONE, guns: WEAPONS, team: 0, rules: { shoot: false, hurt: false, jams: false, heat: false }, bodies: new Float64Array(4), bodyCount: 0 };
+  return { col, level, emit: none, fire: none, kick: none, spear: none, sling: none, tap: none, see: () => NONE, guns: WEAPONS, team: 0, rules: { shoot: false, hurt: false, jams: false, heat: false }, bodies: new Float64Array(4), bodyCount: 0 };
 }
 
 // ---------------------------------------------------------------- moving along a link

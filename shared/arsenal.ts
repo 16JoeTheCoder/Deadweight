@@ -1,12 +1,12 @@
 // The body as an arsenal: heads that outlive it, heads and friends carried about, limbs lent, an arm left behind to shoot.
 import {
-  Btn, Ev, LimbBit, Move, Op, PARENT_LIMB, PartMode, SENTRY_OUT, Use, allied, bitIndex, machine, originOf, setOrigin, useOf, type Cmd,
+  Btn, Ev, Kit, LimbBit, Move, Op, PARENT_LIMB, PartMode, SENTRY_OUT, Upgrade, Use, allied, bitIndex, machine, originOf, setOrigin, upgradeOn, useOf, type Cmd,
 } from './contracts.ts';
 import { newAim, solveAim } from './aim.ts';
 import { nextSeed, segSeg } from './math.ts';
 import { ammoOf, isDown } from './player.ts';
 import { newSocket, socket } from './poses.ts';
-import { COMBAT, DT, HEAD, SENTRY, TICK_HZ, USE } from './tuning.ts';
+import { COMBAT, DT, GEAR, HEAD, SENTRY, TICK_HZ, USE } from './tuning.ts';
 import type { Part, Player, World } from './world.ts';
 
 const aim = newAim(), at = newSocket(), near = { t: 0 };
@@ -50,6 +50,7 @@ export class Arsenal {
     s.mask = LimbBit.HEAD; s.foreign = s.from0 = s.from1 = 0;
     s.move = Move.HEAD; s.height = HEAD.height; s.eye = HEAD.eye;
     s.grounded = s.crouched = s.stun = s.rope = s.cover = s.peek = s.lean = s.reloadT = s.act = s.ads = s.sprintT = s.switchT = 0;
+    s.gear &= Upgrade.OPTICS;
     s.recalling = 0; s.magHeld = -1; s.fluid = 1; s.power = 100; s.respawnT = 0; s.on = 0; s.load = 0; s.useT = 0;
     p.using = 0;
     w.wounds(p);
@@ -116,6 +117,7 @@ export class Arsenal {
     if (!(from.s.mask & bit) || to.s.mask & bit || !machine(to.team) || !machine(from.team)) return false;
     for (const child in PARENT_LIMB) if (PARENT_LIMB[child] === bit) w.sever(from, Number(child));
     const origin = originOf(from.s, k, from.id);
+    const up = from.s.gear & upgradeOn(bit); from.s.gear &= ~up; to.s.gear |= up;
     from.s.mask &= ~bit; setOrigin(from.s, k, from.id, from.id);
     to.s.mask |= bit; setOrigin(to.s, k, origin, to.id);
     to.integrity[k] = from.integrity[k];
@@ -285,6 +287,7 @@ export class Arsenal {
   use(p: Player, cmd: Cmd): void {
     const { w } = this, s = p.s, held = (cmd.buttons & Btn.USE) !== 0;
     if (cmd.op) this.request(p, cmd.op);
+    if (s.gear & Kit.HUNTER) { if (held) w.foes.grab(p); return; }
     if (p.using === 0) {
       if (!held) { if (!p.brain && (w.tick + p.id) % 6 === 0) s.offer = this.offer(p); s.useT = 0; return; }
       p.using = this.offer(p) || -1;
@@ -309,6 +312,7 @@ export class Arsenal {
     if (op === Op.PING) this.ping(p);
     else if (op === Op.THROW_HEAD) this.throwHead(p);
     else if (op === Op.SENTRY) this.plant(p);
+    else if (op >= Op.EMOTE_1 && op <= Op.EMOTE_4) this.w.event(Ev.EMOTE, p.id, 0, op - Op.EMOTE_1 + 1, 0, p.s.x, p.s.y + 1.4, p.s.z, 0, 0);
     else if (op === Op.DROP) { if (!this.giveBack(p)) this.letGo(p); }
     else if (op === Op.GIVE_UP && isHead(p)) { this.release(p); this.w.kill(p, p.id); }
     else if (op >= Op.LEND_ARM_L && op <= Op.LEND_LEG_R) {
@@ -339,11 +343,11 @@ export class Arsenal {
       }
       if ((w.tick + p.id * 5) % 20 !== 0 || !s.alive) continue;
       // What a body carries weighs on it.
-      let load = 0;
+      let load = GEAR.mass * (Number(!!(s.gear & Upgrade.SHIELD)) + Number(!!(s.gear & Upgrade.OPTICS)) + Number(!!(s.gear & Upgrade.ACTUATORS)));
       for (const o of w.players) if (o.s.move === Move.CARRIED && carrierOf(o) === p.id) load += o.s.mask === LimbBit.HEAD ? COMBAT.mass[0] : COMBAT.bodyMass * 0.8;
       s.load = load;
       s.gear = machine(p.team) && this.sentryOf(p) ? s.gear | SENTRY_OUT : s.gear & ~SENTRY_OUT;
-      if (isHead(p) || !(s.mask & LimbBit.HEAD)) this.watch(p);
+      if (isHead(p) || !(s.mask & LimbBit.HEAD) || (s.gear & Upgrade.OPTICS && machine(p.team))) this.watch(p);
     }
   }
 }

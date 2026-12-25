@@ -13,7 +13,7 @@ async function main(): Promise<void> {
   const canvas = document.getElementById('view') as HTMLCanvasElement;
   const stage = createStage(canvas);
   const assets = await loadAssets();
-  const game = new Game(stage, assets, new Hud(document.getElementById('hud')!), new Input(canvas), { rttMs: rttMs || 0, lossPct: lossPct || 0, bots: Number(q.get('bots') ?? 0) });
+  const game = new Game(stage, assets, new Hud(document.getElementById('hud')!), new Input(canvas), { rttMs: rttMs || 0, lossPct: lossPct || 0, bots: Number(q.get('bots') ?? 0), wave: Number(q.get('wave') ?? 1) });
   installDebug(game);
   const menu = new Menu(game), mode = q.get('mode');
   // Tests and links can skip the menu with ?mode=range, yard or sandbox.

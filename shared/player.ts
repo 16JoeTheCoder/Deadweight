@@ -1,11 +1,11 @@
 // The predicted half of the game: one player's movement, grapple, weapon handling and magnet charge.
 // Everything it needs to continue lives in PlayerState, so a client can copy it, rewind and replay.
-import { machine, Act, Btn, DARK, Ev, SENTRY_OUT, FULL_BODY_MASK, LimbBit, Move, Op, PARENT_LIMB, Rope, type Cmd } from './contracts.ts';
+import { machine, Act, Btn, DARK, Ev, SENTRY_OUT, FULL_BODY_MASK, LimbBit, Move, Op, PARENT_LIMB, Rope, Upgrade, type Cmd } from './contracts.ts';
 import { newTrace, type Collider, type Level, type Trace } from './collide.ts';
 import { approach, clamp, lerp, nextSeed, rand, smooth, wrapAngle } from './math.ts';
 import { newAim, solveAim, type Target, type Targets } from './aim.ts';
 import { LEAN, eyeX, eyeZ, isLow, legCount, limbPoint, nearLimb } from './poses.ts';
-import { AIM, BODY, COMBAT, COVER, DT, GRAPPLE, GUN, HEAD, MAGNET, MANTLE, MOVE, POWER, SLIDE, WALL, WEAPONS, type WeaponDef } from './tuning.ts';
+import { AIM, BODY, COMBAT, COVER, DT, GEAR, GRAPPLE, GUN, HEAD, MAGNET, MANTLE, MOVE, POWER, SLIDE, WALL, WEAPONS, type WeaponDef } from './tuning.ts';
 
 const makeState = () => ({
   /** Feet position. */
@@ -135,6 +135,7 @@ export interface PlayerEnv {
   /** A shot left the barrel. `seed` reproduces every pellet with `pelletDir`. */
   fire(s: PlayerState, seed: number, yaw: number, pitch: number, spread: number): void;
   /** The kick landed on a limb: `speed` is how fast it came in, `heavy` that the target does not budge. */
+  sling(s: PlayerState, who: number): void;
   kick(s: PlayerState, who: number, bit: number, speed: number, heavy: boolean): void;
   /** The hook bit an enemy, or (tear) pulled the limb off. */
   spear(s: PlayerState, who: number, bit: number, tear: boolean): void;
@@ -266,6 +267,7 @@ export const partState = (parts: number, i: number): number => (parts >>> (i * 2
 export const faint = (s: PlayerState): number => clamp(1 - s.fluid / BODY.low, 0, 1);
 /** How much slower wounds and weight make this body. */
 const pace = (s: PlayerState): number => (1 - BODY.limp * s.legHurt) * (1 - 0.2 * s.torsoHurt) * (1 - 0.35 * faint(s)) / (1 + s.load / 150);
+const sprintOf = (s: PlayerState): number => MOVE.sprintSpeed * (s.gear & Upgrade.ACTUATORS ? GEAR.sprint : 1);
 const sound = (s: PlayerState): boolean => s.legHurt < 0.67;
 
 /** The battery runs down only through what costs effort, never through moving about. */
@@ -393,7 +395,7 @@ function movement(s: PlayerState, c: Cmd, pressed: number, env: PlayerEnv): void
   if (s.jumpBuf > 0 && s.coyote > 0 && legs === 2 && !roped) {
     if (s.move === Move.SLIDE) s.slideCd = SLIDE.cooldown;
     setHeight(s, MOVE.standHeight, env);
-    s.vy = MOVE.jumpSpeed;
+    s.vy = MOVE.jumpSpeed * (s.gear & Upgrade.ACTUATORS && legs === 2 ? GEAR.jump : 1);
     beginJump(s);
     env.emit(Ev.JUMP, s, 0, s.x, s.y, s.z);
     integrate(s, env, 1);
@@ -425,7 +427,7 @@ function movement(s: PlayerState, c: Cmd, pressed: number, env: PlayerEnv): void
     if (legs > 0) setHeight(s, wantLow ? MOVE.crouchHeight : MOVE.standHeight, env);
     s.crouched = isLow(s) ? 1 : 0;
     const sprint = (c.buttons & Btn.SPRINT) !== 0 && able && !s.crouched && s.ads < 0.05;
-    let cap = legs === 0 ? MOVE.crawlSpeed : s.crouched ? MOVE.crouchSpeed : sprint ? MOVE.sprintSpeed : lerp(MOVE.walkSpeed, MOVE.adsSpeed, s.ads);
+    let cap = legs === 0 ? MOVE.crawlSpeed : s.crouched ? MOVE.crouchSpeed : sprint ? sprintOf(s) : lerp(MOVE.walkSpeed, MOVE.adsSpeed, s.ads);
     if (legs === 1) cap *= MOVE.oneLegSpeed;
     cap *= pace(s);
     if (moving) {
@@ -469,7 +471,7 @@ function movement(s: PlayerState, c: Cmd, pressed: number, env: PlayerEnv): void
     if (able && grabWall(s, wx, wz, env)) return;
   }
   if (moving && !roped) {
-    const cap = ((c.buttons & Btn.SPRINT) !== 0 && able ? MOVE.sprintSpeed : MOVE.walkSpeed) * pace(s) * (legs < 2 ? MOVE.oneLegSpeed : 1);
+    const cap = ((c.buttons & Btn.SPRINT) !== 0 && able ? sprintOf(s) : MOVE.walkSpeed) * pace(s) * (legs < 2 ? MOVE.oneLegSpeed : 1);
     const ux = wx / wl, uz = wz / wl;
     const along = s.vx * ux + s.vz * uz;
     if (along < cap) {
@@ -869,7 +871,8 @@ export function findHook(s: PlayerState, col: Collider, level: Level, seen: Targ
   out.anchor = false;
   out.who = -1;
   const t = aimed.who >= 0 ? seen.find(aimed.who) : null;
-  if (t?.foe && Math.hypot(aimed.x - ex, aimed.y - ey, aimed.z - ez) < R && grab(t, aimed.bit, aimed.x, aimed.y, aimed.z, ex, ey, ez, col, out)) return true;
+  // Friends only when you point right at them.
+  if (t && Math.hypot(aimed.x - ex, aimed.y - ey, aimed.z - ez) < R && grab(t, aimed.bit, aimed.x, aimed.y, aimed.z, ex, ey, ez, col, out)) return true;
   let best = Math.cos(GRAPPLE.assist), who: Target | null = null;
   for (let i = 0; i < seen.n; i++) {
     const q = seen.list[i];
@@ -901,7 +904,8 @@ export function findHook(s: PlayerState, col: Collider, level: Level, seen: Targ
 }
 function grab(t: Target, bit: number, x: number, y: number, z: number, ex: number, ey: number, ez: number, col: Collider, out: Hook): boolean {
   bit = PARENT_LIMB[bit] ?? bit;
-  if (!(bit & REST_LIMBS & t.mask)) bit = nearLimb(t, x, y, z);
+  if (t.move === Move.HEAD) bit = LimbBit.HEAD;
+  else if (!(bit & REST_LIMBS & t.mask)) bit = nearLimb(t, x, y, z);
   limbPoint(t, bit, out);
   if (!col.clear(ex, ey, ez, out.x, out.y, out.z)) return false;
   out.who = t.id; out.bit = bit;
@@ -990,6 +994,8 @@ function grapple(s: PlayerState, c: Cmd, pressed: number, env: PlayerEnv): boole
       s.vx *= k; s.vy *= k; s.vz *= k;
       if (s.rwho < 0) s.rt = GRAPPLE.climbTime;
     }
+    // Jumping off a friend flings them after you.
+    if (jumped && s.rwho >= 0) env.sling(s, s.rwho);
     if (jumped || s.rwho < 0) s.vy += GRAPPLE.releaseHop;
     s.jumpBuf = 0;
     s.boost = 1;

@@ -1,13 +1,13 @@
 // One fighter's senses, memory and decisions. A mind knows only what it saw, heard or was told,
 // and it acts only by filling in the same command a player sends.
-import { Act, Btn, Ev, LimbBit, Move, Op, allied, bitIndex, machine, type Cmd } from './contracts.ts';
+import { Act, Btn, Ev, Kit, LimbBit, Move, Op, allied, bitIndex, machine, type Cmd } from './contracts.ts';
 import { newTrace } from './collide.ts';
 import { clamp, nextSeed, rand, wrapAngle } from './math.ts';
 import { LinkKind, PathQuery, arrived, steer, type CoverPoint, type Nav } from './nav.ts';
 import { ammoOf, isDown } from './player.ts';
 import { eyeX, eyeZ } from './poses.ts';
 import { In, Out, Tactics, brainFor, type Brain } from './tactics.ts';
-import { BODY, COMBAT, DT, TICK_HZ } from './tuning.ts';
+import { BODY, COMBAT, DT, FOES, TICK_HZ } from './tuning.ts';
 import { PartMode, type Player, type World } from './world.ts';
 import { isHead } from './arsenal.ts';
 
@@ -238,7 +238,7 @@ export class Mind {
     const owner = this.side.claims.get(i);
     if (owner !== undefined && owner !== this.p.id) return -9;
     const mine = Math.hypot(k.x - s.x, k.z - s.z), go = Math.hypot(c.x - s.x, c.z - s.z) + Math.abs(c.y - s.y) * 2, { role } = this;
-    const want = this.kind.want * this.tactics.times(Out.RANGE, 2.2) * (this.hurt > 0.5 ? 1.6 : 1);
+    const want = (this.far || this.kind.want) * this.tactics.times(Out.RANGE, 2.2) * (this.hurt > 0.5 ? 1.6 : 1);
     let u = 2 * face - Math.abs(d - want) / want - go / (role === Role.SUPPRESS || role === Role.HOLD ? 9 : 16) * this.tactics.times(Out.BOLD, 1.8) + clamp((c.y - k.y) / 6, -0.3, 0.6) + (i === this.shun ? -2 : i === this.cover ? 0.45 + this.tactics.out[Out.STAY] * 0.6 : 0);
     if (this.side.danger && this.side.danger[c.node] > 0.1) u -= 0.7 + this.tactics.out[Out.SHY] * 0.9;
     if (role === Role.ADVANCE) u += (mine - d) / 9;
@@ -370,6 +370,9 @@ export class Mind {
 
   /** A friend whose head lies about, or who has shut down. */
   fetch = -1;
+  /** A scrap hunter's way out, and how far off a marksman likes to stay. */
+  exit: { x: number; y: number; z: number } | null = null;
+  far = 0;
   private bare = 0;
   /** 0: nothing to do, 1: on the way, 2: there, and busy with the hands. */
   private errand(w: World, c: Cmd): number {
@@ -396,6 +399,17 @@ export class Mind {
     return 1;
   }
 
+  /** The scrap hunter: limbs first, then away with them. Fights only when cornered. */
+  private scavenge(w: World, c: Cmd): number {
+    const s = this.p.s, has = w.foes.hauled(this.p), k = this.target >= 0 ? this.known[this.target] : null;
+    if (k?.visible && !has && Math.hypot(k.x - s.x, k.z - s.z) < 9) return 0;
+    const loot = has ? null : w.foes.loot(this.p, 45), goal = has ? this.exit : loot;
+    if (!goal) return 0;
+    if (Math.hypot(goal.x - s.x, goal.z - s.z) < 1.6 && Math.abs(goal.y - s.y) < 1.8) { this.walking = false; if (has) w.foes.escape(this.p); else c.buttons |= Btn.USE; return 1; }
+    if (!this.walking || Math.hypot(this.gx - goal.x, this.gz - goal.z) > 1.5) { this.leaveCover(); if (!this.goTo(goal.x, goal.y, goal.z)) return 0; }
+    return 1;
+  }
+
   // ---------------------------------------------------------------- acting
 
   /** Fill in this tick's command. */
@@ -406,7 +420,7 @@ export class Mind {
     this.pinned = Math.max(0, this.pinned - DT * 0.35);
     this.listen(w);
     if ((w.tick + p.id) % LOOK === 0) { this.look(w); this.pick(w); }
-    const busy = this.fetch >= 0 && !(this.target >= 0 && this.known[this.target].visible) ? this.errand(w, c) : 0;
+    const busy = this.fetch >= 0 && !(this.target >= 0 && this.known[this.target].visible) ? this.errand(w, c) : s.gear & Kit.HUNTER && this.pinned < 0.6 ? this.scavenge(w, c) : 0;
     if (busy === 2) return;
     if (w.tick >= this.decideAt && !this.rooted && !busy) this.decide(w);
     if (this.path.state === 1) this.path.step(120);
@@ -484,6 +498,9 @@ export class Mind {
       steady = this.out;
     } else this.out = false;
     if (((steady && k && (sees || fresh) && (cover || d > 9)) || (stalk && !(c.buttons & Btn.SPRINT))) ) c.buttons |= Btn.ADS;
+
+    // A rocket, when there is a clear shot, room for it, and no friend of ours near the other end.
+    if (s.gear & Kit.ROCKET) c.slot = k && sees && k.since > 20 && d > 11 && d < 55 && w.tick - p.launched > FOES.reload * TICK_HZ && !w.players.some((o) => o !== p && o.s.alive && allied(o.team, p.team) && Math.hypot(o.s.x - k.x, o.s.z - k.z) < 6) ? 1 : 0;
 
     // The trigger.
     const blind = !sees && this.role === Role.SUPPRESS && !!cover && this.out && !!k && w.tick - k.at < sec(6);

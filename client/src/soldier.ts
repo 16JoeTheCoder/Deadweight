@@ -14,6 +14,7 @@ import { GUN, type WeaponDef } from '@shared/tuning';
 import { STOCK_LOADOUT, type GunPoints, type Loadout } from '@shared/gunsmith';
 import { Armoury, GROUPS, type Group } from './guns';
 import type { View } from '@shared/net';
+import { GearRig } from './gear';
 import { newBeat, playTake } from './takes';
 import { CreateCylinderVertexData } from '@babylonjs/core/Meshes/Builders/cylinderBuilder';
 import type { Assets, Clip, MeshData } from './assets';
@@ -372,6 +373,7 @@ export class Soldier {
   readonly skin: Skin;
   readonly gun: GunRig;
   readonly launcher: Launcher | null;
+  readonly gear: GearRig;
   readonly human: boolean;
   /** Reload being heard, and how far. */
   readonly take = { act: 0, u: 0 };
@@ -406,12 +408,13 @@ export class Soldier {
     this.human = kind !== 0;
     this.stage = models.stage;
     this.launcher = this.human ? null : new Launcher(models, `launcher${id}`, this.skin.root, 0);
+    this.gear = new GearRig(models, `gear${id}`, this.skin.root);
     this.clips = models.assets.rig.clips;
     this.w[S.ground] = 1;
     this.skin.mesh.receiveShadows = true;
     for (const m of [this.skin.mesh, ...this.gun.all]) models.stage.shadows.addShadowCaster(m, false);
   }
-  get meshes(): Mesh[] { return [this.skin.mesh, ...this.gun.all, ...this.gun.glass, ...(this.launcher ? [this.launcher.mesh] : [])]; }
+  get meshes(): Mesh[] { return [this.skin.mesh, ...this.gun.all, ...this.gun.glass, ...(this.launcher ? [this.launcher.mesh] : []), ...this.gear.all]; }
   equip(l: Loadout): void {
     if (l === this.gun.load) return;
     const { shadows } = this.stage;
@@ -550,11 +553,33 @@ export class Soldier {
       if (v.alive) this.hadGun = armed;
     }
     if (useLeft && v.alive) this.reachRope(v, sin, cos);
+    this.act(v, dt);
     if (v.move === Move.HEAD || v.move === Move.CARRIED) this.loosely(v, raw, dt);
     this.skin.paint(v);
     this.launcher?.update(pose, (v.mask & this.shownMask & LimbBit.ARM_L) !== 0);
+    this.gear.update(v, pose, v.mask & this.shownMask);
     this.skin.setMask(v.mask & this.shownMask);
     this.skin.upload();
+  }
+
+  /** 1 high five, 2 salute, 3 wave, 4 shrug; and how long it has run. */
+  private sign = 0; private signT = 9;
+  gesture(n: number): void { this.sign = n; this.signT = 0; }
+  /** A gesture borrows the arms for a moment. */
+  private act(v: View, dt: number): void {
+    this.signT += dt;
+    if (this.signT > 1.7 || !v.alive) return;
+    const { pose } = this.skin, { J, wp } = pose, u = smooth(this.signT / 0.25) * (1 - smooth((this.signT - 1.35) / 0.35)), h = J.Head * 3, w = Math.sin(this.signT * 11) * 0.09;
+    const arm = (side: number, x: number, y: number, z: number, palm: number[], fingers: number[]) => {
+      if (!(v.mask & (side > 0 ? LimbBit.ARM_R : LimbBit.ARM_L))) return;
+      const up = side > 0 ? J.upperarm_r : J.upperarm_l, low = side > 0 ? J.lowerarm_r : J.lowerarm_l, end = side > 0 ? J.hand_r : J.hand_l, e = end * 3;
+      qHand(tmpQ, side, palm, fingers);
+      pose.reach(up, low, end, side > 0 ? J.thigh_l : J.clavicle_r, wp[e] + (x - wp[e]) * u, wp[e + 1] + (y - wp[e + 1]) * u, wp[e + 2] + (z - wp[e + 2]) * u, side, -0.6, -0.2, tmpQ);
+    };
+    if (this.sign === 1) arm(1, wp[h] + 0.22, wp[h + 1] + 0.16, wp[h + 2] + 0.34, [0, 0, 1], [0, 1, 0]);
+    else if (this.sign === 2) arm(1, wp[h] + 0.13, wp[h + 1] + 0.12, wp[h + 2] + 0.07, [0, -1, 0.3], [-1, 0.35, 0.2]);
+    else if (this.sign === 3) arm(-1, wp[h] - 0.36 + w, wp[h + 1] + 0.2, wp[h + 2] + 0.08, [0, 0, 1], [w * 3, 1, 0]);
+    else { arm(1, wp[h] + 0.5, wp[h + 1] - 0.4, wp[h + 2] + 0.22, [0, 1, 0], [0.9, 0.1, 0.4]); arm(-1, wp[h] - 0.5, wp[h + 1] - 0.4, wp[h + 2] + 0.22, [0, 1, 0], [-0.9, 0.1, 0.4]); }
   }
 
   private tumble = 0;

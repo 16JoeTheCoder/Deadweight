@@ -156,6 +156,10 @@ export const HEAD = { height: 0.3, eye: 0.24, strength: 45, roll: 1.5, dash: 2.2
 export const USE = { reach: 2.2, time: 2, heads: 4 };
 /** An arm left on guard. */
 export const SENTRY = { height: 0.6, range: 38, arc: 0.95, turn: 2.4, wobble: 0.03, spread: 0.012, pause: 0.16, strength: 60 };
+/** Upgrades: leaps and sprints with leg actuators, what gets through a forearm shield, kilograms each. */
+export const GEAR = { jump: 1.2, sprint: 1.12, shield: 0.3, mass: 4 };
+/** Special enemies: rocket speed, seconds between two, blast radius and damage; how far a jammer drowns magnets. */
+export const FOES = { rocketSpeed: 26, reload: 8, blast: 4.2, blastDamage: 85, jam: 12 };
 /** Battery used per second: calling parts back, a sentry out, a body on the shoulders, open wounds. */
 export const POWER = { recall: 1.6, sentry: 0.2, carry: 0.35, leak: 25 };
 
