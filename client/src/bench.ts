@@ -87,6 +87,7 @@ export class Bench {
   private yaw = 2.2; private pitch = 0.22; private far = 1.15;
   private readonly at = new Vector3(0, 0, 0);
   private readonly now = { yaw: 2.2, pitch: 0.22, far: 1.6, at: new Vector3() };
+  private readonly eye = new Vector3();
   private drag = -1;
   private moved = 0;
 
@@ -96,7 +97,7 @@ export class Bench {
     this.root.append(this.top, this.tree, this.list, this.stats, this.foot, this.say);
     document.body.append(this.root);
     const { canvas } = game.input;
-    canvas.addEventListener('mousedown', (e) => { if (!this.open) return; e.preventDefault(); this.drag = e.shiftKey ? 1 : e.button; this.moved = 0; });
+    canvas.addEventListener('mousedown', (e) => { if (!this.open) return; e.preventDefault(); this.drag = e.shiftKey ? 1 : e.button; this.moved = 0; if (this.drag === 2) this.near(); });
     window.addEventListener('mousemove', (e) => {
       if (!this.open || this.drag < 0) return;
       this.moved += Math.abs(e.movementX) + Math.abs(e.movementY);
@@ -119,10 +120,20 @@ export class Bench {
     const swing = (k: number) => { const c = Math.cos(this.pitch) * this.far * k; this.at.x += Math.sin(this.yaw) * c; this.at.y -= Math.sin(this.pitch) * this.far * k; this.at.z += Math.cos(this.yaw) * c; };
     swing(-1); this.yaw += dx; this.pitch = Math.max(-1.45, Math.min(1.45, this.pitch + dy)); swing(1);
   }
+  /** Bring the point looked at close, without moving the eye, so flying is about the eye. */
+  private near(): void {
+    const { now } = this, e = this.cam.position, d = 0.5, c = Math.cos(now.pitch);
+    this.yaw = now.yaw; this.pitch = now.pitch; this.far = now.far = d;
+    this.at.set(e.x + Math.sin(now.yaw) * c * d, e.y - Math.sin(now.pitch) * d, e.z + Math.cos(now.yaw) * c * d);
+    now.at.copyFrom(this.at);
+  }
   /** Right button held: WASD moves the view through the room, Q and E down and up. */
   private fly(dt: number): void {
     const on = (c: string) => (this.keys.has(c) ? 1 : 0), f = on('KeyW') - on('KeyS'), s = on('KeyD') - on('KeyA'), u = on('KeyE') - on('KeyQ'), v = (on('ShiftLeft') ? 2.6 : 1.1) * dt, c = Math.cos(this.pitch);
     this.at.x += (Math.sin(this.yaw) * c * f + Math.cos(this.yaw) * s) * v; this.at.z += (Math.cos(this.yaw) * c * f - Math.sin(this.yaw) * s) * v; this.at.y += (u - Math.sin(this.pitch) * f) * v;
+    const d = this.far, e = this.eye.set(this.at.x - Math.sin(this.yaw) * c * d, this.at.y + Math.sin(this.pitch) * d, this.at.z - Math.cos(this.yaw) * c * d), { x, y, z } = e;
+    this.stay(e, ROOM - 0.3, this.shop.room.position.y + 0.04);
+    this.at.x += e.x - x; this.at.y += e.y - y; this.at.z += e.z - z;
   }
   get open(): boolean { return !this.root.hidden; }
 
@@ -172,8 +183,7 @@ export class Bench {
   /** Draw one frame; the game does not draw meanwhile. */
   frame(dt: number): void {
     const { now } = this, k = ease(this.drag === 2 ? 40 : 14, dt);
-    if (this.drag === 2) this.fly(dt);
-    this.stay(this.at, ROOM - 0.3, this.shop.room.position.y);
+    if (this.drag === 2) this.fly(dt); else if (this.drag === 1) this.stay(this.at, ROOM - 0.3, this.shop.room.position.y);
     this.apartNow += (this.apart - this.apartNow) * ease(9, dt);
     now.yaw += (this.yaw - now.yaw) * k; now.pitch += (this.pitch - now.pitch) * k; now.far += (this.far - now.far) * k;
     Vector3.LerpToRef(now.at, this.at, k, now.at);
@@ -188,14 +198,18 @@ export class Bench {
     this.settle(ease(9, dt));
     const c = Math.cos(now.pitch);
     this.cam.position.set(now.at.x - Math.sin(now.yaw) * c * now.far, now.at.y + Math.sin(now.pitch) * now.far, now.at.z - Math.cos(now.yaw) * c * now.far);
-    this.stay(this.cam.position, ROOM - 0.1, this.shop.room.position.y + 0.04);
+    this.stay(this.cam.position, ROOM - 0.3, this.shop.room.position.y + 0.04);
     this.cam.rotation.set(now.pitch, now.yaw, 0);
     this.scene!.render();
   }
   /** Keep a point inside the room, and out of the table while over it. */
   private stay(p: Vector3, half: number, top: number): void {
     p.x = Math.max(-half, Math.min(half, p.x)); p.z = Math.max(-half, Math.min(half, p.z));
-    p.y = Math.min(1.9, Math.max(Math.abs(p.x) < 0.6 && Math.abs(p.z) < 1.15 ? top : top - 0.8, p.y));
+    p.y = Math.min(1.9, Math.max(top - 0.8, p.y));
+    // Into the table: out by the nearest side, so nothing jumps.
+    const dx = 0.6 - Math.abs(p.x), dz = 1.15 - Math.abs(p.z), dy = top - p.y;
+    if (dx <= 0 || dz <= 0 || dy <= 0) return;
+    if (dy <= dx && dy <= dz) p.y = top; else if (dx <= dz) p.x = 0.6 * (Math.sign(p.x) || 1); else p.z = 1.15 * (Math.sign(p.z) || 1);
   }
   /** Bring the table up under the lowest part, and stretch the stand to reach the gun. */
   private settle(k: number): void {

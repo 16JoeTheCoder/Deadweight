@@ -100,6 +100,7 @@ Changed at Josef's request during the work: the scope blurs its surroundings and
 ### Checked
 - 54 Node tests, among them: every preset is complete and legal, part mounts line up, wrong fits are refused, triangle limits hold, builds survive saving and the network.
 - Real Chromium on an RTX 3060 with real mouse and keyboard, by a Haiku playtest agent. Mounting, refusing, undo, saving across a reload and equipping from both menus all work. For all seven platforms bullet speed in the game matches the bench, and magazine sizes match on the three guns compared.
+- A second pass covered the workbench and the scope. Its one serious claim, scoped shots landing off centre, was recoil moving the view: measured with the view put back, two marksman holes sat within 2 pixels of the centre. The flying camera was then checked at 240 points against walls, floor and table.
 - That agent found the bench showing 1.4 times the recoil the player feels, because robots hold steadier. The bench now shows the felt recoil. Its other findings, the crowded 1024x700 layout and the unexplained disabled button, are fixed, and the sprint pose no longer covers the crosshair.
 
 ### Budgets (24 bodies, 1280x720, production build, 16 limbs severed in 5 s)

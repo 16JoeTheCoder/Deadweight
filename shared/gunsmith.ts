@@ -74,8 +74,8 @@ export function faults(b: Build): string[] {
     if (p.kind === 'tube') tube = p.len!;
   });
   if (tower && guard > gasAt - 15) out.push('Handguard hits the front sight block.');
-  if (guard > barrel - 14 && root.platform.key === 'rifle') out.push('Handguard is too long for this barrel.');
-  if (tube > barrel + 10) out.push('Tube is longer than the barrel.');
+  if (barrel && guard > barrel - 14 && root.platform.key === 'rifle') out.push('Handguard is too long for this barrel.');
+  if (barrel && tube > barrel + 10) out.push('Tube is longer than the barrel.');
   return out;
 }
 
