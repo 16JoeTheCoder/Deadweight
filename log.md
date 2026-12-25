@@ -128,3 +128,9 @@ A planning chat restructured the plan with Josef: Slice 3 part B and the A lefto
 Resume from the first item not listed here.
 - Item 1 done: contract changes, with `shared/test/contract.test.ts`.
 - Item 1c done with it: far bodies every second snapshot, packets under 1,200 bytes.
+- Item 1b done: the host runs in a web worker (`shared/match.ts`, `client/src/link.ts`); it kept 3,604 ticks in 60 s behind another tab. In headless Chromium that tab still reported itself visible, so the check covers a covered tab, not a throttled one.
+- Item 2 done: lasers and lights, key L. New keys never take one already in use (`shared/binds.ts`).
+- Item 3 done: guns change at a locker or a spawn once a mode has enemies.
+- Item 4 done: a click during an empty reload fires when it ends.
+- Item 5 done: graphics time in the H readout, High and Low graphics.
+- Item 6 done: a far gun is one mesh while nothing on it moves.

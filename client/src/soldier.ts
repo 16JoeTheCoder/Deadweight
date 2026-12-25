@@ -133,9 +133,12 @@ class GunRig {
   get glass(): Mesh[] { return this.slots.flatMap((c) => c.meshes.glass ?? []); }
 
   show(weapon: number, visible: boolean): void {
-    this.weapon = weapon;
-    this.slots.forEach((c, i) => { const on = visible && i === weapon; for (const m of Object.values(c.meshes)) m.setEnabled(on); });
+    this.weapon = weapon; this.visible = visible;
+    this.slots.forEach((c, i) => { const on = visible && i === weapon, whole = !!c.meshes.one && !this.split; for (const g of GROUPS) c.meshes[g]?.setEnabled(on && (g === 'one' ? whole : !whole)); });
   }
+  private visible = false;
+  /** A far gun is one mesh until its magazine or pump moves. */
+  private split = false;
 
   private fallT = -1;
   private readonly from = [0, 0, 0];
@@ -184,7 +187,7 @@ class GunRig {
   private glow: Mesh | null = null;
   /** A stuck case standing in the port, and the glow of a hot barrel; made only when first needed. */
   private dress(v: View): void {
-    const { at } = this, m = this.now3.meshes.body!, on = m.isEnabled(), hot = on ? clamp((v.heat - 0.5) / 0.5, 0, 1) : 0;
+    const { at } = this, m = this.now3.meshes.body!, on = this.visible, hot = on ? clamp((v.heat - 0.5) / 0.5, 0, 1) : 0;
     const stuck = on && v.jam === 1 && !(v.act >= Act.CLEAR && v.actU > 0.6);
     if (stuck && !this.brass) { this.brass = this.models.copy(this.models.brass, 'brass', this.node); this.brass.renderingGroupId = m.renderingGroupId; this.brass.rotationQuaternion = Quaternion.RotationYawPitchRoll(0.5, -1.05, 0); }
     this.brass?.setEnabled(stuck);
@@ -208,8 +211,10 @@ class GunRig {
     this.node.position.set(this.p[0], this.p[1], this.p[2]);
     this.node.rotationQuaternion!.set(this.q[0], this.q[1], this.q[2], this.q[3]);
 
-    const { at, def } = this, pump = at.pump, { body, mag, bolt, charge } = this.now3.meshes, { now, work } = this, L = this.left, F = at.foregrip;
-    mag!.setEnabled(body!.isEnabled() && !now.magOut);
+    const { at, def } = this, pump = at.pump, { mag, bolt, charge, one } = this.now3.meshes, { now, work } = this, L = this.left, F = at.foregrip;
+    const split = v.act > 0 || work > 0.02 || (pump && this.shot < 0.62);
+    if (split !== this.split) { this.split = split; this.show(this.weapon, this.visible); }
+    if (split || !one) mag!.setEnabled(this.visible && !now.magOut);
     for (let k = 0; k < 3; k++) { L[k] = F[k]; L[k] += (now.hand[k] - L[k]) * work; }
     if (pump) {
       // Rack the fore-end after each shot, or as the reload says.
