@@ -1,0 +1,549 @@
+// A dressed, animated body: one skinned mesh, its own pose, and a gun held by IK.
+import { Bone } from '@babylonjs/core/Bones/bone';
+import { Skeleton } from '@babylonjs/core/Bones/skeleton';
+import { Matrix, Quaternion } from '@babylonjs/core/Maths/math.vector';
+import { Mesh } from '@babylonjs/core/Meshes/mesh';
+import { SubMesh } from '@babylonjs/core/Meshes/subMesh';
+import { TransformNode } from '@babylonjs/core/Meshes/transformNode';
+import { VertexData } from '@babylonjs/core/Meshes/mesh.vertexData';
+import { FULL_BODY_MASK, LimbBit, Move, Rope, bitIndex } from '@shared/contracts';
+import { clamp, smooth, wrapAngle } from '@shared/math';
+import { legCount } from '@shared/player';
+import { GUN, MOVE, WEAPONS } from '@shared/tuning';
+import type { View } from '@shared/net';
+import type { Assets, Clip, GunPoints, MeshData } from './assets';
+import { Pose, qEuler, qHand, qMul, qRot, type Q } from './pose';
+import { toMesh, type Stage } from './stage';
+
+/** Shared GPU geometry, made once. */
+export class Models {
+  readonly bodies: Mesh[];
+  readonly guns: { body: Mesh; mag: Mesh; at: GunPoints }[];
+  readonly assets: Assets;
+  readonly stage: Stage;
+  constructor(stage: Stage, assets: Assets) {
+    this.stage = stage;
+    this.assets = assets;
+    const make = (d: MeshData): Mesh => {
+      const v = new VertexData();
+      v.positions = d.positions; v.normals = d.normals; v.colors = d.colors; v.indices = d.indices;
+      if (d.joints && d.weights) { v.matricesIndices = d.joints; v.matricesWeights = d.weights; }
+      const m = new Mesh(d.name, stage.scene);
+      v.applyToMesh(m);
+      m.setEnabled(false);
+      return m;
+    };
+    this.bodies = assets.bodies.map(make);
+    this.guns = assets.guns.map((g) => ({ body: make(g.body), mag: make(g.mag), at: g.at }));
+  }
+  copy(from: Mesh, name: string, parent: TransformNode): Mesh {
+    const m = new Mesh(name, this.stage.scene);
+    from.geometry!.applyToMesh(m);
+    m.material = this.stage.solid;
+    m.hasVertexAlpha = false;
+    m.isPickable = false;
+    m.alwaysSelectAsActiveMesh = true;
+    m.parent = parent;
+    return m;
+  }
+}
+
+/** Where a gun sits (metres, radians) relative to whatever holds it. */
+interface Hold { x: number; y: number; z: number; pitch: number; yaw: number; roll: number }
+const hold = (x: number, y: number, z: number, pitch = 0, yaw = 0, roll = 0): Hold => ({ x, y, z, pitch, yaw, roll });
+const mixHold = (o: Hold, b: Hold, t: number): void => {
+  o.x += (b.x - o.x) * t; o.y += (b.y - o.y) * t; o.z += (b.z - o.z) * t;
+  o.pitch += (b.pitch - o.pitch) * t; o.yaw += (b.yaw - o.yaw) * t; o.roll += (b.roll - o.roll) * t;
+};
+
+/** The gun plus both hands: used by first and third person alike. */
+class GunRig {
+  readonly node: TransformNode;
+  private readonly meshes: { body: Mesh; mag: Mesh }[];
+  private readonly models: Models;
+  readonly q = [0, 0, 0, 1];
+  readonly p = [0, 0, 0];
+  /** Left hand goal in gun space, and how much the magazine is out. */
+  private readonly left = [0, 0, 0];
+  weapon = -1;
+  shot = 9;
+
+  constructor(models: Models, name: string, parent: TransformNode, group: number) {
+    this.models = models;
+    this.node = new TransformNode(name, models.stage.scene);
+    this.node.parent = parent;
+    this.node.rotationQuaternion = Quaternion.Identity();
+    this.meshes = models.guns.map((g) => {
+      const body = models.copy(g.body, `${name}-gun`, this.node), mag = models.copy(g.mag, `${name}-mag`, this.node);
+      body.renderingGroupId = mag.renderingGroupId = group;
+      body.setEnabled(false);
+      mag.setEnabled(false);
+      return { body, mag };
+    });
+  }
+  get at(): GunPoints { return this.models.guns[Math.max(0, this.weapon)].at; }
+  get all(): Mesh[] { return this.meshes.flatMap((m) => [m.body, m.mag]); }
+
+  show(weapon: number, visible: boolean): void {
+    this.weapon = weapon;
+    this.meshes.forEach((m, i) => { const on = visible && i === weapon; m.body.setEnabled(on); m.mag.setEnabled(on); });
+  }
+
+  /** Put the gun at `h`, turned by `aim` (model space), then bring the hands to it. */
+  apply(pose: Pose, h: Hold, aim: Q, ox: number, oy: number, oz: number, v: View, spareLeft: boolean): void {
+    qEuler(tmpQ, h.pitch, h.yaw, h.roll);
+    qMul(this.q, 0, aim, 0, tmpQ, 0);
+    qRot(this.p, 0, aim, 0, h.x, h.y, h.z);
+    this.p[0] += ox; this.p[1] += oy; this.p[2] += oz;
+    this.node.position.set(this.p[0], this.p[1], this.p[2]);
+    this.node.rotationQuaternion!.set(this.q[0], this.q[1], this.q[2], this.q[3]);
+
+    const at = this.at, w = WEAPONS[this.weapon], pump = this.weapon === 1, mag = this.meshes[this.weapon].mag;
+    mag.position.setAll(0);
+    mag.setEnabled(this.meshes[this.weapon].body.isEnabled());
+    const L = this.left;
+    L[0] = at.foregrip[0]; L[1] = at.foregrip[1]; L[2] = at.foregrip[2] * (this.weapon === 0 ? 0.82 : 1);
+    if (pump) {
+      // Rack the fore-end after each shot, and during the reload.
+      const u = v.reloadT > 0 ? 0 : clamp((this.shot - 0.22) / 0.4, 0, 1), back = Math.sin(u * Math.PI) * 0.085;
+      mag.position.z = -back;
+      L[2] -= back;
+    }
+    if (v.reloadT > 0) {
+      const u = clamp(1 - v.reloadT / w.reload, 0, 1);
+      if (pump) {
+        // Push shells in one after another.
+        const k = (u * 4) % 1, d = Math.sin(k * Math.PI);
+        L[0] = at.eject[0] * 0.4; L[1] = at.foregrip[1] - 0.05 - d * 0.12; L[2] = at.eject[2] + 0.02 - d * 0.06;
+      } else {
+        const out = smooth((u - 0.12) / 0.2) - smooth((u - 0.5) / 0.22);
+        const near = smooth(u / 0.12) - smooth((u - 0.82) / 0.18);
+        L[0] += (at.mag[0] - L[0]) * near; L[1] += (at.mag[1] - 0.03 - L[1]) * near; L[2] += (at.mag[2] - L[2]) * near;
+        L[1] -= out * 0.24; L[0] -= out * 0.07; L[2] -= out * 0.08;
+        mag.position.set(-out * 0.07, -out * 0.24, -out * 0.08);
+        if (u > 0.3 && u < 0.5) mag.setEnabled(false);
+      }
+    }
+    const { J } = pose, right = (v.mask & LimbBit.ARM_R) !== 0, left = (v.mask & LimbBit.ARM_L) !== 0;
+    // Pistol grips tilt the hand; the palm sits against the side of the grip.
+    if (right) this.hand(pose, 1, J.upperarm_r, J.lowerarm_r, J.hand_r, 0.004, -0.01, 0.0, GRIP_PALM, GRIP_FINGERS);
+    if (left && !spareLeft) {
+      if (!right) this.hand(pose, -1, J.upperarm_l, J.lowerarm_l, J.hand_l, 0, -0.01, 0, [1, 0, 0], GRIP_FINGERS);
+      else if (this.weapon === 2 && v.reloadT <= 0) this.hand(pose, -1, J.upperarm_l, J.lowerarm_l, J.hand_l, -0.012, -0.022, 0.03, [0.93, 0.3, -0.1], [0.32, -0.1, 0.94]);
+      else this.hand(pose, -1, J.upperarm_l, J.lowerarm_l, J.hand_l, L[0], L[1], L[2], [0.25, 0.97, 0], [0.62, 0.1, 0.78]);
+    }
+  }
+  /** Bring one hand so its palm centre meets a point on the gun. */
+  private hand(pose: Pose, side: number, up: number, low: number, end: number, x: number, y: number, z: number, palm: number[], fingers: number[]): void {
+    qRot(a3, 0, this.q, 0, palm[0], palm[1], palm[2]);
+    qRot(b3, 0, this.q, 0, fingers[0], fingers[1], fingers[2]);
+    const l = Math.hypot(b3[0], b3[1], b3[2]);
+    qHand(tmpQ, side, a3, b3);
+    qRot(c3, 0, this.q, 0, x, y, z);
+    for (let k = 0; k < 3; k++) c3[k] += this.p[k] - (b3[k] / l) * 0.085 - a3[k] * 0.022;
+    const last = side > 0 ? pose.J.thigh_l : pose.J.clavicle_r;
+    pose.reach(up, low, end, last, c3[0], c3[1], c3[2], side * 0.55, -1, -0.25, tmpQ);
+  }
+  /** A point on the gun in world space. */
+  world(name: keyof GunPoints, out: { x: number; y: number; z: number }): void {
+    const p = this.at[name], m = this.node.computeWorldMatrix(true).m;
+    out.x = p[0] * m[0] + p[1] * m[4] + p[2] * m[8] + m[12];
+    out.y = p[0] * m[1] + p[1] * m[5] + p[2] * m[9] + m[13];
+    out.z = p[0] * m[2] + p[1] * m[6] + p[2] * m[10] + m[14];
+  }
+}
+const GRIP_PALM = [-1, 0, 0], GRIP_FINGERS = [0, -0.28, 0.96];
+const tmpQ = [0, 0, 0, 1], a3 = [0, 0, 0], b3 = [0, 0, 0], c3 = [0, 0, 0], aimQ = [0, 0, 0, 1];
+const h0 = hold(0, 0, 0);
+const setHold = (h: Hold) => Object.assign(h0, h);
+
+/** Mesh, skeleton and segment visibility, common to the full body and the first-person arms. */
+class Skin {
+  readonly root: TransformNode;
+  readonly mesh: Mesh;
+  readonly pose: Pose;
+  private readonly skeleton: Skeleton;
+  private shown = -1;
+  readonly data: MeshData;
+
+  constructor(models: Models, name: string, kind: number, group: number) {
+    const scene = models.stage.scene;
+    this.data = models.assets.bodies[kind];
+    this.root = new TransformNode(name, scene);
+    this.root.rotationQuaternion = Quaternion.Identity();
+    this.mesh = models.copy(models.bodies[kind], `${name}-body`, this.root);
+    this.mesh.renderingGroupId = group;
+    this.mesh.numBoneInfluencers = 4;
+    this.pose = new Pose(models.assets.rig);
+    this.skeleton = new Skeleton(name, name, scene);
+    for (const j of models.assets.rig.joints) new Bone(j, this.skeleton, null, Matrix.Identity());
+    // Our own solver supplies the matrices; Babylon only uploads them.
+    const n = this.pose.n;
+    (this.skeleton as unknown as { _computeTransformMatrices(t: Float32Array): void })._computeTransformMatrices = (t) => {
+      this.pose.write(t);
+      for (let k = 0; k < 16; k++) t[n * 16 + k] = k % 5 === 0 ? 1 : 0;
+    };
+    this.mesh.skeleton = this.skeleton;
+  }
+  upload(): void {
+    this.skeleton._markAsDirty();
+    this.skeleton.prepare(true);
+  }
+  /** Draw only the parts in `mask`, using one draw call per unbroken run of parts. */
+  setMask(mask: number): void {
+    if (mask === this.shown) return;
+    this.shown = mask;
+    const { ranges } = this.data, verts = this.mesh.getTotalVertices();
+    this.mesh.subMeshes = [];
+    for (let i = 0; i < ranges.length; i++) {
+      if (!(mask & (1 << i))) continue;
+      const start = ranges[i][0];
+      while (i + 1 < ranges.length && mask & (1 << (i + 1))) i++;
+      new SubMesh(0, 0, verts, start, ranges[i][0] + ranges[i][1] - start, this.mesh);
+    }
+    this.mesh.setEnabled(mask !== 0);
+  }
+  dispose(): void { this.skeleton.dispose(); this.mesh.dispose(); this.root.dispose(); }
+}
+
+const S = { ground: 0, crouch: 1, air: 2, slide: 3, hang: 4, climb: 5, crawl: 6, dead: 7 } as const;
+const ease = (rate: number, dt: number) => 1 - Math.exp(-rate * dt);
+
+export class Soldier {
+  readonly skin: Skin;
+  readonly gun: GunRig;
+  readonly id: number;
+  /** Parts drawn as attached; the game clears bits while a returning part docks. */
+  shownMask = FULL_BODY_MASK;
+  private readonly clips: Record<string, Clip>;
+  private readonly w = new Float32Array(8);
+  private readonly time = new Float32Array(8);
+  private state = 0;
+  private phase = 0;
+  private speed = 0;
+  private warp = 0;
+  private roll = 0;
+  private landDip = 0;
+  private kickT = 9;
+  private hx = 0; private hz = 0; private hvx = 0; private hvz = 0;
+  private wasAir = false;
+  private fallV = 0;
+  private readonly footGoal = new Float32Array(6);
+
+  constructor(models: Models, id: number, kind: number) {
+    this.id = id;
+    this.skin = new Skin(models, `soldier${id}`, kind, 0);
+    this.gun = new GunRig(models, `gun${id}`, this.skin.root, 0);
+    this.clips = models.assets.rig.clips;
+    this.w[S.ground] = 1;
+    this.skin.mesh.receiveShadows = true;
+    for (const m of [this.skin.mesh, ...this.gun.all]) models.stage.shadows.addShadowCaster(m, false);
+  }
+  get meshes(): Mesh[] { return [this.skin.mesh, ...this.gun.all]; }
+  dispose(): void { this.gun.node.dispose(); this.skin.dispose(); }
+
+  kick(): void { this.kickT = 0; }
+  /** Flinch away from a hit. The direction is in world space, `yaw` is the body's. */
+  flinch(dx: number, dz: number, yaw: number, power: number): void {
+    const c = Math.cos(yaw), s = Math.sin(yaw);
+    this.hvx += (dx * c - dz * s) * power;
+    this.hvz += (dz * c + dx * s) * power;
+  }
+
+  update(v: View, dt: number): void {
+    const { pose } = this.skin, { J } = pose, c = this.clips;
+    const sin = Math.sin(v.yaw), cos = Math.cos(v.yaw);
+    const lx = v.vx * cos - v.vz * sin, lz = v.vz * cos + v.vx * sin;
+    const raw = Math.hypot(v.vx, v.vz);
+    this.speed += (raw - this.speed) * ease(16, dt);
+    const legs = legCount(v.mask), climbing = v.move === Move.MANTLE;
+    const wall = v.move === Move.WALLRUN, roped = v.rope === Rope.ATTACHED && !v.grounded;
+    const state = !v.alive ? S.dead : legs === 0 ? S.crawl : climbing ? S.climb : v.move === Move.SLIDE ? S.slide : roped ? S.hang
+      : wall ? S.ground : !v.grounded ? S.air : v.crouched ? S.crouch : S.ground;
+    if (state !== this.state) { this.state = state; if (this.w[state] < 0.2) this.time[state] = 0; }
+    const rate = state === S.climb || state === S.slide ? 16 : state === S.dead ? 14 : 11;
+    let sum = 0;
+    for (let i = 0; i < 8; i++) { this.w[i] += ((i === state ? 1 : 0) - this.w[i]) * ease(rate, dt); this.time[i] += dt; sum += this.w[i]; }
+
+    // Landing: dip the hips and let leg IK keep the feet planted.
+    if (!v.grounded) { this.wasAir = true; this.fallV = Math.max(this.fallV * 0.98, -v.vy); }
+    else if (this.wasAir) { this.wasAir = false; this.landDip = clamp((this.fallV - 3) / 14, 0, 1) * 0.3; this.fallV = 0; }
+    this.landDip *= Math.exp(-7 * dt);
+
+    // Locomotion phase advances by distance covered, so feet do not slide.
+    const dir = Math.atan2(lx, lz), back = Math.abs(dir) > 1.9 && !wall;
+    let warp = raw > 0.4 && !wall ? (back ? wrapAngle(dir + Math.PI) : dir) : 0;
+    if (wall) warp = wrapAngle(Math.atan2(v.vx, v.vz) - v.yaw) * 0.6;
+    this.warp += (clamp(warp, -1.35, 1.35) - this.warp) * ease(12, dt);
+    const sp = this.speed, walkW = clamp(1 - (sp - 1) / 3.2, 0, 1), sprintW = clamp((sp - 5.6) / 2.2, 0, 1), jogW = 1 - Math.max(walkW, sprintW);
+    const idleW = clamp(1 - sp / 0.9, 0, 1);
+    const cycle = walkW * c.walk.speed * c.walk.duration * 1.25 + jogW * c.jog.speed * c.jog.duration + sprintW * c.sprint.speed * c.sprint.duration;
+    const crouchCycle = 1.9, k = this.w[S.crouch] / (this.w[S.crouch] + this.w[S.ground] + 1e-5);
+    this.phase += (raw * dt * (back ? -1 : 1)) / (cycle + (crouchCycle - cycle) * k);
+    this.phase -= Math.floor(this.phase);
+
+    pose.begin();
+    const W = (i: number) => this.w[i] / sum, T = this.time, loop = (clip: Clip, i: number) => (T[i] / clip.duration) % 1;
+    const g = W(S.ground), cr = W(S.crouch), crawlMove = clamp(raw, 0, 1);
+    pose.add(c.idle, (T[S.ground] / c.idle.duration) % 1, g * idleW);
+    pose.add(c.walk, this.phase, g * (1 - idleW) * walkW);
+    pose.add(c.jog, this.phase, g * (1 - idleW) * jogW);
+    pose.add(c.sprint, this.phase, g * (1 - idleW) * sprintW);
+    pose.add(c.crouchIdle, loop(c.crouchIdle, S.crouch), cr * (1 - clamp(raw, 0, 1)));
+    pose.add(c.crouchWalk, this.phase, cr * clamp(raw, 0, 1));
+    const rise = clamp(1 - T[S.air] / 0.35, 0, 1);
+    pose.add(c.jumpStart, 0.35 + T[S.air] * 0.9, W(S.air) * rise);
+    pose.add(c.air, loop(c.air, S.air), W(S.air) * (1 - rise * 0.999));
+    const into = clamp(T[S.slide] / 0.3, 0, 1);
+    pose.add(c.slideStart, 0.35 + into * 0.6, W(S.slide) * (1 - into));
+    pose.add(c.slide, loop(c.slide, S.slide), W(S.slide) * into);
+    pose.add(c.hang, loop(c.hang, S.hang), W(S.hang));
+    pose.add(c.climb, clamp(T[S.climb] / 0.5, 0, 1), W(S.climb));
+    this.time[S.crawl] += dt * (crawlMove - 1);
+    pose.add(c.crawl, loop(c.crawl, S.crawl), W(S.crawl));
+    pose.add(c.death, clamp(T[S.dead] / c.death.duration, 0, 1), W(S.dead));
+
+    // Flinch spring.
+    this.hvx += (-this.hx * 190 - this.hvx * 17) * dt; this.hvz += (-this.hz * 190 - this.hvz * 17) * dt;
+    this.hx += this.hvx * dt; this.hz += this.hvz * dt;
+
+    const armed = v.alive === 1 && state !== S.climb && state !== S.crawl && (v.mask & (LimbBit.ARM_L | LimbBit.ARM_R)) !== 0;
+    const long = v.weapon !== 2, blade = armed ? (long ? 0.42 : 0.12) * (1 - v.sprintT * 0.6) : 0;
+    const crawl = W(S.crawl), up = armed ? 1 : 0.3;
+    const move = g * (1 - idleW) + cr;
+    if (armed) { // Neutral arms under the IK, so elbows and fingers start from a sensible hold.
+      pose.add(c.aim, 0, 0.9, J.clavicle_l, J.thigh_l);
+      pose.add(c.aim, 0, 0.55 * (1 - v.sprintT), J.spine_02, J.clavicle_l);
+    }
+    pose.turn(J.pelvis, 0, this.warp * move, 0);
+    const twist = -this.warp * move + blade;
+    const pitch = v.alive ? v.pitch * up : 0;
+    pose.turn(J.spine_01, pitch * 0.15 + this.hz * 0.4, twist * 0.34, -this.hx * 0.4);
+    pose.turn(J.spine_02, pitch * 0.25 + this.hz * 0.5, twist * 0.33, -this.hx * 0.5);
+    pose.turn(J.spine_03, pitch * 0.3 + this.hz * 0.4, twist * 0.33, -this.hx * 0.4);
+    pose.turn(J.neck_01, pitch * 0.2, -blade, 0);
+    if (armed && long && v.ads > 0.01) pose.turn(J.Head, 0.06 * v.ads, 0, -0.16 * v.ads);
+    if (crawl > 0.01) pose.pelvis[1] += (0.2 - pose.pelvis[1]) * crawl;
+    if (legs === 1 && state === S.ground) pose.pelvis[1] += Math.abs(Math.sin(this.phase * Math.PI * 2)) * 0.07 * clamp(raw, 0, 1) - 0.03;
+
+    pose.solve();
+    // Keep the feet where the clip put them while the hips dip or a kick shifts the weight.
+    this.kickT += dt;
+    const kicking = this.kickT < 0.5, dip = this.landDip * (state === S.ground || state === S.crouch ? 1 : 0);
+    if ((dip > 0.004 || kicking) && legs > 0 && v.alive) this.legs(v, dip, kicking);
+
+    // Whole-body roll: lean off the wall, or swing under the rope.
+    let roll = 0;
+    if (wall) { const nx = Math.sin(v.wallYaw), nz = Math.cos(v.wallYaw); roll = -(nx * cos - nz * sin) * 0.34; }
+    else if (state === S.ground) roll = -clamp(lx * 0.012, -0.08, 0.08);
+    this.roll += (roll - this.roll) * ease(9, dt);
+    const root = this.skin.root;
+    root.position.set(v.x, v.y, v.z);
+    qEuler(tmpQ, state === S.hang ? clamp(lz * 0.03, -0.35, 0.35) : 0, v.yaw, this.roll);
+    root.rotationQuaternion!.set(tmpQ[0], tmpQ[1], tmpQ[2], tmpQ[3]);
+
+    this.gun.shot += dt;
+    const useLeft = v.rope !== Rope.IDLE && (v.mask & LimbBit.ARM_L) !== 0;
+    this.gun.show(v.weapon, armed);
+    if (armed) this.holdGun(v, long, useLeft);
+    if (useLeft && v.alive) this.reachRope(v, sin, cos);
+    this.skin.setMask(v.mask & this.shownMask);
+    this.skin.upload();
+  }
+
+  private legs(v: View, dip: number, kicking: boolean): void {
+    const { pose } = this.skin, { J, wp } = pose, f = this.footGoal;
+    for (let k = 0; k < 3; k++) { f[k] = wp[J.foot_l * 3 + k]; f[3 + k] = wp[J.foot_r * 3 + k]; }
+    pose.pelvis[1] -= dip;
+    pose.solve();
+    const u = this.kickT / 0.5, out = kicking ? smooth(u / 0.3) - smooth((u - 0.45) / 0.55) : 0;
+    const right = (v.mask & LimbBit.LEG_R) !== 0;
+    if (kicking) {
+      const o = right ? 3 : 0;
+      f[o] += (0.02 - f[o]) * out; f[o + 1] += (1.0 - f[o + 1]) * out; f[o + 2] += (0.86 - f[o + 2]) * out;
+    }
+    pose.reach(J.thigh_l, J.calf_l, J.foot_l, J.thigh_r, f[0], f[1], f[2], -0.1, 0.1, 1, null);
+    pose.reach(J.thigh_r, J.calf_r, J.foot_r, pose.n, f[3], f[4], f[5], 0.1, 0.1, 1, null);
+  }
+
+  private holdGun(v: View, long: boolean, useLeft: boolean): void {
+    const { pose } = this.skin, { J, wp } = pose, at = this.gun.at;
+    // Shoulder pocket for long guns, arms out in front of the neck for the pistol.
+    const sh = J.upperarm_r * 3, nk = J.neck_01 * 3;
+    let ox: number, oy: number, oz: number;
+    if (long) { ox = wp[sh] - 0.055; oy = wp[sh + 1] + 0.02 + v.ads * 0.045; oz = wp[sh + 2] + 0.075; setHold(hold(-at.stock[0], -at.stock[1], -at.stock[2])); }
+    else { ox = wp[nk] + 0.03; oy = wp[nk + 1] - 0.02 + v.ads * 0.06; oz = wp[nk + 2]; setHold(hold(0.02, -0.02, 0.44)); }
+    const kick = Math.exp(-this.gun.shot * 16);
+    h0.z -= 0.035 * kick; h0.pitch -= 0.05 * kick;
+    if (v.sprintT > 0) mixHold(h0, long ? CARRY_LONG : CARRY_PISTOL, smooth(v.sprintT));
+    if (v.reloadT > 0) { const u = 1 - v.reloadT / WEAPONS[v.weapon].reload, t = smooth(u / 0.12) - smooth((u - 0.85) / 0.15); mixHold(h0, hold(h0.x - 0.03, h0.y - 0.05, h0.z - 0.02, -0.25, -0.3, -0.45), t); }
+    if (v.switchT > 0) { const t = 1 - Math.abs(v.switchT / GUN.switchTime - 0.5) * 2; mixHold(h0, hold(0.02, -0.4, 0.16, 1, -0.4, 0), smooth(t)); }
+    if (useLeft) mixHold(h0, hold(0.02, -0.3, 0.2, 0.5, 0.15, 0), 0.8);
+    qEuler(aimQ, v.pitch, 0, 0);
+    this.gun.apply(pose, h0, aimQ, ox, oy, oz, v, useLeft);
+  }
+
+  /** The arm on the grapple points along the line. */
+  private reachRope(v: View, sin: number, cos: number): void {
+    const { pose } = this.skin, { J, wp } = pose, u = J.upperarm_l * 3;
+    const wx = v.rx - v.x, wy = v.ry - v.y - wp[u + 1], wz = v.rz - v.z, l = Math.hypot(wx, wy, wz) || 1;
+    const x = (wx * cos - wz * sin) / l, y = wy / l, z = (wz * cos + wx * sin) / l;
+    qHand(tmpQ, -1, [0.95, 0, 0.3], [x, y, z]);
+    pose.reach(J.upperarm_l, J.lowerarm_l, J.hand_l, J.clavicle_r, wp[u] + x * 0.52, wp[u + 1] + y * 0.52, wp[u + 2] + z * 0.52, -1, -0.4, -0.3, tmpQ);
+  }
+  /** World position of a joint. */
+  joint(name: string, out: { x: number; y: number; z: number }): void {
+    const { pose, root } = this.skin, j = pose.J[name] * 3, m = root.computeWorldMatrix(true).m, p = pose.wp;
+    out.x = p[j] * m[0] + p[j + 1] * m[4] + p[j + 2] * m[8] + m[12];
+    out.y = p[j] * m[1] + p[j + 1] * m[5] + p[j + 2] * m[9] + m[13];
+    out.z = p[j] * m[2] + p[j + 1] * m[6] + p[j + 2] * m[10] + m[14];
+  }
+
+  /** Bake one part, as it is posed right now, into a free mesh centred on itself. */
+  bake(bit: number, stage: Stage): Mesh {
+    const d = this.skin.data, [start, count] = d.ranges[bitIndex(bit)], M = new Float32Array((this.skin.pose.n + 1) * 16);
+    this.skin.pose.write(M);
+    const root = this.skin.root.computeWorldMatrix(true).m, map = new Map<number, number>();
+    const P: number[] = [], N: number[] = [], C: number[] = [], I: number[] = [], c = [0, 0, 0];
+    for (let i = start; i < start + count; i++) {
+      const s = d.indices[i];
+      let t = map.get(s);
+      if (t === undefined) {
+        t = P.length / 3;
+        map.set(s, t);
+        const p = [0, 0, 0], n = [0, 0, 0];
+        for (let k = 0; k < 4; k++) {
+          const w = d.weights![s * 4 + k], m = d.joints![s * 4 + k] * 16;
+          if (!w) continue;
+          for (let a = 0; a < 3; a++) {
+            p[a] += w * (d.positions[s * 3] * M[m + a] + d.positions[s * 3 + 1] * M[m + 4 + a] + d.positions[s * 3 + 2] * M[m + 8 + a] + M[m + 12 + a]);
+            n[a] += w * (d.normals[s * 3] * M[m + a] + d.normals[s * 3 + 1] * M[m + 4 + a] + d.normals[s * 3 + 2] * M[m + 8 + a]);
+          }
+        }
+        for (let a = 0; a < 3; a++) {
+          const q = p[0] * root[a] + p[1] * root[4 + a] + p[2] * root[8 + a] + root[12 + a];
+          P.push(q);
+          c[a] += q;
+          N.push(n[0] * root[a] + n[1] * root[4 + a] + n[2] * root[8 + a]);
+        }
+        C.push(d.colors[s * 4], d.colors[s * 4 + 1], d.colors[s * 4 + 2], 1);
+      }
+      I.push(t);
+    }
+    const nv = P.length / 3;
+    for (let a = 0; a < 3; a++) c[a] /= nv;
+    for (let i = 0; i < P.length; i++) P[i] -= c[i % 3];
+    const mesh = toMesh(`loose-${bit}`, stage.scene, P, N, C, I);
+    mesh.material = stage.solid;
+    mesh.receiveShadows = true;
+    mesh.position.set(c[0], c[1], c[2]);
+    mesh.rotationQuaternion = Quaternion.Identity();
+    stage.shadows.addShadowCaster(mesh, false);
+    return mesh;
+  }
+}
+const CARRY_LONG = hold(-0.1, -0.2, 0.2, 0.5, -0.95, 0.1), CARRY_PISTOL = hold(0.06, -0.3, 0.26, 0.55, -0.25, 0);
+
+// ---------------------------------------------------------------- first person
+
+/** Eye position in the arms' model space. */
+const EYE = [0, 1.64, 0.12];
+/** Hip, aimed eye distance from the rear sight, and sprint holds, per weapon. */
+const FP = [
+  { hip: hold(0.115, -0.2, 0.36, 0, 0, 0), relief: 0.15, run: hold(0.06, -0.25, 0.32, 0.42, -0.75, 0.25), push: 0.24 },
+  { hip: hold(0.115, -0.175, 0.35, 0, 0, 0), relief: 0.2, run: hold(0.06, -0.24, 0.3, 0.42, -0.75, 0.25), push: 0.32 },
+  { hip: hold(0.09, -0.155, 0.43, 0, -0.03, 0), relief: 0.44, run: hold(0.1, -0.3, 0.34, 0.6, -0.2, 0.1), push: 0.05 },
+];
+
+/** First-person arms and gun, drawn over the world. */
+export class Arms {
+  readonly skin: Skin;
+  readonly gun: GunRig;
+  private readonly aimClip: Clip;
+  private swayX = 0; private swayY = 0; private bob = 0; private low = 0; private lastYaw = 0; private lastPitch = 0; private fall = 0;
+  private kickZ = 0; private kickP = 0;
+
+  constructor(models: Models, kind: number) {
+    this.skin = new Skin(models, 'arms', kind, 1);
+    this.gun = new GunRig(models, 'fpgun', this.skin.root, 1);
+    this.aimClip = models.assets.rig.clips.aim;
+  }
+  get meshes(): Mesh[] { return [this.skin.mesh, ...this.gun.all]; }
+  setVisible(on: boolean): void { this.skin.root.setEnabled(on); }
+  shoot(weapon: number): void { this.kickZ += weapon === 1 ? 0.07 : 0.026; this.kickP += weapon === 1 ? 0.1 : weapon === 2 ? 0.075 : 0.018; this.gun.shot = 0; }
+
+  /** Follow the camera transform (position plus yaw, pitch, roll) and pose the hands. */
+  update(v: View, cam: { x: number; y: number; z: number; yaw: number; pitch: number; roll: number }, dt: number): void {
+    const { pose } = this.skin, { J } = pose, f = FP[v.weapon], root = this.skin.root;
+    const aim = smooth(v.ads), loose = 1 - aim * 0.9;
+    // The gun lags the view a little, bobs with steps, and drops when falling.
+    const dy = wrapAngle(cam.yaw - this.lastYaw), dp = cam.pitch - this.lastPitch;
+    this.lastYaw = cam.yaw; this.lastPitch = cam.pitch;
+    this.swayX += (clamp(-dy * 1.1, -0.06, 0.06) - this.swayX) * ease(12, dt);
+    this.swayY += (clamp(dp * 1.1, -0.06, 0.06) - this.swayY) * ease(12, dt);
+    const speed = v.grounded || v.move === Move.WALLRUN ? Math.hypot(v.vx, v.vz) : 0;
+    if (v.move !== Move.SLIDE) this.bob += speed * dt * 1.55;
+    const amp = clamp(speed / 8, 0, 1) * loose, run = smooth(v.sprintT);
+    this.fall += (clamp(-v.vy * 0.006, -0.035, 0.05) * (v.grounded ? 0 : 1) - this.fall) * ease(8, dt);
+    const busy = v.rope !== Rope.IDLE || v.move === Move.MANTLE || !v.alive ? 1 : 0;
+    this.low += (busy - this.low) * ease(14, dt);
+    this.kickZ *= Math.exp(-17 * dt); this.kickP *= Math.exp(-14 * dt);
+    this.gun.shot += dt;
+
+    const armed = (v.mask & (LimbBit.ARM_L | LimbBit.ARM_R)) !== 0;
+    this.gun.show(v.weapon, armed && v.alive === 1);
+    const at = this.gun.at;
+    setHold(f.hip);
+    mixHold(h0, f.run, run);
+    if (v.move === Move.SLIDE) mixHold(h0, hold(f.hip.x - 0.01, f.hip.y - 0.02, f.hip.z, 0, 0, 0.3), 1 - aim);
+    if (v.move === Move.WALLRUN) h0.roll += v.wsgn * -0.12 * loose;
+    if (v.reloadT > 0) {
+      const u = 1 - v.reloadT / WEAPONS[v.weapon].reload, t = smooth(u / 0.12) - smooth((u - 0.85) / 0.15);
+      mixHold(h0, hold(f.hip.x - 0.04, f.hip.y + 0.055, f.hip.z - 0.01, -0.28, -0.12, v.weapon === 1 ? 0.7 : -0.55), t);
+      h0.pitch += Math.sin(clamp((u - 0.74) / 0.1, 0, 1) * Math.PI) * 0.09;
+    }
+    if (v.switchT > 0) mixHold(h0, hold(f.hip.x, f.hip.y - 0.36, f.hip.z - 0.1, 0.9, -0.3, 0), smooth(1 - Math.abs(v.switchT / GUN.switchTime - 0.5) * 2));
+    if (this.low > 0.01) mixHold(h0, hold(f.hip.x + 0.05, f.hip.y - 0.2, f.hip.z - 0.04, 0.55, 0.2, 0.2), this.low);
+    // Aiming puts the sight line exactly on the view axis.
+    mixHold(h0, hold(-at.sight[0], -at.sight[1], f.relief - at.sight[2]), aim);
+    const s = Math.sin(this.bob), c2 = Math.cos(this.bob * 2);
+    h0.x += this.swayX * 0.5 * loose + s * 0.011 * amp * (1 + run); h0.y += this.swayY * 0.45 * loose + c2 * 0.007 * amp * (1 + run) + this.fall * loose;
+    h0.yaw += this.swayX * 0.9 * loose; h0.pitch += -this.swayY * 0.7 * loose + s * 0.02 * amp * run; h0.roll += this.swayX * loose;
+    h0.z -= this.kickZ; h0.pitch -= this.kickP * (1 - aim * 0.75); h0.y += this.kickP * 0.05 * (1 - aim);
+
+    pose.rest();
+    pose.add(this.aimClip, 0, 1, J.clavicle_l, J.thigh_l);
+    pose.turn(J.spine_03, 0, v.weapon === 2 ? 0 : 0.3 * (1 - run * 0.6), 0);
+    pose.solve();
+    // Bring the shoulders forward so both hands reach; the stumps stay behind the camera.
+    for (let j = J.clavicle_l; j < J.thigh_l; j++) { pose.wp[j * 3 + 2] += f.push; pose.wp[j * 3 + 1] -= 0.05; }
+    aimQ[0] = aimQ[1] = aimQ[2] = 0; aimQ[3] = 1;
+    const spare = v.rope !== Rope.IDLE;
+    if (armed) this.gun.apply(pose, h0, aimQ, EYE[0], EYE[1], EYE[2], v, spare);
+    if ((spare || v.move === Move.MANTLE) && v.mask & LimbBit.ARM_L) this.offHand(v, cam);
+
+    qEuler(tmpQ, cam.pitch, cam.yaw, cam.roll);
+    root.rotationQuaternion!.set(tmpQ[0], tmpQ[1], tmpQ[2], tmpQ[3]);
+    qRot(a3, 0, tmpQ, 0, EYE[0], EYE[1], EYE[2]);
+    root.position.set(cam.x - a3[0], cam.y - a3[1], cam.z - a3[2]);
+    const arms = LimbBit.ARM_L | LimbBit.ARM_R | LimbBit.PLATE_ARM_L | LimbBit.PLATE_ARM_R;
+    this.skin.setMask(v.alive ? v.mask & arms : 0);
+    this.skin.upload();
+  }
+  /** Left hand along the rope, or onto the ledge while climbing. */
+  private offHand(v: View, cam: { x: number; y: number; z: number; yaw: number; pitch: number; roll: number }): void {
+    const { pose } = this.skin, { J, wp } = pose, u = J.upperarm_l * 3;
+    let x = -0.1, y = -0.12, z = 0.9;
+    if (v.rope !== Rope.IDLE) {
+      const wx = v.rx - cam.x, wy = v.ry - cam.y, wz = v.rz - cam.z, l = Math.hypot(wx, wy, wz) || 1;
+      qEuler(tmpQ, cam.pitch, cam.yaw, cam.roll);
+      tmpQ[0] *= -1; tmpQ[1] *= -1; tmpQ[2] *= -1;
+      qRot(a3, 0, tmpQ, 0, wx / l, wy / l, wz / l);
+      x = a3[0]; y = a3[1]; z = Math.max(0.25, a3[2]);
+    }
+    qHand(tmpQ, -1, [0.95, -0.2, 0.2], [x, y + 0.15, z]);
+    const gx = EYE[0] - 0.16 + x * 0.42, gy = EYE[1] - 0.2 + y * 0.42, gz = EYE[2] + 0.05 + z * 0.42;
+    pose.reach(J.upperarm_l, J.lowerarm_l, J.hand_l, J.clavicle_r, gx, gy, gz, -0.8, -0.8, wp[u] * 0, tmpQ);
+  }
+}
+export const STANDING = MOVE.standHeight;

@@ -64,6 +64,8 @@ export const GRAPPLE = {
   assist: 0.17,
   reel: 13,
   reelAccel: 75,
+  /** Lighter on the rope, so swings carry instead of dropping. */
+  gravityScale: 0.6,
   maxSpeed: 21,
   arrive: 1.7,
   cooldown: 0.35,

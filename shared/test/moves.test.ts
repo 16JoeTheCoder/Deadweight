@@ -85,7 +85,7 @@ test('grapple pulls to an anchor, keeps momentum, and needs an arm', () => {
   c.pitch = -0.3;
   c.buttons = Btn.GRAPPLE;
   let top = 0, path = '';
-  run(w, p, c, 45, (i) => { top = Math.max(top, Math.hypot(p.s.vx, p.s.vy, p.s.vz)); if (i % 9 === 0) path += `${p.s.y.toFixed(1)}/${p.s.z.toFixed(1)} `; });
+  run(w, p, c, 60, (i) => { top = Math.max(top, Math.hypot(p.s.vx, p.s.vy, p.s.vz)); if (i % 9 === 0) path += `${p.s.y.toFixed(1)}/${p.s.z.toFixed(1)} `; });
   assert.equal(p.s.rope, Rope.ATTACHED);
   assert.ok(top > 8 && p.s.y > 2, `top ${top} path ${path}`);
   const v = Math.hypot(p.s.vx, p.s.vz);

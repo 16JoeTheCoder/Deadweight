@@ -1,0 +1,244 @@
+// Pooled sprites, tracers, decals and the grapple line. Everything lives in a few dynamic meshes.
+import { StandardMaterial } from '@babylonjs/core/Materials/standardMaterial';
+import { Texture } from '@babylonjs/core/Materials/Textures/texture';
+import { Color3 } from '@babylonjs/core/Maths/math.color';
+import { Constants } from '@babylonjs/core/Engines/constants';
+import { VertexBuffer } from '@babylonjs/core/Buffers/buffer';
+import { VertexData } from '@babylonjs/core/Meshes/mesh.vertexData';
+import { Mesh } from '@babylonjs/core/Meshes/mesh';
+import type { Mat } from '@shared/collide';
+import type { Stage } from './stage';
+
+/** Cells of atlas.png. */
+export const Cell = { MUZZLE: 0, SMOKE: 3, DIRT: 5, SCORCH: 8, SPARK: 9, STREAK: 10, GLOW: 11, HOLE: 12, FLASH: 14, SOLID: 15 } as const;
+
+/** A batch of textured quads in one draw call. */
+class Quads {
+  readonly mesh: Mesh;
+  readonly pos: Float32Array;
+  readonly col: Float32Array;
+  readonly uv: Float32Array;
+  readonly cap: number;
+  used = 0;
+  private last = 0;
+  constructor(stage: Stage, tex: Texture, name: string, cap: number, additive: boolean) {
+    this.cap = cap;
+    this.pos = new Float32Array(cap * 12);
+    this.col = new Float32Array(cap * 16);
+    this.uv = new Float32Array(cap * 8);
+    const idx = new Uint16Array(cap * 6);
+    for (let i = 0; i < cap; i++) idx.set([0, 1, 2, 0, 2, 3].map((k) => k + i * 4), i * 6);
+    const v = new VertexData();
+    v.positions = this.pos; v.colors = this.col; v.uvs = this.uv; v.indices = idx;
+    this.mesh = new Mesh(name, stage.scene);
+    v.applyToMesh(this.mesh, true);
+    const m = new StandardMaterial(name, stage.scene);
+    m.diffuseTexture = tex;
+    m.useAlphaFromDiffuseTexture = true;
+    m.emissiveColor = Color3.White();
+    m.disableLighting = true;
+    m.backFaceCulling = false;
+    m.disableDepthWrite = true;
+    m.fogEnabled = !additive;
+    m.alphaMode = additive ? Constants.ALPHA_ADD : Constants.ALPHA_COMBINE;
+    this.mesh.material = m;
+    this.mesh.hasVertexAlpha = true;
+    this.mesh.isPickable = false;
+    this.mesh.alwaysSelectAsActiveMesh = true;
+  }
+  /** Quad with centre c and half-axes a and b. */
+  put(i: number, cx: number, cy: number, cz: number, ax: number, ay: number, az: number, bx: number, by: number, bz: number, cell: number, r: number, g: number, b: number, a: number): void {
+    const p = this.pos, o = i * 12, c = this.col, k = i * 16, u = this.uv, q = i * 8;
+    p[o] = cx - ax - bx; p[o + 1] = cy - ay - by; p[o + 2] = cz - az - bz;
+    p[o + 3] = cx + ax - bx; p[o + 4] = cy + ay - by; p[o + 5] = cz + az - bz;
+    p[o + 6] = cx + ax + bx; p[o + 7] = cy + ay + by; p[o + 8] = cz + az + bz;
+    p[o + 9] = cx - ax + bx; p[o + 10] = cy - ay + by; p[o + 11] = cz - az + bz;
+    for (let n = 0; n < 4; n++) { c[k + n * 4] = r; c[k + n * 4 + 1] = g; c[k + n * 4 + 2] = b; c[k + n * 4 + 3] = a; }
+    const u0 = (cell & 3) / 4 + 0.004, v1 = 1 - (cell >> 2) / 4 - 0.004, u1 = u0 + 0.242, v0 = v1 - 0.242;
+    u[q] = u0; u[q + 1] = v0; u[q + 2] = u1; u[q + 3] = v0; u[q + 4] = u1; u[q + 5] = v1; u[q + 6] = u0; u[q + 7] = v1;
+  }
+  /** Upload after a frame's worth of puts; quads no longer used collapse to nothing. */
+  flush(): void {
+    if (this.used === 0 && this.last === 0) { this.mesh.setEnabled(false); return; }
+    if (this.last > this.used) this.pos.fill(0, this.used * 12, this.last * 12);
+    this.last = this.used;
+    this.mesh.setEnabled(true);
+    this.mesh.updateVerticesData(VertexBuffer.PositionKind, this.pos);
+    this.mesh.updateVerticesData(VertexBuffer.ColorKind, this.col);
+    this.mesh.updateVerticesData(VertexBuffer.UVKind, this.uv);
+  }
+}
+
+const N = 420;
+const DECALS = 200;
+const F = () => new Float32Array(N);
+const DUST: Record<Mat, [number, number, number]> = {
+  sand: [0.82, 0.68, 0.48], mud: [0.72, 0.55, 0.38], plaster: [0.86, 0.78, 0.65], concrete: [0.68, 0.64, 0.58], wood: [0.5, 0.36, 0.24],
+  metal: [0.5, 0.48, 0.45], canvas: [0.7, 0.6, 0.45], rubble: [0.62, 0.53, 0.42], dark: [0.25, 0.22, 0.2],
+};
+
+export class Effects {
+  private readonly soft: Quads;
+  private readonly glow: Quads;
+  private readonly decals: Quads;
+  private decalAt = 0;
+  private decalsDirty = false;
+  private n = 0;
+  private readonly x = F(); private readonly y = F(); private readonly z = F();
+  private readonly vx = F(); private readonly vy = F(); private readonly vz = F();
+  private readonly size = F(); private readonly grow = F(); private readonly life = F(); private readonly full = F();
+  private readonly r = F(); private readonly g = F(); private readonly b = F(); private readonly a = F();
+  private readonly spin = F(); private readonly grav = F(); private readonly drag = F(); private readonly streak = F();
+  private readonly cell = new Uint8Array(N); private readonly add = new Uint8Array(N);
+  private readonly rope: Mesh;
+  private readonly ropeV: Float32Array;
+  private readonly ropeSegs = 14;
+  private readonly stage: Stage;
+  private flashT = 0;
+
+  constructor(stage: Stage) {
+    this.stage = stage;
+    const tex = new Texture(`${import.meta.env.BASE_URL}assets/fx/atlas.png`, stage.scene);
+    tex.hasAlpha = true;
+    this.soft = new Quads(stage, tex, 'dust', 300, false);
+    this.glow = new Quads(stage, tex, 'glow', 460, true);
+    this.decals = new Quads(stage, tex, 'decals', DECALS, false);
+    this.decals.mesh.material!.zOffset = -2;
+    this.decals.used = DECALS;
+    this.decals.mesh.alphaIndex = 0;
+    // Rope: a thin four-sided tube, rebuilt in place each frame. Room for 8 of them.
+    const s = this.ropeSegs + 1, I: number[] = [];
+    for (let k = 0; k < 8; k++) for (let i = 0; i < this.ropeSegs; i++) for (let e = 0; e < 3; e++) {
+      const o = (k * s + i) * 3, f = (e + 1) % 3;
+      I.push(o + e, o + 3 + e, o + f, o + f, o + 3 + e, o + 3 + f);
+    }
+    this.ropeV = new Float32Array(8 * s * 9);
+    const v = new VertexData();
+    v.positions = this.ropeV; v.indices = I;
+    this.rope = new Mesh('rope', stage.scene);
+    v.applyToMesh(this.rope, true);
+    const m = new StandardMaterial('rope', stage.scene);
+    m.diffuseColor = Color3.Black();
+    m.specularColor = Color3.Black();
+    m.emissiveColor = new Color3(0.13, 0.11, 0.08);
+    m.backFaceCulling = false;
+    this.rope.material = m;
+    this.rope.isPickable = false;
+    this.rope.alwaysSelectAsActiveMesh = true;
+  }
+  private ropes = 0;
+
+  spawn(cell: number, additive: boolean, x: number, y: number, z: number, vx: number, vy: number, vz: number, size: number, grow: number, life: number,
+    r: number, g: number, b: number, a: number, grav = 0, drag = 0, streak = 0): void {
+    if (this.n >= N) return;
+    const i = this.n++;
+    this.cell[i] = cell; this.add[i] = additive ? 1 : 0;
+    this.x[i] = x; this.y[i] = y; this.z[i] = z; this.vx[i] = vx; this.vy[i] = vy; this.vz[i] = vz;
+    this.size[i] = size; this.grow[i] = grow; this.life[i] = this.full[i] = life;
+    this.r[i] = r; this.g[i] = g; this.b[i] = b; this.a[i] = a;
+    this.spin[i] = Math.random() * 6.28; this.grav[i] = grav; this.drag[i] = drag; this.streak[i] = streak;
+  }
+
+  muzzle(x: number, y: number, z: number, dx: number, dy: number, dz: number, weapon: number): void {
+    const s = weapon === 1 ? 1.5 : weapon === 2 ? 0.7 : 1, j = () => (Math.random() - 0.5) * 0.6;
+    this.spawn(Cell.MUZZLE + Math.floor(Math.random() * 3), true, x + dx * 0.06, y + dy * 0.06, z + dz * 0.06, 0, 0, 0, 0.13 * s, 1.5, 0.045, 1, 0.8, 0.5, 1);
+    this.spawn(Cell.GLOW, true, x, y, z, 0, 0, 0, 0.3 * s, 0, 0.05, 1, 0.6, 0.25, 0.5);
+    for (let k = 0; k < 2; k++) this.spawn(Cell.SMOKE + k, false, x + dx * 0.1, y + dy * 0.1, z + dz * 0.1, dx * 2 + j(), dy * 2 + 0.5 + j(), dz * 2 + j(), 0.05 * s, 0.7, 0.4 + Math.random() * 0.25, 0.75, 0.7, 0.62, 0.2, -0.5, 3);
+    this.stage.flash.position.set(x, y, z);
+    this.flashT = 0.05;
+  }
+
+  impact(mat: Mat, x: number, y: number, z: number, nx: number, ny: number, nz: number, small = false): void {
+    const [r, g, b] = DUST[mat], k = small ? 0.6 : 1, j = (m: number) => (Math.random() - 0.5) * m;
+    const metal = mat === 'metal';
+    for (let i = 0; i < (small ? 1 : 3); i++) this.spawn(Cell.SMOKE + (i & 1), false, x + nx * 0.05, y + ny * 0.05, z + nz * 0.05, nx * 1.6 + j(1), ny * 1.6 + 0.4 + j(1), nz * 1.6 + j(1), 0.07 * k, 0.9 * k, 0.5 + Math.random() * 0.4, r, g, b, metal ? 0.2 : 0.5, 0.6, 3.5);
+    if (!metal && !small) this.spawn(Cell.DIRT + Math.floor(Math.random() * 3), false, x + nx * 0.06, y + ny * 0.06, z + nz * 0.06, nx * 2.4, ny * 2.4 + 0.8, nz * 2.4, 0.09, 1.1, 0.28, r * 0.8, g * 0.8, b * 0.8, 0.85, -4, 2);
+    for (let i = 0; i < (metal ? 7 : small ? 1 : 3); i++) this.spawn(Cell.STREAK, true, x, y, z, nx * 5 + j(7), ny * 5 + j(7), nz * 5 + j(7), 0.012, 0, 0.14 + Math.random() * 0.2, 1, 0.72, 0.35, metal ? 1 : 0.6, -12, 1, 0.03);
+    this.decal(x, y, z, nx, ny, nz, Cell.HOLE + (Math.random() > 0.5 ? 1 : 0), metal ? 0.045 : 0.075 * k + 0.015, 1, 1, 1);
+  }
+  /** Cloth-and-plate dust where a body is hit. No blood in this game. */
+  bodyHit(x: number, y: number, z: number, dx: number, dy: number, dz: number, plate: boolean): void {
+    const j = (m: number) => (Math.random() - 0.5) * m;
+    for (let i = 0; i < 3; i++) this.spawn(Cell.SMOKE + (i & 1), false, x, y, z, -dx * 1.4 + j(1.4), 0.5 + j(1), -dz * 1.4 + j(1.4), 0.07, 0.9, 0.35 + Math.random() * 0.25, 0.75, 0.64, 0.48, 0.5, 0, 4);
+    if (plate) for (let i = 0; i < 6; i++) this.spawn(Cell.STREAK, true, x, y, z, -dx * 4 + j(6), -dy * 4 + j(6) + 1, -dz * 4 + j(6), 0.012, 0, 0.12 + Math.random() * 0.15, 1, 0.75, 0.4, 1, -12, 1, 0.03);
+  }
+  puff(x: number, y: number, z: number, size: number, count: number, up = 0.6): void {
+    for (let i = 0; i < count; i++) {
+      const a = Math.random() * 6.28, s = 0.6 + Math.random();
+      this.spawn(Cell.SMOKE + (i & 1), false, x, y + 0.04, z, Math.cos(a) * s * size * 2, up * Math.random(), Math.sin(a) * s * size * 2, size * 0.5, size * 1.4, 0.5 + Math.random() * 0.5, 0.82, 0.69, 0.5, 0.32, 0.3, 3);
+    }
+  }
+  private decal(x: number, y: number, z: number, nx: number, ny: number, nz: number, cell: number, s: number, r: number, g: number, b: number): void {
+    // Two axes in the surface, spun at random.
+    let ax = Math.abs(ny) > 0.9 ? 1 : nz, az = Math.abs(ny) > 0.9 ? 0 : -nx;
+    const l = Math.hypot(ax, az) || 1; ax /= l; az /= l;
+    const bx = ny * az, by = nz * ax - nx * az, bz = -ny * ax, t = Math.random() * 6.28, c = Math.cos(t) * s, q = Math.sin(t) * s;
+    const o = 0.006;
+    this.decals.put(this.decalAt, x + nx * o, y + ny * o, z + nz * o, ax * c + bx * q, by * q, az * c + bz * q, bx * c - ax * q, by * c, bz * c - az * q, cell, r, g, b, 1);
+    this.decalAt = (this.decalAt + 1) % DECALS;
+    this.decalsDirty = true;
+  }
+
+  /** Bright streak from (x,y,z) back along a direction. Call once per tracer each frame, before update(). */
+  tracer(x: number, y: number, z: number, dx: number, dy: number, dz: number, length: number, width: number, alpha: number): void {
+    const cam = this.stage.camera.position;
+    if (this.glow.used >= this.glow.cap) return;
+    const mx = x - dx * length * 0.5, my = y - dy * length * 0.5, mz = z - dz * length * 0.5;
+    let sx = dy * (cam.z - mz) - dz * (cam.y - my), sy = dz * (cam.x - mx) - dx * (cam.z - mz), sz = dx * (cam.y - my) - dy * (cam.x - mx);
+    const l = Math.hypot(sx, sy, sz) || 1; sx *= width / l; sy *= width / l; sz *= width / l;
+    this.glow.put(this.glow.used++, mx, my, mz, sx, sy, sz, dx * length * 0.5, dy * length * 0.5, dz * length * 0.5, Cell.STREAK, 1, 0.78, 0.45, alpha);
+  }
+
+  /** A grapple line with a little slack. `taut` 0..1. Call each frame, before update(). */
+  line(x0: number, y0: number, z0: number, x1: number, y1: number, z1: number, taut: number): void {
+    if (this.ropes >= 8) return;
+    const s = this.ropeSegs, v = this.ropeV, base = this.ropes++ * (s + 1) * 9, len = Math.hypot(x1 - x0, y1 - y0, z1 - z0), t = performance.now() / 1000;
+    for (let i = 0; i <= s; i++) {
+      const u = i / s, e = Math.sin(u * Math.PI), sag = e * len * 0.05 * (1 - taut), w = e * (1 - taut) * 0.12 * Math.sin(u * 22 - t * 40);
+      const x = x0 + (x1 - x0) * u + w, y = y0 + (y1 - y0) * u - sag, z = z0 + (z1 - z0) * u + w * 0.6, r = 0.013;
+      const o = base + i * 9;
+      v[o] = x + r; v[o + 1] = y; v[o + 2] = z; v[o + 3] = x - r * 0.5; v[o + 4] = y + r; v[o + 5] = z + r * 0.5; v[o + 6] = x - r * 0.5; v[o + 7] = y - r * 0.6; v[o + 8] = z - r;
+    }
+  }
+
+  update(dt: number): void {
+    const cam = this.stage.camera, m = cam.getWorldMatrix().m;
+    const rx = m[0], ry = m[1], rz = m[2], ux = m[4], uy = m[5], uz = m[6];
+    this.soft.used = 0;
+    for (let i = this.n - 1; i >= 0; i--) {
+      this.life[i] -= dt;
+      if (this.life[i] <= 0) { this.kill(i); continue; }
+      const d = Math.max(0, 1 - this.drag[i] * dt);
+      this.vx[i] *= d; this.vz[i] *= d; this.vy[i] = this.vy[i] * d + this.grav[i] * dt;
+      this.x[i] += this.vx[i] * dt; this.y[i] += this.vy[i] * dt; this.z[i] += this.vz[i] * dt;
+      this.size[i] += this.grow[i] * dt;
+      const q = this.add[i] ? this.glow : this.soft;
+      if (q.used >= q.cap) continue;
+      const u = this.life[i] / this.full[i], a = this.a[i] * (this.add[i] ? u : Math.min(1, u * 1.6)), s = this.size[i];
+      if (this.streak[i] > 0) {
+        const v = Math.hypot(this.vx[i], this.vy[i], this.vz[i]) || 1;
+        this.tracer(this.x[i], this.y[i], this.z[i], this.vx[i] / v, this.vy[i] / v, this.vz[i] / v, v * this.streak[i], s, a);
+        continue;
+      }
+      const c = Math.cos(this.spin[i]) * s, n = Math.sin(this.spin[i]) * s;
+      q.put(q.used++, this.x[i], this.y[i], this.z[i], rx * c + ux * n, ry * c + uy * n, rz * c + uz * n, ux * c - rx * n, uy * c - ry * n, uz * c - rz * n, this.cell[i], this.r[i], this.g[i], this.b[i], a);
+    }
+    this.soft.flush();
+    this.glow.flush();
+    this.glow.used = 0;
+    if (this.decalsDirty) { this.decals.flush(); this.decalsDirty = false; }
+    this.rope.setEnabled(this.ropes > 0);
+    if (this.ropes > 0) {
+      this.ropeV.fill(0, this.ropes * (this.ropeSegs + 1) * 9);
+      this.rope.updateVerticesData(VertexBuffer.PositionKind, this.ropeV);
+    }
+    this.ropes = 0;
+    this.flashT -= dt;
+    this.stage.flash.intensity = this.flashT > 0 ? 1.4 : 0;
+  }
+  private kill(i: number): void {
+    const l = --this.n;
+    if (i === l) return;
+    for (const a of [this.x, this.y, this.z, this.vx, this.vy, this.vz, this.size, this.grow, this.life, this.full, this.r, this.g, this.b, this.a, this.spin, this.grav, this.drag, this.streak, this.cell, this.add]) a[i] = a[l];
+  }
+}

@@ -1,0 +1,61 @@
+// Plain DOM heads-up display. Values are written only when they change.
+import { LIMB_NAMES } from '@shared/contracts';
+import { COMBAT, MAGNET, WEAPONS } from '@shared/tuning';
+
+const SHAPES: Record<string, string> = {
+  HEAD: 'M24 2h10v13H24z', TORSO: 'M19 17h20v32H19z', ARM_L: 'M10 18h7v32h-7z', ARM_R: 'M41 18h7v32h-7z', LEG_L: 'M19 51h9v45h-9z', LEG_R: 'M30 51h9v45h-9z',
+  PLATE_SH_L: 'M8 16h10v9H8z', PLATE_SH_R: 'M40 16h10v9H40z', PLATE_CHEST: 'M21 20h16v15H21z', PLATE_BACK: 'M22 37h14v5H22z', PLATE_ARM_L: 'M9 34h9v11H9z', PLATE_ARM_R: 'M40 34h9v11h-9z',
+};
+const KEYS = [['WASD', 'move'], ['Mouse', 'look, fire'], ['Shift', 'sprint'], ['Right mouse', 'aim'], ['Space', 'jump, wall-jump'], ['R', 'reload'], ['C', 'slide, crouch'], ['1 2 3', 'weapons'], ['E', 'hold: grapple'], ['V', 'kick'], ['F', 'tap: throw limb, hold: recall'], ['T', 'camera']];
+
+export class Hud {
+  private readonly el: Record<string, HTMLElement> = {};
+  private readonly limbs: SVGPathElement[];
+  private readonly cache = new Map<string, string>();
+  private markT = 0; private hurtT = 0; private fromT = 0;
+  showInfo = false;
+
+  constructor(root: HTMLElement) {
+    root.innerHTML = `<div class="hurt"></div><div class="from"></div><div class="cross"><i></i><i></i><i></i><i></i><i></i></div>
+      <svg class="mark" viewBox="-13 -13 26 26" stroke="currentColor" stroke-width="2.4"><path d="M-11-11l6 6M11-11l-6 6M-11 11l6-6M11 11l-6-6"/></svg>
+      <div class="hook" hidden></div><div class="ammo"><b></b><br><span></span></div>
+      <div class="vitals"><svg viewBox="4 0 50 98">${LIMB_NAMES.map((n) => `<path d="${SHAPES[n]}" fill="${n.startsWith('PLATE') ? '#b08a4e' : '#f0e2c4'}" stroke="#2a1f12"/>`).join('')}</svg>
+      <div><div>Health</div><div class="bar hp"><div></div></div><div style="margin-top:8px">Pull charge</div><div class="bar pull"><div></div></div></div></div>
+      <div class="msg"></div><div class="info"></div><div class="help">${KEYS.map(([k, d]) => `<b>${k}</b><span>${d}</span>`).join('')}</div>`;
+    for (const c of ['hurt', 'from', 'cross', 'mark', 'hook', 'ammo', 'msg', 'info', 'help', 'hp', 'pull']) this.el[c] = root.querySelector(`.${c}`)!;
+    this.limbs = [...root.querySelectorAll<SVGPathElement>('.vitals path')];
+  }
+  private set(key: string, value: string, apply: (v: string) => void): void {
+    if (this.cache.get(key) === value) return;
+    this.cache.set(key, value);
+    apply(value);
+  }
+  hideHelp(): void { this.el.help.style.display = 'none'; }
+  hit(kill: boolean): void { this.markT = kill ? 0.45 : 0.2; this.el.mark.classList.toggle('kill', kill); }
+  hurt(angle: number): void { this.hurtT = 0.5; this.fromT = 1; this.el.from.style.transform = `rotate(${angle}rad)`; }
+  hook(x: number, y: number, on: boolean): void {
+    this.set('hookOn', String(on), () => { this.el.hook.hidden = !on; });
+    if (on) this.set('hook', `${x.toFixed(0)}px,${y.toFixed(0)}px`, () => { this.el.hook.style.left = `${x}px`; this.el.hook.style.top = `${y}px`; });
+  }
+  update(dt: number, s: { health: number; charge: number; mask: number; ammo: number; weapon: number; reload: number; gap: number; aiming: boolean; message: string; info: string }): void {
+    this.markT -= dt; this.hurtT -= dt; this.fromT -= dt;
+    const op = (k: string, v: number) => this.set(`o${k}`, Math.max(0, v).toFixed(2), (t) => { this.el[k].style.opacity = t; });
+    op('mark', this.markT * 6); op('hurt', this.hurtT * 2); op('from', this.fromT * 1.5);
+    op('cross', s.aiming ? 0 : 1);
+    this.set('gap', s.gap.toFixed(0), () => {
+      const g = s.gap, c = this.el.cross.children as unknown as HTMLElement[];
+      c[0].style.left = `${-g - 9}px`; c[1].style.left = `${g}px`; c[2].style.top = `${-g - 9}px`; c[3].style.top = `${g}px`;
+    });
+    this.set('ammo', `${s.ammo}/${s.weapon}/${s.reload > 0}`, () => {
+      const [b, , t] = this.el.ammo.children as unknown as HTMLElement[], w = WEAPONS[s.weapon];
+      b.textContent = String(s.ammo);
+      b.className = s.ammo <= w.mag * 0.25 ? 'low' : '';
+      t.textContent = s.reload > 0 ? 'Reloading' : `${w.name}, ${w.mag} rounds`;
+    });
+    this.set('hp', (s.health / COMBAT.health).toFixed(2), (v) => { (this.el.hp.firstChild as HTMLElement).style.transform = `scaleX(${v})`; });
+    this.set('pull', (s.charge / MAGNET.charge).toFixed(2), (v) => { (this.el.pull.firstChild as HTMLElement).style.transform = `scaleX(${v})`; });
+    this.set('mask', String(s.mask), () => this.limbs.forEach((p, i) => p.classList.toggle('off', !(s.mask & (1 << i)))));
+    this.set('msg', s.message, (v) => { this.el.msg.textContent = v; });
+    this.set('info', this.showInfo ? s.info : '', (v) => { this.el.info.textContent = v; });
+  }
+}

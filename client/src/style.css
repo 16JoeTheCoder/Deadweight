@@ -1,0 +1,33 @@
+html, body { margin: 0; height: 100%; overflow: hidden; background: #c9a77a; font: 600 13px/1.35 system-ui, sans-serif; color: #f4ead8; }
+canvas { display: block; width: 100%; height: 100%; outline: none; }
+#hud { position: fixed; inset: 0; pointer-events: none; user-select: none; text-shadow: 0 1px 2px #0009; }
+#hud > * { position: absolute; }
+.cross { left: 50%; top: 50%; }
+.cross i { position: absolute; background: #fffc; box-shadow: 0 0 2px #000a; }
+.cross i:nth-child(1), .cross i:nth-child(2) { width: 9px; height: 2px; top: -1px; }
+.cross i:nth-child(3), .cross i:nth-child(4) { width: 2px; height: 9px; left: -1px; }
+.cross i:nth-child(5) { width: 2px; height: 2px; left: -1px; top: -1px; }
+.mark { left: 50%; top: 50%; width: 26px; height: 26px; margin: -13px; opacity: 0; color: #fff; }
+.mark.kill { color: #ff7a4d; }
+.hook { width: 14px; height: 14px; margin: -7px; border: 2px solid #ffe2a8; transform: rotate(45deg); box-shadow: 0 0 3px #000a; }
+.hurt { inset: 0; opacity: 0; background: radial-gradient(ellipse at center, #0000 55%, #6b1f0aa0 100%); }
+.from { left: 50%; top: 50%; width: 0; height: 0; opacity: 0; }
+.from::before { content: ''; position: absolute; left: -45px; top: -170px; width: 90px; height: 14px; border-top: 5px solid #e8542c; border-radius: 50%; }
+.ammo { right: 28px; bottom: 24px; text-align: right; font-size: 15px; }
+.ammo b { font-size: 40px; line-height: 1; font-variant-numeric: tabular-nums; }
+.ammo b.low { color: #ff9c5a; }
+.ammo span { opacity: .75; }
+.vitals { left: 28px; bottom: 24px; display: flex; gap: 14px; align-items: flex-end; }
+.vitals svg { width: 58px; height: 100px; filter: drop-shadow(0 1px 2px #0008); }
+.vitals svg .off { fill: none; stroke: #fff5; stroke-dasharray: 2 2; }
+.bar { width: 170px; height: 7px; background: #0006; margin-top: 5px; }
+.bar div { height: 100%; background: #f0e2c4; transform-origin: left; }
+.bar.pull div { background: #d99a4a; }
+.msg { left: 0; right: 0; top: 30%; text-align: center; font-size: 22px; }
+.info { left: 14px; top: 10px; font: 12px/1.4 ui-monospace, monospace; white-space: pre; }
+.help { left: 0; right: 0; bottom: 16%; margin: auto; width: fit-content; padding: 14px 20px; background: #1c150dcc; font-weight: 500; display: grid; grid-template-columns: auto auto auto auto; gap: 3px 14px; }
+.help b { color: #ffd894; }
+.fail { padding: 24px; font: 15px ui-monospace, monospace; white-space: pre-wrap; background: #2a1a10; height: 100%; }
+.tune { position: fixed; right: 8px; top: 8px; max-height: 94vh; overflow: auto; background: #1c150dee; padding: 8px 10px; font: 11px ui-monospace, monospace; }
+.tune label { display: grid; grid-template-columns: 170px 120px 52px; gap: 6px; }
+.tune input { width: 100%; }

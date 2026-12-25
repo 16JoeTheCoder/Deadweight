@@ -260,7 +260,7 @@ function movement(s: PlayerState, c: Cmd, pressed: number, env: PlayerEnv): void
       s.vz += uz * add;
     }
   }
-  integrate(s, env, 1);
+  integrate(s, env, roped ? GRAPPLE.gravityScale : 1);
 }
 
 /** Not standing at full height. State is float32, so never compare heights exactly. */
