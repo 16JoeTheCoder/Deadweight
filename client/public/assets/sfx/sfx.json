@@ -1,0 +1,111 @@
+{
+  "rifle_near": [
+    "rifle_near_1.mp3",
+    "rifle_near_2.mp3",
+    "rifle_near_3.mp3"
+  ],
+  "rifle_mid": [
+    "rifle_mid_1.mp3",
+    "rifle_mid_2.mp3"
+  ],
+  "pistol_near": [
+    "pistol_near_1.mp3",
+    "pistol_near_2.mp3",
+    "pistol_near_3.mp3"
+  ],
+  "pistol_mid": [
+    "pistol_mid_1.mp3",
+    "pistol_mid_2.mp3"
+  ],
+  "shotgun_near": [
+    "shotgun_near_1.mp3",
+    "shotgun_near_2.mp3",
+    "shotgun_near_3.mp3"
+  ],
+  "shotgun_mid": [
+    "shotgun_mid_1.mp3",
+    "shotgun_mid_2.mp3"
+  ],
+  "footstep_sand": [
+    "footstep_sand_1.mp3",
+    "footstep_sand_2.mp3",
+    "footstep_sand_3.mp3",
+    "footstep_sand_4.mp3",
+    "footstep_sand_5.mp3"
+  ],
+  "impact_stone": [
+    "impact_stone_1.mp3",
+    "impact_stone_2.mp3",
+    "impact_stone_3.mp3",
+    "impact_stone_4.mp3"
+  ],
+  "impact_metal": [
+    "impact_metal_1.mp3",
+    "impact_metal_2.mp3",
+    "impact_metal_3.mp3",
+    "impact_metal_4.mp3"
+  ],
+  "impact_wood": [
+    "impact_wood_1.mp3",
+    "impact_wood_2.mp3",
+    "impact_wood_3.mp3"
+  ],
+  "impact_body": [
+    "impact_body_1.mp3",
+    "impact_body_2.mp3",
+    "impact_body_3.mp3",
+    "impact_body_4.mp3"
+  ],
+  "impact_plate": [
+    "impact_plate_1.mp3",
+    "impact_plate_2.mp3",
+    "impact_plate_3.mp3"
+  ],
+  "land": [
+    "land_1.mp3",
+    "land_2.mp3"
+  ],
+  "kick": [
+    "kick_1.mp3",
+    "kick_2.mp3"
+  ],
+  "reload_out": [
+    "reload_out.mp3"
+  ],
+  "reload_in": [
+    "reload_in.mp3"
+  ],
+  "bolt": [
+    "bolt.mp3"
+  ],
+  "dry_fire": [
+    "dry_fire.mp3"
+  ],
+  "pump": [
+    "pump.mp3"
+  ],
+  "switch": [
+    "switch.mp3"
+  ],
+  "slide": [
+    "slide.mp3"
+  ],
+  "grapple_fire": [
+    "grapple_fire.mp3"
+  ],
+  "grapple_hit": [
+    "grapple_hit.mp3"
+  ],
+  "rope": [
+    "rope.mp3"
+  ],
+  "hitmarker": [
+    "hitmarker.mp3"
+  ],
+  "whoosh": [
+    "whoosh.mp3"
+  ],
+  "ambience": [
+    "ambience.mp3"
+  ]
+}

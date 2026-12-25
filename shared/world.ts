@@ -1,0 +1,475 @@
+// The authoritative game: every player, bullet and loose limb. Only a server runs this.
+import {
+  Btn, Ev, FULL_BODY_MASK, LIMB_COUNT, LimbBit, PARENT_LIMB, bitIndex, isPlate, type Cmd, type GameEvent,
+} from './contracts.ts';
+import { Collider, newTrace, type Level } from './collide.ts';
+import { Bullets } from './bullets.ts';
+import { lerp, segSeg } from './math.ts';
+import { copyState, newPlayerState, stepPlayer, type PlayerEnv, type PlayerState } from './player.ts';
+import { CAPS, newCapsules, poseCapsules } from './poses.ts';
+import { COMBAT, DT, MAGNET, MOVE, NET, TICK_HZ, WEAPONS } from './tuning.ts';
+
+export const PartMode = { REST: 0, LOOSE: 1, RECALL: 2, GRAB: 3, FLIGHT: 4 } as const;
+
+/** A limb or plate that has come off. Its flight is simulated here; how it tumbles is up to the client. */
+export interface Part {
+  id: number;
+  live: boolean;
+  owner: number;
+  bit: number;
+  mode: number;
+  /** Player moving it with the magnet, or -1. */
+  by: number;
+  x: number; y: number; z: number;
+  vx: number; vy: number; vz: number;
+  t: number;
+  power: number;
+  hitMask: number;
+  /** Tick of the last change worth sending. */
+  changed: number;
+}
+
+export interface Player {
+  id: number;
+  team: number;
+  s: PlayerState;
+  cmd: Cmd;
+  integrity: Float64Array;
+  spawn: { x: number; y: number; z: number; yaw: number };
+  /** Drives a server-side body (dummies, load tests). */
+  brain: ((p: Player, w: World) => void) | null;
+  /** Cannot be killed or moved by hits when true; still loses limbs. */
+  dummy: boolean;
+  // Ring of past states for lag compensation.
+  hist: Float64Array;
+}
+
+const HF = 9;
+const HN = 16;
+const PARTS = 64;
+const EVENTS = 512;
+
+export const newCmd = (): Cmd => ({ seq: 0, mx: 0, mz: 0, yaw: 0, pitch: 0, buttons: 0, slot: 0, viewTick: -1 });
+
+const tr = newTrace();
+const hitT = { t: 0 };
+
+export class World implements PlayerEnv {
+  readonly level: Level;
+  readonly col: Collider;
+  readonly players: Player[] = [];
+  readonly bullets = new Bullets();
+  readonly parts: Part[] = [];
+  tick = 0;
+  /** Ring of events; `eventCount` is the id of the next one. */
+  readonly events: GameEvent[] = Array.from({ length: EVENTS }, () => ({
+    type: 0, tick: 0, who: 0, other: 0, bits: 0, value: 0, x: 0, y: 0, z: 0, yaw: 0, pitch: 0,
+  }));
+  eventCount = 0;
+  bodies = new Float64Array(64 * 4);
+  bodyCount = 0;
+  private actor!: Player;
+  private rewind = 0;
+  private catchUp = 0;
+  private readonly caps = newCapsules();
+  private readonly pose = { x: 0, y: 0, z: 0, yaw: 0, pitch: 0, move: 0, height: 0, mask: 0 };
+  private hitPlayer: Player | null = null;
+  private hitBit = 0;
+
+  constructor(level: Level) {
+    this.level = level;
+    this.col = new Collider(level.brushes);
+    for (let id = 0; id < PARTS; id++) {
+      this.parts.push({ id, live: false, owner: 0, bit: 0, mode: 0, by: -1, x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, t: 0, power: 0, hitMask: 0, changed: 0 });
+    }
+  }
+
+  add(team: number, spawn: Player['spawn'], brain: Player['brain'] = null, dummy = false): Player {
+    const used = new Set(this.players.map((q) => q.id));
+    let id = 0;
+    while (used.has(id)) id++;
+    const p: Player = {
+      id, team, s: newPlayerState(), cmd: newCmd(), integrity: new Float64Array(LIMB_COUNT), spawn, brain, dummy,
+      hist: new Float64Array(HN * HF),
+    };
+    p.s.rng = (id * 7919 + 17) >>> 0;
+    this.players.push(p);
+    this.respawn(p);
+    return p;
+  }
+
+  remove(id: number): void {
+    const i = this.players.findIndex((p) => p.id === id);
+    if (i >= 0) this.players.splice(i, 1);
+    for (const q of this.parts) if (q.owner === id) q.live = false;
+  }
+
+  byId(id: number): Player | undefined {
+    for (const p of this.players) if (p.id === id) return p;
+    return undefined;
+  }
+
+  respawn(p: Player): void {
+    const s = p.s, rng = s.rng, prev = s.prev, weapon = s.weapon;
+    copyState(s, FRESH);
+    s.rng = rng; s.prev = prev; s.weapon = s.nextWeapon = weapon;
+    s.x = p.spawn.x; s.y = p.spawn.y; s.z = p.spawn.z;
+    s.yaw = p.cmd.yaw = p.spawn.yaw;
+    this.restore(p);
+    this.emit(Ev.SPAWN, s, 0, s.x, s.y, s.z);
+  }
+
+  /** Give back every limb. */
+  restore(p: Player): void {
+    p.s.mask = FULL_BODY_MASK;
+    for (let i = 0; i < LIMB_COUNT; i++) p.integrity[i] = COMBAT.integrity[i];
+    for (const q of this.parts) if (q.live && q.owner === p.id) { q.live = false; q.changed = this.tick; }
+  }
+
+  // ---- PlayerEnv
+
+  emit(type: number, s: PlayerState, value: number, x: number, y: number, z: number): void {
+    this.event(type, this.idOf(s), 0, 0, value, x, y, z, s.yaw, s.pitch);
+  }
+  private idOf(s: PlayerState): number {
+    if (this.actor?.s === s) return this.actor.id;
+    for (const p of this.players) if (p.s === s) return p.id;
+    return 0;
+  }
+  event(type: number, who: number, other: number, bits: number, value: number, x: number, y: number, z: number, yaw: number, pitch: number): void {
+    const e = this.events[this.eventCount++ % EVENTS];
+    e.type = type; e.tick = this.tick; e.who = who; e.other = other; e.bits = bits; e.value = value;
+    e.x = x; e.y = y; e.z = z; e.yaw = yaw; e.pitch = pitch;
+  }
+
+  fire(s: PlayerState, seed: number, yaw: number, pitch: number, spread: number): void {
+    const p = this.actor;
+    const ex = s.x, ey = s.y + s.eye, ez = s.z;
+    this.event(Ev.FIRE, p.id, s.weapon, seed, spread, ex, ey, ez, yaw, pitch);
+    const n = this.bullets.shoot(p.id, s.weapon, seed, ex, ey, ez, yaw, pitch, spread);
+    // Catch the new shot up through the past the shooter was looking at.
+    for (let k = this.bullets.count - 1, end = this.bullets.count - n; k >= end; k--) {
+      let alive = true;
+      for (this.catchUp = this.rewind; alive && this.catchUp > 0; this.catchUp--) alive = this.bullets.advance(k, this.col, this.strike, null);
+      this.catchUp = 0;
+      if (!alive) this.bullets.remove(k);
+    }
+  }
+
+  kick(s: PlayerState): void {
+    const me = this.actor, fx = Math.sin(s.yaw), fz = Math.cos(s.yaw), k = COMBAT.kick;
+    for (const p of this.players) {
+      if (p === me || !p.s.alive || p.team === me.team) continue;
+      const dx = p.s.x - s.x, dz = p.s.z - s.z, d = Math.hypot(dx, dz);
+      if (d > k.range || Math.abs(p.s.y - s.y) > 1.5 || (dx * fx + dz * fz) / (d || 1) < 0.5) continue;
+      this.damage(p, me.id, LimbBit.TORSO, k.damage, p.s.x - fx * 0.2, p.s.y + 1.1, p.s.z - fz * 0.2, fx, 0.25, fz, k.knockback);
+    }
+  }
+
+  /** Tap: launch the nearest loose part at whatever the player looks at. */
+  tap(s: PlayerState): void {
+    if (!s.alive) return;
+    let best: Part | null = null, bd = MAGNET.radius;
+    for (const q of this.parts) {
+      if (!q.live || q.mode > 1) continue;
+      const d = Math.hypot(q.x - s.x, q.y - s.y - 1.2, q.z - s.z);
+      if (d < bd) { bd = d; best = q; }
+    }
+    if (!best) return;
+    best.power = COMBAT.mass[bitIndex(best.bit)] * (s.charge / MAGNET.charge);
+    s.charge -= MAGNET.tapCost;
+    s.chargeWait = MAGNET.regenDelay;
+    best.mode = PartMode.GRAB;
+    best.by = this.actor.id;
+    best.t = 0;
+    best.hitMask = 0;
+    best.changed = this.tick;
+    this.event(Ev.TAP, this.actor.id, 0, best.bit, best.id, best.x, best.y, best.z, 0, 0);
+  }
+
+  // ---- damage
+
+  private loadPose(p: Player, back: number): boolean {
+    const q = this.pose, h = p.hist;
+    if (back <= 0) {
+      const s = p.s;
+      q.x = s.x; q.y = s.y; q.z = s.z; q.yaw = s.yaw; q.pitch = s.pitch; q.move = s.move; q.height = s.height; q.mask = s.mask;
+      return s.alive === 1;
+    }
+    const i = (((this.tick - back) % HN) + HN) % HN * HF;
+    if (!h[i + 8]) return false;
+    q.x = h[i]; q.y = h[i + 1]; q.z = h[i + 2]; q.yaw = h[i + 3]; q.pitch = h[i + 4]; q.move = h[i + 5]; q.height = h[i + 6];
+    // Limbs are never rewound: what is gone now cannot be hit.
+    q.mask = p.s.mask & h[i + 7];
+    return p.s.alive === 1;
+  }
+
+  /** Bullet step against every body, at the time the shooter saw. */
+  private readonly strike = (i: number, dx: number, dy: number, dz: number, maxT: number): boolean => {
+    const b = this.bullets, owner = b.owner[i];
+    const px = b.x[i], py = b.y[i], pz = b.z[i];
+    let best = maxT + 1e-6;
+    this.hitPlayer = null;
+    for (const p of this.players) {
+      if (p.id === owner || !this.loadPose(p, this.catchUp)) continue;
+      const q = this.pose;
+      if (segSeg(px, py, pz, dx, dy, dz, q.x, q.y, q.z, q.x, q.y + q.height, q.z, hitT) > 1.5) continue;
+      const t = this.hitBody(px, py, pz, dx, dy, dz, best);
+      if (t < best) { best = t; this.hitPlayer = p; this.hitBit = this.bodyBit; }
+    }
+    const v: Player | null = this.hitPlayer as Player | null;
+    if (!v) return false;
+    const w = WEAPONS[b.weapon[i]], sp = Math.hypot(b.vx[i], b.vy[i], b.vz[i]);
+    const team = this.byId(owner)?.team;
+    if (team !== v.team) {
+      this.damage(v, owner, this.hitBit, w.damage, px + dx * best, py + dy * best, pz + dz * best, b.vx[i] / sp, b.vy[i] / sp, b.vz[i] / sp, w.push * 0.4);
+    }
+    return true;
+  };
+
+  private bodyBit = 0;
+  /** First part of `pose` the segment enters, as a fraction; sets bodyBit. */
+  private hitBody(px: number, py: number, pz: number, dx: number, dy: number, dz: number, limit: number): number {
+    const c = this.caps, q = this.pose;
+    poseCapsules(q, c);
+    const len = Math.sqrt(dx * dx + dy * dy + dz * dz) || 1;
+    // Hits from in front meet the chest plate, from behind the back plate.
+    const facing = dx * Math.sin(q.yaw) + dz * Math.cos(q.yaw) < 0;
+    let best = limit;
+    for (let k = 0; k < LIMB_COUNT; k++) {
+      const bit = 1 << k;
+      if (!(q.mask & bit)) continue;
+      if ((bit === LimbBit.PLATE_CHEST && !facing) || (bit === LimbBit.PLATE_BACK && facing)) continue;
+      const i = k * CAPS, r = c[i + 6];
+      const d2 = segSeg(px, py, pz, dx, dy, dz, c[i], c[i + 1], c[i + 2], c[i + 3], c[i + 4], c[i + 5], hitT);
+      if (d2 > r * r) continue;
+      const t = Math.max(0, hitT.t - Math.sqrt(r * r - d2) / len);
+      if (t < best) { best = t; this.bodyBit = bit; }
+    }
+    return best;
+  }
+
+  damage(p: Player, by: number, bit: number, amount: number, x: number, y: number, z: number, dx: number, dy: number, dz: number, push: number): void {
+    const s = p.s;
+    if (!s.alive) return;
+    const k = bitIndex(bit);
+    if (push > 2) s.stun = COMBAT.stun;
+    if (!p.dummy || push > 2) {
+      s.vx += dx * push; s.vz += dz * push;
+      if (push > 2) { s.vy += 2; s.grounded = 0; }
+    }
+    // A hit breaks a recall, so F must be held again.
+    if (s.recalling) { s.recalling = 0; s.magHeld = -1; }
+    p.integrity[k] -= amount;
+    if (!isPlate(bit)) {
+      const core = bit === LimbBit.TORSO || bit === LimbBit.HEAD;
+      s.health -= amount * (bit === LimbBit.HEAD ? COMBAT.headMultiplier : core ? 1 : COMBAT.limbHealth);
+    }
+    const kills = s.health <= 0 || (bit === LimbBit.HEAD && p.integrity[k] <= 0);
+    this.event(Ev.HIT, p.id, by, bit, kills ? 1 : 0, x, y, z, Math.atan2(dx, dz), -Math.asin(Math.max(-1, Math.min(1, dy))));
+    if (p.integrity[k] <= 0 && bit !== LimbBit.TORSO) this.sever(p, bit, dx * 3, 2.5, dz * 3);
+    if (kills && s.alive) this.kill(p, by);
+  }
+
+  kill(p: Player, by: number): void {
+    const s = p.s;
+    s.alive = 0;
+    s.health = 0;
+    s.respawnT = COMBAT.respawn;
+    this.event(Ev.DEATH, p.id, by, 0, 0, s.x, s.y, s.z, s.yaw, 0);
+  }
+
+  sever(p: Player, bit: number, vx = 0, vy = 2, vz = 0): void {
+    if (!(p.s.mask & bit) || bit === LimbBit.TORSO) return;
+    // Plates on an arm go flying separately.
+    if (!isPlate(bit)) for (const child in PARENT_LIMB) if (PARENT_LIMB[child] === bit) this.sever(p, Number(child), vx * 0.6, vy + 1, vz * 0.6);
+    p.s.mask &= ~bit;
+    this.loadPose(p, 0);
+    poseCapsules(this.pose, this.caps);
+    const i = bitIndex(bit) * CAPS, c = this.caps;
+    let q: Part | null = null;
+    for (const o of this.parts) if (!o.live) { q = o; break; }
+    if (!q) {
+      // Full: recycle whichever has lain still longest.
+      for (const o of this.parts) if (o.mode === PartMode.REST && (!q || o.changed < q.changed)) q = o;
+      q ??= this.parts[0];
+    }
+    q.live = true; q.owner = p.id; q.bit = bit; q.mode = PartMode.LOOSE; q.by = -1;
+    q.x = (c[i] + c[i + 3]) / 2; q.y = (c[i + 1] + c[i + 4]) / 2; q.z = (c[i + 2] + c[i + 5]) / 2;
+    const out = COMBAT.detachSpeed, rx = q.x - p.s.x, rz = q.z - p.s.z, l = Math.hypot(rx, rz) || 1;
+    q.vx = p.s.vx * 0.5 + vx + (rx / l) * out; q.vy = vy; q.vz = p.s.vz * 0.5 + vz + (rz / l) * out;
+    q.t = 0; q.changed = this.tick;
+    this.event(Ev.SEVER, p.id, q.id, bit, 0, q.x, q.y, q.z, 0, 0);
+    if (bit === LimbBit.HEAD && p.s.alive) this.kill(p, p.id);
+  }
+
+  private dock(p: Player, q: Part): boolean {
+    const parent = PARENT_LIMB[q.bit];
+    if (parent && !(p.s.mask & parent)) return false;
+    p.s.mask |= q.bit;
+    p.integrity[bitIndex(q.bit)] = COMBAT.integrity[bitIndex(q.bit)] / 2;
+    q.live = false;
+    q.changed = this.tick;
+    this.event(Ev.DOCK, p.id, q.id, q.bit, 0, q.x, q.y, q.z, 0, 0);
+    return true;
+  }
+
+  private stepParts(): void {
+    for (const p of this.players) {
+      const s = p.s;
+      if (!s.recalling) continue;
+      if (!s.alive || s.charge <= 0) { s.recalling = 0; continue; }
+      let pulling = false;
+      for (const q of this.parts) {
+        if (!q.live || q.owner !== p.id) continue;
+        if (q.mode <= PartMode.LOOSE) { q.mode = PartMode.RECALL; q.by = p.id; q.t = 0; q.hitMask = 0; q.changed = this.tick; }
+        pulling ||= q.mode === PartMode.RECALL;
+      }
+      // Holding with nothing to pull costs nothing.
+      if (pulling) { s.charge = Math.max(0, s.charge - MAGNET.holdDrain * DT); s.chargeWait = MAGNET.regenDelay; }
+    }
+    for (const q of this.parts) {
+      if (!q.live || q.mode === PartMode.REST) continue;
+      q.t += DT;
+      let r = 0.12, bounce = true;
+      if (q.mode === PartMode.LOOSE) q.vy += MOVE.gravity * DT;
+      else {
+        const p = this.byId(q.by);
+        if (!p || !p.s.alive || (q.mode === PartMode.RECALL && !p.s.recalling)) { q.mode = PartMode.LOOSE; q.by = -1; continue; }
+        const s = p.s, cy = s.y + s.height * 0.65;
+        if (q.mode === PartMode.RECALL) {
+          const dx = s.x - q.x, dy = cy - q.y, dz = s.z - q.z;
+          if (Math.hypot(dx, dy, dz) < MAGNET.arrive && this.dock(p, q)) continue;
+          let ax = dx * MAGNET.stiffness - q.vx * MAGNET.damping, ay = dy * MAGNET.stiffness - q.vy * MAGNET.damping, az = dz * MAGNET.stiffness - q.vz * MAGNET.damping;
+          const a = Math.hypot(ax, ay, az), k = a > MAGNET.maxAccel ? MAGNET.maxAccel / a : 1;
+          ax *= k; ay *= k; az *= k;
+          q.vx += ax * DT; q.vy += ay * DT; q.vz += az * DT;
+          bounce = q.t < MAGNET.ghostAfter;
+        } else if (q.mode === PartMode.GRAB) {
+          const cp = Math.cos(s.pitch), fx = Math.sin(s.yaw) * cp, fy = -Math.sin(s.pitch), fz = Math.cos(s.yaw) * cp;
+          const left = Math.max(DT, MAGNET.grabTime - q.t);
+          if (q.t < MAGNET.grabTime) {
+            const g = MAGNET.grabDistance;
+            q.vx = (s.x + fx * g - q.x) / left; q.vy = (cy + fy * g - q.y) / left; q.vz = (s.z + fz * g - q.z) / left;
+            bounce = false;
+          } else {
+            const ey = s.y + s.eye;
+            this.col.sweep(s.x, ey, s.z, fx * 80, fy * 80, fz * 80, 0, 0, tr);
+            const d = 80 * tr.t, tx = s.x + fx * d - q.x, ty = ey + fy * d - q.y, tz = s.z + fz * d - q.z, l = Math.hypot(tx, ty, tz) || 1;
+            q.vx = (tx / l) * MAGNET.launchSpeed; q.vy = (ty / l) * MAGNET.launchSpeed; q.vz = (tz / l) * MAGNET.launchSpeed;
+            q.mode = PartMode.FLIGHT;
+            q.t = 0;
+          }
+        } else {
+          q.vy += MOVE.gravity * MAGNET.flightGravity * DT;
+          if (q.t > MAGNET.flightTime) { q.mode = PartMode.LOOSE; q.by = -1; }
+        }
+        q.changed = this.tick;
+        if (q.mode === PartMode.FLIGHT || q.mode === PartMode.RECALL) this.partHits(q);
+        r = 0.08;
+      }
+      let dx = q.vx * DT, dy = q.vy * DT, dz = q.vz * DT;
+      if (bounce) {
+        for (let n = 0; n < 3; n++) {
+          this.col.sweep(q.x, q.y, q.z, dx, dy, dz, r, 0, tr);
+          q.x += dx * tr.t; q.y += dy * tr.t; q.z += dz * tr.t;
+          if (tr.brush < 0) break;
+          const into = q.vx * tr.nx + q.vy * tr.ny + q.vz * tr.nz;
+          const e = q.mode === PartMode.RECALL ? 1 : 1.35;
+          q.vx -= tr.nx * into * e; q.vy -= tr.ny * into * e; q.vz -= tr.nz * into * e;
+          if (tr.ny > 0.7 && q.mode === PartMode.LOOSE) { q.vx *= 0.82; q.vz *= 0.82; }
+          if (q.mode === PartMode.FLIGHT) { q.mode = PartMode.LOOSE; q.by = -1; q.vx *= 0.3; q.vy *= 0.3; q.vz *= 0.3; }
+          if (tr.ny > 0.7 && q.mode === PartMode.LOOSE && Math.hypot(q.vx, q.vy, q.vz) < 0.5) { q.mode = PartMode.REST; q.vx = q.vy = q.vz = 0; q.changed = this.tick; break; }
+          const left = 1 - tr.t;
+          dx = q.vx * DT * left; dy = q.vy * DT * left; dz = q.vz * DT * left;
+        }
+      } else { q.x += dx; q.y += dy; q.z += dz; }
+      if (q.mode === PartMode.LOOSE) q.changed = this.tick;
+      if (q.y < -20) { q.live = false; q.changed = this.tick; }
+    }
+  }
+
+  /** A thrown or returning part hurts enemies it passes through, once each. */
+  private partHits(q: Part): void {
+    const sp = Math.hypot(q.vx, q.vy, q.vz);
+    if (sp < MAGNET.minImpactSpeed) return;
+    const me = this.byId(q.by);
+    for (const p of this.players) {
+      if (p.id === q.by || !p.s.alive || p.team === me?.team || (q.hitMask & (1 << p.id))) continue;
+      const s = p.s;
+      if (segSeg(q.x, q.y, q.z, q.vx * DT, q.vy * DT, q.vz * DT, s.x, s.y + 0.3, s.z, s.x, s.y + s.height - 0.3, s.z, hitT) > 0.55 * 0.55) continue;
+      q.hitMask |= 1 << p.id;
+      const mass = COMBAT.mass[bitIndex(q.bit)];
+      const thrown = q.mode === PartMode.FLIGHT;
+      this.damage(p, q.by, LimbBit.TORSO, thrown ? q.power * MAGNET.damagePerKg : sp * mass * MAGNET.recallDamagePerMomentum,
+        q.x, q.y, q.z, q.vx / sp, 0.2, q.vz / sp, thrown ? 5 : 2.5);
+      if (thrown) { q.mode = PartMode.LOOSE; q.by = -1; q.vx *= -0.15; q.vz *= -0.15; }
+    }
+  }
+
+  // ---- stepping
+
+  /** Run one player's command. `rewind` is how many ticks in the past they saw everyone else. */
+  stepPlayer(p: Player, cmd: Cmd, rewind: number): void {
+    this.actor = p;
+    this.rewind = Math.max(0, Math.min(NET.maxRewindTicks, Math.round(rewind)));
+    if (!p.s.alive) {
+      p.s.respawnT -= DT;
+      if (p.s.respawnT <= 0) this.respawn(p);
+    }
+    let n = 0;
+    for (const o of this.players) {
+      if (o === p || !o.s.alive) continue;
+      const b = this.bodies;
+      b[n * 4] = o.s.x; b[n * 4 + 1] = o.s.y; b[n * 4 + 2] = o.s.z; b[n * 4 + 3] = o.s.height;
+      if (++n === 64) break;
+    }
+    this.bodyCount = n;
+    stepPlayer(p.s, cmd, this);
+    if (p.s.y < -30) this.respawn(p);
+  }
+
+  /** Brains, bullets and loose parts. Call once per tick, after the players' own commands. */
+  step(): void {
+    for (const p of this.players) {
+      if (!p.brain) continue;
+      p.brain(p, this);
+      p.cmd.seq++;
+      this.stepPlayer(p, p.cmd, 0);
+    }
+    for (let k = this.bullets.count - 1; k >= 0; k--) if (!this.bullets.advance(k, this.col, this.strike, null)) this.bullets.remove(k);
+    this.stepParts();
+    this.record();
+    this.tick++;
+  }
+
+  private record(): void {
+    const o = (this.tick % HN) * HF;
+    for (const p of this.players) {
+      const h = p.hist, s = p.s;
+      h[o] = s.x; h[o + 1] = s.y; h[o + 2] = s.z; h[o + 3] = s.yaw; h[o + 4] = s.pitch; h[o + 5] = s.move; h[o + 6] = s.height; h[o + 7] = s.mask; h[o + 8] = s.alive;
+    }
+  }
+}
+const FRESH = newPlayerState();
+
+/** Brains for range dummies and load tests. Real enemies come in a later slice. */
+export const Brains = {
+  still(p: Player): void { p.cmd.buttons = 0; },
+  /** Walks back and forth across its spawn. */
+  pace(p: Player, w: World): void {
+    p.cmd.yaw = p.spawn.yaw;
+    p.cmd.mx = Math.sin((w.tick / TICK_HZ) * 0.9 + p.id) > 0 ? 0.6 : -0.6;
+    p.cmd.buttons = 0;
+  },
+  /** Runs, jumps and shoots constantly: the worst case for budgets. */
+  busy(p: Player, w: World): void {
+    const t = w.tick / TICK_HZ + p.id * 1.7;
+    p.cmd.yaw = lerp(-3, 3, (Math.sin(t * 0.4) + 1) / 2);
+    p.cmd.pitch = Math.sin(t * 0.7) * 0.15;
+    p.cmd.mz = 1;
+    p.cmd.mx = Math.sin(t * 0.9);
+    p.cmd.slot = 0;
+    p.cmd.buttons = Btn.FIRE | (Math.sin(t) > 0.3 ? Btn.ADS : 0) | (Math.sin(t * 1.3) > 0.95 ? Btn.JUMP : 0);
+  },
+};

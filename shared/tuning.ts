@@ -1,0 +1,142 @@
+// Single source of truth for gameplay tuning. Units: metres, seconds, radians, health points.
+// Numbers in MOVE without a comment were tuned by play in Slice 1.
+
+export const TICK_HZ = 60;
+export const DT = 1 / TICK_HZ;
+
+export const MOVE = {
+  gravity: -18,
+  walkSpeed: 5,
+  sprintSpeed: 8,
+  crouchSpeed: 2.6,
+  crawlSpeed: 1.4,
+  adsSpeed: 3.2,
+  jumpSpeed: 7,
+  acceleration: 45,
+  groundFriction: 45,
+  airAcceleration: 14,
+  radius: 0.4,
+  standHeight: 1.9,
+  crouchHeight: 1.1,
+  proneHeight: 0.85,
+  coyoteTime: 0.12,
+  jumpBuffer: 0.12,
+  stepHeight: 0.35,
+  oneLegSpeed: 0.5,
+  /** Eye height above the feet per stance, and how fast it eases. */
+  eyeStand: 1.68,
+  eyeCrouch: 0.95,
+  eyeProne: 0.45,
+  eyeRate: 12,
+  pitchLimit: 1.45,
+};
+
+export const SLIDE = { minSpeed: 6.5, boost: 1.25, friction: 6, endSpeed: 3, cooldown: 0.5, steer: 1 };
+
+export const WALL = {
+  runSpeed: 9,
+  minSpeed: 5,
+  maxTime: 1.8,
+  gravityScale: 0.12,
+  /** Gravity scale at the end of the run, so you arc off instead of dropping. */
+  gravityEnd: 0.55,
+  minHeight: 0.9,
+  jumpUp: 7,
+  jumpOut: 8,
+  regrab: 0.35,
+  /** Gap between capsule and wall that still grabs. */
+  reach: 0.55,
+  /** Fastest the wall may pull you in, so a grab eases rather than snaps. */
+  pull: 4,
+  /** Turn radius around corners. */
+  cornerRadius: 0.75,
+  /** A wall-jump still works this long after running off the wall. */
+  coyote: 0.15,
+  accel: 22,
+};
+
+export const MANTLE = { reach: 0.55, minHeight: 0.45, maxHeight: 2, baseTime: 0.2, timePerMetre: 0.15, exitSpeed: 3.5 };
+
+export const GRAPPLE = {
+  range: 42,
+  hookSpeed: 95,
+  /** Half angle of the aim-assist cone on anchors. */
+  assist: 0.17,
+  reel: 13,
+  reelAccel: 75,
+  maxSpeed: 21,
+  arrive: 1.7,
+  cooldown: 0.35,
+  releaseHop: 2.5,
+};
+
+export interface WeaponDef {
+  name: string;
+  auto: boolean;
+  damage: number;
+  pellets: number;
+  speed: number;
+  interval: number;
+  mag: number;
+  reload: number;
+  hip: number;
+  ads: number;
+  kickP: number;
+  kickY: number;
+  adsTime: number;
+  /** Camera fov multiplier when aiming. */
+  zoom: number;
+  push: number;
+}
+
+export const WEAPONS: WeaponDef[] = [
+  { name: 'Rifle', auto: true, damage: 24, pellets: 1, speed: 420, interval: 0.085, mag: 30, reload: 2.1, hip: 0.022, ads: 0.0012, kickP: 0.0125, kickY: 0.006, adsTime: 0.2, zoom: 0.72, push: 0.5 },
+  { name: 'Shotgun', auto: false, damage: 13, pellets: 8, speed: 260, interval: 0.8, mag: 6, reload: 2.6, hip: 0.05, ads: 0.034, kickP: 0.06, kickY: 0.012, adsTime: 0.23, zoom: 0.82, push: 0.9 },
+  { name: 'Pistol', auto: false, damage: 27, pellets: 1, speed: 260, interval: 0.13, mag: 15, reload: 1.5, hip: 0.014, ads: 0.0018, kickP: 0.021, kickY: 0.008, adsTime: 0.14, zoom: 0.84, push: 0.5 },
+];
+
+export const GUN = { switchTime: 0.5, recoilRecover: 7, bulletGravity: -9.8, bulletLife: 1.2, oneArmSpread: 1.7, oneArmReload: 2, airSpread: 0.02, moveSpread: 0.012 };
+
+export const COMBAT = {
+  health: 100,
+  /** Fraction of limb damage that also hurts health. */
+  limbHealth: 0.35,
+  headMultiplier: 3,
+  respawn: 3,
+  /** Hit points of each part, in LimbBit order. The torso never comes off. */
+  integrity: [80, 1e9, 70, 70, 85, 85, 45, 45, 90, 90, 40, 40],
+  /** Mass of each part, in LimbBit order (kg). */
+  mass: [7, 40, 12, 12, 18, 18, 3, 3, 5, 5, 2, 2],
+  kick: { range: 2, damage: 25, knockback: 7, cooldown: 0.7 },
+  stun: 0.35,
+  detachSpeed: 3,
+};
+
+export const MAGNET = {
+  charge: 100,
+  regen: 18,
+  regenDelay: 0.8,
+  tapCost: 30,
+  holdDrain: 20,
+  minCharge: 10,
+  tapTime: 0.22,
+  radius: 9,
+  grabTime: 0.14,
+  grabDistance: 1.3,
+  launchSpeed: 34,
+  flightGravity: 0.15,
+  flightTime: 2,
+  minImpactSpeed: 8,
+  damagePerKg: 6,
+  stiffness: 40,
+  damping: 9,
+  maxAccel: 90,
+  arrive: 0.9,
+  /** A returning part ghosts through cover after this long, so it cannot get stuck. */
+  ghostAfter: 1.2,
+  recallDamagePerMomentum: 0.35,
+};
+
+export const NET = { snapshotEvery: 2, interpTicks: 4, maxRewindTicks: 12, maxQueuedCmds: 15 };
+
+export const TUNING = { MOVE, SLIDE, WALL, MANTLE, GRAPPLE, GUN, COMBAT, MAGNET };

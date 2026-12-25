@@ -1,0 +1,43 @@
+Sound effects
+=============
+
+GUNSHOTS (rifle_*, pistol_*, shotgun_*)
+Trimmed, faded and normalised from the "Prepared SFX Library" folder
+(AR-15, Walther PPQ and Benelli Nova recordings). That folder shipped with NO licence
+file. It appears to be The Free Firearm Sound Library, released as CC0:
+https://opengameart.org/content/the-free-firearm-sound-library
+Confirm the origin before relying on this.
+
+KENNEY IMPACT SOUNDS (CC0), edited
+footstep_sand_* (from the snow footsteps, low-passed), impact_*.
+land_*, kick_* and grapple_hit layer Kenney samples with synthesised noise.
+
+SYNTHESISED by tools/assets/sfx.mjs (CC0)
+Entirely from generated noise/tones: slide, rope, hitmarker, whoosh, ambience.
+Generated noise layered with pitched Kenney light metal hits: reload_out, reload_in,
+bolt, dry_fire, pump, switch, grapple_fire.
+
+---------------- Kenney licence text ----------------
+	
+
+	Impact Sounds (1.0)
+
+	Created/distributed by Kenney (www.kenney.nl)
+	Creation date: 19-12-2019
+
+			------------------------------
+
+	License: (Creative Commons Zero, CC0)
+	http://creativecommons.org/publicdomain/zero/1.0/
+
+	This content is free to use in personal, educational and commercial projects.
+	Support us by crediting Kenney or www.kenney.nl (this is not mandatory)
+
+			------------------------------
+
+	Donate:   http://support.kenney.nl
+	Request:  http://request.kenney.nl
+	Patreon:  http://patreon.com/kenney/
+
+	Follow on Twitter for updates:
+	http://twitter.com/KenneyNL

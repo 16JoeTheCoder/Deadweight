@@ -1,6 +1,6 @@
-// FROZEN Phase-0 contracts. Pure TS: no Babylon / Colyseus imports.
+// Pure TS: no Babylon, DOM or server imports anywhere in shared/.
 
-/** Bitmask. NEVER renumber: it goes on the wire in Milestone 4. */
+/** Bitmask. NEVER renumber: it goes on the wire. The PLATE_ bits are ballistic plates and shoulder/arm guards. */
 export const LimbBit = {
   HEAD: 1 << 0,
   TORSO: 1 << 1,
@@ -16,24 +16,65 @@ export const LimbBit = {
   PLATE_ARM_R: 1 << 11,
 } as const;
 export type LimbName = keyof typeof LimbBit;
-export type LimbBit = (typeof LimbBit)[LimbName];
 
-export const ALL_LIMB_BITS: readonly LimbBit[] = Object.values(LimbBit);
-export const FULL_BODY_MASK: number = ALL_LIMB_BITS.reduce<number>((m, b) => m | b, 0);
-export const PLATE_BITS: readonly LimbBit[] = ALL_LIMB_BITS.filter((b) => b >= LimbBit.PLATE_SH_L);
+export const LIMB_NAMES = Object.keys(LimbBit) as LimbName[];
+export const LIMB_COUNT = LIMB_NAMES.length;
+export const FULL_BODY_MASK = (1 << LIMB_COUNT) - 1;
+export const isPlate = (bit: number): boolean => bit >= LimbBit.PLATE_SH_L;
+/** Bit to 0..11 index. */
+export const bitIndex = (bit: number): number => 31 - Math.clz32(bit);
 
-export const isPlate = (bit: LimbBit): boolean => bit >= LimbBit.PLATE_SH_L;
-export const limbName = (bit: LimbBit): LimbName =>
-  (Object.keys(LimbBit) as LimbName[]).find((k) => LimbBit[k] === bit)!;
+/** Bits that go with a limb when it comes off, and that must wait for it to come back. */
+export const PARENT_LIMB: Record<number, number> = {
+  [LimbBit.PLATE_SH_L]: LimbBit.ARM_L,
+  [LimbBit.PLATE_ARM_L]: LimbBit.ARM_L,
+  [LimbBit.PLATE_SH_R]: LimbBit.ARM_R,
+  [LimbBit.PLATE_ARM_R]: LimbBit.ARM_R,
+};
 
-export const PartState = {
-  ATTACHED: 0,
-  SEVERED: 1,
-  RETURNING: 2,
-  DESTROYED: 3,
+export const Move = { GROUND: 0, AIR: 1, SLIDE: 2, WALLRUN: 3, MANTLE: 4 } as const;
+export const MOVE_NAMES = ['GROUND', 'AIR', 'SLIDE', 'WALLRUN', 'MANTLE'] as const;
+
+export const Btn = {
+  JUMP: 1, SPRINT: 2, SLIDE: 4, FIRE: 8, ADS: 16, RELOAD: 32, GRAPPLE: 64, MAGNET: 128, KICK: 256,
 } as const;
-export type PartState = (typeof PartState)[keyof typeof PartState];
 
-export type MagneticTargetType = 'ARMOR_PLATE' | 'LIMB' | 'PROP' | 'WEAPON';
-export type CameraMode = 'TRUE_FPS' | 'TPS' | 'BODYCAM';
-export type GoreProfile = 'ROBOT_HYDRAULIC' | 'HUMAN_BLOOD';
+export const Rope = { IDLE: 0, FLYING: 1, ATTACHED: 2 } as const;
+
+/** One tick of player intent. Angles are already quantised by `quantiseCmd`, so client and server agree. */
+export interface Cmd {
+  seq: number;
+  mx: number;
+  mz: number;
+  yaw: number;
+  pitch: number;
+  buttons: number;
+  /** Wanted weapon slot 0..2. */
+  slot: number;
+  /** Server tick the client was looking at (remote players are drawn in the past). */
+  viewTick: number;
+}
+
+export const Ev = {
+  JUMP: 1, LAND: 2, STEP: 3, SLIDE: 4, WALL: 5, MANTLE: 6,
+  ROPE_FIRE: 7, ROPE_HIT: 8, ROPE_END: 9,
+  FIRE: 10, DRY: 11, RELOAD: 12, RELOADED: 13, SWITCH: 14, KICK: 15,
+  HIT: 16, SEVER: 17, DOCK: 18, DEATH: 19, SPAWN: 20, TAP: 21,
+} as const;
+/** Events up to this one come from predicted code, so the owning client already played them. */
+export const LAST_PREDICTED_EVENT = Ev.KICK;
+
+/** Flat so a pool of them never allocates. Meaning of a/b/n/x.. depends on the type. */
+export interface GameEvent {
+  type: number;
+  tick: number;
+  /** Player the event is about. */
+  who: number;
+  /** Second player (attacker for HIT and DEATH), or weapon for FIRE. */
+  other: number;
+  /** Limb bit, or RNG seed for FIRE. */
+  bits: number;
+  value: number;
+  x: number; y: number; z: number;
+  yaw: number; pitch: number;
+}

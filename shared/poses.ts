@@ -1,0 +1,84 @@
+// Hitboxes: capsules from a pose table per movement state and aim pitch. Never taken from rendered bones.
+import { LIMB_COUNT, LimbBit, Move, bitIndex } from './contracts.ts';
+import { isLow, legCount, type PlayerState } from './player.ts';
+
+/** Joints in body space: x right, y up from the feet, z forward. */
+interface Pose {
+  head: number[]; neck: number[]; hip: number[];
+  shoulder: number[]; elbow: number[]; hand: number[];
+  thigh: number[]; knee: number[]; foot: number[];
+}
+// shoulder/elbow/hand/thigh/knee/foot are for the right side; the left mirrors x (hands meet on the gun).
+const STAND: Pose = {
+  head: [0, 1.68, 0.06], neck: [0, 1.46, 0.02], hip: [0, 0.95, 0],
+  shoulder: [0.2, 1.42, 0], elbow: [0.27, 1.17, 0.12], hand: [0.08, 1.32, 0.38],
+  thigh: [0.1, 0.92, 0], knee: [0.13, 0.5, 0.05], foot: [0.14, 0.06, 0.02],
+};
+const CROUCH: Pose = {
+  head: [0, 1.1, 0.22], neck: [0, 0.9, 0.14], hip: [0, 0.48, -0.08],
+  shoulder: [0.2, 0.87, 0.12], elbow: [0.27, 0.66, 0.26], hand: [0.08, 0.8, 0.5],
+  thigh: [0.11, 0.46, -0.04], knee: [0.17, 0.42, 0.36], foot: [0.15, 0.06, 0.05],
+};
+const SLIDING: Pose = {
+  head: [0, 0.92, -0.3], neck: [0, 0.74, -0.24], hip: [0, 0.24, 0],
+  shoulder: [0.2, 0.7, -0.22], elbow: [0.28, 0.5, -0.1], hand: [0.1, 0.68, 0.16],
+  thigh: [0.1, 0.24, 0.04], knee: [0.14, 0.34, 0.44], foot: [0.14, 0.1, 0.82],
+};
+const PRONE: Pose = {
+  head: [0, 0.38, 0.6], neck: [0, 0.28, 0.4], hip: [0, 0.16, -0.15],
+  shoulder: [0.2, 0.26, 0.36], elbow: [0.3, 0.1, 0.55], hand: [0.12, 0.22, 0.8],
+  thigh: [0.1, 0.14, -0.2], knee: [0.12, 0.1, -0.6], foot: [0.12, 0.08, -1],
+};
+
+export interface PoseInput { x: number; y: number; z: number; yaw: number; pitch: number; move: number; height: number; mask: number }
+
+/** Stride of the capsule table: ax ay az bx by bz radius, one row per LimbBit index. */
+export const CAPS = 7;
+export const newCapsules = (): Float64Array => new Float64Array(LIMB_COUNT * CAPS);
+
+let out: Float64Array;
+let ox = 0, oy = 0, oz = 0, sy = 0, cy = 1, sp = 0, cp = 1, waist = 1;
+
+/** Upper body points swing about the waist with the aim. */
+function put(i: number, x: number, y: number, z: number, upper: number): void {
+  if (upper > 0) {
+    const dy = y - waist, k = upper;
+    const ny = waist + dy * (1 + (cp - 1) * k) - z * sp * k;
+    z = z * (1 + (cp - 1) * k) + dy * sp * k;
+    y = ny;
+  }
+  out[i] = ox + x * cy + z * sy;
+  out[i + 1] = oy + y;
+  out[i + 2] = oz + z * cy - x * sy;
+}
+function cap(bit: number, a: number[], b: number[], side: number, r: number, upper: number, ta = 0, tb = 1): void {
+  const i = bitIndex(bit) * CAPS;
+  put(i, (a[0] + (b[0] - a[0]) * ta) * side, a[1] + (b[1] - a[1]) * ta, a[2] + (b[2] - a[2]) * ta, upper);
+  put(i + 3, (a[0] + (b[0] - a[0]) * tb) * side, a[1] + (b[1] - a[1]) * tb, a[2] + (b[2] - a[2]) * tb, upper);
+  out[i + 6] = r;
+}
+
+export function poseCapsules(p: PoseInput | PlayerState, to: Float64Array): void {
+  const low = legCount(p.mask) === 0;
+  const q = low ? PRONE : p.move === Move.SLIDE ? SLIDING : isLow(p) ? CROUCH : STAND;
+  out = to;
+  ox = p.x; oy = p.y; oz = p.z;
+  sy = Math.sin(p.yaw); cy = Math.cos(p.yaw);
+  const aim = low ? 0 : p.pitch * 0.8;
+  sp = Math.sin(aim); cp = Math.cos(aim);
+  waist = q.hip[1];
+  cap(LimbBit.HEAD, q.neck, q.head, 1, 0.13, 1, 0.55, 1);
+  cap(LimbBit.TORSO, q.hip, q.neck, 1, 0.19, 0.8, 0, 0.88);
+  // Two-bone limbs are one capsule each, from the root to the far joint, wide enough to cover the bend.
+  cap(LimbBit.ARM_L, q.shoulder, q.elbow, -1, 0.085, 1);
+  cap(LimbBit.ARM_R, q.shoulder, q.elbow, 1, 0.085, 1);
+  cap(LimbBit.LEG_L, q.thigh, q.foot, -1, 0.12, 0);
+  cap(LimbBit.LEG_R, q.thigh, q.foot, 1, 0.12, 0);
+  cap(LimbBit.PLATE_SH_L, q.shoulder, q.elbow, -1, 0.115, 1, -0.1, 0.4);
+  cap(LimbBit.PLATE_SH_R, q.shoulder, q.elbow, 1, 0.115, 1, -0.1, 0.4);
+  // Chest and back plates share the torso capsule; which one is hit depends on the side (see World).
+  cap(LimbBit.PLATE_CHEST, q.hip, q.neck, 1, 0.21, 0.8, 0.4, 0.88);
+  cap(LimbBit.PLATE_BACK, q.hip, q.neck, 1, 0.21, 0.8, 0.4, 0.88);
+  cap(LimbBit.PLATE_ARM_L, q.elbow, q.hand, -1, 0.085, 1);
+  cap(LimbBit.PLATE_ARM_R, q.elbow, q.hand, 1, 0.085, 1);
+}

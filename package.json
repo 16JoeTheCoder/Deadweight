@@ -5,6 +5,11 @@
     "dev": "npm --prefix client run dev",
     "build": "npm --prefix client run build",
     "typecheck": "npm --prefix client exec -- tsc -p client/tsconfig.json --noEmit",
-    "postinstall": "npm --prefix client install"
-  }
+    "postinstall": "npm --prefix client install",
+    "test": "tsc -p shared/tsconfig.json && node --test shared/test/*.test.ts"
+  },
+  "devDependencies": {
+    "@gltf-transform/core": "^4.5.1"
+  },
+  "type": "module"
 }
