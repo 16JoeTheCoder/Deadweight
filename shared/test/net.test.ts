@@ -128,8 +128,10 @@ test('clients cannot decide damage, and severing reaches everyone', () => {
   assert.equal(clients[1].c.s.mask & LimbBit.ARM_R, 0);
 });
 
-test('budgets: tick time and bandwidth with 8 busy bodies', () => {
+for (const [bodies, what] of [[8, 'busy'], [24, 'fighting']] as const) test(`budgets: tick time and bandwidth with ${bodies} ${what} bodies`, () => {
   const { w, host, clients, step } = setup(0.1, 0, 1);
+  // A full skirmish: a third of the bodies running, jumping and firing without pause, the rest on the move.
+  for (let i = 7; i < bodies - 1; i++) w.add(1, { x: -24 + (i - 7) * 3, y: 0, z: 26, yaw: 0 }, Brains.pace, true);
   for (let i = 0; i < 7; i++) w.add(1, { x: -20 + i * 5, y: 0, z: 20, yaw: 0 }, (p, q) => { p.s.ammo0 = 30; p.s.health = 100; Brains.busy(p, q); });
   step(120, thrash(clients));
   const { link } = clients[0];
@@ -144,4 +146,13 @@ test('budgets: tick time and bandwidth with 8 busy bodies', () => {
   console.log(`server tick median ${times[300].toFixed(3)} ms, p99 ${times[594].toFixed(3)} ms; ${down.toFixed(1)} KB/s down, ${up.toFixed(1)} KB/s up`);
   assert.ok(times[594] < 2);
   assert.ok(down < 20 && up < 20, `${down} ${up}`);
+});
+
+test('every event arrives exactly once and in order, even with heavy loss', () => {
+  const { w, clients, step } = setup(0.15, 0.25);
+  step(30);
+  const { events } = clients[0], start = events.length, sent: number[] = [];
+  for (let i = 0; i < 80; i++) { w.event(Ev.HIT, 1, 0, i + 1, 0, 1, 1, 1, 0, 0); sent.push(i + 1); step(3); }
+  step(240);
+  assert.deepEqual(events.slice(start).filter((e) => e.type === Ev.HIT).map((e) => e.bits), sent);
 });

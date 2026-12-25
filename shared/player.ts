@@ -1,10 +1,10 @@
 // The predicted half of the game: one player's movement, grapple, weapon handling and magnet charge.
 // Everything it needs to continue lives in PlayerState, so a client can copy it, rewind and replay.
-import { Btn, Ev, FULL_BODY_MASK, LimbBit, Move, Rope, type Cmd } from './contracts.ts';
+import { Btn, Ev, FULL_BODY_MASK, LimbBit, Move, PARENT_LIMB, Rope, type Cmd } from './contracts.ts';
 import { newTrace, type Collider, type Level, type Trace } from './collide.ts';
 import { approach, clamp, lerp, nextSeed, rand, smooth, wrapAngle } from './math.ts';
-import { newAim, solveAim, type Targets } from './aim.ts';
-import { isLow, legCount } from './poses.ts';
+import { newAim, solveAim, type Target, type Targets } from './aim.ts';
+import { isLow, legCount, limbPoint, nearLimb } from './poses.ts';
 import { AIM, COMBAT, DT, GRAPPLE, GUN, MAGNET, MANTLE, MOVE, SLIDE, WALL, WEAPONS } from './tuning.ts';
 
 const makeState = () => ({
@@ -34,8 +34,12 @@ const makeState = () => ({
   wspd: 0, wtime: 0, wturn: 0, wlock: 0, lnx: 0, lnz: 0, wcoyote: 0,
   // Mantle path.
   mt: 0, mdur: 0, m0x: 0, m0y: 0, m0z: 0, m1x: 0, m1y: 0, m1z: 0, mvx: 0, mvz: 0,
-  // Grapple: hook point, flight time left (then time left to climb the ledge it reached), rope length.
-  rope: Rope.IDLE as number, rx: 0, ry: 0, rz: 0, rt: 0, rlen: 0, rcd: 0,
+  // Grapple: hook position, where it is flying to, time left to climb the ledge it reached, rope length, cooldown.
+  rope: Rope.IDLE as number, rx: 0, ry: 0, rz: 0, rgx: 0, rgy: 0, rgz: 0, rt: 0, rlen: 0, rcd: 0,
+  /** Enemy and limb on the hook (-1: scenery), ticks since E went down, whether E was let go early, tear timer, air boost left. */
+  rwho: -1, rbit: 0, rticks: 0, rtap: 0, rtear: 0, boost: 0,
+  /** R pressed on the rope: reload on letting go. */
+  rwait: 0,
   // Weapons.
   weapon: 0, nextWeapon: 0, switchT: 0, ammo0: WEAPONS[0].mag, ammo1: WEAPONS[1].mag, ammo2: WEAPONS[2].mag,
   fireCd: 0, reloadT: 0, ads: 0, sprintT: 0, recP: 0, recY: 0, sinceShot: 99, kickCd: 0,
@@ -68,7 +72,10 @@ export interface PlayerEnv {
   emit(type: number, s: PlayerState, value: number, x: number, y: number, z: number): void;
   /** A shot left the barrel. `seed` reproduces every pellet with `pelletDir`. */
   fire(s: PlayerState, seed: number, yaw: number, pitch: number, spread: number): void;
-  kick(s: PlayerState): void;
+  /** The kick landed on a limb: `speed` is how fast it came in, `heavy` that the target does not budge. */
+  kick(s: PlayerState, who: number, bit: number, speed: number, heavy: boolean): void;
+  /** The hook bit an enemy, or (tear) pulled the limb off. */
+  spear(s: PlayerState, who: number, bit: number, tear: boolean): void;
   tap(s: PlayerState): void;
   /** Everyone else, where the acting player sees them. */
   see(): Targets;
@@ -120,7 +127,7 @@ export function quantiseCmd(c: Cmd): void {
 
 /** Advance one tick. Runs identically on the server and in client prediction. */
 export function stepPlayer(s: PlayerState, c: Cmd, env: PlayerEnv): void {
-  const pressed = c.buttons & ~s.prev;
+  let pressed = c.buttons & ~s.prev;
   s.prev = c.buttons;
   s.sinceLand = Math.min(99, s.sinceLand + DT);
   s.sinceJump = Math.min(99, s.sinceJump + DT);
@@ -144,14 +151,15 @@ export function stepPlayer(s: PlayerState, c: Cmd, env: PlayerEnv): void {
   if (Math.abs(third - s.cam) < 0.004) s.cam = third;
 
   weapons(s, c, pressed, env);
-  grapple(s, c, pressed, env);
+  // Jumping off the rope uses up the key press.
+  if (grapple(s, c, pressed, env)) pressed &= ~Btn.JUMP;
   movement(s, c, pressed, env);
   magnet(s, c, pressed, env);
 
   if (pressed & Btn.KICK && s.kickCd <= 0 && legCount(s.mask) > 0 && s.move !== Move.MANTLE) {
     s.kickCd = COMBAT.kick.cooldown;
     env.emit(Ev.KICK, s, 0, s.x, s.y, s.z);
-    env.kick(s);
+    kick(s, env);
   }
   s.kickCd = Math.max(0, s.kickCd - DT);
 
@@ -196,6 +204,7 @@ function movement(s: PlayerState, c: Cmd, pressed: number, env: PlayerEnv): void
 
   const wantLow = (c.buttons & Btn.SLIDE) !== 0;
   const roped = s.rope === Rope.ATTACHED;
+  if (s.grounded) s.boost = 0;
 
   if (s.move === Move.WALLRUN) {
     if (s.jumpBuf > 0) { wallJump(s, env); integrate(s, env, 1); return; }
@@ -203,6 +212,17 @@ function movement(s: PlayerState, c: Cmd, pressed: number, env: PlayerEnv): void
     else if (runWall(s, wx, wz, moving, env)) return;
   }
   if (s.jumpBuf > 0 && s.wcoyote > 0 && !s.grounded && legs === 2) { wallJump(s, env); integrate(s, env, 1); return; }
+
+  // One push in the air per hook, where you steer or else where you look.
+  if (pressed & Btn.JUMP && s.boost && !s.grounded && s.coyote <= 0 && s.rope !== Rope.ATTACHED && s.move === Move.AIR) {
+    s.boost = 0;
+    s.jumpBuf = 0;
+    s.vx += (moving ? wx : sin) * GRAPPLE.boost;
+    s.vz += (moving ? wz : cos) * GRAPPLE.boost;
+    s.vy = Math.max(s.vy, 0) + GRAPPLE.boost * 0.7;
+    s.fall = 0;
+    env.emit(Ev.JUMP, s, 2, s.x, s.y, s.z);
+  }
 
   // Jump, from the ground or just after leaving it.
   if (s.jumpBuf > 0 && s.coyote > 0 && legs === 2 && !roped) {
@@ -260,14 +280,28 @@ function movement(s: PlayerState, c: Cmd, pressed: number, env: PlayerEnv): void
   if (s.rt > 0 && s.rope === Rope.IDLE) {
     s.rt -= DT;
     const hx = s.rx - s.x, hz = s.rz - s.z, hl = Math.hypot(hx, hz);
+    if (hl > 0.05 && s.ry > s.y + s.height * 0.5) {
+      // Caught under a narrow eave: swing out around it.
+      const r = MOVE.radius, half = s.height / 2, hh = half - r;
+      env.col.sweep(s.x, s.y + half, s.z, 0, 0.1, 0, r - 0.02, hh, tr);
+      if (tr.brush >= 0) {
+        env.col.sweep(s.x, s.y + half, s.z, (hx / hl) * 0.5, 0, (hz / hl) * 0.5, r, hh, tr);
+        if (vertical(tr)) {
+          const ox = tr.nx * 0.35, oz = tr.nz * 0.35;
+          env.col.sweep(s.x, s.y + half, s.z, ox, 0, oz, r, hh, tr);
+          s.x += ox * tr.t; s.z += oz * tr.t;
+          s.vy = Math.max(s.vy, 7);
+        }
+      }
+    }
     if (legs === 2 && hl > 0.05 && s.ry > s.y && wx * hx + wz * hz >= 0 && tryMantle(s, hx / hl, hz / hl, env, true)) return;
   }
   if (legs === 2 && !roped && moving) {
     if (tryMantle(s, wx / wl, wz / wl, env)) return;
     if (grabWall(s, wx, wz, env)) return;
   }
-  if (moving) {
-    const cap = ((c.buttons & Btn.SPRINT) !== 0 || roped ? MOVE.sprintSpeed : MOVE.walkSpeed) * (legs < 2 ? MOVE.oneLegSpeed : 1);
+  if (moving && !roped) {
+    const cap = ((c.buttons & Btn.SPRINT) !== 0 ? MOVE.sprintSpeed : MOVE.walkSpeed) * (legs < 2 ? MOVE.oneLegSpeed : 1);
     const ux = wx / wl, uz = wz / wl;
     const along = s.vx * ux + s.vz * uz;
     if (along < cap) {
@@ -427,7 +461,8 @@ function integrate(s: PlayerState, env: PlayerEnv, gravityScale: number): void {
     s.vx = vel.x; s.vz = vel.z;
     if (touched && Math.abs(vel.y - vy) > 1e-6) s.vy = vel.y;
     if (s.vy < 0) s.fall = Math.max(s.fall, -s.vy);
-    if (hitGround || (s.vy <= 0 && ground(s, env, 0.02))) {
+    // On the rope you skim the ground instead of landing on it.
+    if (s.rope !== Rope.ATTACHED && (hitGround || (s.vy <= 0 && ground(s, env, 0.02)))) {
       if (s.sinceJump > 0.05 || s.vy <= 0) {
         s.grounded = 1;
         s.landSpeed = Math.max(s.fall, -v0);
@@ -622,7 +657,7 @@ function tryMantle(s: PlayerState, fx: number, fz: number, env: PlayerEnv, reele
   if (tr.brush < 0 || tr.ny < 0.7) return false;
   const height = up * (1 - tr.t);
   if (height < MANTLE.minHeight) return false;
-  const keep = Math.max(MANTLE.exitSpeed, -(s.vx * nx + s.vz * nz) * 0.9);
+  const keep = clamp(-(s.vx * nx + s.vz * nz) * 0.9, MANTLE.exitSpeed, MOVE.sprintSpeed);
   s.move = Move.MANTLE;
   s.mt = 0;
   s.mdur = MANTLE.baseTime + MANTLE.timePerMetre * height;
@@ -650,80 +685,209 @@ function stepMantle(s: PlayerState): void {
 
 // ---------------------------------------------------------------- grapple
 
-/** Best thing to hook along the view: an anchor near the crosshair, else the surface under it. Null if nothing. */
-export function findHook(s: PlayerState, col: Collider, level: Level, out: { x: number; y: number; z: number; anchor: boolean }): boolean {
-  const cp = Math.cos(s.pitch), fx = Math.sin(s.yaw) * cp, fy = -Math.sin(s.pitch), fz = Math.cos(s.yaw) * cp;
-  const ex = s.x, ey = s.y + s.eye, ez = s.z;
-  let best = Math.cos(GRAPPLE.assist), found = false;
+export interface Hook { x: number; y: number; z: number; anchor: boolean; who: number; bit: number }
+export const newHook = (): Hook => ({ x: 0, y: 0, z: 0, anchor: false, who: -1, bit: 0 });
+const aimed = newAim();
+const REST_LIMBS = LimbBit.ARM_L | LimbBit.ARM_R | LimbBit.LEG_L | LimbBit.LEG_R;
+
+/**
+ * Best thing to hook: the limb under the crosshair, an enemy near it, an anchor near it, then the surface under it.
+ * A plate counts as the limb it covers; head and torso as the nearest arm or leg.
+ */
+export function findHook(s: PlayerState, col: Collider, level: Level, seen: Targets, out: Hook): boolean {
+  const ex = s.x, ey = s.y + s.eye, ez = s.z, R = GRAPPLE.range;
+  solveAim(s, s.yaw, s.pitch, col, seen, aimed);
+  const cp = Math.cos(aimed.pitch), fx = Math.sin(aimed.yaw) * cp, fy = -Math.sin(aimed.pitch), fz = Math.cos(aimed.yaw) * cp;
+  out.anchor = false;
+  out.who = -1;
+  const t = aimed.who >= 0 ? seen.find(aimed.who) : null;
+  if (t?.foe && Math.hypot(aimed.x - ex, aimed.y - ey, aimed.z - ez) < R && grab(t, aimed.bit, aimed.x, aimed.y, aimed.z, ex, ey, ez, col, out)) return true;
+  let best = Math.cos(GRAPPLE.assist), who: Target | null = null;
+  for (let i = 0; i < seen.n; i++) {
+    const q = seen.list[i];
+    if (!q.foe) continue;
+    const dx = q.x - ex, dy = q.y + q.height * 0.6 - ey, dz = q.z - ez, d = Math.sqrt(dx * dx + dy * dy + dz * dz), dot = (dx * fx + dy * fy + dz * fz) / d;
+    if (d > R || dot <= best || !col.clear(ex, ey, ez, ex + dx, ey + dy, ez + dz)) continue;
+    best = dot; who = q;
+  }
+  if (who) {
+    const d = Math.hypot(who.x - ex, who.z - ez);
+    if (grab(who, LimbBit.TORSO, ex + fx * d, ey + fy * d, ez + fz * d, ex, ey, ez, col, out)) return true;
+  }
+  best = Math.cos(GRAPPLE.assist);
   for (const a of level.anchors) {
     const dx = a[0] - ex, dy = a[1] - ey, dz = a[2] - ez, d = Math.sqrt(dx * dx + dy * dy + dz * dz);
-    if (d > GRAPPLE.range || d < 2.5) continue;
+    if (d > R || d < 2.5) continue;
     const dot = (dx * fx + dy * fy + dz * fz) / d;
     if (dot <= best || !col.clear(ex, ey, ez, ex + dx * 0.98, ey + dy * 0.98, ez + dz * 0.98)) continue;
     best = dot;
     out.x = a[0]; out.y = a[1]; out.z = a[2];
-    found = true;
+    out.anchor = true;
   }
-  out.anchor = found;
-  if (found) return true;
-  col.sweep(ex, ey, ez, fx * GRAPPLE.range, fy * GRAPPLE.range, fz * GRAPPLE.range, 0, 0, tr);
+  if (out.anchor) return true;
+  col.sweep(ex, ey, ez, fx * R, fy * R, fz * R, 0, 0, tr);
   // The floor is not worth hooking.
-  if (tr.brush < 0 || tr.t * GRAPPLE.range < 2.5 || (tr.ny > 0.7 && fy < 0)) return false;
-  out.x = ex + fx * GRAPPLE.range * tr.t; out.y = ey + fy * GRAPPLE.range * tr.t; out.z = ez + fz * GRAPPLE.range * tr.t;
+  if (tr.brush < 0 || tr.t * R < 2.5 || (tr.ny > 0.7 && fy < 0)) return false;
+  out.x = ex + fx * R * tr.t; out.y = ey + fy * R * tr.t; out.z = ez + fz * R * tr.t;
   return true;
 }
-const hook = { x: 0, y: 0, z: 0, anchor: false };
+function grab(t: Target, bit: number, x: number, y: number, z: number, ex: number, ey: number, ez: number, col: Collider, out: Hook): boolean {
+  bit = PARENT_LIMB[bit] ?? bit;
+  if (!(bit & REST_LIMBS & t.mask)) bit = nearLimb(t, x, y, z);
+  limbPoint(t, bit, out);
+  if (!col.clear(ex, ey, ez, out.x, out.y, out.z)) return false;
+  out.who = t.id; out.bit = bit;
+  return true;
+}
+const hook = newHook();
+const limb = { x: 0, y: 0, z: 0 };
 
-function grapple(s: PlayerState, c: Cmd, pressed: number, env: PlayerEnv): void {
+function dropRope(s: PlayerState, env: PlayerEnv): void {
+  s.rope = Rope.IDLE;
+  s.rcd = GRAPPLE.cooldown;
+  s.rwho = -1;
+  env.emit(Ev.ROPE_END, s, 0, s.rx, s.ry, s.rz);
+}
+
+/** True when it used up this tick's jump press. */
+function grapple(s: PlayerState, c: Cmd, pressed: number, env: PlayerEnv): boolean {
   s.rcd = Math.max(0, s.rcd - DT);
+  const held = (c.buttons & Btn.GRAPPLE) !== 0;
   if (s.rope === Rope.IDLE) {
-    if (!(pressed & Btn.GRAPPLE) || s.rcd > 0 || armCount(s.mask) === 0 || s.stun > 0 || s.move === Move.MANTLE) return;
-    if (!findHook(s, env.col, env.level, hook)) return;
-    s.rx = hook.x; s.ry = hook.y; s.rz = hook.z;
-    s.rlen = Math.hypot(s.rx - s.x, s.ry - s.y - s.eye, s.rz - s.z);
-    s.rt = s.rlen / GRAPPLE.hookSpeed;
+    if (!(pressed & Btn.GRAPPLE) || s.rcd > 0 || !(s.mask & LimbBit.ARM_L) || s.stun > 0 || s.move === Move.MANTLE) return false;
+    if (!findHook(s, env.col, env.level, env.see(), hook)) return false;
     s.rope = Rope.FLYING;
-    s.reloadT = 0;
-    env.emit(Ev.ROPE_FIRE, s, s.rlen, s.rx, s.ry, s.rz);
-    return;
+    s.rx = s.x; s.ry = s.y + s.eye - 0.15; s.rz = s.z;
+    s.rgx = hook.x; s.rgy = hook.y; s.rgz = hook.z;
+    s.rwho = hook.who; s.rbit = hook.bit;
+    s.rt = s.rticks = s.rtap = s.rtear = 0;
+    env.emit(Ev.ROPE_FIRE, s, Math.hypot(hook.x - s.x, hook.y - s.ry, hook.z - s.z), hook.x, hook.y, hook.z);
+  } else s.rticks++;
+  if (!held && s.rticks < GRAPPLE.tapTicks) s.rtap = 1;
+
+  const gone = !(s.mask & LimbBit.ARM_L) || s.stun > 0 || s.move === Move.MANTLE;
+  if (gone || (!held && !(s.rwho >= 0 && s.rtap))) {
+    const flying = s.rope === Rope.ATTACHED;
+    dropRope(s, env);
+    s.rt = 0;
+    if (flying && !gone) s.boost = 1;
+    return false;
   }
-  const chest = s.y + s.height * 0.7;
-  const dx = s.rx - s.x, dy = s.ry - chest, dz = s.rz - s.z;
-  const dist = Math.sqrt(dx * dx + dy * dy + dz * dz) || 1;
-  const jumped = (pressed & Btn.JUMP) !== 0 && s.rope === Rope.ATTACHED;
-  if (!(c.buttons & Btn.GRAPPLE) || jumped || armCount(s.mask) === 0 || s.stun > 0 || dist < GRAPPLE.arrive || s.move === Move.MANTLE) {
-    // Speed carries over; a jump or arriving at the hook adds a hop to clear the edge.
-    if (s.rope === Rope.ATTACHED && (jumped || dist < GRAPPLE.arrive)) { s.vy += GRAPPLE.releaseHop; s.jumpBuf = 0; }
-    s.rt = s.rope === Rope.ATTACHED && dist < GRAPPLE.arrive ? GRAPPLE.climbTime : 0;
-    s.rope = Rope.IDLE;
-    s.rcd = GRAPPLE.cooldown;
-    env.emit(Ev.ROPE_END, s, 0, s.rx, s.ry, s.rz);
-    return;
-  }
-  if (s.rope === Rope.FLYING) {
-    s.rt -= DT;
-    if (s.rt > 0) return;
-    s.rope = Rope.ATTACHED;
-    s.rlen = dist;
-    env.emit(Ev.ROPE_HIT, s, 0, s.rx, s.ry, s.rz);
-    if (s.grounded) {
-      s.vy = Math.max(s.vy, 4.5);
-      s.grounded = 0;
-      s.sinceJump = 0;
-      s.move = Move.AIR;
+
+  // A hooked limb moves; follow it, and let go if it dies, comes off or gets behind cover.
+  if (s.rwho >= 0) {
+    const t = env.see().find(s.rwho);
+    if (!t || !(t.mask & s.rbit)) { dropRope(s, env); return false; }
+    limbPoint(t, s.rbit, limb);
+    s.rgx = limb.x; s.rgy = limb.y; s.rgz = limb.z;
+    if (s.rope !== Rope.FLYING) {
+      s.rx = limb.x; s.ry = limb.y; s.rz = limb.z;
+      const ey = s.y + s.eye;
+      if (Math.hypot(limb.x - s.x, limb.y - ey, limb.z - s.z) > GRAPPLE.range * 1.15 || !env.col.clear(s.x, ey, s.z, limb.x, limb.y, limb.z)) { dropRope(s, env); return false; }
     }
   }
-  // Reel in smoothly, and let the rope hold: no speed away from the hook once it is taut.
+
+  if (s.rope === Rope.FLYING) {
+    const dx = s.rgx - s.rx, dy = s.rgy - s.ry, dz = s.rgz - s.rz, d = Math.sqrt(dx * dx + dy * dy + dz * dz), step = GRAPPLE.hookSpeed * DT, k = d > step ? step / d : 1;
+    env.col.sweep(s.rx, s.ry, s.rz, dx * k, dy * k, dz * k, 0, 0, tr);
+    s.rx += dx * k * tr.t; s.ry += dy * k * tr.t; s.rz += dz * k * tr.t;
+    if (tr.brush >= 0) {
+      // Something moved into the way: scenery is as good a hold as any, but the enemy got away.
+      if (s.rwho >= 0) { dropRope(s, env); return false; }
+    } else if (k < 1) return false;
+    env.emit(Ev.ROPE_HIT, s, s.rwho >= 0 ? 1 : 0, s.rx, s.ry, s.rz);
+    if (s.rwho >= 0) { s.rope = Rope.HOOKED; env.spear(s, s.rwho, s.rbit, false); } else s.rope = Rope.ATTACHED;
+    s.rlen = 999;
+  }
+
+  if (s.rope === Rope.HOOKED) {
+    if (s.rtap) {
+      s.rtear += DT;
+      if (s.rtear < GRAPPLE.windup) return false;
+      env.spear(s, s.rwho, s.rbit, true);
+      dropRope(s, env);
+      return false;
+    }
+    if (s.rticks < GRAPPLE.tapTicks) return false;
+    s.rope = Rope.ATTACHED;
+  }
+
+  // Attached and flying.
+  const dx = s.rx - s.x, dy = s.ry - s.y - s.height * 0.7, dz = s.rz - s.z;
+  const dist = Math.sqrt(dx * dx + dy * dy + dz * dz) || 1;
+  const jumped = (pressed & Btn.JUMP) !== 0;
+  if (jumped || dist < GRAPPLE.arrive) {
+    if (!jumped) {
+      const v = Math.hypot(s.vx, s.vy, s.vz), k = v > GRAPPLE.arriveSpeed ? GRAPPLE.arriveSpeed / v : 1;
+      s.vx *= k; s.vy *= k; s.vz *= k;
+      if (s.rwho < 0) s.rt = GRAPPLE.climbTime;
+    }
+    if (jumped || s.rwho < 0) s.vy += GRAPPLE.releaseHop;
+    s.jumpBuf = 0;
+    s.boost = 1;
+    dropRope(s, env);
+    return jumped;
+  }
+  if (s.grounded) {
+    s.vy = Math.max(s.vy, 4.5);
+    s.grounded = 0;
+    s.sinceJump = 0;
+  }
+  if (s.move === Move.GROUND || s.move === Move.SLIDE) s.move = Move.AIR;
   const ux = dx / dist, uy = dy / dist, uz = dz / dist;
+  // A and D push sideways around the hook while the reel slackens, so momentum turns into an orbit.
+  const side = c.mx, flat = Math.hypot(ux, uz);
+  if (side !== 0 && flat > 0.05) {
+    // Your own right, kept square to the rope.
+    let sx = uz / flat, sz = -ux / flat;
+    if (sx * Math.cos(s.yaw) - sz * Math.sin(s.yaw) < 0) { sx = -sx; sz = -sz; }
+    s.vx += sx * side * GRAPPLE.swing * DT; s.vz += sz * side * GRAPPLE.swing * DT;
+  }
+  const want = GRAPPLE.reel * (1 - (1 - GRAPPLE.swingReel) * Math.abs(side)) * (c.mz < 0 ? 1 + c.mz : 1);
   const toward = s.vx * ux + s.vy * uy + s.vz * uz;
   s.rlen = Math.min(s.rlen, dist);
-  let add = 0;
-  if (toward < 0 && dist >= s.rlen) add = -toward * 0.35;
-  if (toward + add < GRAPPLE.reel) add += Math.min(GRAPPLE.reelAccel * DT, GRAPPLE.reel - toward - add);
+  // The rope never stretches, then reels.
+  let add = toward < 0 && dist >= s.rlen ? -toward : 0;
+  add += clamp(want - toward - add, -GRAPPLE.reelAccel * 0.3 * DT, GRAPPLE.reelAccel * DT);
   s.vx += ux * add; s.vy += uy * add; s.vz += uz * add;
   const v = Math.sqrt(s.vx * s.vx + s.vy * s.vy + s.vz * s.vz);
   if (v > GRAPPLE.maxSpeed) { const k = GRAPPLE.maxSpeed / v; s.vx *= k; s.vy *= k; s.vz *= k; }
   s.fall = 0;
+  return false;
+}
+
+// ---------------------------------------------------------------- kick
+
+const foot = { x: 0, y: 0, z: 0 };
+/** Kick the nearest enemy in front. Flying in fast adds damage and shove; a target too heavy to move throws you back. */
+function kick(s: PlayerState, env: PlayerEnv): void {
+  const k = COMBAT.kick, seen = env.see(), flying = !s.grounded, cp = flying ? Math.cos(s.pitch) : 1;
+  const fx = Math.sin(s.yaw) * cp, fy = flying ? -Math.sin(s.pitch) : 0, fz = Math.cos(s.yaw) * cp, going = Math.hypot(s.vx, s.vy, s.vz);
+  let best: Target | null = null, near = 9e9, speed = 0;
+  for (let i = 0; i < seen.n; i++) {
+    const t = seen.list[i];
+    if (!t.foe) continue;
+    const dx = t.x - s.x, dy = t.y - s.y, dz = t.z - s.z, d = Math.hypot(dx, dy, dz) || 1;
+    const closing = Math.max(0, ((s.vx - t.vx) * dx + (s.vy - t.vy) * dy + (s.vz - t.vz) * dz) / d);
+    if (d > k.range + closing * k.reach || d > near || Math.abs(dy) > (flying ? 2.4 : 1.5)) continue;
+    // In front of the view, or straight ahead of a fast flight.
+    const ahead = (dx * fx + dy * fy + dz * fz) / d, along = going > k.fast ? closing / going : 0;
+    if (d > 0.7 && Math.max(ahead, along) < 0.5) continue;
+    if (!env.col.clear(s.x, s.y + 1, s.z, t.x, t.y + 1, t.z)) continue;
+    near = d; best = t; speed = closing;
+  }
+  if (!best) return;
+  foot.x = s.x; foot.y = s.y + 0.9; foot.z = s.z;
+  const heavy = best.mass > COMBAT.bodyMass * k.heavy;
+  env.kick(s, best.id, nearLimb(best, foot.x, foot.y, foot.z), speed, heavy);
+  if (s.rope !== Rope.IDLE) { dropRope(s, env); s.boost = 1; }
+  if (speed > k.fast) {
+    // The hit takes most of your speed; a heavy target sends it back.
+    const keep = heavy ? -k.bounce : 0.25;
+    s.vx *= keep; s.vz *= keep;
+    s.vy = heavy ? 6 : Math.max(s.vy * 0.25, 3);
+    s.grounded = 0;
+  }
 }
 
 // ---------------------------------------------------------------- weapons
@@ -731,7 +895,9 @@ function grapple(s: PlayerState, c: Cmd, pressed: number, env: PlayerEnv): void 
 function weapons(s: PlayerState, c: Cmd, pressed: number, env: PlayerEnv): void {
   const arms = armCount(s.mask);
   const w = WEAPONS[s.weapon];
-  const busy = s.rope !== Rope.IDLE || s.move === Move.MANTLE;
+  // The left arm is on the rope: the right hand can still shoot, but nothing that takes two hands goes on.
+  const roped = s.rope !== Rope.IDLE, busy = roped || s.move === Move.MANTLE, lone = arms === 1 || roped;
+  if (!busy) { if (s.rwait) pressed |= Btn.RELOAD; s.rwait = 0; } else if (pressed & Btn.RELOAD) s.rwait = 1;
 
   // Recoil recovers on its own once you stop shooting.
   const rec = s.sinceShot > 0.06 ? Math.exp(-GUN.recoilRecover * DT) : 0.985;
@@ -751,7 +917,7 @@ function weapons(s: PlayerState, c: Cmd, pressed: number, env: PlayerEnv): void 
     env.emit(Ev.SWITCH, s, c.slot, s.x, s.y, s.z);
   }
 
-  if (s.reloadT > 0) {
+  if (s.reloadT > 0 && !roped) {
     s.reloadT = Math.max(0, s.reloadT - DT);
     if (s.reloadT === 0) { setAmmo(s, w.mag); env.emit(Ev.RELOADED, s, s.weapon, s.x, s.y, s.z); }
   }
@@ -768,7 +934,7 @@ function weapons(s: PlayerState, c: Cmd, pressed: number, env: PlayerEnv): void 
   s.sprintT = approach(s.sprintT, sprinting && !firing && !aiming && s.reloadT === 0 ? 1 : 0, DT / 0.16);
 
   const trigger = w.auto ? firing : (pressed & Btn.FIRE) !== 0;
-  if (!trigger || arms === 0 || s.switchT > 0 || s.reloadT > 0 || s.move === Move.MANTLE || s.fireCd > 0 || s.sprintT > 0.6) return;
+  if (!trigger || arms === 0 || (roped && !(s.mask & LimbBit.ARM_R)) || s.switchT > 0 || s.reloadT > 0 || s.move === Move.MANTLE || s.fireCd > 0 || s.sprintT > 0.6) return;
   if (ammo === 0) {
     if (pressed & Btn.FIRE) env.emit(Ev.DRY, s, s.weapon, s.x, s.y, s.z);
     return;
@@ -781,11 +947,11 @@ function weapons(s: PlayerState, c: Cmd, pressed: number, env: PlayerEnv): void 
   const loose = 1 - s.ads * 0.6;
   if (!s.grounded) spread += GUN.airSpread * loose;
   spread += GUN.moveSpread * loose * clamp(Math.hypot(s.vx, s.vz) / 8, 0, 1);
-  if (arms === 1) spread *= GUN.oneArmSpread;
+  if (lone) spread *= GUN.oneArmSpread;
   solveAim(s, aimYaw(s), aimPitch(s), env.col, env.see(), aim);
   env.fire(s, seed, aim.yaw, aim.pitch, spread);
   s.rng = nextSeed(s.rng);
-  const k = (arms === 1 ? 1.6 : 1) * (s.crouched ? 0.8 : 1);
+  const k = (lone ? 1.6 : 1) * (s.crouched ? 0.8 : 1);
   s.recP = Math.min(0.2, s.recP + w.kickP * k * (0.85 + 0.3 * rand(s.rng)));
   s.rng = nextSeed(s.rng);
   s.recY = clamp(s.recY + w.kickY * k * (rand(s.rng) * 2 - 1), -0.06, 0.06);

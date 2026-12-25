@@ -58,3 +58,4 @@ canvas { display: block; width: 100%; height: 100%; outline: none; }
 .yard { left: 50%; bottom: 26px; transform: translateX(-50%); display: grid; grid-template-columns: auto 90px auto 70px auto 150px; gap: 6px 10px; font-size: 15px; align-items: baseline; }
 .yard span { opacity: .75; font-size: 13px; }
 .yard b { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.hook.foe { border-color: #ff6a3d; border-radius: 50%; }

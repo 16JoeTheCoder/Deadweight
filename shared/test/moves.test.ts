@@ -20,7 +20,7 @@ const run = (w: World, p: Player, c: ReturnType<typeof newCmd>, ticks: number, e
     w.stepPlayer(p, c, 0);
     w.step();
     if (p.s.sinceJump >= jumped) snap = Math.max(snap, Math.hypot(p.s.vx - vx, p.s.vz - vz));
-    assert.ok(Math.hypot(p.s.x - x, p.s.y - y, p.s.z - z) < 0.6, `teleported at ${i}`);
+    assert.ok(Math.hypot(p.s.x - x, p.s.y - y, p.s.z - z) < 0.7, `teleported at ${i}`);
     assert.ok(Number.isFinite(p.s.x + p.s.y + p.s.z), 'NaN');
   }
   return snap;
@@ -86,9 +86,9 @@ test('grapple pulls to an anchor, keeps momentum, and needs an arm', () => {
   c.pitch = -0.3;
   c.buttons = Btn.GRAPPLE;
   let top = 0, path = '';
-  run(w, p, c, 60, (i) => { top = Math.max(top, Math.hypot(p.s.vx, p.s.vy, p.s.vz)); if (i % 9 === 0) path += `${p.s.y.toFixed(1)}/${p.s.z.toFixed(1)} `; });
+  run(w, p, c, 30, (i) => { top = Math.max(top, Math.hypot(p.s.vx, p.s.vy, p.s.vz)); if (i % 5 === 0) path += `${p.s.y.toFixed(1)}/${p.s.z.toFixed(1)} `; });
   assert.equal(p.s.rope, Rope.ATTACHED);
-  assert.ok(top > 8 && p.s.y > 2, `top ${top} path ${path}`);
+  assert.ok(top > 25 && p.s.y > 2, `top ${top} path ${path}`);
   const v = Math.hypot(p.s.vx, p.s.vz);
   c.buttons = 0;
   run(w, p, c, 3);

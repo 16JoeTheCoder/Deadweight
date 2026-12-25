@@ -35,7 +35,7 @@ export class Hud {
   }
   hit(kill: boolean): void { this.markT = kill ? 0.45 : 0.2; this.el.mark.classList.toggle('kill', kill); }
   hurt(angle: number): void { this.hurtT = 0.5; this.fromT = 1; this.el.from.style.transform = `rotate(${angle}rad)`; }
-  hook(x: number, y: number, on: boolean): void { this.pin('hook', x, y, on); }
+  hook(x: number, y: number, on: boolean, foe: boolean): void { this.pin('hook', x, y, on); if (on) this.set('foe', String(foe), () => this.el.hook.classList.toggle('foe', foe)); }
   /** Where a round will really stop when cover is in the way of the gun. */
   blocked(x: number, y: number, on: boolean): void { this.pin('blocked', x, y, on); }
   /** Crosshair brackets: the grapple has something to bite. */

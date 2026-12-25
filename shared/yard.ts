@@ -15,8 +15,8 @@ for (const s of [-1, 1]) { put('mud', 0, 0, s * 74, 150, 7, 1.4); put('mud', s *
 [[10, 6], [20, 10], [30, 14], [40, 20]].forEach(([d, h], i) => {
   const x = i % 2 ? 7 : -7, z = Math.sqrt(d * d - 49);
   put('concrete', x, 0, z + 2.5, 5, h, 5, i % 2 ? -0.05 : 0.03);
-  put('mud', x, h, z + 2.5, 5.5, 0.4, 5.5);
-  corners(x, h + 0.35, z + 2.5, 5.5, 5.5);
+  put('mud', x, h, z + 2.5, 5.4, 0.4, 5.4);
+  corners(x, h + 0.35, z + 2.5, 5.4, 5.4);
   put('wood', 0, 0, d, 6, 0.04, 0.25, 0, false);
   for (let k = 0; k <= i; k++) put('wood', -1.2 + k * 0.8, 0.02, d + 0.7, 0.35, 0.04, 0.9, 0.2, false);
 });

@@ -1,0 +1,92 @@
+// Shared by the model scripts: runs a Sculta-Pipe script and packs its parts the way the game loads them
+// (vertex colours, one mesh per group, metres). sculta-3d is GPL and used here at build time only; the game never imports it.
+import fs from 'node:fs';
+import { Document, NodeIO } from '@gltf-transform/core';
+import { loadSculta } from 'sculta-3d';
+
+const engine = await loadSculta();
+const io = new NodeIO();
+
+/**
+ * Model space in scripts: millimetres, +X forward, +Y left, +Z up. Returns triangles per named part in game
+ * glTF space (metres, +Z forward, +Y up, +X left), with the part's material colour.
+ */
+export async function solids(code) {
+  const session = engine.createSession();
+  const obs = session.eval(code, { strict: true });
+  if (obs.error || obs.ok === false) throw new Error(JSON.stringify(obs.error ?? obs).slice(0, 800));
+  const doc = await io.readBinary(session.exportSceneBytes('glb'));
+  const out = {};
+  for (const node of doc.getRoot().listNodes()) {
+    const mesh = node.getMesh();
+    if (!mesh) continue;
+    const M = node.getWorldMatrix(), tris = [];
+    for (const prim of mesh.listPrimitives()) {
+      const pos = prim.getAttribute('POSITION'), idx = prim.getIndices(), n = idx ? idx.getCount() : pos.getCount();
+      const color = prim.getMaterial()?.getBaseColorFactor().slice(0, 3) ?? [0.1, 0.1, 0.1], mat = prim.getMaterial()?.getName() ?? '';
+      const at = (k) => {
+        const p = pos.getElement(idx ? idx.getScalar(k) : k, []);
+        // Undo the exporter's Z-up to Y-up turn, then lay the gun along +Z.
+        const x = M[0] * p[0] + M[4] * p[1] + M[8] * p[2] + M[12], y = M[1] * p[0] + M[5] * p[1] + M[9] * p[2] + M[13], z = M[2] * p[0] + M[6] * p[1] + M[10] * p[2] + M[14];
+        return [-z, y, x];
+      };
+      for (let k = 0; k < n; k += 3) tris.push({ p: [at(k), at(k + 1), at(k + 2)], color, mat });
+    }
+    out[node.getName()] = tris;
+  }
+  return out;
+}
+
+/** Corner normals that stay sharp across edges steeper than `crease` degrees and smooth on round surfaces. */
+export function shade(tris, crease = 32) {
+  const key = (p) => p.map((v) => Math.round(v * 2e5)).join(), by = new Map(), cos = Math.cos((crease * Math.PI) / 180);
+  const faces = [];
+  for (const t of tris) {
+    const [a, b, c] = t.p, u = b.map((v, i) => v - a[i]), w = c.map((v, i) => v - a[i]);
+    const n = [u[1] * w[2] - u[2] * w[1], u[2] * w[0] - u[0] * w[2], u[0] * w[1] - u[1] * w[0]], l = Math.hypot(...n);
+    if (l < 1e-12) continue;
+    const f = { t, n: n.map((v) => v / l), area: l };
+    faces.push(f);
+    for (const p of t.p) { const k = key(p); if (!by.has(k)) by.set(k, []); by.get(k).push(f); }
+  }
+  return faces.map((f) => ({ ...f.t, n: f.t.p.map((p) => {
+    const s = [0, 0, 0];
+    for (const g of by.get(key(p))) if (g.n[0] * f.n[0] + g.n[1] * f.n[1] + g.n[2] * f.n[2] > cos) for (let i = 0; i < 3; i++) s[i] += g.n[i] * g.area;
+    const l = Math.hypot(...s) || 1;
+    return s.map((v) => v / l);
+  }) }));
+}
+
+/** Write named triangle groups as one GLB, one mesh each. `color(t)` may return [r, g, b, a] per triangle, linear. */
+export async function pack(file, groups, color = (t) => [...t.color, 1]) {
+  const doc = new Document(), buffer = doc.createBuffer(), scene = doc.createScene(), counts = {};
+  const material = doc.createMaterial('vertex').setRoughnessFactor(0.6).setMetallicFactor(0.2);
+  for (const [name, raw] of Object.entries(groups)) {
+    const tris = shade(raw), P = [], N = [], C = [], I = [], seen = new Map();
+    for (const t of tris) {
+      const c = color(t).map((v) => Math.round(Math.min(1, Math.max(0, v)) * 255));
+      t.p.forEach((p, i) => {
+        const q = p.map(Math.fround), n = t.n[i].map((v) => Math.round(v * 127)), k = `${q}|${n}|${c}`;
+        if (!seen.has(k)) { seen.set(k, P.length / 3); P.push(...q); N.push(...n, 0); C.push(...c); }
+        I.push(seen.get(k));
+      });
+    }
+    const acc = (type, array, norm = false) => doc.createAccessor().setType(type).setArray(array).setNormalized(norm).setBuffer(buffer);
+    const N3 = new Float32Array(P.length);
+    for (let i = 0, k = 0; i < N.length; i += 4) for (let j = 0; j < 3; j++) N3[k++] = N[i + j] / 127;
+    scene.addChild(doc.createNode(name).setMesh(doc.createMesh(name).addPrimitive(doc.createPrimitive()
+      .setAttribute('POSITION', acc('VEC3', new Float32Array(P))).setAttribute('NORMAL', acc('VEC3', N3))
+      .setAttribute('COLOR_0', acc('VEC4', new Uint8Array(C), true))
+      .setIndices(acc('SCALAR', P.length / 3 > 65535 ? new Uint32Array(I) : new Uint16Array(I))).setMaterial(material))));
+    counts[name] = tris.length;
+  }
+  doc.getRoot().setDefaultScene(scene);
+  fs.writeFileSync(file, await io.writeBinary(doc));
+  return counts;
+}
+/** Preview from Sculta's own renderer. */
+export function preview(code, file, view = 'iso', size = 700) {
+  const session = engine.createSession();
+  session.eval(code, { strict: true });
+  fs.writeFileSync(file, session.exportScenePngBytes(size, view));
+}

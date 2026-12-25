@@ -11,12 +11,13 @@ import { YARD } from '@shared/yard';
 import { Btn, Ev, FULL_BODY_MASK, LimbBit, MOVE_NAMES, Move, Rope, isPlate, type GameEvent } from '@shared/contracts';
 import { clamp, lerp, smooth, wrapAngle } from '@shared/math';
 import { ClientSession, Loopback, ServerHost, type View } from '@shared/net';
-import { aimPitch, aimYaw, ammoOf, findHook, wallSide } from '@shared/player';
+import { aimPitch, aimYaw, ammoOf, findHook, newHook, wallSide } from '@shared/player';
 import { Brains, World, newCmd, type Player } from '@shared/world';
 import { DT, GRAPPLE, WEAPONS } from '@shared/tuning';
 import type { Assets } from './assets';
 import { Sound, surfaceSound } from './audio';
 import { Effects } from './fx';
+import { Gore } from './gore';
 import type { Hud } from './hud';
 import type { Input } from './input';
 import { settings } from './settings';
@@ -26,7 +27,7 @@ import { buildLevelMesh, useDrawList, type Stage } from './stage';
 export interface NetOptions { rttMs: number; lossPct: number; bots: number }
 export type Mode = 'range' | 'yard' | 'sandbox';
 export type DummyKind = 'still' | 'walking' | 'armoured';
-interface Loose { id: number; owner: number; bit: number; mesh: Mesh; rot: Quaternion; axis: Vector3; spin: number; x: number; y: number; z: number; dock: number }
+interface Loose { id: number; owner: number; bit: number; mesh: Mesh; rot: Quaternion; axis: Vector3; spin: number; x: number; y: number; z: number; dock: number; bled: boolean }
 
 const GUN_SOUND = ['rifle', 'shotgun', 'pistol'];
 const v3 = { x: 0, y: 0, z: 0 }, w3 = { x: 0, y: 0, z: 0 };
@@ -38,6 +39,7 @@ export class Game {
   readonly hud: Hud;
   readonly sound = new Sound();
   readonly fx: Effects;
+  readonly gore: Gore;
   readonly arms: Arms;
   readonly soldiers = new Map<number, Soldier>();
   // Everything about the current level; `start` replaces it.
@@ -77,7 +79,12 @@ export class Game {
   private lastWall = NaN;
   private message = '';
   private messageT = 0;
-  private readonly hookAt = { x: 0, y: 0, z: 0, anchor: false };
+  private readonly hookAt = newHook();
+  private readonly hooks: Mesh[] = [];
+  private hooksUsed = 0;
+  /** Ropes winding back in: from a point, or with a torn limb on the end. */
+  private readonly tails = new Map<number, { x: number; y: number; z: number; t: number; full: number; part: number }>();
+  private readonly ropeWas = new Map<number, number>();
 
   constructor(stage: Stage, assets: Assets, hud: Hud, input: Input, net: NetOptions) {
     this.stage = stage;
@@ -86,6 +93,8 @@ export class Game {
     this.net = net;
     this.models = new Models(stage, assets);
     this.fx = new Effects(stage);
+    this.gore = new Gore(stage, this.fx);
+    for (let i = 0; i < 8; i++) { const m = this.models.copy(this.models.hook, `hook${i}`, null); m.rotationQuaternion = Quaternion.Identity(); m.setEnabled(false); this.hooks.push(m); }
     this.arms = new Arms(this.models, 0);
     useDrawList(stage.scene, this.hidden);
     this.perf = new SceneInstrumentation(stage.scene);
@@ -109,6 +118,8 @@ export class Game {
     for (const l of [...this.loose.values()]) this.dropLoose(l);
     this.shots = new Bullets();
     this.fx.clear();
+    this.gore.clear();
+    this.tails.clear();
     this.acc = 0;
     this.message = '';
     const level = mode === 'yard' ? YARD : COMPOUND, { net } = this;
@@ -119,7 +130,7 @@ export class Game {
     this.mode = mode;
     this.level = level;
     this.world = new World(level);
-    this.col = this.world.col;
+    this.col = this.gore.col = this.world.col;
     this.host = new ServerHost(this.world);
     this.link = new Loopback(net.rttMs / 2000, net.lossPct / 100);
     const player = this.host.join(this.link.server, 0, level.spawn);
@@ -134,7 +145,7 @@ export class Game {
     // A few ticks so there is a first snapshot to draw behind a menu.
     for (let i = 0; i < 4; i++) this.tick();
   }
-  applySettings(): void { this.world.rules.hurt = settings.hurt; }
+  applySettings(): void { this.world.rules.hurt = settings.hurt; this.gore.on = settings.gore; if (!settings.gore) this.gore.clear(); }
 
   /** Sandbox: one more dummy, on the ground where the player is looking. */
   addDummy(): void {
@@ -209,11 +220,16 @@ export class Game {
       if (!r.view.present) { if (q) { this.stopCasting(q); q.dispose(); this.soldiers.delete(id); } continue; }
       if (!q) { q = new Soldier(this.models, id, r.view.team === 0 ? 0 : 1); this.soldiers.set(id, q); }
       q.update(r.view, dt);
-      this.drawRope(q, r.view, false);
+      this.drawRope(q, r.view, false, dt);
     }
-    this.drawRope(this.me, v, first);
+    this.drawRope(this.me, v, first, dt);
+    for (let i = this.hooksUsed; i < 8; i++) this.hooks[i].setEnabled(false);
+    this.hooksUsed = 0;
     this.drawLoose(dt);
     this.drawTracers(alpha);
+    if (v.alive && !this.held) { const go = Math.hypot(v.vx, v.vy, v.vz); if (go > 15) this.fx.rush(v.vx, v.vy, v.vz, clamp((go - 15) / 18, 0, 1)); }
+    this.trails();
+    this.gore.update(dt);
     this.fx.update(dt);
     this.drawHud(v, dt);
 
@@ -227,6 +243,8 @@ export class Game {
 
   /** How far the shoulder camera is out: the simulation's own value, or fully out when dead. */
   private boom = 0;
+  /** Short widening of the view when the rope bites or a boost fires. */
+  private pop = 0;
   private moveCamera(v: View, alpha: number, dt: number): void {
     const s = this.session.s, was = this.session.prev, c = this.cam, cam = this.stage.camera;
     this.dead = v.alive ? 0 : this.dead + (1 - this.dead) * ease(10, dt);
@@ -253,7 +271,8 @@ export class Game {
     c.y += (bob - this.dip) * own;
     cam.position.set(c.x, c.y, c.z);
     cam.rotation.set(c.pitch, c.yaw, c.roll);
-    const zoom = lerp(1, WEAPONS[v.weapon].zoom, smooth(v.ads)), rush = clamp((Math.hypot(v.vx, v.vy, v.vz) - 7) / 9, 0, 1) * 0.1;
+    const zoom = lerp(1, WEAPONS[v.weapon].zoom, smooth(v.ads)), going = Math.hypot(v.vx, v.vy, v.vz), rush = clamp((going - 7) / 9, 0, 1) * 0.1 + clamp((going - 16) / 20, 0, 1) * 0.16 + this.pop;
+    this.pop *= Math.exp(-7 * dt);
     this.fov += ((settings.fov * Math.PI) / 180 * zoom + rush * (1 - v.ads) - this.fov) * ease(18, dt);
     cam.fov = this.fov;
     this.input.zoom = zoom ** 1.3;
@@ -265,17 +284,53 @@ export class Game {
     cam.computeWorldMatrix();
   }
 
-  private drawRope(q: Soldier, v: View, first: boolean): void {
-    if (v.rope === Rope.IDLE) return;
+  private readonly tearing = { who: -1, by: -1 };
+  private drawRope(q: Soldier, v: View, first: boolean, dt: number): void {
+    const was = this.ropeWas.get(v.id) ?? 0;
+    let tail = this.tails.get(v.id);
+    if (v.rope !== Rope.IDLE) { this.ropeWas.set(v.id, v.rope); if (tail) this.tails.delete(v.id); this.lastHook.set(v.id, { x: v.rx, y: v.ry, z: v.rz }); }
+    else {
+      if (was && !tail) { const h = this.lastHook.get(v.id)!; tail = { ...h, t: 0.16, full: 0.16, part: -1 }; this.tails.set(v.id, tail); }
+      this.ropeWas.set(v.id, 0);
+      if (!tail) return;
+      tail.t -= dt;
+      if (tail.t <= 0 || !(v.mask & LimbBit.ARM_L)) { this.tails.delete(v.id); return; }
+    }
+    let hx = v.rx, hy = v.ry, hz = v.rz;
     if (first) {
-      // From the left hand in view.
-      const c = this.cam, l = 0.42, dx = v.rx - c.x, dy = v.ry - c.y, dz = v.rz - c.z, d = Math.hypot(dx, dy, dz) || 1;
+      // From the launcher on the left forearm in view.
+      const c = this.cam;
+      if (tail && v.rope === Rope.IDLE) { hx = tail.x; hy = tail.y; hz = tail.z; }
+      const l = 0.42, dx = hx - c.x, dy = hy - c.y, dz = hz - c.z, d = Math.hypot(dx, dy, dz) || 1;
       w3.x = c.x - Math.cos(c.yaw) * 0.16 + (dx / d) * l; w3.y = c.y - 0.17 + (dy / d) * l; w3.z = c.z + Math.sin(c.yaw) * 0.16 + (dz / d) * l;
     } else q.joint('hand_l', w3);
-    // The hook flies out before it bites.
-    const s = this.session.s, u = v.id === this.session.id && v.rope === Rope.FLYING ? clamp(1 - (s.rt * 95) / Math.max(1, s.rlen), 0.02, 1) : 1;
-    const x = lerp(w3.x, v.rx, u), y = lerp(w3.y, v.ry, u), z = lerp(w3.z, v.rz, u);
-    this.fx.line(w3.x, w3.y, w3.z, x, y, z, v.rope === Rope.ATTACHED ? 1 : 0);
+    if (tail && v.rope === Rope.IDLE) {
+      const p = tail.part >= 0 ? this.loose.get(tail.part) : undefined;
+      if (p) { hx = p.x; hy = p.y; hz = p.z; }
+      else { const u = tail.t / tail.full; hx = lerp(w3.x, tail.x, u); hy = lerp(w3.y, tail.y, u); hz = lerp(w3.z, tail.z, u); }
+    }
+    this.fx.line(w3.x, w3.y, w3.z, hx, hy, hz, v.rope === Rope.ATTACHED || v.rope === Rope.HOOKED ? 1 : 0);
+    const m = this.hooks[this.hooksUsed];
+    if (!m) return;
+    this.hooksUsed++;
+    const dx = hx - w3.x, dy = hy - w3.y, dz = hz - w3.z, d = Math.hypot(dx, dy, dz) || 1;
+    m.setEnabled(true);
+    m.position.set(hx - (dx / d) * 0.1, hy - (dy / d) * 0.1, hz - (dz / d) * 0.1);
+    Quaternion.RotationYawPitchRollToRef(Math.atan2(dx, dz), -Math.asin(clamp(dy / d, -1, 1)), 0, m.rotationQuaternion!);
+  }
+  private readonly lastHook = new Map<number, { x: number; y: number; z: number }>();
+
+  /** Smears behind the legless, and pools under limbs that have come to rest. */
+  private trails(): void {
+    for (const [id, q] of this.soldiers) this.trail(q, this.session.remotes.get(id)!.view);
+    this.trail(this.me, this.session.self);
+    for (const l of this.loose.values()) if (!l.bled && !isPlate(l.bit) && this.session.parts[l.id].mode === 0) { l.bled = true; this.gore.bleedOut(this.soldierOf(l.owner)?.human ?? false, l.x, l.y, l.z, 0.24); }
+  }
+  private trail(q: Soldier, v: View): void {
+    const last = q.trail, d = Math.hypot(v.x - last.x, v.z - last.z);
+    if (d < 0.45) return;
+    if (d < 2 && v.alive && v.grounded && (v.mask & (LimbBit.LEG_L | LimbBit.LEG_R)) === 0) this.gore.smear(q.human, v.x, v.y, v.z, (v.x - last.x) / d, (v.z - last.z) / d);
+    last.x = v.x; last.z = v.z;
   }
 
   private drawLoose(dt: number): void {
@@ -366,7 +421,8 @@ export class Game {
       }
       case Ev.HIT: {
         const cp = Math.cos(e.pitch), dx = Math.sin(e.yaw) * cp, dy = -Math.sin(e.pitch), dz = Math.cos(e.yaw) * cp, plate = isPlate(e.bits);
-        this.fx.bodyHit(e.x, e.y, e.z, dx, dy, dz, plate);
+        if (plate || !this.gore.on) this.fx.bodyHit(e.x, e.y, e.z, dx, dy, dz, plate);
+        if (!plate) { this.gore.hit(body?.human ?? false, e.x, e.y, e.z, dx, dy, dz, e.bits === LimbBit.HEAD || e.value > 0); if (this.gore.on) body?.soak(true); }
         if (view) body?.flinch(dx, dz, view.yaw, e.bits === LimbBit.HEAD ? 5 : 3);
         snd.play(plate ? 'impact_plate' : 'impact_body', 0.6, 1, mine ? undefined : e, 25);
         if (e.other === this.session.id && !mine) { this.hud.hit(e.value > 0); snd.play('hitmarker', e.value > 0 ? 0.7 : 0.4, e.value > 0 ? 0.75 : 1); }
@@ -374,14 +430,24 @@ export class Game {
         break;
       }
       case Ev.SEVER: {
-        this.fx.puff(e.x, e.y, e.z, 0.5, isPlate(e.bits) ? 2 : 6, 1.2);
+        if (isPlate(e.bits) || !this.gore.on) this.fx.puff(e.x, e.y, e.z, 0.5, isPlate(e.bits) ? 2 : 6, 1.2);
         snd.play('impact_plate', 0.6, isPlate(e.bits) ? 1 : 0.7, e, 25);
         if (!body) break;
         const old = this.loose.get(e.other);
         if (old) this.dropLoose(old);
+        if (!isPlate(e.bits)) {
+          body.stump(e.bits, v3, w3);
+          const live = body.id, bit = e.bits;
+          this.gore.sever(body.human, v3.x, v3.y, v3.z, (p, d) => { const b = this.soldierOf(live), w = this.viewOf(live); if (!b || !w || w.mask & bit) return false; b.stump(bit, p, d); return true; });
+          if (this.gore.on) body.soak(true);
+          snd.play('impact_body', 0.9, 0.55, e, 30);
+          if (this.tearing.who === e.who) { this.tails.set(this.tearing.by, { x: e.x, y: e.y, z: e.z, t: 0.45, full: 0.45, part: e.other }); this.tearing.who = -1; }
+        }
         const mesh = body.bake(e.bits, this.stage), a = Math.random() * 6.28;
         body.shownMask |= e.bits;
-        this.loose.set(e.other, { id: e.other, owner: e.who, bit: e.bits, mesh, rot: Quaternion.Identity(), axis: new Vector3(Math.sin(a), 0.4, Math.cos(a)).normalize(), spin: 8, x: mesh.position.x, y: mesh.position.y, z: mesh.position.z, dock: 0 });
+        this.loose.set(e.other, { id: e.other, owner: e.who, bit: e.bits, mesh, rot: Quaternion.Identity(), axis: new Vector3(Math.sin(a), 0.4, Math.cos(a)).normalize(), spin: 8, x: mesh.position.x, y: mesh.position.y, z: mesh.position.z, dock: 0, bled: false });
+        // Under a heap of parts only the newest few keep their shadows.
+        if (this.loose.size > 12) { let n = this.loose.size - 12; for (const l of this.loose.values()) { if (n-- <= 0) break; this.stage.shadows.removeShadowCaster(l.mesh); } }
         // The sim has already moved it by the time the event is drawn; start from the body.
         const p = this.session.parts[e.other];
         p.mode = Math.max(1, p.mode); p.owner = e.who; p.bit = e.bits;
@@ -395,15 +461,21 @@ export class Game {
         snd.play('reload_in', 0.7, 0.7, e, 20);
         break;
       }
+      case Ev.TEAR: {
+        this.tearing.who = e.who; this.tearing.by = e.other;
+        snd.play('kick', 0.8, 0.6, e, 30);
+        if (e.other === this.session.id) { this.shake += 0.9; this.pop += 0.05; }
+        break;
+      }
       case Ev.TAP: snd.play('switch', 0.6, 0.8, at, 20); break;
       case Ev.STEP: snd.play('footstep_sand', clamp(e.value / 8, 0.2, 1) * (mine ? 0.3 : 0.5), 1, at, 16); if (e.value > 7) this.fx.puff(e.x, e.y, e.z, 0.1, 1, 0.3); break;
-      case Ev.JUMP: snd.play('footstep_sand', 0.4, 1.2, at, 16); break;
+      case Ev.JUMP: snd.play('footstep_sand', 0.4, 1.2, at, 16); if (e.value === 2) { snd.play('grapple_fire', 0.5, 0.6, at, 20); if (mine) this.pop += 0.09; this.fx.puff(e.x, e.y + 0.9, e.z, 0.4, 4, -1); } break;
       case Ev.LAND: if (mine) { this.dip = clamp((e.value - 4) / 14, 0, 1) * 0.3; this.pulse = 1; } snd.play('land', clamp(e.value / 14, 0.15, 1), 1, at, 20); if (e.value > 6) this.fx.puff(e.x, e.y, e.z, 0.35, 5); break;
       case Ev.SLIDE: this.fx.puff(e.x, e.y, e.z, 0.3, 5); break;
       case Ev.WALL: snd.play('footstep_sand', 0.5, 0.9, at, 16); break;
       case Ev.MANTLE: snd.play('switch', 0.5, 0.7, at, 16); break;
       case Ev.ROPE_FIRE: snd.play('grapple_fire', 0.6, 1, at, 25); break;
-      case Ev.ROPE_HIT: snd.play('grapple_hit', 0.7, 1, mine ? undefined : e, 25); this.fx.impact('metal', e.x, e.y, e.z, 0, 0.5, 0, true); break;
+      case Ev.ROPE_HIT: snd.play('grapple_hit', 0.7, 1, mine ? undefined : e, 25); if (e.value === 0) this.fx.impact('metal', e.x, e.y, e.z, 0, 0.5, 0, true); if (mine) { this.pop += 0.07; this.shake += 0.3; } break;
       case Ev.DRY: snd.play('dry_fire', 0.5, 1, at, 10); break;
       case Ev.RELOAD: {
         const t = WEAPONS[e.value].reload * 1000;
@@ -413,10 +485,10 @@ export class Game {
       }
       case Ev.SWITCH: snd.play('switch', 0.4, 1, at, 10); break;
       case Ev.KICK: body?.kick(); snd.play('kick', 0.5, 1, at, 15); if (mine) this.shake += 0.4; break;
-      case Ev.DEATH: if (mine) this.say('You are down'); break;
+      case Ev.DEATH: this.gore.bleedOut(body?.human ?? false, e.x, e.y, e.z, body?.human ? 0.95 : 0.7); if (mine) this.say('You are down'); break;
       case Ev.SPAWN:
         for (const l of this.loose.values()) if (l.owner === e.who) this.dropLoose(l);
-        if (body) body.shownMask = FULL_BODY_MASK;
+        if (body) { body.shownMask = FULL_BODY_MASK; body.soak(false); }
         if (mine) { this.input.yaw = e.yaw; this.input.pitch = 0; this.message = ''; }
         break;
     }
@@ -430,17 +502,17 @@ export class Game {
     const w = WEAPONS[v.weapon], spread = lerp(w.hip, w.ads, smooth(v.ads)) + (v.grounded ? 0 : 0.02) + 0.012 * clamp(Math.hypot(v.vx, v.vz) / 8, 0, 1) + s.recP * 0.4;
     const px = innerHeight / 2 / Math.tan(cam.fov / 2);
     // Show where the grapple would bite, but only if it would.
-    let hook = v.alive === 1 && v.rope === Rope.IDLE && v.ads < 0.1 && (v.mask & 12) !== 0 && findHook(s, this.col, this.level, this.hookAt), x = 0, y = 0;
+    let hook = v.alive === 1 && v.rope === Rope.IDLE && v.ads < 0.1 && (v.mask & LimbBit.ARM_L) !== 0 && findHook(s, this.col, this.level, c.see(), this.hookAt), x = 0, y = 0;
     this.hud.reach(hook);
     if (this.mode === 'yard') {
       const far = v.rope !== Rope.IDLE ? Math.hypot(v.rx - v.x, v.ry - v.y - 1.3, v.rz - v.z) : 0, to = hook ? Math.hypot(this.hookAt.x - v.x, this.hookAt.y - v.y - 1.7, this.hookAt.z - v.z) : 0;
       this.hud.yard(`${Math.hypot(v.vx, v.vy, v.vz).toFixed(1)} m/s`, far ? `${far.toFixed(1)} m` : 'none', `${to ? to.toFixed(1) : 'nothing'}${to ? ' of ' : ' within '}${GRAPPLE.range.toFixed(0)} m`);
     } else this.hud.yard('', '', '');
     if (hook) {
-      hook = this.hookAt.anchor && this.project(this.hookAt);
+      hook = (this.hookAt.anchor || this.hookAt.who >= 0) && this.project(this.hookAt);
       x = this.onScreen.x; y = this.onScreen.y;
     }
-    this.hud.hook(x, y, hook);
+    this.hud.hook(x, y, hook, this.hookAt.who >= 0);
     // In third person the gun may be behind cover the camera sees past: mark where the round really stops.
     let stop = false;
     if (v.alive && s.cam > 0.5) {

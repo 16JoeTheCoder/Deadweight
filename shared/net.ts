@@ -1,12 +1,12 @@
 // Multiplayer plumbing, independent of any real network: wire format, server host, client session
 // (prediction, reconciliation, interpolation) and an in-process link with fake latency and loss.
-import { Ev, LAST_PREDICTED_EVENT, Move, Rope, type Cmd, type GameEvent } from './contracts.ts';
+import { Ev, FULL_BODY_MASK, LAST_PREDICTED_EVENT, Move, Rope, type Cmd, type GameEvent } from './contracts.ts';
 import { Targets } from './aim.ts';
 import { Collider, type Level } from './collide.ts';
 import { clamp, lerp, lerpAngle, nextSeed, rand } from './math.ts';
 import { STATE_KEYS, STATE_U32, copyState, newPlayerState, quantiseCmd, stepPlayer, type PlayerEnv, type PlayerState } from './player.ts';
 import { newCmd, type Player, type World } from './world.ts';
-import { DT, NET, TICK_HZ, WEAPONS } from './tuning.ts';
+import { COMBAT, DT, MOVE, NET, TICK_HZ, WEAPONS } from './tuning.ts';
 
 /** The whole surface between a client and the simulation. A WebSocket version would implement this. */
 export interface Transport {
@@ -25,16 +25,19 @@ class Buf {
   end = 0;
   load(d: Uint8Array): this { this.bytes.set(d); this.at = 0; this.end = d.length; return this; }
   u8(v: number): void { this.view.setUint8(this.at, v); this.at += 1; }
+  i8(v: number): void { this.view.setInt8(this.at, clamp(Math.round(v), -127, 127)); this.at += 1; }
   u16(v: number): void { this.view.setUint16(this.at, v & 0xffff); this.at += 2; }
   i16(v: number): void { this.view.setInt16(this.at, clamp(Math.round(v), -32768, 32767)); this.at += 2; }
   u32(v: number): void { this.view.setUint32(this.at, v >>> 0); this.at += 4; }
   f32(v: number): void { this.view.setFloat32(this.at, v); this.at += 4; }
   ru8(): number { return this.view.getUint8(this.at++); }
+  ri8(): number { return this.view.getInt8(this.at++); }
   ru16(): number { this.at += 2; return this.view.getUint16(this.at - 2); }
   ri16(): number { this.at += 2; return this.view.getInt16(this.at - 2); }
   ru32(): number { this.at += 4; return this.view.getUint32(this.at - 4); }
   rf32(): number { this.at += 4; return this.view.getFloat32(this.at - 4); }
 }
+const STAND = MOVE.standHeight;
 const POS = 200, VEL = 200, ANG = 10000;
 const wrap = (a: number) => Math.atan2(Math.sin(a), Math.cos(a));
 
@@ -126,6 +129,11 @@ interface Client {
   /** Ticks of movement the client is allowed to spend, so it cannot run faster than time. */
   budget: number;
   ackEvent: number;
+  /** Events already sent once, and a checkpoint that must be confirmed in time or everything unconfirmed goes out again. */
+  sentEvent: number;
+  lastCount: number;
+  dueEvent: number;
+  dueTick: number;
   ackTick: number;
 }
 
@@ -139,7 +147,7 @@ export class ServerHost {
 
   join(link: Transport, team: number, spawn: Player['spawn']): Player {
     const player = this.world.add(team, spawn);
-    this.clients.push({ player, link, queue: [], lastSeq: 0, budget: 0, ackEvent: this.world.eventCount, ackTick: 0 });
+    this.clients.push({ player, link, queue: [], lastSeq: 0, budget: 0, ackEvent: this.world.eventCount, sentEvent: this.world.eventCount, lastCount: this.world.eventCount, dueEvent: 0, dueTick: 0, ackTick: 0 });
     return player;
   }
 
@@ -205,7 +213,14 @@ export class ServerHost {
       n++;
     }
     b.view.setUint8(at, n);
-    const from = Math.max(c.ackEvent, w.eventCount - 120);
+    // Each event goes out in two packets running. Only if confirmations stall is the whole backlog repeated.
+    let from = Math.max(c.ackEvent, c.sentEvent);
+    if (w.tick >= c.dueTick) {
+      if (c.ackEvent < c.dueEvent) from = c.ackEvent;
+      c.dueEvent = w.eventCount; c.dueTick = w.tick + NET.resendTicks;
+    }
+    c.sentEvent = c.lastCount; c.lastCount = w.eventCount;
+    from = Math.max(from, w.eventCount - 120);
     b.u32(from);
     b.u8(w.eventCount - from);
     for (let id = from; id < w.eventCount; id++) writeEvent(b, w.events[id % w.events.length], w.tick);
@@ -242,22 +257,26 @@ function readSelf(b: Buf, s: PlayerState): void {
 }
 
 function writeRemote(b: Buf, p: Player): void {
-  const s = p.s;
+  const s = p.s, moving = Math.abs(s.vx) + Math.abs(s.vy) + Math.abs(s.vz) > 0.01, whole = s.mask === FULL_BODY_MASK && s.health >= 100;
   b.u8(p.id);
-  b.u8(p.team);
+  // Which of the fields below are away from rest; most bodies leave out most of them.
+  const flags = (moving ? 1 : 0) | (s.ads ? 2 : 0) | (s.sprintT ? 4 : 0) | (s.reloadT ? 8 : 0) | (s.switchT ? 16 : 0) | (Math.abs(s.height - STAND) > 0.005 ? 32 : 0) | (whole ? 0 : 64) | (p.mass !== COMBAT.bodyMass ? 128 : 0);
+  b.u8(flags);
   b.i16(s.x * POS); b.i16(s.y * POS); b.i16(s.z * POS);
-  b.i16(s.vx * VEL); b.i16(s.vy * VEL); b.i16(s.vz * VEL);
   b.i16(wrap(s.yaw) * ANG); b.i16(s.pitch * ANG);
   b.u8(s.move | (s.alive ? 8 : 0) | (s.grounded ? 16 : 0) | (s.crouched ? 32 : 0) | (s.rope << 6));
-  b.u8(s.weapon | ((s.wsgn > 0 ? 1 : 0) << 2) | (s.recalling << 3));
-  b.u16(s.mask);
-  b.u8(p.mass / 10);
-  b.u8(Math.max(0, s.health));
-  b.u8(s.ads * 255);
-  b.u8(s.sprintT * 255);
-  b.u8((s.reloadT / (WEAPONS[s.weapon].reload * 2)) * 255);
-  b.u8((s.switchT / 0.5) * 255);
-  b.u8((s.height / 2.5) * 255);
+  // Running speeds fit a byte per axis; only the rope needs more.
+  const quick = Math.max(Math.abs(s.vx), Math.abs(s.vy), Math.abs(s.vz)) > 12.6;
+  b.u8(s.weapon | ((s.wsgn > 0 ? 1 : 0) << 2) | (s.recalling << 3) | (p.team << 4) | (quick ? 128 : 0));
+  if (moving && !quick) { b.i8(s.vx * 10); b.i8(s.vy * 10); b.i8(s.vz * 10); }
+  if (quick) { b.i16(s.vx * VEL); b.i16(s.vy * VEL); b.i16(s.vz * VEL); }
+  if (flags & 2) b.u8(s.ads * 255);
+  if (flags & 4) b.u8(s.sprintT * 255);
+  if (flags & 8) b.u8((s.reloadT / (WEAPONS[s.weapon].reload * 2)) * 255);
+  if (flags & 16) b.u8((s.switchT / 0.5) * 255);
+  if (flags & 32) b.u8((s.height / 2.5) * 255);
+  if (flags & 64) { b.u16(s.mask); b.u8(Math.max(0, s.health)); }
+  if (flags & 128) b.u8(p.mass / 10);
   if (s.move === Move.WALLRUN) b.i16(Math.atan2(s.wnx, s.wnz) * ANG);
   if (s.rope) { b.i16(s.rx * POS); b.i16(s.ry * POS); b.i16(s.rz * POS); }
 }
@@ -285,21 +304,24 @@ const VIEW_KEYS = Object.keys(newView(0)) as (keyof View)[];
 const copyView = (a: View, b: View) => { for (const k of VIEW_KEYS) (a as unknown as Record<string, unknown>)[k] = b[k]; };
 
 function readRemote(b: Buf, v: View): void {
-  v.team = b.ru8();
+  const flags = b.ru8();
   v.x = b.ri16() / POS; v.y = b.ri16() / POS; v.z = b.ri16() / POS;
-  v.vx = b.ri16() / VEL; v.vy = b.ri16() / VEL; v.vz = b.ri16() / VEL;
   v.yaw = b.ri16() / ANG; v.pitch = b.ri16() / ANG;
   const f = b.ru8();
   v.move = f & 7; v.alive = (f >> 3) & 1; v.grounded = (f >> 4) & 1; v.crouched = (f >> 5) & 1; v.rope = f >> 6;
   const g = b.ru8();
-  v.weapon = g & 3; v.wsgn = g & 4 ? 1 : -1; v.recalling = (g >> 3) & 1;
-  v.mask = b.ru16();
-  v.mass = b.ru8() * 10;
-  v.health = b.ru8();
-  v.ads = b.ru8() / 255; v.sprintT = b.ru8() / 255;
-  v.reloadT = (b.ru8() / 255) * WEAPONS[v.weapon].reload * 2;
-  v.switchT = (b.ru8() / 255) * 0.5;
-  v.height = (b.ru8() / 255) * 2.5;
+  v.weapon = g & 3; v.wsgn = g & 4 ? 1 : -1; v.recalling = (g >> 3) & 1; v.team = (g >> 4) & 7;
+  v.vx = v.vy = v.vz = 0;
+  if (flags & 1 && !(g & 128)) { v.vx = b.ri8() / 10; v.vy = b.ri8() / 10; v.vz = b.ri8() / 10; }
+  if (g & 128) { v.vx = b.ri16() / VEL; v.vy = b.ri16() / VEL; v.vz = b.ri16() / VEL; }
+  v.ads = flags & 2 ? b.ru8() / 255 : 0;
+  v.sprintT = flags & 4 ? b.ru8() / 255 : 0;
+  v.reloadT = flags & 8 ? (b.ru8() / 255) * WEAPONS[v.weapon].reload * 2 : 0;
+  v.switchT = flags & 16 ? (b.ru8() / 255) * 0.5 : 0;
+  v.height = flags & 32 ? (b.ru8() / 255) * 2.5 : STAND;
+  v.mask = FULL_BODY_MASK; v.health = 100;
+  if (flags & 64) { v.mask = b.ru16(); v.health = b.ru8(); }
+  v.mass = flags & 128 ? b.ru8() * 10 : COMBAT.bodyMass;
   if (v.move === Move.WALLRUN) v.wallYaw = b.ri16() / ANG;
   if (v.rope) { v.rx = b.ri16() / POS; v.ry = b.ri16() / POS; v.rz = b.ri16() / POS; }
 }
@@ -423,7 +445,8 @@ export class ClientSession implements PlayerEnv {
   }
   /** Our own team, sent by the server. */
   team = 0;
-  kick(): void { /* the server decides who was hit */ }
+  kick(): void { /* the server deals the damage */ }
+  spear(): void { /* and tears the limbs */ }
   tap(): void { /* the server picks the part */ }
 
   /** One 60 Hz tick: take packets, predict `input`, send it. `input` is copied. */
@@ -517,14 +540,16 @@ export class ClientSession implements PlayerEnv {
     const from = b.ru32();
     const count = b.ru8();
     if (this.firstSnapshot) this.nextEvent = from + count;
+    // Events missing before this batch: leave it, the server repeats everything unconfirmed.
+    const gap = from > this.nextEvent && count < 120;
     for (let i = 0; i < count; i++) {
       const e = this.spare.pop() ?? newEvent();
       readEvent(b, e, tick);
       const mine = e.who === this.id && e.type <= LAST_PREDICTED_EVENT;
-      if (from + i < this.nextEvent || mine) this.spare.push(e);
+      if (gap || from + i < this.nextEvent || mine) this.spare.push(e);
       else this.pending.push(e);
     }
-    this.nextEvent = Math.max(this.nextEvent, from + count);
+    if (!gap) this.nextEvent = Math.max(this.nextEvent, from + count);
 
     // Reconcile: replay everything the server has not seen yet on top of its state.
     this.acked = Math.max(this.acked, seq);

@@ -63,6 +63,25 @@ function cap(bit: number, a: number[], b: number[], side: number, r: number, upp
   out[i + 6] = r;
 }
 
+/** Middle of one limb of a posed body. */
+const mid = newCapsules();
+export function limbPoint(p: PoseInput, bit: number, to: { x: number; y: number; z: number }): void {
+  poseCapsules(p, mid);
+  const i = bitIndex(bit) * CAPS;
+  to.x = (mid[i] + mid[i + 3]) / 2; to.y = (mid[i + 1] + mid[i + 4]) / 2; to.z = (mid[i + 2] + mid[i + 5]) / 2;
+}
+/** Attached arm or leg nearest to a point, or the torso when none is left. */
+export function nearLimb(p: PoseInput, x: number, y: number, z: number): number {
+  poseCapsules(p, mid);
+  let best = 9e9, bit: number = LimbBit.TORSO;
+  for (let b: number = LimbBit.ARM_L; b <= LimbBit.LEG_R; b <<= 1) {
+    if (!(p.mask & b)) continue;
+    const i = bitIndex(b) * CAPS, d = (Math.hypot(mid[i] - x, mid[i + 1] - y, mid[i + 2] - z) + Math.hypot(mid[i + 3] - x, mid[i + 4] - y, mid[i + 5] - z)) / 2;
+    if (d < best) { best = d; bit = b; }
+  }
+  return bit;
+}
+
 export function poseCapsules(p: PoseInput | PlayerState, to: Float64Array): void {
   const low = legCount(p.mask) === 0;
   const q = low ? PRONE : p.move === Move.SLIDE ? SLIDING : isLow(p) ? CROUCH : STAND;

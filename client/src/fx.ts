@@ -10,10 +10,10 @@ import type { Mat } from '@shared/collide';
 import type { Stage } from './stage';
 
 /** Cells of atlas.png. */
-export const Cell = { MUZZLE: 0, SMOKE: 3, DIRT: 5, STREAK: 10, GLOW: 11, HOLE: 12 } as const;
+export const Cell = { MUZZLE: 0, SMOKE: 3, DIRT: 5, STREAK: 10, GLOW: 11, HOLE: 12, DROP: 11 } as const;
 
 /** A batch of textured quads in one draw call. */
-class Quads {
+export class Quads {
   readonly mesh: Mesh;
   readonly pos: Float32Array;
   readonly col: Float32Array;
@@ -69,7 +69,7 @@ class Quads {
   }
 }
 
-const N = 420;
+const N = 900;
 const DECALS = 200;
 const F = () => new Float32Array(N);
 const DUST: Record<Mat, [number, number, number]> = {
@@ -100,8 +100,8 @@ export class Effects {
     this.stage = stage;
     const tex = new Texture(`${import.meta.env.BASE_URL}assets/fx/atlas.png`, stage.scene);
     tex.hasAlpha = true;
-    this.soft = new Quads(stage, tex, 'dust', 300, false);
-    this.glow = new Quads(stage, tex, 'glow', 460, true);
+    this.soft = new Quads(stage, tex, 'dust', 640, false);
+    this.glow = new Quads(stage, tex, 'glow', 620, true);
     this.decals = new Quads(stage, tex, 'decals', DECALS, false);
     this.decals.mesh.material!.zOffset = -2;
     this.decals.used = DECALS;
@@ -167,7 +167,7 @@ export class Effects {
     for (let i = 0; i < (metal ? 7 : small ? 1 : 3); i++) this.spawn(Cell.STREAK, true, x, y, z, nx * 5 + j(7), ny * 5 + j(7), nz * 5 + j(7), 0.012, 0, 0.14 + Math.random() * 0.2, 1, 0.72, 0.35, metal ? 1 : 0.6, -12, 1, 0.03);
     this.decal(x, y, z, nx, ny, nz, Cell.HOLE + (Math.random() > 0.5 ? 1 : 0), metal ? 0.045 : 0.075 * k + 0.015, r * 0.5, g * 0.5, b * 0.5);
   }
-  /** Cloth-and-plate dust where a body is hit. No blood in this game. */
+  /** Cloth-and-plate dust where a body is hit. Blood and fluid are in gore.ts. */
   bodyHit(x: number, y: number, z: number, dx: number, dy: number, dz: number, plate: boolean): void {
     const j = (m: number) => (Math.random() - 0.5) * m;
     for (let i = 0; i < 3; i++) this.spawn(Cell.SMOKE + (i & 1), false, x, y, z, -dx * 1.4 + j(1.4), 0.5 + j(1), -dz * 1.4 + j(1.4), 0.07, 0.9, 0.35 + Math.random() * 0.25, 0.75, 0.64, 0.48, 0.5, 0, 4);
@@ -192,12 +192,27 @@ export class Effects {
 
   /** Bright streak from (x,y,z) back along a direction. Call once per tracer each frame, before update(). */
   tracer(x: number, y: number, z: number, dx: number, dy: number, dz: number, length: number, width: number, alpha: number): void {
+    this.streakQuad(this.glow, x, y, z, dx, dy, dz, length, width, Cell.STREAK, 1, 0.78, 0.45, alpha);
+  }
+  private streakQuad(q: Quads, x: number, y: number, z: number, dx: number, dy: number, dz: number, length: number, width: number, cell: number, r: number, g: number, b: number, alpha: number): void {
     const cam = this.stage.camera.position;
-    if (this.glow.used >= this.glow.cap) return;
+    if (q.used >= q.cap) return;
     const mx = x - dx * length * 0.5, my = y - dy * length * 0.5, mz = z - dz * length * 0.5;
     let sx = dy * (cam.z - mz) - dz * (cam.y - my), sy = dz * (cam.x - mx) - dx * (cam.z - mz), sz = dx * (cam.y - my) - dy * (cam.x - mx);
     const l = Math.hypot(sx, sy, sz) || 1; sx *= width / l; sy *= width / l; sz *= width / l;
-    this.glow.put(this.glow.used++, mx, my, mz, sx, sy, sz, dx * length * 0.5, dy * length * 0.5, dz * length * 0.5, Cell.STREAK, 1, 0.78, 0.45, alpha);
+    q.put(q.used++, mx, my, mz, sx, sy, sz, dx * length * 0.5, dy * length * 0.5, dz * length * 0.5, cell, r, g, b, alpha);
+  }
+
+  /** Air rushing past at speed: thin pale streaks around the view, along the direction of travel. */
+  rush(vx: number, vy: number, vz: number, amount: number): void {
+    const c = this.stage.camera.position, v = Math.hypot(vx, vy, vz) || 1, dx = vx / v, dy = vy / v, dz = vz / v;
+    for (let k = amount * 3; k > 0; k--) {
+      if (Math.random() > k) continue;
+      // A ring around the flight path, so the middle of the view stays clear.
+      const a = Math.random() * 6.28, r = 1.6 + Math.random() * 2.6, px = Math.cos(a) * r, py = Math.sin(a) * r, l = Math.hypot(dx, dz) || 1, sx = dz / l, sz = -dx / l;
+      const x = c.x + dx * (7 + Math.random() * 9) + sx * px, y = c.y + dy * 9 + py, z = c.z + dz * (7 + Math.random() * 9) + sz * px;
+      this.spawn(Cell.STREAK, true, x, y, z, -dx, -dy, -dz, 0.011, 0, 0.16, 1, 0.94, 0.84, 0.4 * amount, 0, 0, 1.6 + amount * 2.4);
+    }
   }
 
   /** A grapple line with a little slack. `taut` 0..1. Call each frame, before update(). */
@@ -228,7 +243,7 @@ export class Effects {
       const u = this.life[i] / this.full[i], a = this.a[i] * (this.add[i] ? u : Math.min(1, u * 1.6)), s = this.size[i];
       if (this.streak[i] > 0) {
         const v = Math.hypot(this.vx[i], this.vy[i], this.vz[i]) || 1;
-        this.tracer(this.x[i], this.y[i], this.z[i], this.vx[i] / v, this.vy[i] / v, this.vz[i] / v, v * this.streak[i], s, a);
+        this.streakQuad(q, this.x[i], this.y[i], this.z[i], this.vx[i] / v, this.vy[i] / v, this.vz[i] / v, Math.max(s * 2, v * this.streak[i]), s, this.cell[i], this.r[i], this.g[i], this.b[i], a);
         continue;
       }
       const c = Math.cos(this.spin[i]) * s, n = Math.sin(this.spin[i]) * s;

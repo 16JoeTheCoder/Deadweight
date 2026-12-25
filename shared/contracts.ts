@@ -41,7 +41,8 @@ export const Btn = {
   THIRD: 512,
 } as const;
 
-export const Rope = { IDLE: 0, FLYING: 1, ATTACHED: 2 } as const;
+/** HOOKED: biting an enemy, either about to tear a limb off or waiting to see whether E stays held. */
+export const Rope = { IDLE: 0, FLYING: 1, ATTACHED: 2, HOOKED: 3 } as const;
 
 /** One tick of player intent. Angles are already quantised by `quantiseCmd`, so client and server agree. */
 export interface Cmd {
@@ -61,7 +62,7 @@ export const Ev = {
   JUMP: 1, LAND: 2, STEP: 3, SLIDE: 4, WALL: 5, MANTLE: 6,
   ROPE_FIRE: 7, ROPE_HIT: 8, ROPE_END: 9,
   FIRE: 10, DRY: 11, RELOAD: 12, RELOADED: 13, SWITCH: 14, KICK: 15,
-  HIT: 16, SEVER: 17, DOCK: 18, DEATH: 19, SPAWN: 20, TAP: 21,
+  HIT: 16, SEVER: 17, DOCK: 18, DEATH: 19, SPAWN: 20, TAP: 21, TEAR: 22,
 } as const;
 /** Events up to this one come from predicted code, so the owning client already played them. */
 export const LAST_PREDICTED_EVENT = Ev.KICK;

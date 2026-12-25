@@ -8,7 +8,7 @@ import { Bullets } from './bullets.ts';
 import { lerp, segSeg } from './math.ts';
 import { copyState, newPlayerState, stepPlayer, type PlayerEnv, type PlayerState } from './player.ts';
 import { CAPS, newCapsules, poseCapsules } from './poses.ts';
-import { COMBAT, DT, MAGNET, MOVE, NET, TICK_HZ, WEAPONS } from './tuning.ts';
+import { COMBAT, DT, GRAPPLE, MAGNET, MOVE, NET, TICK_HZ, WEAPONS } from './tuning.ts';
 
 export const PartMode = { REST: 0, LOOSE: 1, RECALL: 2, GRAB: 3, FLIGHT: 4 } as const;
 
@@ -100,7 +100,7 @@ export class World implements PlayerEnv {
     let id = 0;
     while (used.has(id)) id++;
     const p: Player = {
-      id, team, s: newPlayerState(), cmd: newCmd(), integrity: new Float64Array(LIMB_COUNT), spawn, brain, dummy, mass: 90, hp: COMBAT.health, armour: 1,
+      id, team, s: newPlayerState(), cmd: newCmd(), integrity: new Float64Array(LIMB_COUNT), spawn, brain, dummy, mass: COMBAT.bodyMass, hp: COMBAT.health, armour: 1,
       hist: new Float64Array(HN * HF),
     };
     p.s.rng = (id * 7919 + 17) >>> 0;
@@ -183,13 +183,32 @@ export class World implements PlayerEnv {
     return out;
   }
 
-  kick(s: PlayerState): void {
-    const me = this.actor, fx = Math.sin(s.yaw), fz = Math.cos(s.yaw), k = COMBAT.kick;
-    for (const p of this.players) {
-      if (p === me || !p.s.alive || p.team === me.team) continue;
-      const dx = p.s.x - s.x, dz = p.s.z - s.z, d = Math.hypot(dx, dz);
-      if (d > k.range || Math.abs(p.s.y - s.y) > 1.5 || (dx * fx + dz * fz) / (d || 1) < 0.5) continue;
-      this.damage(p, me.id, LimbBit.TORSO, k.damage, p.s.x - fx * 0.2, p.s.y + 1.1, p.s.z - fz * 0.2, fx, 0.25, fz, k.knockback);
+  kick(s: PlayerState, who: number, bit: number, speed: number, heavy: boolean): void {
+    const p = this.byId(who), me = this.actor, k = COMBAT.kick;
+    if (!p) return;
+    const dx = p.s.x - s.x, dz = p.s.z - s.z, d = Math.hypot(dx, dz) || 1, over = Math.max(0, speed - k.fast);
+    const amount = k.damage + over * k.damagePerSpeed, x = p.s.x - (dx / d) * 0.2, z = p.s.z - (dz / d) * 0.2;
+    // Something heavy takes it all on one part and stays put.
+    if (heavy) { this.damage(p, me.id, bit, amount, x, p.s.y + 1.1, z, dx / d, 0.25, dz / d, 0); return; }
+    this.damage(p, me.id, LimbBit.TORSO, amount, x, p.s.y + 1.1, z, dx / d, 0.25, dz / d, (k.knockback + over * k.pushPerSpeed) * (COMBAT.bodyMass / p.mass));
+    if (speed > k.sever && bit !== LimbBit.TORSO) this.sever(p, bit, (dx / d) * speed * 0.4, 4, (dz / d) * speed * 0.4);
+  }
+
+  spear(s: PlayerState, who: number, bit: number, tear: boolean): void {
+    const p = this.byId(who), me = this.actor;
+    if (!p || !p.s.alive) return;
+    const dx = s.x - s.rx, dy = s.y + 1.2 - s.ry, dz = s.z - s.rz, d = Math.hypot(dx, dy, dz) || 1;
+    if (!tear) { this.damage(p, me.id, bit, GRAPPLE.hitDamage, s.rx, s.ry, s.rz, -dx / d, 0, -dz / d, 0); return; }
+    this.event(Ev.TEAR, p.id, me.id, bit, 0, s.rx, s.ry, s.rz, Math.atan2(dx, dz), 0);
+    const alive = p.s.alive;
+    this.damage(p, me.id, bit, GRAPPLE.tearDamage, s.rx, s.ry, s.rz, dx / d, 0.2, dz / d, 2.5 * (COMBAT.bodyMass / p.mass));
+    if (bit === LimbBit.TORSO || !alive) return;
+    // The limb comes back along the rope: thrown so that it arrives at the attacker's feet.
+    this.sever(p, bit);
+    const T = GRAPPLE.pullTime;
+    for (const q of this.parts) if (q.live && q.owner === p.id && q.bit === bit) {
+      q.by = me.id;
+      q.vx = (dx / d) * Math.max(0, d - 1.2) / T; q.vz = (dz / d) * Math.max(0, d - 1.2) / T; q.vy = dy / T - 0.5 * MOVE.gravity * T;
     }
   }
 
@@ -320,7 +339,8 @@ export class World implements PlayerEnv {
   private stepParts(): void {
     for (const p of this.players) {
       const s = p.s;
-      if (!s.recalling) continue;
+      // Only robots pull themselves back together.
+      if (!s.recalling || p.team !== 0) continue;
       if (!s.alive || s.charge <= 0) { s.recalling = 0; continue; }
       let pulling = false;
       for (const q of this.parts) {
@@ -335,7 +355,12 @@ export class World implements PlayerEnv {
       if (!q.live || q.mode === PartMode.REST) continue;
       q.t += DT;
       let r = 0.12, bounce = true;
-      if (q.mode === PartMode.LOOSE) q.vy += MOVE.gravity * DT;
+      if (q.mode === PartMode.LOOSE) {
+        q.vy += MOVE.gravity * DT;
+        // Torn off by a spear: it stops when it gets to whoever pulled.
+        const to = q.by >= 0 ? this.byId(q.by) : null;
+        if (to && (q.t > 1 || Math.hypot(to.s.x - q.x, to.s.z - q.z) < 1.8)) { q.by = -1; q.vx *= 0.12; q.vz *= 0.12; q.vy *= 0.3; }
+      }
       else {
         const p = this.byId(q.by);
         if (!p || !p.s.alive || (q.mode === PartMode.RECALL && !p.s.recalling)) { q.mode = PartMode.LOOSE; q.by = -1; continue; }

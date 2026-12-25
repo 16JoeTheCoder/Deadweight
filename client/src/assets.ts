@@ -21,6 +21,8 @@ export interface Assets {
   rig: Rig;
   /** In WEAPONS order: rifle, shotgun, pistol. Each holds a body and its moving part. */
   guns: { body: MeshData; mag: MeshData; at: GunPoints }[];
+  /** Forearm launcher and hook, pointing along +Z. */
+  launcher: MeshData; hook: MeshData;
 }
 
 const base = `${import.meta.env.BASE_URL}assets/`;
@@ -85,15 +87,42 @@ async function loadRig(): Promise<Rig> {
   return { joints: meta.joints, parents: meta.parents, restT, restR, clips };
 }
 
+const near = (c: Float32Array, i: number, r: number, g: number, b: number) => Math.abs(c[i] - r) + Math.abs(c[i + 1] - g) + Math.abs(c[i + 2] - b);
+/**
+ * Tell the sides apart by material: bare skin on our androids becomes brushed dark metal with a pale faceplate,
+ * and the cut faces inside every body show flesh and bone, or machinery.
+ */
+function dress(m: MeshData, kind: number): void {
+  const robot = kind === 0, { positions: p, normals: n, colors: c } = m, k = 1 / 255;
+  const skin = robot ? [0xb9 * k, 0x8a * k, 0x66 * k] : [0xa8 * k, 0x76 * k, 0x50 * k], dark = robot ? [0x26 * k, 0x26 * k, 0x1f * k] : [0x2a * k, 0x25 * k, 0x1f * k];
+  // Cut planes per limb: which way the cap faces, and where it can be. Bits follow LimbBit.
+  const cap = (part: number, x: number, y: number, nx: number, ny: number) => part === 0 ? ny < -0.9 && y < 1.62 : part === 2 || part === 3 ? Math.abs(nx) > 0.8 && Math.abs(x) < 0.3 : part === 4 || part === 5 ? ny > 0.7 && y > 0.75
+    : part === 1 && ((ny > 0.9 && y > 1.42) || (Math.abs(nx) > 0.8 && Math.abs(x) > 0.12 && y > 1.25) || (ny < -0.7 && y < 1));
+  m.ranges.forEach(([start, count], part) => {
+    for (let q = start; q < start + count; q++) {
+      const v = m.indices[q], o = v * 4, i = v * 3;
+      if (near(c, o, dark[0], dark[1], dark[2]) < 0.06 && cap(part, p[i], p[i + 1], n[i], n[i + 1])) {
+        const h = Math.abs(Math.sin(p[i] * 517 + p[i + 1] * 911 + p[i + 2] * 733));
+        const w = robot ? [0.1 + h * 0.2, 0.1 + h * 0.18, 0.12 + h * 0.14] : h > 0.86 ? [0.85, 0.74, 0.6] : [0.42 + h * 0.16, 0.03 + h * 0.05, 0.035 + h * 0.04];
+        c[o] = w[0]; c[o + 1] = w[1]; c[o + 2] = w[2];
+      } else if (robot && near(c, o, skin[0], skin[1], skin[2]) < 0.12) {
+        const face = part === 0 && n[i + 2] > 0.35 ? 0.5 : 0.24;
+        c[o] = face * 0.96; c[o + 1] = face; c[o + 2] = face * 1.05;
+      }
+    }
+  });
+}
+
 export async function loadAssets(): Promise<Assets> {
   const glb = (p: string) => get(p).then((r) => r.arrayBuffer()).then(readGlb);
-  const [bodies, rig, points, ...guns] = await Promise.all([
-    glb('body/soldiers.glb'), loadRig(), get('guns/guns.json').then((r) => r.json()),
+  const [grapple, bodies, rig, points, ...guns] = await Promise.all([
+    glb('grapple/grapple.glb'), glb('body/soldiers.glb'), loadRig(), get('guns/guns.json').then((r) => r.json()),
     glb('guns/rifle.glb'), glb('guns/shotgun.glb'), glb('guns/pistol.glb'),
   ]);
   const names = ['rifle', 'shotgun', 'pistol'];
+  bodies.forEach(dress);
   return {
-    bodies, rig,
+    bodies, rig, launcher: grapple.find((m) => m.name === 'launcher')!, hook: grapple.find((m) => m.name === 'hook')!,
     guns: guns.map((g, i) => {
       const at = points[names[i]] as GunPoints;
       for (const p of Object.values(at)) p[0] *= -1;

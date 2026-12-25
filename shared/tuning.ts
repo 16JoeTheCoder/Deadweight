@@ -59,19 +59,34 @@ export const MANTLE = { reach: 0.55, minHeight: 0.45, maxHeight: 2, baseTime: 0.
 
 export const GRAPPLE = {
   range: 42,
-  hookSpeed: 95,
-  /** Half angle of the aim-assist cone on anchors. */
-  assist: 0.17,
-  reel: 13,
-  reelAccel: 75,
+  hookSpeed: 220,
+  /** Half angle of the aim-assist cone on enemies and anchors. */
+  assist: 0.12,
+  reel: 32,
+  reelAccel: 200,
+  /** A/D push sideways around the hook, and how much of the reel speed is kept while doing so. */
+  swing: 75,
+  swingReel: 0.3,
   /** Lighter on the rope, so swings carry instead of dropping. */
   gravityScale: 0.6,
-  maxSpeed: 21,
+  maxSpeed: 40,
   arrive: 1.7,
-  cooldown: 0.35,
-  releaseHop: 2.5,
+  /** Speed kept when you reach the hook, so a ledge catches you instead of launching you. */
+  arriveSpeed: 11,
+  cooldown: 0.1,
+  releaseHop: 3,
+  /** One extra push in the air per hook. */
+  boost: 9,
   /** After reeling in to a ledge you climb onto it by yourself for this long. */
   climbTime: 0.8,
+  /** Let go within this many ticks of pressing, on an enemy: spear instead of fly. */
+  tapTicks: 12,
+  /** The victim's time to react between the hook biting and the limb coming off. */
+  windup: 0.32,
+  hitDamage: 14,
+  tearDamage: 30,
+  /** Seconds a torn limb takes to reach you. */
+  pullTime: 0.45,
 };
 
 export interface WeaponDef {
@@ -103,6 +118,8 @@ export const GUN = { switchTime: 0.5, recoilRecover: 7, bulletGravity: -9.8, bul
 
 export const COMBAT = {
   health: 100,
+  /** Kilograms of an ordinary fighter, robot or human. */
+  bodyMass: 90,
   /** Fraction of limb damage that also hurts health. */
   limbHealth: 0.35,
   headMultiplier: 3,
@@ -111,7 +128,15 @@ export const COMBAT = {
   integrity: [80, 1e9, 70, 70, 85, 85, 45, 45, 90, 90, 40, 40],
   /** Mass of each part, in LimbBit order (kg). */
   mass: [7, 40, 12, 12, 18, 18, 3, 3, 5, 5, 2, 2],
-  kick: { range: 2, damage: 25, knockback: 7, cooldown: 0.7 },
+  kick: {
+    range: 2, damage: 25, knockback: 7, cooldown: 0.7,
+    /** Above `fast` m/s towards the target a kick adds damage and shove per m/s; above `sever` it takes a limb off. */
+    fast: 9, damagePerSpeed: 2.6, pushPerSpeed: 0.35, sever: 20,
+    /** Extra reach per m/s, so a flying kick connects before you collide. */
+    reach: 0.05,
+    /** Targets this many times your mass do not move: you bounce off. */
+    heavy: 2.5, bounce: 0.45,
+  },
   stun: 0.35,
   detachSpeed: 3,
 };
@@ -144,6 +169,6 @@ export const MAGNET = {
 /** Shoulder camera offsets (hip and aiming) and how far the crosshair looks for a point. */
 export const AIM = { back: 2.9, backAds: 1.5, side: 0.6, sideAds: 0.45, up: 0.18, range: 150, rate: 10 };
 
-export const NET = { snapshotEvery: 2, interpTicks: 4, maxRewindTicks: 12, maxQueuedCmds: 15 };
+export const NET = { snapshotEvery: 2, interpTicks: 4, maxRewindTicks: 12, maxQueuedCmds: 15, resendTicks: 24 };
 
 export const TUNING = { MOVE, SLIDE, WALL, MANTLE, GRAPPLE, GUN, COMBAT, MAGNET };

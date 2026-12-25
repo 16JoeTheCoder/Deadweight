@@ -26,6 +26,9 @@ export interface Stage {
   flash: PointLight;
   /** Vertex-coloured, lit, shared by bodies, guns and loose parts. */
   solid: StandardMaterial;
+  /** The same, soaked in blood or fluid. */
+  bloody: StandardMaterial;
+  oily: StandardMaterial;
   tile: Texture;
 }
 
@@ -90,10 +93,13 @@ export function createStage(canvas: HTMLCanvasElement): Stage {
   solid.specularColor = new Color3(0.12, 0.12, 0.12);
   solid.specularPower = 24;
 
+  const soaked = (name: string, tint: Color3, shine: number) => { const m = solid.clone(name); m.diffuseColor = tint; m.specularColor = new Color3(shine, shine, shine); m.specularPower = 48; return m; };
+  const bloody = soaked('bloody', new Color3(0.92, 0.7, 0.67), 0.22), oily = soaked('oily', new Color3(0.72, 0.72, 0.76), 0.3);
+
   const tile = new Texture(`${import.meta.env.BASE_URL}assets/fx/tile.png`, scene);
   tile.anisotropicFilteringLevel = 8;
   buildSky(scene);
-  return { engine, scene, camera, shadows, flash, solid, tile };
+  return { engine, scene, camera, shadows, flash, solid, bloody, oily, tile };
 }
 
 function buildSky(scene: Scene): void {
