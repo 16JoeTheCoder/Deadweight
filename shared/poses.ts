@@ -35,14 +35,18 @@ const PRONE: Pose = {
   thigh: [0.1, 0.14, -0.2], knee: [0.12, 0.1, -0.6], foot: [0.12, 0.08, -1],
 };
 
-export interface PoseInput { x: number; y: number; z: number; yaw: number; pitch: number; move: number; height: number; mask: number }
+const BALL: Pose = { ...PRONE, neck: [0, 0.13, 0], head: [0, 0.15, 0], hip: [0, 0.1, 0] };
+/** How far the head and shoulders move sideways at a full lean, metres. */
+export const LEAN = 0.62;
+
+export interface PoseInput { x: number; y: number; z: number; yaw: number; pitch: number; move: number; height: number; mask: number; cover: number; peek: number; lean: number }
 
 /** Stride of the capsule table: ax ay az bx by bz radius, one row per LimbBit index. */
 export const CAPS = 7;
 export const newCapsules = (): Float64Array => new Float64Array(LIMB_COUNT * CAPS);
 
 let out: Float64Array;
-let ox = 0, oy = 0, oz = 0, sy = 0, cy = 1, sp = 0, cp = 1, waist = 1;
+let ox = 0, oy = 0, oz = 0, sy = 0, cy = 1, sp = 0, cp = 1, waist = 1, shift = 0;
 
 /** Upper body points swing about the waist with the aim. */
 function put(i: number, x: number, y: number, z: number, upper: number): void {
@@ -51,6 +55,7 @@ function put(i: number, x: number, y: number, z: number, upper: number): void {
     const ny = waist + dy * (1 + (cp - 1) * k) - z * sp * k;
     z = z * (1 + (cp - 1) * k) + dy * sp * k;
     y = ny;
+    x += shift * k;
   }
   out[i] = ox + x * cy + z * sy;
   out[i + 1] = oy + y;
@@ -83,11 +88,12 @@ export function nearLimb(p: PoseInput, x: number, y: number, z: number): number 
 }
 
 export function poseCapsules(p: PoseInput | PlayerState, to: Float64Array): void {
-  const low = legCount(p.mask) === 0;
-  const q = low ? PRONE : p.move === Move.SLIDE ? SLIDING : isLow(p) ? CROUCH : STAND;
+  const ball = p.move === Move.HEAD, low = legCount(p.mask) === 0;
+  const q = ball ? BALL : low ? PRONE : p.move === Move.SLIDE ? SLIDING : isLow(p) ? CROUCH : STAND;
   out = to;
   ox = p.x; oy = p.y; oz = p.z;
   sy = Math.sin(p.yaw); cy = Math.cos(p.yaw);
+  shift = p.lean * LEAN;
   const aim = low ? 0 : p.pitch * 0.8;
   sp = Math.sin(aim); cp = Math.cos(aim);
   waist = q.hip[1];

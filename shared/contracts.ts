@@ -32,8 +32,8 @@ export const PARENT_LIMB: Record<number, number> = {
   [LimbBit.PLATE_ARM_R]: LimbBit.ARM_R,
 };
 
-export const Move = { GROUND: 0, AIR: 1, SLIDE: 2, WALLRUN: 3, MANTLE: 4 } as const;
-export const MOVE_NAMES = ['GROUND', 'AIR', 'SLIDE', 'WALLRUN', 'MANTLE'] as const;
+export const Move = { GROUND: 0, AIR: 1, SLIDE: 2, WALLRUN: 3, MANTLE: 4, /** A live head rolling on its own. */ HEAD: 5, /** On someone's back or in their bag; the server places it. */ CARRIED: 6 } as const;
+export const MOVE_NAMES = ['GROUND', 'AIR', 'SLIDE', 'WALLRUN', 'MANTLE', 'HEAD', 'CARRIED'] as const;
 
 export const Btn = {
   JUMP: 1, SPRINT: 2, SLIDE: 4, FIRE: 8, ADS: 16, RELOAD: 32, GRAPPLE: 64, MAGNET: 128, KICK: 256,
@@ -44,8 +44,28 @@ export const Btn = {
 /** HOOKED: biting an enemy, either about to tear a limb off or waiting to see whether E stays held. */
 export const Rope = { IDLE: 0, FLYING: 1, ATTACHED: 2, HOOKED: 3 } as const;
 
+/** Part upgrades. Each sits on one part and is lost with it. */
+export const Upgrade = { SHIELD: 1, OPTICS: 2, ACTUATORS: 4 } as const;
+
+/** Whose limb a body wears at LimbBit index `i` (0 to 5). */
+export interface Worn { foreign: number; from0: number; from1: number }
+export const originOf = (w: Worn, i: number, self: number): number => (w.foreign & (1 << i) ? ((i < 3 ? w.from0 : w.from1) >>> ((i % 3) * 8)) & 255 : self);
+export function setOrigin(w: Worn, i: number, id: number, self: number): void {
+  const at = (i % 3) * 8, v = id === self ? 0 : id;
+  if (i < 3) w.from0 = ((w.from0 & ~(255 << at)) | (v << at)) >>> 0; else w.from1 = ((w.from1 & ~(255 << at)) | (v << at)) >>> 0;
+  w.foreign = id === self ? w.foreign & ~(1 << i) : w.foreign | (1 << i);
+}
+
 /** What the hands are doing while `reloadT` runs. Each kind has small seeded variations, added to these. */
 export const Act = { NONE: 0, TACTICAL: 1, EMPTY: 4, CLEAR: 7 } as const;
+
+/** Discrete requests, applied exactly once. `opArg` picks the unit group for orders. Not `Act`: that is the reload kind. */
+export const Op = {
+  NONE: 0, INTERACT: 1, DROP: 2, LEND_ARM_L: 3, LEND_ARM_R: 4, LEND_LEG_L: 5, LEND_LEG_R: 6,
+  EMOTE_1: 7, EMOTE_2: 8, EMOTE_3: 9, EMOTE_4: 10, PING: 11, REBUILD: 12, THROW_HEAD: 13, SENTRY: 14, TAKE_OVER: 15,
+  ORDER_MOVE: 20, ORDER_HOLD: 21, ORDER_FOLLOW: 22, ORDER_COVER: 23, ORDER_SUPPRESS: 24, ORDER_FLANK: 25,
+  ORDER_BREACH: 26, ORDER_GRAPPLE: 27, ORDER_REGROUP: 28, ORDER_RECOVER: 29,
+} as const;
 
 /** One tick of player intent. Angles are already quantised by `quantiseCmd`, so client and server agree. */
 export interface Cmd {
@@ -57,6 +77,9 @@ export interface Cmd {
   buttons: number;
   /** Wanted weapon slot 0..2. */
   slot: number;
+  /** One of `Op`, and its argument (0 to 255). Brains must clear it after each step. */
+  op: number;
+  opArg: number;
   /** Server tick the client was looking at (remote players are drawn in the past). */
   viewTick: number;
 }
@@ -69,8 +92,9 @@ export const Ev = {
   JAM: 16, OVERHEAT: 17, CANCEL: 18,
   HIT: 19, SEVER: 20, DOCK: 21, DEATH: 22, SPAWN: 23, TAP: 24, TEAR: 25,
 } as const;
-/** Events up to this one come from predicted code, so the owning client already played them. */
-export const LAST_PREDICTED_EVENT = Ev.CANCEL;
+/** Event types raised by predicted code: the owning client has already played them. */
+export const PREDICTED = new Uint8Array(256);
+for (const t of [Ev.JUMP, Ev.LAND, Ev.STEP, Ev.SLIDE, Ev.WALL, Ev.MANTLE, Ev.ROPE_FIRE, Ev.ROPE_HIT, Ev.ROPE_END, Ev.FIRE, Ev.DRY, Ev.RELOAD, Ev.RELOADED, Ev.SWITCH, Ev.KICK, Ev.JAM, Ev.OVERHEAT, Ev.CANCEL]) PREDICTED[t] = 1;
 
 /** Flat so a pool of them never allocates. Meaning of a/b/n/x.. depends on the type. */
 export interface GameEvent {

@@ -49,19 +49,31 @@ const makeState = () => ({
   heat0: 0, heat1: 0, heat2: 0, hot: 0, jam: 0,
   /** Damage to the arms, 0 to 1; decided by the server. */
   armHurt: 0,
+  /** The same for the legs and torso, the fluid left (0 to 1), and the battery (0 to 100). */
+  legHurt: 0, torsoHurt: 0, fluid: 1, power: 100,
+  /** Cover: 0 none, 1 low (peek over), 2 high (peek round a side). How far out the body is (0 to 1), and its sideways shift, right positive (-1 to 1). */
+  cover: 0, peek: 0, lean: 0,
+  /** Kilograms carried on top of an ordinary body: gear, heads, a teammate. */
+  load: 0,
   // Magnet.
   charge: MAGNET.charge, chargeWait: 0, magHeld: -1, recalling: 0,
   // Decided by the server only.
   health: COMBAT.health, alive: 1, respawnT: 0,
   // Unsigned integers, kept last (see STATE_U32).
   prev: 0, rng: 1, mask: FULL_BODY_MASK,
+  /** Two bits per part in LimbBit order: 0 fine, 1 damaged, 2 leaking, 3 destroyed. */
+  parts: 0,
+  /** `Upgrade` bits, and who carries this body (id + 1, 0 for nobody). */
+  gear: 0, on: 0,
+  /** Limbs worn from another body, and whose they are: a byte each, head first, three to a number. */
+  foreign: 0, from0: 0, from1: 0,
 });
 export type PlayerState = ReturnType<typeof makeState>;
 export const newPlayerState = makeState;
 
 const KEYS = Object.keys(makeState()) as (keyof PlayerState)[];
 /** Fields sent as uint32; everything before them is sent as float32. */
-export const STATE_U32 = 3;
+export const STATE_U32 = 9;
 export const STATE_KEYS: readonly (keyof PlayerState)[] = KEYS;
 
 export function copyState(to: PlayerState, from: PlayerState): void {

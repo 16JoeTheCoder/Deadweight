@@ -123,3 +123,8 @@ CPU time and draw calls are close to their limits, so part B has little room the
 
 ## Planning, 25 Dec 2026 (evening, docs only)
 A planning chat restructured the plan with Josef: Slice 3 part B and the A leftovers fold into Slice 4, the road trip mode and Extraction and Holdout are Slice 5, friends and shipping are Slice 6. Specs: `SLICE-4-PROMPT.md`, `SLICE-5-PROMPT.md`, `SLICE-6-PROMPT.md`; agreements in `DONT-TOUCH.md`. No code changed. A second agent checked the specs against the code; its fixes are in. Each slice writes a "Slice N progress" section here after every item so a later session can resume.
+
+## Slice 4 progress
+Resume from the first item not listed here.
+- Item 1 done: contract changes, with `shared/test/contract.test.ts`.
+- Item 1c done with it: far bodies every second snapshot, packets under 1,200 bytes.

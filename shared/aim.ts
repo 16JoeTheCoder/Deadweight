@@ -11,10 +11,11 @@ export interface Target {
   id: number; foe: boolean; mass: number;
   x: number; y: number; z: number; vx: number; vy: number; vz: number;
   yaw: number; pitch: number; move: number; height: number; mask: number;
+  cover: number; peek: number; lean: number;
 }
 /** Reused list: only the first `n` entries count. */
 export class Targets {
-  readonly list: Target[] = Array.from({ length: 64 }, () => ({ id: 0, foe: false, mass: 90, x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, yaw: 0, pitch: 0, move: 0, height: 1.9, mask: 0 }));
+  readonly list: Target[] = Array.from({ length: 64 }, () => ({ id: 0, foe: false, mass: 90, x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, yaw: 0, pitch: 0, move: 0, height: 1.9, mask: 0, cover: 0, peek: 0, lean: 0 }));
   n = 0;
   find(id: number): Target | null {
     for (let i = 0; i < this.n; i++) if (this.list[i].id === id) return this.list[i];

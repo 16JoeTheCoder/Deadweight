@@ -1,6 +1,6 @@
 // The authoritative game: every player, bullet and loose limb. Only a server runs this.
 import {
-  Btn, Ev, FULL_BODY_MASK, LIMB_COUNT, LimbBit, PARENT_LIMB, bitIndex, isPlate, type Cmd, type GameEvent,
+  Btn, Ev, FULL_BODY_MASK, LIMB_COUNT, LimbBit, PARENT_LIMB, bitIndex, isPlate, originOf, setOrigin, type Cmd, type GameEvent,
 } from './contracts.ts';
 import { Collider, newTrace, type Level } from './collide.ts';
 import { Targets, bodyHit, castBody } from './aim.ts';
@@ -18,6 +18,8 @@ export interface Part {
   id: number;
   live: boolean;
   owner: number;
+  /** The body it was built for: a lent limb still belongs to its lender. */
+  origin: number;
   bit: number;
   mode: number;
   /** Player moving it with the magnet, or -1. */
@@ -26,7 +28,8 @@ export interface Part {
   vx: number; vy: number; vz: number;
   t: number;
   power: number;
-  hitMask: number;
+  /** Bodies already hurt by this flight, as bits: ids 0 to 31, then 32 to 62. */
+  hitLo: number; hitHi: number;
   /** Tick of the last change worth sending. */
   changed: number;
 }
@@ -55,14 +58,17 @@ export interface Player {
   hist: Float64Array;
 }
 
-const HF = 9;
+const HF = 12;
 const HN = 16;
-const PARTS = 64;
+/** Loose parts at once; the client keeps as many. */
+export const PARTS = 96;
+/** Most bodies at once; their ids fit two 32-bit words and one spare value. */
+export const MAX_BODIES = 63;
 const EVENTS = 512;
 /** Metres from the middle; further out the wire format runs out of room. */
 const BOUNDS = 140;
 
-export const newCmd = (): Cmd => ({ seq: 0, mx: 0, mz: 0, yaw: 0, pitch: 0, buttons: 0, slot: 0, viewTick: -1 });
+export const newCmd = (): Cmd => ({ seq: 0, mx: 0, mz: 0, yaw: 0, pitch: 0, buttons: 0, slot: 0, op: 0, opArg: 0, viewTick: -1 });
 
 const tr = newTrace();
 const hitT = { t: 0 };
@@ -91,7 +97,7 @@ export class World implements PlayerEnv {
   private readonly seen = new Targets();
   private seenFor = -1;
   private readonly caps = newCapsules();
-  private readonly pose = { x: 0, y: 0, z: 0, yaw: 0, pitch: 0, move: 0, height: 0, mask: 0 };
+  private readonly pose = { x: 0, y: 0, z: 0, yaw: 0, pitch: 0, move: 0, height: 0, mask: 0, cover: 0, peek: 0, lean: 0 };
   private hitPlayer: Player | null = null;
   private hitBit = 0;
 
@@ -99,11 +105,12 @@ export class World implements PlayerEnv {
     this.level = level;
     this.col = new Collider(level.brushes);
     for (let id = 0; id < PARTS; id++) {
-      this.parts.push({ id, live: false, owner: 0, bit: 0, mode: 0, by: -1, x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, t: 0, power: 0, hitMask: 0, changed: 0 });
+      this.parts.push({ id, live: false, owner: 0, origin: 0, bit: 0, mode: 0, by: -1, x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, t: 0, power: 0, hitLo: 0, hitHi: 0, changed: 0 });
     }
   }
 
   add(team: number, spawn: Player['spawn'], brain: Player['brain'] = null, dummy = false): Player {
+    if (this.players.length >= MAX_BODIES) throw new Error('Too many bodies');
     const used = new Set(this.players.map((q) => q.id));
     let id = 0;
     while (used.has(id)) id++;
@@ -152,6 +159,7 @@ export class World implements PlayerEnv {
   /** Give back every limb. */
   restore(p: Player): void {
     p.s.mask = FULL_BODY_MASK;
+    p.s.foreign = p.s.from0 = p.s.from1 = 0;
     for (let i = 0; i < LIMB_COUNT; i++) p.integrity[i] = COMBAT.integrity[i] * (isPlate(1 << i) ? p.armour : 1);
     for (const q of this.parts) if (q.live && q.owner === p.id) { q.live = false; q.changed = this.tick; }
   }
@@ -247,7 +255,7 @@ export class World implements PlayerEnv {
     best.mode = PartMode.GRAB;
     best.by = this.actor.id;
     best.t = 0;
-    best.hitMask = 0;
+    best.hitLo = best.hitHi = 0;
     best.changed = this.tick;
     this.event(Ev.TAP, this.actor.id, 0, best.bit, best.id, best.x, best.y, best.z, 0, 0);
   }
@@ -258,12 +266,12 @@ export class World implements PlayerEnv {
     const q = this.pose, h = p.hist;
     if (back <= 0) {
       const s = p.s;
-      q.x = s.x; q.y = s.y; q.z = s.z; q.yaw = s.yaw; q.pitch = s.pitch; q.move = s.move; q.height = s.height; q.mask = s.mask;
+      q.x = s.x; q.y = s.y; q.z = s.z; q.yaw = s.yaw; q.pitch = s.pitch; q.move = s.move; q.height = s.height; q.mask = s.mask; q.cover = s.cover; q.peek = s.peek; q.lean = s.lean;
       return s.alive === 1;
     }
     const i = (((this.tick - back) % HN) + HN) % HN * HF;
     if (!h[i + 8]) return false;
-    q.x = h[i]; q.y = h[i + 1]; q.z = h[i + 2]; q.yaw = h[i + 3]; q.pitch = h[i + 4]; q.move = h[i + 5]; q.height = h[i + 6];
+    q.x = h[i]; q.y = h[i + 1]; q.z = h[i + 2]; q.yaw = h[i + 3]; q.pitch = h[i + 4]; q.move = h[i + 5]; q.height = h[i + 6]; q.cover = h[i + 9]; q.peek = h[i + 10]; q.lean = h[i + 11];
     // Limbs are never rewound: what is gone now cannot be hit.
     q.mask = p.s.mask & h[i + 7];
     return p.s.alive === 1;
@@ -343,7 +351,7 @@ export class World implements PlayerEnv {
       for (const o of this.parts) if (o.mode === PartMode.REST && (!q || o.changed < q.changed)) q = o;
       q ??= this.parts[0];
     }
-    q.live = true; q.owner = p.id; q.bit = bit; q.mode = PartMode.LOOSE; q.by = -1;
+    q.live = true; q.owner = p.id; q.origin = isPlate(bit) ? p.id : originOf(p.s, bitIndex(bit), p.id); q.bit = bit; q.mode = PartMode.LOOSE; q.by = -1;
     q.x = (c[i] + c[i + 3]) / 2; q.y = (c[i + 1] + c[i + 4]) / 2; q.z = (c[i + 2] + c[i + 5]) / 2;
     const out = COMBAT.detachSpeed, rx = q.x - p.s.x, rz = q.z - p.s.z, l = Math.hypot(rx, rz) || 1;
     q.vx = p.s.vx * 0.5 + vx + (rx / l) * out; q.vy = vy; q.vz = p.s.vz * 0.5 + vz + (rz / l) * out;
@@ -356,6 +364,7 @@ export class World implements PlayerEnv {
     const parent = PARENT_LIMB[q.bit];
     if (parent && !(p.s.mask & parent)) return false;
     p.s.mask |= q.bit;
+    if (!isPlate(q.bit)) setOrigin(p.s, bitIndex(q.bit), q.origin, p.id);
     p.integrity[bitIndex(q.bit)] = COMBAT.integrity[bitIndex(q.bit)] / 2;
     this.armHurt(p);
     q.live = false;
@@ -373,7 +382,7 @@ export class World implements PlayerEnv {
       let pulling = false;
       for (const q of this.parts) {
         if (!q.live || q.owner !== p.id) continue;
-        if (q.mode <= PartMode.LOOSE) { q.mode = PartMode.RECALL; q.by = p.id; q.t = 0; q.hitMask = 0; q.changed = this.tick; }
+        if (q.mode <= PartMode.LOOSE) { q.mode = PartMode.RECALL; q.by = p.id; q.t = 0; q.hitLo = q.hitHi = 0; q.changed = this.tick; }
         pulling ||= q.mode === PartMode.RECALL;
       }
       // Holding with nothing to pull costs nothing.
@@ -451,10 +460,10 @@ export class World implements PlayerEnv {
     if (sp < MAGNET.minImpactSpeed) return;
     const me = this.byId(q.by);
     for (const p of this.players) {
-      if (p.id === q.by || !p.s.alive || p.team === me?.team || (q.hitMask & (1 << p.id))) continue;
+      if (p.id === q.by || !p.s.alive || p.team === me?.team || ((p.id < 32 ? q.hitLo : q.hitHi) >>> (p.id & 31)) & 1) continue;
       const s = p.s;
       if (segSeg(q.x, q.y, q.z, q.vx * DT, q.vy * DT, q.vz * DT, s.x, s.y + 0.3, s.z, s.x, s.y + s.height - 0.3, s.z, hitT) > 0.55 * 0.55) continue;
-      q.hitMask |= 1 << p.id;
+      if (p.id < 32) q.hitLo |= 1 << p.id; else q.hitHi |= 1 << (p.id - 32);
       const mass = COMBAT.mass[bitIndex(q.bit)];
       const thrown = q.mode === PartMode.FLIGHT;
       this.damage(p, q.by, LimbBit.TORSO, thrown ? q.power * MAGNET.damagePerKg : sp * mass * MAGNET.recallDamagePerMomentum,
@@ -504,7 +513,7 @@ export class World implements PlayerEnv {
     const o = (this.tick % HN) * HF;
     for (const p of this.players) {
       const h = p.hist, s = p.s;
-      h[o] = s.x; h[o + 1] = s.y; h[o + 2] = s.z; h[o + 3] = s.yaw; h[o + 4] = s.pitch; h[o + 5] = s.move; h[o + 6] = s.height; h[o + 7] = s.mask; h[o + 8] = s.alive;
+      h[o] = s.x; h[o + 1] = s.y; h[o + 2] = s.z; h[o + 3] = s.yaw; h[o + 4] = s.pitch; h[o + 5] = s.move; h[o + 6] = s.height; h[o + 7] = s.mask; h[o + 8] = s.alive; h[o + 9] = s.cover; h[o + 10] = s.peek; h[o + 11] = s.lean;
     }
   }
 }
