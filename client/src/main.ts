@@ -4,6 +4,7 @@ import { loadAssets } from './assets';
 import { installDebug } from './debug';
 import { Game } from './game';
 import { Hud } from './hud';
+import { logo } from './icons';
 import { Menu } from './menu';
 import { Input } from './input';
 import { createStage } from './stage';
@@ -12,16 +13,20 @@ import { createStage } from './stage';
 async function main(): Promise<void> {
   const q = new URLSearchParams(location.search), [rttMs, lossPct] = (q.get('net') ?? '0,0').split(',').map(Number);
   const canvas = document.getElementById('view') as HTMLCanvasElement;
+  const load = document.getElementById('load')!, bar = (p: number) => load.style.setProperty('--p', `${Math.round(p * 100)}%`);
+  load.firstElementChild!.outerHTML = logo();
   const stage = createStage(canvas);
-  const assets = await loadAssets();
+  const assets = await loadAssets((p) => bar(p * 0.8));
   const game = new Game(stage, assets, new Hud(document.getElementById('hud')!), new Input(canvas), { rttMs: rttMs || 0, lossPct: lossPct || 0, bots: Number(q.get('bots') ?? 0), wave: Number(q.get('wave') ?? 1), leg: q.has('leg') ? { seed: Number(q.get('leg')), node: 0, kind: (q.get('kind') ?? 'town') as LegKind, act: q.get('act') === '2' ? 2 : 1 } : undefined });
   installDebug(game);
   const menu = new Menu(game), mode = q.get('mode');
   // Tests and links can skip the menu with ?mode=range, yard or sandbox.
   if (MODES.includes(mode as Mode)) menu.play(mode as Mode); else menu.show('start');
   window.addEventListener('resize', () => stage.engine.resize());
+  bar(0.9);
   // Compile shaders first, so play does not start on a blank screen. Start anyway if one never gets ready.
   await Promise.race([stage.scene.whenReadyAsync(), new Promise((r) => setTimeout(r, 6000))]);
+  bar(1); load.classList.add('off'); setTimeout(() => load.remove(), 400);
   stage.engine.runRenderLoop(() => {
     const dt = Math.min(0.1, stage.engine.getDeltaTime() / 1000);
     if (menu.truck.open) return; // Nothing of the world shows behind it.

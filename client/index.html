@@ -5,11 +5,20 @@
     <link rel="icon" href="data:," />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Deadweight</title>
+    <style>
+      body { margin: 0; background: #17110c; }
+      #load { position: fixed; inset: 0; z-index: 99; display: grid; place-content: center; gap: 18px; background: #17110c; color: #f6e7cb; font: 900 clamp(30px, 6vw, 64px)/1 system-ui, sans-serif; letter-spacing: .06em; transition: opacity .35s; }
+      #load.off { opacity: 0; pointer-events: none; }
+      #load b { font-weight: 900; }
+      #load svg { width: min(520px, 70vw); height: auto; fill: currentColor; }
+      #load i { height: 6px; background: linear-gradient(#ffd58c, #ffd58c) no-repeat 0 / var(--p, 0%) 100% #3a2c1c; }
+    </style>
     <link rel="stylesheet" href="/src/style.css" />
   </head>
   <body>
     <canvas id="view" tabindex="0"></canvas>
     <div id="hud"></div>
+    <div id="load" role="progressbar" aria-label="Loading"><b>DEADWEIGHT</b><i></i></div>
     <script type="module" src="/src/main.ts"></script>
   </body>
 </html>

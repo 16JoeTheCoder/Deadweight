@@ -27,8 +27,17 @@ const base = `${import.meta.env.BASE_URL}assets/`;
 const get = async (path: string): Promise<Response> => {
   const r = await fetch(base + path);
   if (!r.ok) throw new Error(`Could not load ${path} (${r.status})`);
-  return r;
+  // Read in pieces, so the loading bar can move.
+  const all = SIZES[path] ?? 0;
+  if (!r.body) return r;
+  let got = 0;
+  return new Response(r.body.pipeThrough(new TransformStream<Uint8Array, Uint8Array>({ transform(c, out) { got += c.length; done += Math.max(0, Math.min(c.length, all - got + c.length)); onLoad(done / FULL); out.enqueue(c); }, flush() { done += Math.max(0, all - got); } })), { headers: r.headers });
 };
+
+/** Bytes of each file at start, near enough for a bar. */
+const SIZES: Record<string, number> = { 'guns/parts.glb': 5311360, 'body/soldiers.glb': 871216, 'body/clips.bin': 368928, 'grapple/grapple.glb': 48524 };
+const FULL = Object.values(SIZES).reduce((a, b) => a + b);
+let done = 0, onLoad: (part: number) => void = () => {};
 
 const SIZE: Record<string, number> = { SCALAR: 1, VEC2: 2, VEC3: 3, VEC4: 4 };
 const srgb = (v: number) => Math.pow(v, 1 / 2.2);
@@ -111,7 +120,8 @@ function dress(m: MeshData, kind: number): void {
   });
 }
 
-export async function loadAssets(): Promise<Assets> {
+export async function loadAssets(on: (part: number) => void = () => {}): Promise<Assets> {
+  onLoad = on;
   const glb = (p: string) => get(p).then((r) => r.arrayBuffer()).then((b) => readGlb(b));
   const [grapple, bodies, rig, parts] = await Promise.all([
     glb('grapple/grapple.glb'), glb('body/soldiers.glb'), loadRig(),

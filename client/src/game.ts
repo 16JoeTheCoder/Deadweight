@@ -198,7 +198,7 @@ export class Game {
       this.view = new LevelView(this.stage, [...level.brushes, ...propsOf(level)]);
     }
     const made = leg && legOf(leg);
-    this.stage.mood(made?.time ?? 'day', made?.weather ?? 'clear');
+    this.stage.mood(made?.time ?? 'day', made?.weather ?? 'clear', trip?.leg?.kind ?? this.net.leg?.kind); this.sound.air(made?.weather ?? 'clear');
     this.gore.wet = made?.weather === 'rain';
     this.mode = mode;
     this.trip = trip;
