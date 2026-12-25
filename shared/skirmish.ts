@@ -15,7 +15,7 @@ const BACK = 20, ALONE = 45;
 /** Who comes along with each wave: 1 a scrap hunter, 2 a jammer, 3 rockets, 4 a marksman. */
 const GUESTS = [[], [1], [1, 4], [3, 2, 4], [3, 1, 2, 4, 3]];
 const EARNED = [Upgrade.ACTUATORS, Upgrade.OPTICS, Upgrade.SHIELD];
-const WAVES = [5, 7, 9, 11, 14], CAP = 16, FRIENDS = 3, FIRETEAM_SIZE = 4;
+const WAVES = [4, 6, 8, 10, 12], CAP = 16, FRIENDS = 3, FIRETEAM_SIZE = 4;
 
 const kit = (long: number, other: number): Loadout => loadout([encode(PRESETS[long].build), encode(PRESETS[other].build), encode(STOCK[2])])!;
 const KITS = [kit(3, 6), kit(3, 6), kit(4, 6), kit(5, 6)], MARKSMAN = kit(7, 5);
@@ -31,7 +31,7 @@ export class Skirmish {
   private left = -1;
   private owed = 0;
   private seed: number;
-  skill = 0.62;
+  skill = 0.56;
   /** The body the player drives: respawns and "all lost" look at the whole team. */
   onLost: ((p: Player) => boolean) | null = null;
 
@@ -81,7 +81,7 @@ export class Skirmish {
     const { w } = this, gone = w.players.find((p) => p.team === 1 && !p.s.alive && w.tick - p.fell > TICK_HZ * 6);
     const q = this.squads[2 + (this.owed & 1)];
     if (gone) { for (const s of this.squads) s.drop(gone.id); w.remove(gone.id); }
-    const p = w.add(1, at), skill = this.skill * (1 + this.wave * 0.06);
+    const p = w.add(1, at), skill = this.skill * (1 + this.wave * 0.05);
     const guest = GUESTS[this.wave - 1][WAVES[this.wave - 1] - this.owed] ?? 0;
     w.equip(p, guest === 4 ? MARKSMAN : KITS[Math.floor(this.rnd() * KITS.length)]);
     const m = q.add(p, this.nav, skill);

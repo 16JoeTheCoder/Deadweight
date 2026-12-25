@@ -121,3 +121,26 @@ Items 4 (reloads, jams, heat) and 5 (recoil, high-ready run) landed in one commi
 
 ## Network
 - Builds are sent only when they change, and repeated until confirmed.
+
+# Decisions: Slice 4
+
+## Bodies
+- There is no health bar in the rules any more. Each part has its own condition; lost limbs drain blood or fluid. People die of it, machines shut down and can be started again.
+- A machine whose body is finished goes on as a head. Only the head being destroyed, or giving up, is the end. This replaces "take over a squadmate" while your own head survives.
+- The interact key does one thing on a tap and another on a hold, and the screen names the one on offer. That kept eight new actions on one key.
+- A machine that beeps can be started by anyone who holds the key beside it, or carried home after a tap.
+- The rebuild station at the locker can be used again and again. Its cost is time and half-strength parts.
+- Stray friendly fire hurts only a machine's limbs, at a third of the damage. Friends are never killed by it.
+- Standing on each other was left out: it needs moving floors in the prediction code.
+
+## Fighters
+- Every fighter uses the same controls, senses and physics as a player. They know only what they saw, heard or were told, and forget it.
+- Difficulty comes from reaction time, aim that settles slowly and nerves under fire. The evolved networks can only nudge tactical choices within limits; they cannot touch aim or reactions.
+- The networks read ratios and distances from the map around them, never coordinates, and are trained and judged on generated maps they have not seen. A result that does not beat the hand-written tactics on unseen maps is thrown away.
+- When every way in is watched, a wave comes in at the farthest one after a few seconds. Fair is better than never.
+- Enemy marksmen glint before they fire, rockets are slow enough to sidestep, and a jammer carries tall antennas, so each has an answer you can see.
+
+## Performance
+- The simulation and all minds run in a web worker, so a slow drawing frame does not slow the fight.
+- Sight checks are the main cost of the minds. They are spread over ticks and use a cheaper test than bullets do.
+- Far bodies are sent every second snapshot and far guns are drawn as one mesh.
