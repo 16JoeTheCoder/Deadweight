@@ -6,21 +6,24 @@ From the repo root:
 
 ```bash
 npm install      # runs postinstall -> installs client dependencies
-npm run dev      # starts Vite at http://localhost:5173 (?webgl forces WebGL2)
+npm run dev      # starts Vite at http://localhost:5173 (needs WebGL2)
 ```
 
 Other root scripts:
 
 ```bash
-npm run typecheck   # tsc --noEmit in client/
+npm test            # simulation tests in Node, under 2 s (Node 22.18 or newer)
+npm run typecheck   # shared/ and client/
 npm run build       # builds client/dist/
 ```
+
+Address options: `?net=100,5` fakes 100 ms round trip and 5% loss; `?bots=8` is the load test. `window.__DW__` holds the test hooks (`client/src/debug.ts`).
 
 ---
 
 ## Agentic Deployment
 
-Both targets deploy the static build in `client/dist/`. Run `npm install && npm run typecheck && npm run build` first. Do not commit secrets, `wrangler.toml`/`wrangler.jsonc`, `firebase.json`, or `.firebaserc` if they contain environment-specific IDs or credentials.
+Both targets deploy the static build in `client/dist/`. It is a static site: no server, database, environment variables or secrets in the build. Run `npm install && npm run typecheck && npm test && npm run build` first. Do not commit secrets, `wrangler.toml`/`wrangler.jsonc`, `firebase.json`, or `.firebaserc` if they contain environment-specific IDs or credentials.
 
 ### Cloudflare (Workers Static Assets)
 
@@ -49,10 +52,12 @@ Verify after deploy:
 1. Command exits 0 and prints the `*.workers.dev` URL (or custom route).
 2. `curl -sfI "<deployed-url>"` returns HTTP `200` with `content-type: text/html`.
 3. `curl -sfI "<deployed-url>/assets/<hashed-js-from-client/dist/assets>"` returns `200`.
-4. Confirm Havok `.wasm` asset returns `200` with `application/wasm` if served separately.
-5. Open `<deployed-url>?webgl` in headless browser and verify zero console errors and canvas renders.
+4. `curl -sfI "<deployed-url>/assets/body/soldiers.glb"` and `/assets/sfx/sfx.json` return `200`.
+5. Open `<deployed-url>` in headless browser and verify zero console errors and canvas renders.
 
 ### Firebase (Hosting)
+
+Before running anything, state which Google account and Firebase project will be used. No project is recorded in this repo.
 
 Required env vars (set **one** auth method):
 - `GOOGLE_APPLICATION_CREDENTIALS` pointing to a service-account JSON key file (preferred for CI/agents), **or**
@@ -75,12 +80,8 @@ cat > firebase.json <<'EOF'
     "public": "client/dist",
     "ignore": ["firebase.json", "**/.*", "**/node_modules/**"],
     "headers": [
-      {
-        "source": "**/*.wasm",
-        "headers": [{ "key": "Content-Type", "value": "application/wasm" }]
-      }
-    ],
-    "rewrites": [{ "source": "**", "destination": "/index.html" }]
+      { "source": "/assets/**", "headers": [{ "key": "Cache-Control", "value": "public, max-age=3600" }] }
+    ]
   }
 }
 EOF
@@ -99,4 +100,4 @@ Verify after deploy:
 1. Command exits 0 and prints the Hosting URL (`https://<project-id>.web.app`).
 2. `curl -sfI "https://<project-id>.web.app"` returns HTTP `200` with `content-type: text/html`.
 3. `curl -sfI "https://<project-id>.web.app/assets/<hashed-js-from-client/dist/assets>"` returns `200`.
-4. Open `https://<project-id>.web.app?webgl` in headless browser and verify zero console errors and canvas renders.
+4. Open `https://<project-id>.web.app` in headless browser and verify zero console errors and canvas renders.

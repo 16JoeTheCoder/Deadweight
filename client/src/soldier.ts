@@ -57,6 +57,7 @@ const mixHold = (o: Hold, b: Hold, t: number): void => {
 };
 
 /** The gun plus both hands: used by first and third person alike. */
+const LYING = Quaternion.RotationYawPitchRoll(0.7, 0, Math.PI / 2);
 class GunRig {
   readonly node: TransformNode;
   private readonly meshes: { body: Mesh; mag: Mesh }[];
@@ -86,8 +87,26 @@ class GunRig {
 
   show(weapon: number, visible: boolean): void {
     this.weapon = weapon;
-    this.meshes.forEach((m, i) => { const on = visible && i === weapon; m.body.setEnabled(on); m.mag.setEnabled(on); });
+    for (let i = 0; i < this.meshes.length; i++) { const on = visible && i === weapon, m = this.meshes[i]; m.body.setEnabled(on); m.mag.setEnabled(on); }
   }
+
+  private fallT = -1;
+  private readonly from = [0, 0, 0];
+  private readonly fromQ = Quaternion.Identity();
+  /** Let go of the gun: it drops from the hands and comes to rest flat beside the body. */
+  fall(dt: number, weapon: number): void {
+    if (this.fallT < 0) {
+      this.fallT = 0;
+      for (let k = 0; k < 3; k++) this.from[k] = this.p[k];
+      this.fromQ.copyFrom(this.node.rotationQuaternion!);
+    }
+    this.show(weapon, true);
+    this.fallT += dt;
+    const { from } = this, u = Math.min(1, this.fallT / Math.sqrt(Math.max(0.05, from[1]) / 6));
+    this.node.position.set(from[0] + 0.45 * u, from[1] + (0.05 - from[1]) * u * u, from[2] + 0.15 * u);
+    Quaternion.SlerpToRef(this.fromQ, LYING, u, this.node.rotationQuaternion!);
+  }
+  held(): void { this.fallT = -1; }
 
   /** Put the gun at `h`, turned by `aim` (model space), then bring the hands to it. */
   apply(pose: Pose, h: Hold, aim: Q, ox: number, oy: number, oz: number, v: View, spareLeft: boolean): void {
@@ -128,9 +147,9 @@ class GunRig {
     // Pistol grips tilt the hand; the palm sits against the side of the grip.
     if (right) this.hand(pose, 1, J.upperarm_r, J.lowerarm_r, J.hand_r, 0.004, -0.01, 0.0, GRIP_PALM, GRIP_FINGERS);
     if (left && !spareLeft) {
-      if (!right) this.hand(pose, -1, J.upperarm_l, J.lowerarm_l, J.hand_l, 0, -0.01, 0, [1, 0, 0], GRIP_FINGERS);
-      else if (this.weapon === 2 && v.reloadT <= 0) this.hand(pose, -1, J.upperarm_l, J.lowerarm_l, J.hand_l, -0.012, -0.022, 0.03, [0.93, 0.3, -0.1], [0.32, -0.1, 0.94]);
-      else this.hand(pose, -1, J.upperarm_l, J.lowerarm_l, J.hand_l, L[0], L[1], L[2], [0.25, 0.97, 0], [0.62, 0.1, 0.78]);
+      if (!right) this.hand(pose, -1, J.upperarm_l, J.lowerarm_l, J.hand_l, 0, -0.01, 0, LONE_PALM, GRIP_FINGERS);
+      else if (this.weapon === 2 && v.reloadT <= 0) this.hand(pose, -1, J.upperarm_l, J.lowerarm_l, J.hand_l, -0.012, -0.022, 0.03, CUP_PALM, CUP_FINGERS);
+      else this.hand(pose, -1, J.upperarm_l, J.lowerarm_l, J.hand_l, L[0], L[1], L[2], FORE_PALM, FORE_FINGERS);
     }
   }
   /** Bring one hand so its palm centre meets a point on the gun. */
@@ -154,7 +173,11 @@ class GunRig {
 }
 const GRIP_PALM = [-1, 0, 0], GRIP_FINGERS = [0, -0.28, 0.96];
 const tmpQ = [0, 0, 0, 1], a3 = [0, 0, 0], b3 = [0, 0, 0], c3 = [0, 0, 0], aimQ = [0, 0, 0, 1];
-const h0 = hold(0, 0, 0);
+const h0 = hold(0, 0, 0), h1 = hold(0, 0, 0);
+/** Same as `hold`, reusing one object: for values used at once in the frame loop. */
+function scratch(x: number, y: number, z: number, pitch = 0, yaw = 0, roll = 0): Hold { h1.x = x; h1.y = y; h1.z = z; h1.pitch = pitch; h1.yaw = yaw; h1.roll = roll; return h1; }
+const LONE_PALM = [1, 0, 0], CUP_PALM = [0.93, 0.3, -0.1], CUP_FINGERS = [0.32, -0.1, 0.94], FORE_PALM = [0.25, 0.97, 0], FORE_FINGERS = [0.62, 0.1, 0.78];
+const ROPE_PALM = [0.95, 0, 0.3], ROPE_PALM_FP = [0.95, -0.2, 0.2], dir3 = [0, 0, 0];
 const setHold = (h: Hold) => Object.assign(h0, h);
 
 /** Mesh, skeleton and segment visibility, common to the full body and the first-person arms. */
@@ -206,6 +229,7 @@ class Skin {
   dispose(): void { this.skeleton.dispose(); this.mesh.dispose(); this.root.dispose(); }
 }
 
+const shareW = new Float32Array(8);
 const S = { ground: 0, crouch: 1, air: 2, slide: 3, hang: 4, climb: 5, crawl: 6, dead: 7 } as const;
 const ease = (rate: number, dt: number) => 1 - Math.exp(-rate * dt);
 
@@ -226,6 +250,7 @@ export class Soldier {
   private landDip = 0;
   private kickT = 9;
   private hx = 0; private hz = 0; private hvx = 0; private hvz = 0;
+  private hadGun = false;
   private wasAir = false;
   private fallV = 0;
   private readonly footGoal = new Float32Array(6);
@@ -283,25 +308,26 @@ export class Soldier {
     this.phase -= Math.floor(this.phase);
 
     pose.begin();
-    const W = (i: number) => this.w[i] / sum, T = this.time, loop = (clip: Clip, i: number) => (T[i] / clip.duration) % 1;
-    const g = W(S.ground), cr = W(S.crouch), crawlMove = clamp(raw, 0, 1);
+    const T = this.time, w = this.w;
+    for (let i = 0; i < 8; i++) shareW[i] = w[i] / sum;
+    const g = shareW[S.ground], cr = shareW[S.crouch], crawlMove = clamp(raw, 0, 1);
     pose.add(c.idle, (T[S.ground] / c.idle.duration) % 1, g * idleW);
     pose.add(c.walk, this.phase, g * (1 - idleW) * walkW);
     pose.add(c.jog, this.phase, g * (1 - idleW) * jogW);
     pose.add(c.sprint, this.phase, g * (1 - idleW) * sprintW);
-    pose.add(c.crouchIdle, loop(c.crouchIdle, S.crouch), cr * (1 - clamp(raw, 0, 1)));
+    pose.add(c.crouchIdle, (T[S.crouch] / c.crouchIdle.duration) % 1, cr * (1 - clamp(raw, 0, 1)));
     pose.add(c.crouchWalk, this.phase, cr * clamp(raw, 0, 1));
     const rise = clamp(1 - T[S.air] / 0.35, 0, 1);
-    pose.add(c.jumpStart, 0.35 + T[S.air] * 0.9, W(S.air) * rise);
-    pose.add(c.air, loop(c.air, S.air), W(S.air) * (1 - rise * 0.999));
+    pose.add(c.jumpStart, 0.35 + T[S.air] * 0.9, shareW[S.air] * rise);
+    pose.add(c.air, (T[S.air] / c.air.duration) % 1, shareW[S.air] * (1 - rise * 0.999));
     const into = clamp(T[S.slide] / 0.3, 0, 1);
-    pose.add(c.slideStart, 0.35 + into * 0.6, W(S.slide) * (1 - into));
-    pose.add(c.slide, loop(c.slide, S.slide), W(S.slide) * into);
-    pose.add(c.hang, loop(c.hang, S.hang), W(S.hang));
-    pose.add(c.climb, clamp(T[S.climb] / 0.5, 0, 1), W(S.climb));
+    pose.add(c.slideStart, 0.35 + into * 0.6, shareW[S.slide] * (1 - into));
+    pose.add(c.slide, (T[S.slide] / c.slide.duration) % 1, shareW[S.slide] * into);
+    pose.add(c.hang, (T[S.hang] / c.hang.duration) % 1, shareW[S.hang]);
+    pose.add(c.climb, clamp(T[S.climb] / 0.5, 0, 1), shareW[S.climb]);
     this.time[S.crawl] += dt * (crawlMove - 1);
-    pose.add(c.crawl, loop(c.crawl, S.crawl), W(S.crawl));
-    pose.add(c.death, clamp(T[S.dead] / c.death.duration, 0, 1), W(S.dead));
+    pose.add(c.crawl, (T[S.crawl] / c.crawl.duration) % 1, shareW[S.crawl]);
+    pose.add(c.death, clamp(T[S.dead] / c.death.duration, 0, 1), shareW[S.dead]);
 
     // Flinch spring.
     this.hvx += (-this.hx * 190 - this.hvx * 17) * dt; this.hvz += (-this.hz * 190 - this.hvz * 17) * dt;
@@ -309,7 +335,7 @@ export class Soldier {
 
     const armed = v.alive === 1 && state !== S.climb && state !== S.crawl && (v.mask & (LimbBit.ARM_L | LimbBit.ARM_R)) !== 0;
     const long = v.weapon !== 2, blade = armed ? (long ? 0.42 : 0.12) * (1 - v.sprintT * 0.6) : 0;
-    const crawl = W(S.crawl), up = armed ? 1 : 0.3;
+    const crawl = shareW[S.crawl], up = armed ? 1 : 0.3;
     const move = g * (1 - idleW) + cr;
     if (armed) { // Neutral arms under the IK, so elbows and fingers start from a sensible hold.
       pose.add(c.aim, 0, 0.9, J.clavicle_l, J.thigh_l);
@@ -344,8 +370,13 @@ export class Soldier {
 
     this.gun.shot += dt;
     const useLeft = v.rope !== Rope.IDLE && (v.mask & LimbBit.ARM_L) !== 0;
-    this.gun.show(v.weapon, armed);
-    if (armed) this.holdGun(v, long, useLeft);
+    if (!v.alive && this.hadGun) this.gun.fall(dt, v.weapon);
+    else {
+      this.gun.held();
+      this.gun.show(v.weapon, armed);
+      if (armed) this.holdGun(v, long, useLeft);
+      if (v.alive) this.hadGun = armed;
+    }
     if (useLeft && v.alive) this.reachRope(v, sin, cos);
     this.skin.setMask(v.mask & this.shownMask);
     this.skin.upload();
@@ -371,14 +402,14 @@ export class Soldier {
     // Shoulder pocket for long guns, arms out in front of the neck for the pistol.
     const sh = J.upperarm_r * 3, nk = J.neck_01 * 3;
     let ox: number, oy: number, oz: number;
-    if (long) { ox = wp[sh] - 0.055; oy = wp[sh + 1] + 0.02 + v.ads * 0.045; oz = wp[sh + 2] + 0.075; setHold(hold(-at.stock[0], -at.stock[1], -at.stock[2])); }
-    else { ox = wp[nk] + 0.03; oy = wp[nk + 1] - 0.02 + v.ads * 0.06; oz = wp[nk + 2]; setHold(hold(0.02, -0.02, 0.44)); }
+    if (long) { ox = wp[sh] - 0.055; oy = wp[sh + 1] + 0.02 + v.ads * 0.045; oz = wp[sh + 2] + 0.075; setHold(scratch(-at.stock[0], -at.stock[1], -at.stock[2])); }
+    else { ox = wp[nk] + 0.03; oy = wp[nk + 1] - 0.02 + v.ads * 0.06; oz = wp[nk + 2]; setHold(scratch(0.02, -0.02, 0.44)); }
     const kick = Math.exp(-this.gun.shot * 16);
     h0.z -= 0.035 * kick; h0.pitch -= 0.05 * kick;
     if (v.sprintT > 0) mixHold(h0, long ? CARRY_LONG : CARRY_PISTOL, smooth(v.sprintT));
-    if (v.reloadT > 0) { const u = 1 - v.reloadT / WEAPONS[v.weapon].reload, t = smooth(u / 0.12) - smooth((u - 0.85) / 0.15); mixHold(h0, hold(h0.x - 0.03, h0.y - 0.05, h0.z - 0.02, -0.25, -0.3, -0.45), t); }
-    if (v.switchT > 0) { const t = 1 - Math.abs(v.switchT / GUN.switchTime - 0.5) * 2; mixHold(h0, hold(0.02, -0.4, 0.16, 1, -0.4, 0), smooth(t)); }
-    if (useLeft) mixHold(h0, hold(0.02, -0.3, 0.2, 0.5, 0.15, 0), 0.8);
+    if (v.reloadT > 0) { const u = 1 - v.reloadT / WEAPONS[v.weapon].reload, t = smooth(u / 0.12) - smooth((u - 0.85) / 0.15); mixHold(h0, scratch(h0.x - 0.03, h0.y - 0.05, h0.z - 0.02, -0.25, -0.3, -0.45), t); }
+    if (v.switchT > 0) { const t = 1 - Math.abs(v.switchT / GUN.switchTime - 0.5) * 2; mixHold(h0, scratch(0.02, -0.4, 0.16, 1, -0.4, 0), smooth(t)); }
+    if (useLeft) mixHold(h0, scratch(0.02, -0.3, 0.2, 0.5, 0.15, 0), 0.8);
     qEuler(aimQ, v.pitch, 0, 0);
     this.gun.apply(pose, h0, aimQ, ox, oy, oz, v, useLeft);
   }
@@ -388,7 +419,8 @@ export class Soldier {
     const { pose } = this.skin, { J, wp } = pose, u = J.upperarm_l * 3;
     const wx = v.rx - v.x, wy = v.ry - v.y - wp[u + 1], wz = v.rz - v.z, l = Math.hypot(wx, wy, wz) || 1;
     const x = (wx * cos - wz * sin) / l, y = wy / l, z = (wz * cos + wx * sin) / l;
-    qHand(tmpQ, -1, [0.95, 0, 0.3], [x, y, z]);
+    dir3[0] = x; dir3[1] = y; dir3[2] = z;
+    qHand(tmpQ, -1, ROPE_PALM, dir3);
     pose.reach(J.upperarm_l, J.lowerarm_l, J.hand_l, J.clavicle_r, wp[u] + x * 0.52, wp[u + 1] + y * 0.52, wp[u + 2] + z * 0.52, -1, -0.4, -0.3, tmpQ);
   }
   /** World position of a joint. */
@@ -495,17 +527,17 @@ export class Arms {
     const at = this.gun.at;
     setHold(f.hip);
     mixHold(h0, f.run, run);
-    if (v.move === Move.SLIDE) mixHold(h0, hold(f.hip.x - 0.01, f.hip.y - 0.02, f.hip.z, 0, 0, 0.3), 1 - aim);
+    if (v.move === Move.SLIDE) mixHold(h0, scratch(f.hip.x - 0.01, f.hip.y - 0.02, f.hip.z, 0, 0, 0.3), 1 - aim);
     if (v.move === Move.WALLRUN) h0.roll += v.wsgn * -0.12 * loose;
     if (v.reloadT > 0) {
       const u = 1 - v.reloadT / WEAPONS[v.weapon].reload, t = smooth(u / 0.12) - smooth((u - 0.85) / 0.15);
-      mixHold(h0, hold(f.hip.x - 0.04, f.hip.y + 0.055, f.hip.z - 0.01, -0.28, -0.12, v.weapon === 1 ? 0.7 : -0.55), t);
+      mixHold(h0, scratch(f.hip.x - 0.04, f.hip.y + 0.055, f.hip.z - 0.01, -0.28, -0.12, v.weapon === 1 ? 0.7 : -0.55), t);
       h0.pitch += Math.sin(clamp((u - 0.74) / 0.1, 0, 1) * Math.PI) * 0.09;
     }
-    if (v.switchT > 0) mixHold(h0, hold(f.hip.x, f.hip.y - 0.36, f.hip.z - 0.1, 0.9, -0.3, 0), smooth(1 - Math.abs(v.switchT / GUN.switchTime - 0.5) * 2));
-    if (this.low > 0.01) mixHold(h0, hold(f.hip.x + 0.05, f.hip.y - 0.2, f.hip.z - 0.04, 0.55, 0.2, 0.2), this.low);
+    if (v.switchT > 0) mixHold(h0, scratch(f.hip.x, f.hip.y - 0.36, f.hip.z - 0.1, 0.9, -0.3, 0), smooth(1 - Math.abs(v.switchT / GUN.switchTime - 0.5) * 2));
+    if (this.low > 0.01) mixHold(h0, scratch(f.hip.x + 0.05, f.hip.y - 0.2, f.hip.z - 0.04, 0.55, 0.2, 0.2), this.low);
     // Aiming puts the sight line exactly on the view axis.
-    mixHold(h0, hold(-at.sight[0], -at.sight[1], f.relief - at.sight[2]), aim);
+    mixHold(h0, scratch(-at.sight[0], -at.sight[1], f.relief - at.sight[2]), aim);
     const s = Math.sin(this.bob), c2 = Math.cos(this.bob * 2);
     h0.x += this.swayX * 0.5 * loose + s * 0.011 * amp * (1 + run); h0.y += this.swayY * 0.45 * loose + c2 * 0.007 * amp * (1 + run) + this.fall * loose;
     h0.yaw += this.swayX * 0.9 * loose; h0.pitch += -this.swayY * 0.7 * loose + s * 0.02 * amp * run; h0.roll += this.swayX * loose;
@@ -541,7 +573,8 @@ export class Arms {
       qRot(a3, 0, tmpQ, 0, wx / l, wy / l, wz / l);
       x = a3[0]; y = a3[1]; z = Math.max(0.25, a3[2]);
     }
-    qHand(tmpQ, -1, [0.95, -0.2, 0.2], [x, y + 0.15, z]);
+    dir3[0] = x; dir3[1] = y + 0.15; dir3[2] = z;
+    qHand(tmpQ, -1, ROPE_PALM_FP, dir3);
     const gx = EYE[0] - 0.16 + x * 0.42, gy = EYE[1] - 0.2 + y * 0.42, gz = EYE[2] + 0.05 + z * 0.42;
     pose.reach(J.upperarm_l, J.lowerarm_l, J.hand_l, J.clavicle_r, gx, gy, gz, -0.8, -0.8, wp[u] * 0, tmpQ);
   }
