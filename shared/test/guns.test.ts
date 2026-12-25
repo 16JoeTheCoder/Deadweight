@@ -3,6 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { box, type Level } from '../collide.ts';
 import { Act, Btn, Ev, LimbBit } from '../contracts.ts';
+import { STOCK_LOADOUT, loadout } from '../gunsmith.ts';
 import { ammoOf, heatOf } from '../player.ts';
 import { DT, GUN, WEAPONS } from '../tuning.ts';
 import { World, newCmd } from '../world.ts';
@@ -118,4 +119,23 @@ test('a click made while loading an empty gun fires once when the reload is done
     assert.equal(shots(), 1);
     assert.equal(slot ? s.ammo2 : s.ammo0, mag - 1);
   }
+});
+
+test('with enemies about, other guns wait for a locker or the next spawn', () => {
+  const lv: Level = { ...FLAT, resupply: [{ x: 10, y: 0, z: 0 }] };
+  const other = loadout([STOCK_LOADOUT.codes[1], STOCK_LOADOUT.codes[0], STOCK_LOADOUT.codes[2]])!;
+  const w = new World(lv), p = w.add(0, lv.spawn), before = p.loadout.key;
+  w.freeGuns = false;
+  w.ask(p, other); w.step();
+  assert.equal(p.loadout.key, before);
+  p.s.x = 9; w.step();
+  assert.equal(p.loadout.key, other.key);
+  // And at a spawn.
+  p.s.x = 0; w.ask(p, STOCK_LOADOUT); w.step();
+  assert.equal(p.loadout.key, other.key);
+  w.respawn(p);
+  assert.equal(p.loadout.key, STOCK_LOADOUT.key);
+  // Where nobody fights it is immediate.
+  w.freeGuns = true; w.ask(p, other);
+  assert.equal(p.loadout.key, other.key);
 });

@@ -20,8 +20,8 @@ export class Hud {
       <div class="hook" hidden></div><div class="blocked" hidden></div><div class="yard" hidden><span>Speed</span><b></b><span>Rope</span><b></b><span>Target</span><b></b></div><div class="ammo"><b></b><br><span></span></div>
       <div class="vitals"><svg viewBox="4 0 50 98">${LIMB_NAMES.map((n) => `<path d="${SHAPES[n]}" fill="${n.startsWith('PLATE') ? '#b08a4e' : '#f0e2c4'}" stroke="#2a1f12"/>`).join('')}</svg>
       <div><div>Health</div><div class="bar hp"><div></div></div><div style="margin-top:8px">Pull charge</div><div class="bar pull"><div></div></div></div></div>
-      <div class="msg"></div><div class="info"></div><div class="help" hidden></div>`;
-    for (const c of ['scope', 'dot', 'hurt', 'from', 'cross', 'mark', 'hook', 'blocked', 'yard', 'ammo', 'msg', 'info', 'help', 'hp', 'pull']) this.el[c] = root.querySelector(`.${c}`)!;
+      <div class="msg"></div><div class="note"></div><div class="info"></div><div class="help" hidden></div>`;
+    for (const c of ['scope', 'dot', 'hurt', 'from', 'cross', 'mark', 'hook', 'blocked', 'yard', 'ammo', 'msg', 'note', 'info', 'help', 'hp', 'pull']) this.el[c] = root.querySelector(`.${c}`)!;
     this.limbs = [...root.querySelectorAll<SVGPathElement>('.vitals path')];
   }
   private set(key: string, value: string, apply: (v: string) => void): void {
@@ -53,7 +53,7 @@ export class Hud {
     this.set(`${k}On`, String(on), () => { this.el[k].hidden = !on; });
     if (on) this.set(k, `${x.toFixed(0)}px,${y.toFixed(0)}px`, () => { this.el[k].style.left = `${x}px`; this.el[k].style.top = `${y}px`; });
   }
-  update(dt: number, s: { health: number; charge: number; mask: number; ammo: number; gun: WeaponDef; /** Looking through a scope, or a red dot. */ scope: boolean; dot: boolean; busy: string; gap: number; aiming: boolean; message: string; info: string }): void {
+  update(dt: number, s: { health: number; charge: number; mask: number; ammo: number; gun: WeaponDef; /** Looking through a scope, or a red dot. */ scope: boolean; dot: boolean; busy: string; gap: number; aiming: boolean; message: string; note: string; info: string }): void {
     this.markT -= dt; this.hurtT -= dt; this.fromT -= dt;
     const op = (k: string, v: number) => this.set(`o${k}`, Math.max(0, v).toFixed(2), (t) => { this.el[k].style.opacity = t; });
     op('mark', this.markT * 6); op('hurt', this.hurtT * 2); op('from', this.fromT * 1.5);
@@ -74,6 +74,7 @@ export class Hud {
     this.set('pull', (s.charge / MAGNET.charge).toFixed(2), (v) => { (this.el.pull.firstChild as HTMLElement).style.transform = `scaleX(${v})`; });
     this.set('mask', String(s.mask), () => this.limbs.forEach((p, i) => p.classList.toggle('off', !(s.mask & (1 << i)))));
     this.set('msg', s.message, (v) => { this.el.msg.textContent = v; });
+    this.set('note', s.note, (v) => { this.el.note.textContent = v; });
     this.set('info', this.showInfo ? s.info : '', (v) => { this.el.info.textContent = v; });
   }
 }

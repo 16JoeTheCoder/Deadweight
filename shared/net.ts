@@ -238,7 +238,7 @@ export class ServerHost {
     if (!ask || ask === c.asked) return;
     c.asked = ask;
     const l = readLoadout(b);
-    if (l) this.world.equip(c.player, l);
+    if (l) this.world.ask(c.player, l);
   }
 
   private write(c: Client): void {
@@ -598,8 +598,11 @@ export class ClientSession implements PlayerEnv {
   loadoutOf(id: number): Loadout { return this.loadouts.get(id) ?? STOCK_LOADOUT; }
   private want: Loadout | null = null;
   private ask = 0;
+  private wished: Loadout | null = null;
+  /** Other guns were asked for, but may only be picked up at a locker or a spawn. */
+  get waiting(): boolean { return !!this.wished && !this.want && this.wished.key !== this.loadoutOf(this.id).key; }
   /** Ask the server for these guns. */
-  request(l: Loadout): void { this.want = l; this.ask = (this.ask % 255) + 1; }
+  request(l: Loadout): void { this.want = this.wished = l; this.ask = (this.ask % 255) + 1; }
   readonly rules: Rules = { shoot: false, hurt: true, jams: true, heat: true };
   kick(): void { /* the server deals the damage */ }
   spear(): void { /* and tears the limbs */ }

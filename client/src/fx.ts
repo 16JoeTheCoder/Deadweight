@@ -95,6 +95,8 @@ export class Effects {
   private readonly ropeSegs = 14;
   private readonly stage: Stage;
   private flashT = 0;
+  /** Low graphics: fewer particles. */
+  low = false;
 
   constructor(stage: Stage) {
     this.stage = stage;
@@ -138,7 +140,7 @@ export class Effects {
 
   spawn(cell: number, additive: boolean, x: number, y: number, z: number, vx: number, vy: number, vz: number, size: number, grow: number, life: number,
     r: number, g: number, b: number, a: number, grav = 0, drag = 0, streak = 0): void {
-    if (this.n >= N) return;
+    if (this.n >= (this.low ? N / 2 : N)) return;
     const i = this.n++;
     this.cell[i] = cell; this.add[i] = additive ? 1 : 0;
     this.x[i] = x; this.y[i] = y; this.z[i] = z; this.vx[i] = vx; this.vy[i] = vy; this.vz[i] = vz;

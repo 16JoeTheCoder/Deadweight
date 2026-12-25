@@ -136,6 +136,7 @@ export class Menu {
     col.append(
       slider('Field of view', settings.fov, 45, 85, 1, (v) => { settings.fov = v; save(); }, wide),
       slider('Mouse sensitivity', settings.sensitivity, 0.1, 4, 0.05, (v) => { settings.sensitivity = v; save(); }, (v) => v.toFixed(2)),
+      toggle('High graphics (off: faster, no shadows)', settings.graphics === 'high', (v) => { settings.graphics = v ? 'high' : 'low'; save(); this.game.applySettings(); }),
       toggle('Gore', settings.gore, (v) => { settings.gore = v; save(); this.game.applySettings(); }),
       toggle('Damage to you', settings.hurt, (v) => { settings.hurt = v; save(); this.game.applySettings(); }),
       toggle('Gun jams', settings.jams, (v) => { settings.jams = v; save(); this.game.applySettings(); }),

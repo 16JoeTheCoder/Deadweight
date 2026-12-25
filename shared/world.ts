@@ -52,6 +52,8 @@ export interface Player {
   /** Rifle, long gun, sidearm, as this body carries them. */
   guns: readonly WeaponDef[];
   loadout: Loadout;
+  /** Guns asked for where they may not be changed yet. */
+  wants: Loadout | null;
   /** Tick the guns last changed, so clients are told. */
   equipped: number;
   // Ring of past states for lag compensation.
@@ -65,6 +67,8 @@ export const PARTS = 96;
 /** Most bodies at once; their ids fit two 32-bit words and one spare value. */
 export const MAX_BODIES = 63;
 const EVENTS = 512;
+/** How close to a locker counts. */
+const RESUPPLY = 2.2;
 /** Metres from the middle; further out the wire format runs out of room. */
 const BOUNDS = 140;
 
@@ -87,6 +91,8 @@ export class World implements PlayerEnv {
   eventCount = 0;
   /** Switches for calm testing. `hurt` is whether human players take damage. */
   readonly rules: Rules = { shoot: false, hurt: true, jams: true, heat: true };
+  /** In a mode with enemies, guns change only at a locker or a spawn. */
+  freeGuns = true;
   get guns(): readonly WeaponDef[] { return this.actor.guns; }
   get team(): number { return this.actor.team; }
   bodies = new Float64Array(64 * 4);
@@ -115,7 +121,7 @@ export class World implements PlayerEnv {
     let id = 0;
     while (used.has(id)) id++;
     const p: Player = {
-      id, team, s: newPlayerState(), cmd: newCmd(), integrity: new Float64Array(LIMB_COUNT), spawn, brain, dummy, mass: COMBAT.bodyMass, hp: COMBAT.health, armour: 1, guns: STOCK_LOADOUT.guns, loadout: STOCK_LOADOUT, equipped: this.tick,
+      id, team, s: newPlayerState(), cmd: newCmd(), integrity: new Float64Array(LIMB_COUNT), spawn, brain, dummy, mass: COMBAT.bodyMass, hp: COMBAT.health, armour: 1, guns: STOCK_LOADOUT.guns, loadout: STOCK_LOADOUT, equipped: this.tick, wants: null,
       hist: new Float64Array(HN * HF),
     };
     p.s.rng = (id * 7919 + 17) >>> 0;
@@ -136,6 +142,7 @@ export class World implements PlayerEnv {
   }
 
   respawn(p: Player): void {
+    if (p.wants) this.equip(p, p.wants);
     const s = p.s, rng = s.rng, prev = s.prev, weapon = s.weapon;
     copyState(s, FRESH);
     s.rng = rng; s.prev = prev; s.health = p.hp; s.weapon = s.nextWeapon = weapon;
@@ -146,9 +153,23 @@ export class World implements PlayerEnv {
     this.emit(Ev.SPAWN, s, 0, s.x, s.y, s.z);
   }
 
+  /** A changed loadout: at once where nobody fights, otherwise at the next locker or spawn. */
+  ask(p: Player, l: Loadout): void { if (this.freeGuns || this.atLocker(p)) this.equip(p, l); else p.wants = l; }
+  atLocker(p: Player): boolean {
+    for (const q of this.level.resupply ?? []) if (Math.hypot(p.s.x - q.x, p.s.z - q.z) < RESUPPLY && Math.abs(p.s.y - q.y) < 1.5) return true;
+    return false;
+  }
+  /** Standing at a locker: the guns asked for, and full magazines. */
+  private resupply(p: Player): void {
+    if (p.wants) this.equip(p, p.wants);
+    const s = p.s, g = p.guns;
+    if (s.reloadT === 0 && s.sinceShot > 1) { s.ammo0 = Math.max(s.ammo0, g[0].mag); s.ammo1 = Math.max(s.ammo1, g[1].mag); s.ammo2 = Math.max(s.ammo2, g[2].mag); }
+  }
+
   /** Hand over three fresh guns, loaded and cold. */
   equip(p: Player, l: Loadout): void {
     const s = p.s;
+    p.wants = null;
     p.equipped = this.tick;
     if (l === p.loadout) return;
     p.loadout = l; p.guns = l.guns;
@@ -505,6 +526,7 @@ export class World implements PlayerEnv {
     }
     for (let k = this.bullets.count - 1; k >= 0; k--) if (!this.bullets.advance(k, this.col, this.strike, null)) this.bullets.remove(k);
     this.stepParts();
+    if (this.level.resupply) for (const p of this.players) if (p.s.alive && this.atLocker(p)) this.resupply(p);
     this.record();
     this.tick++;
   }

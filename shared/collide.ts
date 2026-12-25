@@ -190,4 +190,6 @@ export interface Level {
   anchors: [number, number, number][];
   spawn: { x: number; y: number; z: number; yaw: number };
   dummies: { x: number; y: number; z: number; yaw: number }[];
+  /** Lockers that repair, reload and hand out other guns. */
+  resupply?: { x: number; y: number; z: number }[];
 }

@@ -227,7 +227,13 @@ for (const x of [21.6, 26, 30.4]) put('wood', x, 0, -27, 0.16, 2.9, 0.16);
 put('canvas', 26, 2.92, -26.6, 9.6, 0.06, 3.4, { pitch: -0.06 });
 for (const z of [-15, -5]) deco('wood', 26, 0, z, 10.5, 0.06, 0.12);
 
+// ---- resupply lockers by the gate
+put('metal', 5.2, 0, -21.2, 1.7, 1.9, 0.7, { tint: -0.12 });
+put('metal', 6.6, 0, -21.2, 0.9, 1.1, 0.7, { tint: 0.05 });
+deco('canvas', 5.2, 1.9, -21.2, 1.9, 0.06, 0.9, { tint: -0.1 });
+
 export const COMPOUND: Level = {
+  resupply: [{ x: 5.4, y: 0, z: -19.9 }],
   brushes: B,
   anchors,
   spawn: { x: 0, y: 0, z: -19, yaw: 0 },

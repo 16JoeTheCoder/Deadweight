@@ -49,7 +49,7 @@ others: truth.bodies.filter((p) => p.id !== session.id), self: truth.bodies.find
       };
     },
     perf: () => ({
-      fps: Math.round(game.stage.engine.getFps()), cpuFrameMs: round(game.frameMs), predictMs: round(game.simMs), simMs: round(link.tickMs), simWorstMs: round(link.tickWorst), draws: game.draws(),
+      fps: Math.round(game.stage.engine.getFps()), cpuFrameMs: round(game.frameMs), gpuMs: round(game.stage.gpuMs()), predictMs: round(game.simMs), simMs: round(link.tickMs), simWorstMs: round(link.tickWorst), draws: game.draws(),
       renderer: game.stage.engine.getGlInfo().renderer, downBytes: link.down, upBytes: link.up, simSeconds: round(game.now),
     }),
   };

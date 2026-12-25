@@ -18,6 +18,8 @@ interface Pool { x: number; y: number; z: number; nx: number; ny: number; nz: nu
 
 export class Gore {
   on = true;
+  /** Low graphics: fewer drops. */
+  low = false;
   col!: Collider;
   private readonly fx: Effects;
   private readonly stage: Stage;
@@ -48,7 +50,7 @@ export class Gore {
   /** Fewer particles far away. */
   private share(x: number, z: number): number {
     const c = this.stage.camera.position, d = Math.hypot(x - c.x, z - c.z);
-    return d < 14 ? 1 : d < 30 ? 0.5 : 0.2;
+    return (d < 14 ? 1 : d < 30 ? 0.5 : 0.2) * (this.low ? 0.5 : 1);
   }
   private drops(human: boolean, x: number, y: number, z: number, dx: number, dy: number, dz: number, n: number, speed: number, wide: number): void {
     const [r, g, b] = human ? BLOOD : OIL;
