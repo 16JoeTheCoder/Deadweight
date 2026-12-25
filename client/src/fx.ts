@@ -10,7 +10,7 @@ import type { Mat } from '@shared/collide';
 import type { Stage } from './stage';
 
 /** Cells of atlas.png. */
-export const Cell = { MUZZLE: 0, SMOKE: 3, DIRT: 5, SCORCH: 8, SPARK: 9, STREAK: 10, GLOW: 11, HOLE: 12, FLASH: 14, SOLID: 15 } as const;
+export const Cell = { MUZZLE: 0, SMOKE: 3, DIRT: 5, STREAK: 10, GLOW: 11, HOLE: 12 } as const;
 
 /** A batch of textured quads in one draw call. */
 class Quads {

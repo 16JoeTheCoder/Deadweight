@@ -31,15 +31,22 @@ The Slice 1 client was replaced. Its last state is the tag `slice1`.
 - Two clients, 100 ms, 5% loss, 30 s of constant movement and fire: 1 and 12 corrections in 1800 ticks, largest 8 cm. One client without loss: none.
 - Real Chromium on an RTX 3060 with real mouse and keyboard, by three Haiku playtest agents and by hand; animation judged from frame sequences.
 - Aimed shots land within 1 cm of the sight at 9 m (rifle and pistol).
+- Rendering checked on Chrome's OpenGL, OpenGL-EGL, Vulkan and software backends: same picture. OpenGL was blank until its shader fault was fixed.
 - Fixed after playtests: grapple stopping short of roofs, gun vanishing on death, white bullet holes, muzzle light flooding walls, flash pointing the wrong way, reload press lost between shots.
 
 ### Budgets (8 bots running and firing plus the player, 100 ms, 1280x720, production build)
 | | Limit | Measured |
 |---|---|---|
-| CPU frame | 8 ms | 1.5 ms median, 2.8 ms p95, 7.8 ms p99, one 26 ms spike in 955 frames |
-| Simulation tick, client and server together | 2 ms | 0.34 ms |
+| CPU frame | 8 ms | OpenGL: 1.6 ms median, 3.1 ms p99, 12 ms worst. Vulkan: 1.5 ms median, 7.8 ms p99, 26 ms worst |
+| Simulation tick, client and server together | 2 ms | 0.30 to 0.34 ms |
 | Draw calls | 200 | 67 at most |
 | Download | 30 MB | 4.1 MB |
-| Network per client | 20 KB/s | 16.2 down, 4.8 up |
+| Network per client | 20 KB/s | 16 down, 5 up |
 
 The simulation creates no objects per tick; the engine still boxes decimal numbers, about 2.7 MB/s of short-lived memory with 8 bodies in Node. GPU time was not measured.
+
+### Removed
+- Raw packs at the repo root, never committed (512 MB): `Universal Animation Library[Standard]`, `Universal Animation Library 2[Standard]`, `Ultimate Gun Pack by Quaternius`, `kenney_impact-sounds`, `kenney_particle-pack`, `Prepared SFX Library`. Used files and licence notes stay in `client/public/assets/`. A fresh clone without the packs installed, tested and built before they were deleted.
+- `SLICE-1-PROMPT.md`; the Slice 1 client source, `client/public/favicon.svg`, `shared/{GameModeConfig,motion,limbs,index}.ts` (all in the tag `slice1`).
+- Dependencies: `@babylonjs/havok`, `@babylonjs/gui`, `@babylonjs/loaders`, `colyseus.js`, `@vitejs/devtools*`.
+- Kept: `HANDOFF.md` and `PLAN.md`. They describe Milestone 1 and are out of date, but nobody asked for their removal.
