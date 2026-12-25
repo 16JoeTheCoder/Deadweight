@@ -250,8 +250,8 @@ class GunRig {
     pose.reach(up, low, end, last, c3[0], c3[1], c3[2], side * 0.55, -1, -0.25, tmpQ);
   }
   /** A point on the gun in world space. */
-  world(name: 'muzzle' | 'foregrip' | 'eject', out: { x: number; y: number; z: number }): void {
-    const p = this.at[name], m = this.node.computeWorldMatrix(true).m;
+  world(name: 'muzzle' | 'foregrip' | 'eject' | 'side', out: { x: number; y: number; z: number }): void {
+    const p = this.at[name] ?? this.at.muzzle, m = this.node.computeWorldMatrix(true).m;
     out.x = p[0] * m[0] + p[1] * m[4] + p[2] * m[8] + m[12];
     out.y = p[0] * m[1] + p[1] * m[5] + p[2] * m[9] + m[13];
     out.z = p[0] * m[2] + p[1] * m[6] + p[2] * m[10] + m[14];

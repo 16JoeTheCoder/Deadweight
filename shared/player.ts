@@ -1,6 +1,6 @@
 // The predicted half of the game: one player's movement, grapple, weapon handling and magnet charge.
 // Everything it needs to continue lives in PlayerState, so a client can copy it, rewind and replay.
-import { Act, Btn, Ev, FULL_BODY_MASK, LimbBit, Move, PARENT_LIMB, Rope, type Cmd } from './contracts.ts';
+import { Act, Btn, DARK, Ev, FULL_BODY_MASK, LimbBit, Move, Op, PARENT_LIMB, Rope, type Cmd } from './contracts.ts';
 import { newTrace, type Collider, type Level, type Trace } from './collide.ts';
 import { approach, clamp, lerp, nextSeed, rand, smooth, wrapAngle } from './math.ts';
 import { newAim, solveAim, type Target, type Targets } from './aim.ts';
@@ -183,6 +183,7 @@ export function stepPlayer(s: PlayerState, c: Cmd, env: PlayerEnv): void {
   s.cam += (third - s.cam) * (1 - Math.exp(-AIM.rate * DT));
   if (Math.abs(third - s.cam) < 0.004) s.cam = third;
 
+  if (c.op === Op.LIGHT) s.gear ^= DARK;
   weapons(s, c, pressed, env);
   // Jumping off the rope uses up the key press.
   if (grapple(s, c, pressed, env)) pressed &= ~Btn.JUMP;

@@ -46,6 +46,8 @@ export const Rope = { IDLE: 0, FLYING: 1, ATTACHED: 2, HOOKED: 3 } as const;
 
 /** Part upgrades. Each sits on one part and is lost with it. */
 export const Upgrade = { SHIELD: 1, OPTICS: 2, ACTUATORS: 4 } as const;
+/** The same number also says that the gun's laser and light are switched off. */
+export const DARK = 8;
 
 /** Whose limb a body wears at LimbBit index `i` (0 to 5). */
 export interface Worn { foreign: number; from0: number; from1: number }
@@ -62,7 +64,7 @@ export const Act = { NONE: 0, TACTICAL: 1, EMPTY: 4, CLEAR: 7 } as const;
 /** Discrete requests, applied exactly once. `opArg` picks the unit group for orders. Not `Act`: that is the reload kind. */
 export const Op = {
   NONE: 0, INTERACT: 1, DROP: 2, LEND_ARM_L: 3, LEND_ARM_R: 4, LEND_LEG_L: 5, LEND_LEG_R: 6,
-  EMOTE_1: 7, EMOTE_2: 8, EMOTE_3: 9, EMOTE_4: 10, PING: 11, REBUILD: 12, THROW_HEAD: 13, SENTRY: 14, TAKE_OVER: 15,
+  EMOTE_1: 7, EMOTE_2: 8, EMOTE_3: 9, EMOTE_4: 10, PING: 11, REBUILD: 12, THROW_HEAD: 13, SENTRY: 14, TAKE_OVER: 15, LIGHT: 16,
   ORDER_MOVE: 20, ORDER_HOLD: 21, ORDER_FOLLOW: 22, ORDER_COVER: 23, ORDER_SUPPRESS: 24, ORDER_FLANK: 25,
   ORDER_BREACH: 26, ORDER_GRAPPLE: 27, ORDER_REGROUP: 28, ORDER_RECOVER: 29,
 } as const;

@@ -42,6 +42,8 @@ export interface WeaponDef {
   push: number;
   // For the bench. Noise takes effect once enemies can hear.
   kg: number; ergo: number; moa: number; noise: number; sound: Platform['sound'];
+  /** Fitted with a laser, a light. */
+  laser: boolean; light: boolean;
 }
 
 export const partOf = (b: Build): Part => PART.get(b.part)!;
@@ -86,12 +88,13 @@ const tidy = (v: number): number => Number(v.toPrecision(3));
 
 export function defOf(b: Build): WeaponDef {
   const root = partOf(b), f = root.platform!, m: Required<Mods> = { kg: 0, ergo: 0, up: 1, aside: 1, moa: 1, speed: 1, heat: 1, cool: 1, jam: 1, noise: 0, hip: 1, reload: 1, rate: 1 };
-  let holds = 0, zoom = 0.86;
+  let holds = 0, zoom = 0.86, laser = false, light = false;
   walk(b, (p) => {
     const q = p.mods;
     m.kg += q.kg; m.ergo += q.ergo ?? 0; m.noise += q.noise ?? 0;
     m.up *= pct(q.up); m.aside *= pct(q.aside); m.moa *= pct(q.moa); m.speed *= pct(q.speed); m.heat *= pct(q.heat); m.cool *= pct(q.cool); m.jam *= pct(q.jam); m.hip *= pct(q.hip); m.reload *= pct(q.reload); m.rate *= pct(q.rate);
     if (p.holds) holds = p.holds;
+    if (p.id === 'x-laser') laser = true; else if (p.kind === 'side') light = true;
     if (p.eye) zoom = Math.min(zoom, p.eye[2]);
   });
   const kg = tidy(m.kg), ergo = Math.round(Math.max(1, Math.min(100, f.ergo + m.ergo - (kg - f.refKg) * 5))), mass = (f.refKg / kg) ** 0.6, moa = tidy(f.moa * m.moa);
@@ -101,7 +104,7 @@ export function defOf(b: Build): WeaponDef {
     hip: tidy(f.hip * m.hip * (1 + (55 - ergo) / 400)), ads: (moa * RADIANS_PER_MOA) / 2,
     kickP: tidy(f.up * m.up * mass) / 1000, kickY: tidy(f.aside * m.aside * mass) / 1000, climb: f.climb, drift: f.drift, loop: f.loop,
     heat: tidy(f.heat * m.heat), cool: tidy(f.cool * m.cool), jam: tidy(f.jam * m.jam), clear: f.clear,
-    adsTime: tidy(0.07 + 0.025 * kg + (100 - ergo) * 0.0012), zoom, push: f.push, kg, ergo, moa, noise: Math.round(f.noise + m.noise), sound: f.sound,
+    adsTime: tidy(0.07 + 0.025 * kg + (100 - ergo) * 0.0012), zoom, push: f.push, kg, ergo, moa, noise: Math.round(f.noise + m.noise), sound: f.sound, laser, light,
   };
 }
 
@@ -109,19 +112,20 @@ export function defOf(b: Build): WeaponDef {
 
 /** Metres from the right palm: +x right, +y up, +z muzzle. */
 export type V3 = [number, number, number];
-export interface GunPoints { muzzle: V3; sight: V3; grip: V3; foregrip: V3; /** The left hand wraps an upright grip. */ upright: boolean; barrel: V3; mag: V3; eject: V3; stock: V3; rack: V3; throw: number; pump: boolean }
+export interface GunPoints { muzzle: V3; sight: V3; grip: V3; foregrip: V3; /** The left hand wraps an upright grip. */ upright: boolean; barrel: V3; mag: V3; eject: V3; stock: V3; rack: V3; throw: number; pump: boolean; /** Front of the laser or light, if there is one. */ side: V3 | null }
 export function pointsOf(b: Build): GunPoints {
   const f = partOf(b).platform!, [px, pz] = f.palm, v = (x: number, y: number, z: number): V3 => [-y / 1000, (z - pz) / 1000, (x - px) / 1000];
-  let muzzle = 0, barrel = 0, upright = false, sight: V3 = v(px, 0, 60), best = 9, butt: V3 = v(px - 60, 0, -10), hand: V3 | null = null, grip: V3 | null = null;
+  let muzzle = 0, barrel = 0, upright = false, sight: V3 = v(px, 0, 60), best = 9, butt: V3 = v(px - 60, 0, -10), hand: V3 | null = null, grip: V3 | null = null, side: V3 | null = null;
   walk(b, (p, x, y, z) => {
     if (p.kind === 'barrel' || p.kind === 'muzzle') { muzzle = Math.max(muzzle, x + p.len!); if (p.kind === 'barrel') barrel = muzzle; }
     if (p.eye && p.eye[2] < best) { best = p.eye[2]; sight = v(x + p.eye[0], y, z + p.eye[1]); }
+    if (p.kind === 'side') side = v(x + 45, y, z);
     if (p.butt) butt = v(x + p.butt[0], 0, z + p.butt[1]);
     if (p.kind === 'hand' && p.hold) hand = v(x + p.hold[0], 0, z + p.hold[1]);
     if (p.kind === 'fore' && p.hold) { grip = v(x + p.hold[0], 0, z + p.hold[1]); upright = p.id === 'f-vert'; }
   });
   if (f.key === 'pistol') hand = v(-140, 0, -62);
-  return { muzzle: v(muzzle, 0, 0), sight, grip: [0, 0, 0], foregrip: grip ?? hand ?? v(100, 0, -30), upright, barrel: v(barrel, 0, 0), mag: v(f.grab[0], 0, f.grab[1]), eject: v(...f.eject), stock: butt, rack: v(...f.rack), throw: f.throw / 1000, pump: f.key === 'pump' };
+  return { muzzle: v(muzzle, 0, 0), sight, grip: [0, 0, 0], foregrip: grip ?? hand ?? v(100, 0, -30), upright, barrel: v(barrel, 0, 0), mag: v(f.grab[0], 0, f.grab[1]), eject: v(...f.eject), stock: butt, rack: v(...f.rack), throw: f.throw / 1000, pump: f.key === 'pump', side };
 }
 /** Too small to see on somebody else's gun: left out of the far version. */
 export const FAR_SKIPS: ReadonlySet<string> = new Set(['trigger', 'charge', 'gas']);

@@ -64,7 +64,7 @@ export class Input {
   }
   /** Some embedded pages refuse the lock; dragging still turns the view there. */
   lock(): void { try { void Promise.resolve(this.canvas.requestPointerLock()).catch(() => undefined); } catch { /* not supported */ } }
-  clear(): void { this.down.clear(); this.tapped = 0; }
+  clear(): void { this.down.clear(); this.tapped = 0; this.ops.length = 0; }
 
   private press(code: string): void {
     for (const a of ACTION_LIST) {
@@ -77,7 +77,12 @@ export class Input {
   }
   private release(code: string): void { for (const a of this.down) if (settings.binds[a] === code) this.down.delete(a); }
 
+  private readonly ops: number[] = [];
+  /** Ask for something once: sent with the next command. */
+  op(op: number, arg = 0): void { this.ops.push(op, arg); }
+
   fill(c: Cmd): void {
+    c.op = this.ops.shift() ?? 0; c.opArg = this.ops.shift() ?? 0;
     const k = (a: Action) => Number(this.down.has(a));
     c.mx = k('right') - k('left');
     c.mz = k('forward') - k('back');
@@ -86,6 +91,7 @@ export class Input {
     this.tapped = 0;
     c.slot = this.slot;
     if (this.script) {
+      if (this.script.op) { c.op = this.script.op; c.opArg = this.script.opArg ?? 0; this.script = { ...this.script, op: 0 }; }
       const { yaw, pitch, slot } = this.script;
       if (yaw !== undefined) this.yaw = yaw;
       if (pitch !== undefined) this.pitch = pitch;

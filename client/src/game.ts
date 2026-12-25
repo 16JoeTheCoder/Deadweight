@@ -7,7 +7,7 @@ import { lineOfFire, newAim, shoulder, solveAim } from '@shared/aim';
 import { Bullets } from '@shared/bullets';
 import { Collider, newTrace, type Level, type Mat } from '@shared/collide';
 import { levelOf, tune, type DummyKind, type Mode } from '@shared/match';
-import { Act, Btn, Ev, FULL_BODY_MASK, LimbBit, MOVE_NAMES, Move, Rope, isPlate, type GameEvent } from '@shared/contracts';
+import { Act, Btn, DARK, Ev, FULL_BODY_MASK, LimbBit, MOVE_NAMES, Move, Op, Rope, isPlate, type GameEvent } from '@shared/contracts';
 import { clamp, lerp, smooth, wrapAngle } from '@shared/math';
 import { ClientSession, type View } from '@shared/net';
 import { aimPitch, aimYaw, ammoOf, findHook, newHook, wallSide } from '@shared/player';
@@ -108,6 +108,7 @@ export class Game {
     input.onAction = (a) => {
       if (a === 'camera') this.third = !this.third;
       else if (a === 'help') hud.toggleHelp();
+      else if (a === 'light') { const d = this.session.guns[this.session.s.weapon]; if (d.laser || d.light) { input.op(Op.LIGHT); this.sound.play('dry_fire', 0.3, 1.5); } else this.say('No laser or light on this gun'); }
       else if (a === 'reset') this.link.control({ k: 'respawn' });
       else if (a === 'spawn' && this.mode === 'sandbox') this.addDummy();
     };
@@ -233,6 +234,7 @@ export class Game {
     this.hooksUsed = 0;
     this.drawLoose(dt);
     this.drawTracers(alpha);
+    this.drawBeams(first);
     if (v.alive && !this.held) { const go = Math.hypot(v.vx, v.vy, v.vz); if (go > 15) this.fx.rush(v.vx, v.vy, v.vz, clamp((go - 15) / 18, 0, 1)); }
     this.trails();
     this.working(dt);
@@ -326,6 +328,26 @@ export class Game {
     Quaternion.RotationYawPitchRollToRef(Math.atan2(dx, dz), -Math.asin(clamp(dy / d, -1, 1)), 0, m.rotationQuaternion!);
   }
   private readonly lastHook = new Map<number, { x: number; y: number; z: number }>();
+
+  /** Lasers and lights of everyone within sight. */
+  private drawBeams(first: boolean): void {
+    const c = this.cam;
+    for (const [id, q] of this.soldiers) {
+      const v = this.session.remotes.get(id)!.view, far = Math.hypot(v.x - c.x, v.z - c.z);
+      if (far < 60) this.beam(q.gun, v, v.yaw, v.pitch, false);
+    }
+    const v = this.session.self;
+    this.beam(first ? this.arms.gun : this.me.gun, v, c.yaw, c.pitch, first);
+  }
+  private beam(rig: Soldier['gun'], v: View, yaw: number, pitch: number, first: boolean): void {
+    const def = this.session.loadoutOf(v.id).guns[v.weapon];
+    if (!(def.laser || def.light) || v.gear & DARK || !v.alive || rig.weapon < 0 || v.act || v.switchT > 0 || v.sprintT > 0.3 || !(v.mask & (LimbBit.ARM_L | LimbBit.ARM_R))) return;
+    rig.world('side', w3);
+    const cp = Math.cos(pitch);
+    let dx = Math.sin(yaw) * cp, dy = -Math.sin(pitch), dz = Math.cos(yaw) * cp;
+    if (first) { const f = 30, x = this.cam.x + dx * f - w3.x, y = this.cam.y + dy * f - w3.y, z = this.cam.z + dz * f - w3.z, l = Math.hypot(x, y, z); dx = x / l; dy = y / l; dz = z / l; }
+    this.fx.beam(this.col, w3.x, w3.y, w3.z, dx, dy, dz, def.laser, first);
+  }
 
   /** Sounds of hands at work, and steam off hot barrels. */
   private working(dt: number): void {

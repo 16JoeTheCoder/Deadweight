@@ -143,6 +143,8 @@ export class Menu {
       button('Back', () => this.back(), 'big'),
     );
     keys.append(el('h2', '', 'Controls'), el('p', '', 'Click a key, then press the new one. Ctrl and Esc cannot be used.'));
+    const lost = ACTION_LIST.filter((a) => !settings.binds[a]);
+    if (lost.length) keys.append(el('p', 'note', `No key yet: ${lost.map((a) => ACTIONS[a][0]).join('; ')}.`));
     for (const a of ACTION_LIST) {
       const row = el('div', 'row');
       const b = button(this.catching === a ? 'Press a key' : keyName(settings.binds[a]), () => { this.catching = a; this.note = ''; this.render(); }, this.catching === a ? 'key wait' : 'key');
