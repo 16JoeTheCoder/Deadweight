@@ -1,6 +1,6 @@
 // Multiplayer plumbing, independent of any real network: wire format, server host, client session
 // (prediction, reconciliation, interpolation) and an in-process link with fake latency and loss.
-import { Ev, FULL_BODY_MASK, Move, PREDICTED, Rope, originOf, setOrigin, type Cmd, type GameEvent } from './contracts.ts';
+import { allied, Ev, FULL_BODY_MASK, Move, PREDICTED, Rope, originOf, setOrigin, type Cmd, type GameEvent } from './contracts.ts';
 import { Targets } from './aim.ts';
 import { Collider, type Level } from './collide.ts';
 import { clamp, lerp, lerpAngle, nextSeed, rand } from './math.ts';
@@ -578,7 +578,7 @@ export class ClientSession implements PlayerEnv {
     for (const r of this.remotes.values()) {
       if (!r.view.present || out.n === out.list.length || !viewAt(r, this.seeAt, v) || !v.alive) continue;
       const t = out.list[out.n++];
-      t.id = r.view.id; t.foe = v.team !== this.team; t.mass = v.mass;
+      t.id = r.view.id; t.foe = !allied(v.team, this.team); t.mass = v.mass;
       t.x = v.x; t.y = v.y; t.z = v.z; t.vx = v.vx; t.vy = v.vy; t.vz = v.vz;
       t.yaw = v.yaw; t.pitch = v.pitch; t.move = v.move; t.height = v.height; t.mask = v.mask; t.cover = v.cover; t.peek = v.peek; t.lean = v.lean;
     }

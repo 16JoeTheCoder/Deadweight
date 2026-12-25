@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { box, type Brush, type Level } from '../collide.ts';
 import { castBody } from '../aim.ts';
 import { Btn, Ev, LimbBit, bitIndex } from '../contracts.ts';
-import { faint, isDown, partState } from '../player.ts';
+import { faint, isDown, partState, newPlayerState, STATE_KEYS, STATE_U32, copyState, roundState } from '../player.ts';
 import { eyeX } from '../poses.ts';
 import { BODY, COMBAT, MOVE } from '../tuning.ts';
 import { World, newCmd } from '../world.ts';
@@ -114,4 +114,13 @@ test('the torso never comes off, and is the end of the body', () => {
     r.w.damage(r.p, 99, bit, 101, 0, 1, 0, 0, 0, 1, 0);
     assert.ok(!r.s.alive && r.s.mask & LimbBit.TORSO);
   }
+});
+
+test('rounding and copying the state leave out no field', () => {
+  const a = newPlayerState(), b = newPlayerState();
+  STATE_KEYS.forEach((k, i) => { a[k] = i < STATE_KEYS.length - STATE_U32 ? 0.1 + i : i + 1; });
+  copyState(b, a);
+  assert.deepEqual(b, a);
+  roundState(a);
+  STATE_KEYS.forEach((k, i) => assert.equal(a[k], i < STATE_KEYS.length - STATE_U32 ? Math.fround(0.1 + i) : i + 1, k));
 });

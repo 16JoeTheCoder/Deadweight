@@ -1,6 +1,6 @@
 // The authoritative game: every player, bullet and loose limb. Only a server runs this.
 import {
-  Btn, Ev, FULL_BODY_MASK, LIMB_COUNT, LimbBit, PARENT_LIMB, bitIndex, isPlate, originOf, setOrigin, type Cmd, type GameEvent,
+  Btn, Ev, FULL_BODY_MASK, LIMB_COUNT, LimbBit, PARENT_LIMB, allied, bitIndex, isPlate, machine, originOf, setOrigin, type Cmd, type GameEvent,
 } from './contracts.ts';
 import { Collider, newTrace, type Level } from './collide.ts';
 import { Targets, bodyHit, castBody } from './aim.ts';
@@ -36,6 +36,12 @@ export interface Part {
   changed: number;
 }
 
+export interface Noise { x: number; y: number; z: number; range: number; who: number; team: number; dx: number; dy: number; dz: number }
+/** Metres at which things other than shots and steps are heard. */
+const HEARD: Record<number, number> = { [Ev.LAND]: 12, [Ev.SLIDE]: 14, [Ev.ROPE_HIT]: 22, [Ev.KICK]: 12, [Ev.RELOAD]: 9, [Ev.TEAR]: 25, [Ev.SEVER]: 14, [Ev.DOWN]: 12 };
+/** How far a gun is heard, from its decibels: about 95 m bare, 30 m through a suppressor. */
+export const earshot = (db: number): number => Math.max(15, Math.min(110, 95 * 2 ** ((db - 164) / 14)));
+
 export interface Player {
   id: number;
   team: number;
@@ -53,6 +59,8 @@ export interface Player {
   tough: number; armour: number;
   /** Seconds spent resting at a locker; who last drew blood. */
   rest: number; hurtBy: number;
+  /** Tick it died. */
+  fell: number;
   /** Rifle, long gun, sidearm, as this body carries them. */
   guns: readonly WeaponDef[];
   loadout: Loadout;
@@ -97,10 +105,17 @@ export class World implements PlayerEnv {
   readonly rules: Rules = { shoot: false, hurt: true, jams: true, heat: true };
   /** In a mode with enemies, guns change only at a locker or a spawn. */
   freeGuns = true;
+  /** Bodies come back by themselves; otherwise the mode decides. */
+  autoRespawn = true;
   get guns(): readonly WeaponDef[] { return this.actor.guns; }
   get team(): number { return this.actor.team; }
   bodies = new Float64Array(64 * 4);
   bodyCount = 0;
+  /** Things loud enough to hear, for whoever listens: a ring, `noiseCount` is the number of the next one. */
+  readonly noises: Noise[] = Array.from({ length: 128 }, () => ({ x: 0, y: 0, z: 0, range: 0, who: -1, team: -1, dx: 0, dy: 0, dz: 0 }));
+  noiseCount = 0;
+  /** Discrete requests the world does not handle itself (orders, taking over). */
+  onOp: ((p: Player, op: number, arg: number) => void) | null = null;
   private actor!: Player;
   private rewind = 0;
   private catchUp = 0;
@@ -125,7 +140,7 @@ export class World implements PlayerEnv {
     let id = 0;
     while (used.has(id)) id++;
     const p: Player = {
-      id, team, s: newPlayerState(), cmd: newCmd(), integrity: new Float64Array(LIMB_COUNT), spawn, brain, dummy, mass: COMBAT.bodyMass, tough: 1, armour: 1, rest: 0, hurtBy: id, guns: STOCK_LOADOUT.guns, loadout: STOCK_LOADOUT, equipped: this.tick, wants: null,
+      id, team, s: newPlayerState(), cmd: newCmd(), integrity: new Float64Array(LIMB_COUNT), spawn, brain, dummy, mass: COMBAT.bodyMass, tough: 1, armour: 1, rest: 0, hurtBy: id, fell: 0, guns: STOCK_LOADOUT.guns, loadout: STOCK_LOADOUT, equipped: this.tick, wants: null,
       hist: new Float64Array(HN * HF),
     };
     p.s.rng = (id * 7919 + 17) >>> 0;
@@ -209,12 +224,21 @@ export class World implements PlayerEnv {
     const e = this.events[this.eventCount++ % EVENTS];
     e.type = type; e.tick = this.tick; e.who = who; e.other = other; e.bits = bits; e.value = value;
     e.x = x; e.y = y; e.z = z; e.yaw = yaw; e.pitch = pitch;
+    const loud = type === Ev.FIRE ? 0 : type === Ev.STEP ? (value > 6 ? 16 : value > 3 ? 7 : 0) : HEARD[type] ?? 0;
+    if (loud) this.noise(x, y, z, loud, who);
+  }
+  /** `d`: the direction of a shot, so those it passes know they are being shot at. */
+  noise(x: number, y: number, z: number, range: number, who: number, dx = 0, dy = 0, dz = 0): void {
+    const n = this.noises[this.noiseCount++ % this.noises.length];
+    n.x = x; n.y = y; n.z = z; n.range = range; n.who = who; n.team = this.byId(who)?.team ?? -1; n.dx = dx; n.dy = dy; n.dz = dz;
   }
 
   fire(s: PlayerState, seed: number, yaw: number, pitch: number, spread: number): void {
     const p = this.actor;
     const ex = eyeX(s), ey = s.y + s.eye, ez = eyeZ(s);
     this.event(Ev.FIRE, p.id, s.weapon, seed, spread, ex, ey, ez, yaw, pitch);
+    const cp = Math.cos(pitch);
+    this.noise(ex, ey, ez, earshot(p.guns[s.weapon].noise), p.id, Math.sin(yaw) * cp, -Math.sin(pitch), Math.cos(yaw) * cp);
     const n = this.bullets.shoot(p.id, s.weapon, p.guns[s.weapon], seed, ex, ey, ez, yaw, pitch, spread);
     // Catch the new shot up through the past the shooter was looking at.
     for (let k = this.bullets.count - 1, end = this.bullets.count - n; k >= end; k--) {
@@ -224,6 +248,11 @@ export class World implements PlayerEnv {
       if (!alive) this.bullets.remove(k);
     }
   }
+
+  /** What one body sees right now, outside its own step. */
+  lookFrom(p: Player): Targets { this.actor = p; this.seenFor = -1; this.rewind = 0; return this.see(); }
+  /** Height of the ground below a point. */
+  floor(x: number, y: number, z: number): number { this.col.sweep(x, y, z, 0, -40, 0, 0, 0, tr); return tr.brush < 0 ? y : y - 40 * tr.t; }
 
   /** Everyone but the acting player, rewound to what they saw. Built at most once per command. */
   see(): Targets {
@@ -235,7 +264,7 @@ export class World implements PlayerEnv {
       if (p === me || out.n === out.list.length || !this.loadPose(p, this.rewind)) continue;
       const t = out.list[out.n++];
       Object.assign(t, this.pose);
-      t.id = p.id; t.foe = p.team !== me.team; t.mass = p.mass;
+      t.id = p.id; t.foe = !allied(p.team, me.team); t.mass = p.mass;
       t.vx = p.s.vx; t.vy = p.s.vy; t.vz = p.s.vz;
     }
     return out;
@@ -322,8 +351,8 @@ export class World implements PlayerEnv {
     const v: Player | null = this.hitPlayer as Player | null;
     if (!v) return false;
     const w = (this.byId(owner)?.guns ?? WEAPONS)[b.weapon[i]], sp = Math.hypot(b.vx[i], b.vy[i], b.vz[i]);
-    const team = this.byId(owner)?.team;
-    if (team !== v.team) {
+    const team = this.byId(owner)?.team ?? -1;
+    if (!allied(team, v.team)) {
       this.damage(v, owner, this.hitBit, w.damage, px + dx * best, py + dy * best, pz + dz * best, b.vx[i] / sp, b.vy[i] / sp, b.vz[i] / sp, w.push * 0.4);
     }
     return true;
@@ -361,6 +390,7 @@ export class World implements PlayerEnv {
   kill(p: Player, by: number): void {
     const s = p.s;
     s.alive = 0;
+    p.fell = this.tick;
     s.respawnT = COMBAT.respawn;
     this.event(Ev.DEATH, p.id, by, 0, 0, s.x, s.y, s.z, s.yaw, 0);
   }
@@ -409,7 +439,7 @@ export class World implements PlayerEnv {
     for (const p of this.players) {
       const s = p.s;
       // Only robots pull themselves back together.
-      if (!s.recalling || p.team !== 0) continue;
+      if (!s.recalling || !machine(p.team)) continue;
       if (!s.alive || s.charge <= 0) { s.recalling = 0; continue; }
       let pulling = false;
       for (const q of this.parts) {
@@ -474,6 +504,7 @@ export class World implements PlayerEnv {
           const into = q.vx * tr.nx + q.vy * tr.ny + q.vz * tr.nz;
           const e = q.mode === PartMode.RECALL ? 1 : 1.35;
           q.vx -= tr.nx * into * e; q.vy -= tr.ny * into * e; q.vz -= tr.nz * into * e;
+          if (q.mode === PartMode.LOOSE && into < -3) this.noise(q.x, q.y, q.z, 14, -1);
           if (tr.ny > 0.7 && q.mode === PartMode.LOOSE) { q.vx *= 0.82; q.vz *= 0.82; }
           if (q.mode === PartMode.FLIGHT) { q.mode = PartMode.LOOSE; q.by = -1; q.vx *= 0.3; q.vy *= 0.3; q.vz *= 0.3; }
           if (tr.ny > 0.7 && q.mode === PartMode.LOOSE && Math.hypot(q.vx, q.vy, q.vz) < 0.5) { q.mode = PartMode.REST; q.vx = q.vy = q.vz = 0; q.changed = this.tick; break; }
@@ -492,7 +523,7 @@ export class World implements PlayerEnv {
     if (sp < MAGNET.minImpactSpeed) return;
     const me = this.byId(q.by);
     for (const p of this.players) {
-      if (p.id === q.by || !p.s.alive || p.team === me?.team || ((p.id < 32 ? q.hitLo : q.hitHi) >>> (p.id & 31)) & 1) continue;
+      if (p.id === q.by || !p.s.alive || allied(p.team, me?.team ?? -1) || ((p.id < 32 ? q.hitLo : q.hitHi) >>> (p.id & 31)) & 1) continue;
       const s = p.s;
       if (segSeg(q.x, q.y, q.z, q.vx * DT, q.vy * DT, q.vz * DT, s.x, s.y + 0.3, s.z, s.x, s.y + s.height - 0.3, s.z, hitT) > 0.55 * 0.55) continue;
       if (p.id < 32) q.hitLo |= 1 << p.id; else q.hitHi |= 1 << (p.id - 32);
@@ -513,7 +544,7 @@ export class World implements PlayerEnv {
     this.rewind = Math.max(0, Math.min(NET.maxRewindTicks, Math.round(rewind)));
     if (!p.s.alive) {
       p.s.respawnT -= DT;
-      if (p.s.respawnT <= 0) this.respawn(p);
+      if (p.s.respawnT <= 0 && this.autoRespawn) this.respawn(p);
     }
     let n = 0;
     for (const o of this.players) {
@@ -524,6 +555,7 @@ export class World implements PlayerEnv {
     }
     this.bodyCount = n;
     stepPlayer(p.s, cmd, this);
+    if (cmd.op) this.onOp?.(p, cmd.op, cmd.opArg);
     if (p.s.alive && isDown(p.s)) this.drained(p); else if (p.s.alive) p.s.respawnT = 0;
     if (p.s.y < -12 || Math.abs(p.s.x) > BOUNDS || Math.abs(p.s.z) > BOUNDS) this.respawn(p);
   }
@@ -531,7 +563,7 @@ export class World implements PlayerEnv {
   /** Out of blood: dead. A machine only stops, and has a while for somebody to start it again. */
   private drained(p: Player): void {
     const s = p.s;
-    if (p.team !== 0) { this.kill(p, p.hurtBy); return; }
+    if (!machine(p.team)) { this.kill(p, p.hurtBy); return; }
     if (s.respawnT <= 0) { s.respawnT = BODY.down; this.event(Ev.DOWN, p.id, p.hurtBy, 0, 0, s.x, s.y, s.z, s.yaw, 0); }
     s.respawnT -= DT;
     if (s.respawnT <= 0) this.kill(p, p.hurtBy);
@@ -580,7 +612,7 @@ export const Brains = {
       if (!w.rules.shoot || !s.alive) return;
       let foe: Player | null = null, near = 60;
       for (const o of w.players) {
-        if (o.team === p.team || !o.s.alive) continue;
+        if (allied(o.team, p.team) || !o.s.alive) continue;
         const d = Math.hypot(o.s.x - s.x, o.s.y - s.y, o.s.z - s.z);
         if (d < near && w.col.clear(s.x, s.y + s.eye, s.z, o.s.x, o.s.y + o.s.height * 0.7, o.s.z)) { near = d; foe = o; }
       }

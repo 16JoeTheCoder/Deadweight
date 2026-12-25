@@ -82,11 +82,42 @@ export function newPlayerState(): PlayerState {
 }
 
 export function copyState(to: PlayerState, from: PlayerState): void {
-  for (let i = 0; i < KEYS.length; i++) to[KEYS[i]] = from[KEYS[i]];
+  to.x = from.x; to.y = from.y; to.z = from.z; to.vx = from.vx; to.vy = from.vy; to.vz = from.vz; to.yaw = from.yaw;
+  to.pitch = from.pitch; to.move = from.move; to.height = from.height; to.eye = from.eye; to.grounded = from.grounded; to.gnx = from.gnx; to.gny = from.gny;
+  to.gnz = from.gnz; to.crouched = from.crouched; to.cam = from.cam; to.stun = from.stun; to.coyote = from.coyote; to.jumpBuf = from.jumpBuf; to.slideCd = from.slideCd;
+  to.fall = from.fall; to.landSpeed = from.landSpeed; to.sinceLand = from.sinceLand; to.sinceJump = from.sinceJump; to.stride = from.stride; to.wnx = from.wnx; to.wnz = from.wnz;
+  to.wtx = from.wtx; to.wtz = from.wtz; to.wsgn = from.wsgn; to.wspd = from.wspd; to.wtime = from.wtime; to.wturn = from.wturn; to.wlock = from.wlock;
+  to.lnx = from.lnx; to.lnz = from.lnz; to.wcoyote = from.wcoyote; to.mt = from.mt; to.mdur = from.mdur; to.m0x = from.m0x; to.m0y = from.m0y;
+  to.m0z = from.m0z; to.m1x = from.m1x; to.m1y = from.m1y; to.m1z = from.m1z; to.mvx = from.mvx; to.mvz = from.mvz; to.rope = from.rope;
+  to.rx = from.rx; to.ry = from.ry; to.rz = from.rz; to.rgx = from.rgx; to.rgy = from.rgy; to.rgz = from.rgz; to.rt = from.rt;
+  to.rlen = from.rlen; to.rcd = from.rcd; to.rwho = from.rwho; to.rbit = from.rbit; to.rticks = from.rticks; to.rtap = from.rtap; to.rtear = from.rtear;
+  to.boost = from.boost; to.rwait = from.rwait; to.weapon = from.weapon; to.nextWeapon = from.nextWeapon; to.switchT = from.switchT; to.ammo0 = from.ammo0; to.ammo1 = from.ammo1;
+  to.ammo2 = from.ammo2; to.fireCd = from.fireCd; to.reloadT = from.reloadT; to.ads = from.ads; to.sprintT = from.sprintT; to.recP = from.recP; to.recY = from.recY;
+  to.sinceShot = from.sinceShot; to.kickCd = from.kickCd; to.act = from.act; to.actT = from.actT; to.trig = from.trig; to.spray = from.spray; to.heat0 = from.heat0;
+  to.heat1 = from.heat1; to.heat2 = from.heat2; to.hot = from.hot; to.jam = from.jam; to.armHurt = from.armHurt; to.legHurt = from.legHurt; to.torsoHurt = from.torsoHurt;
+  to.fluid = from.fluid; to.power = from.power; to.cover = from.cover; to.peek = from.peek; to.lean = from.lean; to.load = from.load; to.charge = from.charge;
+  to.chargeWait = from.chargeWait; to.magHeld = from.magHeld; to.recalling = from.recalling; to.alive = from.alive; to.respawnT = from.respawnT; to.prev = from.prev; to.rng = from.rng;
+  to.mask = from.mask; to.parts = from.parts; to.gear = from.gear; to.on = from.on; to.foreign = from.foreign; to.from0 = from.from0; to.from1 = from.from1;
 }
 /** Round to what the wire carries, so a replay from a received state matches the server bit for bit. */
-function roundState(s: PlayerState): void {
-  for (let i = 0; i < KEYS.length - STATE_U32; i++) s[KEYS[i]] = Math.fround(s[KEYS[i]]);
+export function roundState(s: PlayerState): void {
+  // Written out because looking fields up by name was a sixth of all server time. body.test.ts checks that none is missing.
+  const f = Math.fround;
+  s.x = f(s.x); s.y = f(s.y); s.z = f(s.z); s.vx = f(s.vx); s.vy = f(s.vy); s.vz = f(s.vz); s.yaw = f(s.yaw);
+  s.pitch = f(s.pitch); s.move = f(s.move); s.height = f(s.height); s.eye = f(s.eye); s.grounded = f(s.grounded); s.gnx = f(s.gnx); s.gny = f(s.gny);
+  s.gnz = f(s.gnz); s.crouched = f(s.crouched); s.cam = f(s.cam); s.stun = f(s.stun); s.coyote = f(s.coyote); s.jumpBuf = f(s.jumpBuf); s.slideCd = f(s.slideCd);
+  s.fall = f(s.fall); s.landSpeed = f(s.landSpeed); s.sinceLand = f(s.sinceLand); s.sinceJump = f(s.sinceJump); s.stride = f(s.stride); s.wnx = f(s.wnx); s.wnz = f(s.wnz);
+  s.wtx = f(s.wtx); s.wtz = f(s.wtz); s.wsgn = f(s.wsgn); s.wspd = f(s.wspd); s.wtime = f(s.wtime); s.wturn = f(s.wturn); s.wlock = f(s.wlock);
+  s.lnx = f(s.lnx); s.lnz = f(s.lnz); s.wcoyote = f(s.wcoyote); s.mt = f(s.mt); s.mdur = f(s.mdur); s.m0x = f(s.m0x); s.m0y = f(s.m0y);
+  s.m0z = f(s.m0z); s.m1x = f(s.m1x); s.m1y = f(s.m1y); s.m1z = f(s.m1z); s.mvx = f(s.mvx); s.mvz = f(s.mvz); s.rope = f(s.rope);
+  s.rx = f(s.rx); s.ry = f(s.ry); s.rz = f(s.rz); s.rgx = f(s.rgx); s.rgy = f(s.rgy); s.rgz = f(s.rgz); s.rt = f(s.rt);
+  s.rlen = f(s.rlen); s.rcd = f(s.rcd); s.rwho = f(s.rwho); s.rbit = f(s.rbit); s.rticks = f(s.rticks); s.rtap = f(s.rtap); s.rtear = f(s.rtear);
+  s.boost = f(s.boost); s.rwait = f(s.rwait); s.weapon = f(s.weapon); s.nextWeapon = f(s.nextWeapon); s.switchT = f(s.switchT); s.ammo0 = f(s.ammo0); s.ammo1 = f(s.ammo1);
+  s.ammo2 = f(s.ammo2); s.fireCd = f(s.fireCd); s.reloadT = f(s.reloadT); s.ads = f(s.ads); s.sprintT = f(s.sprintT); s.recP = f(s.recP); s.recY = f(s.recY);
+  s.sinceShot = f(s.sinceShot); s.kickCd = f(s.kickCd); s.act = f(s.act); s.actT = f(s.actT); s.trig = f(s.trig); s.spray = f(s.spray); s.heat0 = f(s.heat0);
+  s.heat1 = f(s.heat1); s.heat2 = f(s.heat2); s.hot = f(s.hot); s.jam = f(s.jam); s.armHurt = f(s.armHurt); s.legHurt = f(s.legHurt); s.torsoHurt = f(s.torsoHurt);
+  s.fluid = f(s.fluid); s.power = f(s.power); s.cover = f(s.cover); s.peek = f(s.peek); s.lean = f(s.lean); s.load = f(s.load); s.charge = f(s.charge);
+  s.chargeWait = f(s.chargeWait); s.magHeld = f(s.magHeld); s.recalling = f(s.recalling); s.alive = f(s.alive); s.respawnT = f(s.respawnT);
 }
 
 export interface Rules { shoot: boolean; hurt: boolean; jams: boolean; heat: boolean }

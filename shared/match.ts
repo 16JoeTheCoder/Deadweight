@@ -1,6 +1,8 @@
 // One running game on the server side: level, world, host and the control messages a menu or a test may send.
 // The browser runs it in a worker (client/src/host.worker.ts); Node tests run it directly.
-import { LIMB_NAMES, LimbBit } from './contracts.ts';
+import { isDown } from './player.ts';
+import { Skirmish } from './skirmish.ts';
+import { LIMB_NAMES, LimbBit, Op } from './contracts.ts';
 import type { Level } from './collide.ts';
 import { COMPOUND } from './compound.ts';
 import { YARD } from './yard.ts';
@@ -9,8 +11,8 @@ import type { Rules } from './player.ts';
 import { DT, TICK_HZ, TUNING } from './tuning.ts';
 import { Brains, World, type Player } from './world.ts';
 
-export type Mode = 'range' | 'yard' | 'sandbox';
-export const MODES: readonly Mode[] = ['range', 'yard', 'sandbox'];
+export type Mode = 'range' | 'yard' | 'sandbox' | 'skirmish';
+export const MODES: readonly Mode[] = ['range', 'yard', 'sandbox', 'skirmish'];
 export type DummyKind = 'still' | 'walking' | 'armoured';
 export const levelOf = (mode: Mode): Level => (mode === 'yard' ? YARD : COMPOUND);
 
@@ -18,6 +20,7 @@ export interface MatchOptions {
   mode: Mode; rttMs: number; lossPct: number;
   /** Load-test bodies, instead of the mode's own. */
   bots: number;
+  seed?: number;
   rules: Partial<Rules>;
   /** Numbers of `TUNING` that differ from the shipped ones. */
   tuning: Record<string, Record<string, number>>;
@@ -43,6 +46,7 @@ export class Match {
   readonly link: Loopback;
   readonly mode: Mode;
   now = 0;
+  readonly skirmish: Skirmish | null = null;
 
   constructor(o: MatchOptions) {
     this.mode = o.mode;
@@ -53,10 +57,28 @@ export class Match {
     this.link = new Loopback(o.rttMs / 2000, o.lossPct / 100);
     this.host.join(this.link.server, 0, level.spawn);
     if (o.bots) for (let i = 0; i < o.bots; i++) w.add(i % 2 ? 1 : 2, { x: -8 + (i % 8) * 2.6, y: 0, z: -7 + (i % 3) * 3 + (i >> 3) * 5, yaw: 0 }, endless);
+    else if (o.mode === 'skirmish') { this.skirmish = new Skirmish(w, this.host.clients[0].player, o.seed ?? 1); w.onOp = this.orders(w.onOp!); }
     else if (o.mode !== 'sandbox') level.dummies.forEach((d, i) => w.add(1, d, Brains.dummy(i === 2), true));
   }
 
+  /** Orders go to the squads; taking over another body goes through the host. */
+  private orders(next: NonNullable<World['onOp']>): NonNullable<World['onOp']> {
+    return (p, op, arg) => { if (op === Op.TAKE_OVER) this.takeOver(p); else next(p, op, arg); };
+  }
+  /** The next living machine becomes the player's; the old body gets its mind when it returns. */
+  private takeOver(p: Player): void {
+    const c = this.host.clients.find((q) => q.player === p), sk = this.skirmish;
+    if (!c || !sk || p.s.alive) return;
+    const q = sk.squads[0], m = q.minds.find((n) => n.p.s.alive && !isDown(n.p.s));
+    if (!m) return;
+    q.drop(m.p.id);
+    this.host.possess(c, m.p);
+    q.add(p, sk.nav, 0.85).leash = 9;
+    q.followed = sk.squads[1].followed = m.p;
+  }
+
   tick(): void {
+    this.skirmish?.tick();
     this.host.tick(this.now);
     this.now += DT;
   }
@@ -65,7 +87,7 @@ export class Match {
     const w = this.world, me = this.host.clients[0].player;
     switch (m.k) {
       case 'rules': Object.assign(w.rules, m.rules); break;
-      case 'respawn': w.respawn(me); break;
+      case 'respawn': if (w.autoRespawn) w.respawn(me); break;
       case 'reset': for (const p of w.players) w.respawn(p); break;
       case 'clear': for (const p of [...w.players]) if (p !== me) w.remove(p.id); break;
       case 'dummy': {

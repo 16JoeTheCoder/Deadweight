@@ -1,0 +1,105 @@
+// Skirmish: your machines and a fireteam against waves of people, with a locker to go back to.
+import { Ev, FIRETEAM, Op, allied } from './contracts.ts';
+import { PRESETS, STOCK, encode, loadout, type Loadout } from './gunsmith.ts';
+import { nextSeed, rand } from './math.ts';
+import { Nav } from './nav.ts';
+import { Squad, command } from './squad.ts';
+import { DT, TICK_HZ } from './tuning.ts';
+import type { Player, World } from './world.ts';
+
+/** What `Ev.MODE` carries: phase in `value`, wave in `bits`, enemies left in `other`, seconds to the next phase in `x`, waves in all in `y`. */
+export const Phase = { READY: 0, FIGHT: 1, PAUSE: 2, WON: 3, LOST: 4 } as const;
+const WAVES = [5, 7, 9, 11, 14], CAP = 16, FRIENDS = 3, FIRETEAM_SIZE = 4;
+
+const kit = (long: number, other: number): Loadout => loadout([encode(PRESETS[long].build), encode(PRESETS[other].build), encode(STOCK[2])])!;
+const KITS = [kit(3, 6), kit(3, 6), kit(4, 6), kit(5, 6)];
+
+export class Skirmish {
+  readonly w: World;
+  readonly nav: Nav;
+  /** The player's machines, the fireteam, then two enemy squads. */
+  readonly squads: Squad[];
+  wave = 0;
+  phase: number = Phase.READY;
+  private timer = 8;
+  private left = -1;
+  private owed = 0;
+  private seed: number;
+  skill = 0.62;
+  /** The body the player drives: respawns and "all lost" look at the whole team. */
+  onLost: ((p: Player) => boolean) | null = null;
+
+  constructor(w: World, me: Player, seed: number) {
+    this.w = w; this.seed = nextSeed(seed);
+    this.nav = new Nav(w.level, w.col);
+    w.freeGuns = false;
+    w.autoRespawn = false;
+    this.squads = [new Squad(seed + 1, true), new Squad(seed + 2, true), new Squad(seed + 3), new Squad(seed + 4)];
+    for (let i = 0; i < FRIENDS; i++) this.squads[0].add(w.add(0, this.beside(me.spawn, i)), this.nav, 0.85);
+    for (let i = 0; i < FIRETEAM_SIZE; i++) this.squads[1].add(w.add(FIRETEAM, this.beside(me.spawn, i + FRIENDS)), this.nav, 0.7);
+    for (const q of this.squads.slice(0, 2)) q.order(w, Op.ORDER_FOLLOW, 0, 0, 0, -1, me);
+    w.onOp = (p, op, arg) => { if (op >= Op.ORDER_MOVE && op <= Op.ORDER_RECOVER) command(w, this.squads.slice(0, 2), p, op, arg); };
+    this.tell();
+  }
+  private rnd(): number { this.seed = nextSeed(this.seed); return rand(this.seed); }
+  private beside(s: Player['spawn'], i: number): Player['spawn'] { return { x: s.x + (i % 4) * 1.4 - 2.1, y: s.y, z: s.z - 1.5 - Math.floor(i / 4) * 1.5, yaw: s.yaw }; }
+  private get foes(): number { let n = 0; for (const p of this.w.players) n += Number(p.team === 1 && p.s.alive === 1); return n; }
+  private tell(): void { this.w.event(Ev.MODE, 0, Math.min(255, Math.max(0, this.left)), this.wave, this.phase, Math.max(0, this.timer), WAVES.length, 0, 0, 0); }
+
+  /** Somewhere to walk in from: far from everyone on our side and out of their sight. */
+  private entry(): Player['spawn'] | null {
+    const { nav, w } = this, home = nav.region[Math.max(0, nav.nearest(w.level.spawn.x, w.level.spawn.y, w.level.spawn.z))];
+    for (let tries = 0; tries < 60; tries++) {
+      const i = Math.floor(this.rnd() * nav.n);
+      if (nav.region[i] !== home) continue;
+      let ok = true;
+      for (const p of w.players) {
+        const dx = p.s.x - nav.x[i], dz = p.s.z - nav.z[i], d = Math.hypot(dx, dz);
+        if (allied(p.team, 0) ? p.s.alive && (d < 28 || (d < 80 && w.col.clear(p.s.x, p.s.y + 1.7, p.s.z, nav.x[i], nav.y[i] + 1.5, nav.z[i]))) : p.s.alive && d < 1.2) { ok = false; break; }
+      }
+      if (ok) return { x: nav.x[i], y: nav.y[i], z: nav.z[i], yaw: Math.atan2(-nav.x[i], -nav.z[i]) };
+    }
+    return null;
+  }
+  private bring(): void {
+    const at = this.entry();
+    if (!at) return;
+    const { w } = this, gone = w.players.find((p) => p.team === 1 && !p.s.alive && w.tick - p.fell > TICK_HZ * 6);
+    const q = this.squads[2 + (this.owed & 1)];
+    if (gone) { for (const s of this.squads) s.drop(gone.id); w.remove(gone.id); }
+    const p = w.add(1, at), skill = this.skill * (1 + this.wave * 0.06);
+    w.equip(p, KITS[Math.floor(this.rnd() * KITS.length)]);
+    const m = q.add(p, this.nav, skill);
+    // They came for a reason: roughly where the noise is.
+    const goal = w.players.find((o) => o.team === 0 && o.s.alive);
+    if (goal) { m.ox = goal.s.x + (this.rnd() - 0.5) * 14; m.oy = goal.s.y; m.oz = goal.s.z + (this.rnd() - 0.5) * 14; m.oddAt = w.tick; }
+    this.owed--;
+  }
+
+  /** Before the world steps. */
+  tick(): void {
+    const { w } = this;
+    for (const q of this.squads) q.update(w);
+    this.squads[0].keepUp(); this.squads[1].keepUp();
+    if (this.phase >= Phase.WON) return;
+    if (this.phase !== Phase.FIGHT) {
+      const before = Math.ceil(this.timer);
+      this.timer -= DT;
+      if (this.timer <= 0) { this.wave++; this.owed = WAVES[this.wave - 1]; this.phase = Phase.FIGHT; this.timer = 0; } else if (Math.ceil(this.timer) !== before && before <= 5) this.tell();
+    } else {
+      if (this.owed > 0 && w.tick % 20 === 0 && this.foes < CAP) this.bring();
+      // Stragglers come looking, so a wave always ends.
+      if (w.tick % (TICK_HZ * 20) === 0) for (const q of this.squads.slice(2)) for (const m of q.minds) if (m.target < 0) { const o = w.players.find((p) => allied(p.team, 0) && p.s.alive); if (o) { m.ox = o.s.x; m.oy = o.s.y; m.oz = o.s.z; m.oddAt = w.tick; } }
+    }
+    const left = this.phase === Phase.FIGHT ? this.owed + this.foes : 0;
+    if (this.phase === Phase.FIGHT && left === 0) {
+      this.phase = this.wave === WAVES.length ? Phase.WON : Phase.PAUSE;
+      this.timer = this.phase === Phase.PAUSE ? 18 : 0;
+      this.left = 0;
+      // The dead of our side are replaced at the locker while it is quiet.
+      if (this.phase === Phase.PAUSE) for (const p of w.players) if (allied(p.team, 0) && !p.s.alive) w.respawn(p);
+      this.tell();
+    } else if (left !== this.left) { this.left = left; this.tell(); }
+    if (!w.players.some((p) => p.team === 0 && p.s.alive)) { this.phase = Phase.LOST; this.tell(); }
+  }
+}
