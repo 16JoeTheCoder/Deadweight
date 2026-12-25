@@ -92,6 +92,12 @@ export class Mind {
     this.tactics = new Tactics(brain ?? brainFor(this.robot));
     this.yaw = p.spawn.yaw;
   }
+  /** For the F9 view: the way ahead, and what it is about. */
+  plan() {
+    const way: number[] = [], { nav, path } = this;
+    if (this.walking && path.state === 2) for (let i = this.step; i < path.length; i++) { const n = path.nodes[i]; way.push(nav.x[n], nav.y[n], nav.z[n]); }
+    return { id: this.p.id, way, role: this.role, cover: this.cover, target: this.target, settled: this.settled };
+  }
   private rnd(): number { this.seed = nextSeed(this.seed); return rand(this.seed); }
   get kind() { return this.robot ? KIND.robot : KIND.human; }
   /** Forget everything: a new body, a new fight. */

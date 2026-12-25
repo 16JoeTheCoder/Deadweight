@@ -131,6 +131,7 @@ export class Match {
   /** The truth about everyone, for tests. */
   report() {
     return {
+      minds: this.skirmish?.squads.flatMap((q) => q.minds.map((m) => m.plan())) ?? [],
       tick: this.world.tick, seconds: round(this.world.tick / TICK_HZ),
       bodies: this.world.players.map((p) => ({
         id: p.id, team: p.team, pos: [p.s.x, p.s.y, p.s.z].map(round), move: p.s.move, fluid: round(p.s.fluid), parts: p.s.parts, integrity: Array.from(p.integrity, (n) => Math.round(n)), cover: p.s.cover, peek: round(p.s.peek), alive: !!p.s.alive,

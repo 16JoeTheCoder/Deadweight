@@ -149,6 +149,31 @@ Resume from the first item not listed here.
 - Item 26 skipped: standing on each other needs moving floors in the prediction code, which is not cheap.
 - The level generator for Slice 5 came in early (`shared/gen`), because training on one map taught habits for one map.
 
+### Slice 4, checked
+- 125 tests. The new ones cover a planted arm, a lent leg, a carried friend at 100 ms and 5% loss, stolen limbs, rockets and whole skirmishes. The two timing tests pass alone but can fail when the machine is busy with other work.
+- In the browser: cover tucked and peeking, seen from outside; the F9 view of paths, cover points and where each fighter is going; lending with the owner's paint; a friend fetched 11 m by the grapple in one piece; a dry friend carried, put down and started again; a planted arm; a thrown head; a camera; the locker; every special enemy; an order that moved the squad 24 m in 5 s; winning and starting again. No console errors.
+- Squads left alone, with no orders, won 5 of 10 skirmishes on the compound. That stands in for "a competent player wins about half"; no person has played it yet.
+
+### Budgets (1280x720, High, RTX 3060)
+| | |
+|---|---|
+| Skirmish wave 5 | 60 fps, main thread 5.3 ms, graphics 3.9 ms, 165 draws |
+| Skirmish tick with all minds (22 bodies) | median 0.2 ms, 99 of 100 under 1.7 ms, one start-up tick of 28 ms on a busy machine |
+| Network, 24 bodies fighting | 17.9 KB/s down, 5.0 KB/s up |
+| Download | 9.7 MB |
+
+### Known
+- The minds beat "stand and shoot" in 61 to 71% of compound fights, not the 75% asked for. On unseen maps humans won 65 and lost 59 of 160, the rest undecided. Training is still running.
+- The longest a fighter was stuck, added up over a fight, was 6 s against a limit of 5.
+- Enemies do not aim at planted arms or thrown heads on purpose.
+- The rebuild frame for a head can be used more than once.
+- The laser beam is faint in daylight.
+- With 5% loss, an active minute gave 26 small corrections; none were seen in the two pictures taken.
+
+### Not checked
+- Any slower graphics card or a laptop, and any browser but Chromium.
+- Losing a skirmish on screen (the rule is tested without a screen).
+
 ## Slice 5 progress
 Resume from the first item not listed here.
 - Items 1 to 3 done: the world reaches 158 m each way, with a network test at the far corner; the compound is unchanged by hash; big levels are drawn in 50 m chunks, and only near ones cast shadows. Eight generated legs drew at 60 fps with 72 to 85 draws, no other bodies present.
