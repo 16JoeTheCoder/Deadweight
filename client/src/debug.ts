@@ -11,6 +11,7 @@ export function installDebug(game: Game): void {
   const reset = () => link.control({ k: 'reset' });
   const keys: Record<string, () => void> = {
     F1: () => sever('ARM_L'), F2: () => sever('ARM_R'), F3: () => sever('LEG_L'), F4: () => sever('LEG_R'), F6: nextPlate, F8: reset,
+    F9: () => { game.navShown = !game.navShown; },
     F10: () => { game.hud.showInfo = !game.hud.showInfo; },
     F7: () => link.control({ k: 'hurt', bit: LimbBit.TORSO, amount: 10 }),
   };
@@ -33,7 +34,7 @@ export function installDebug(game: Game): void {
     third: (on: boolean) => { game.third = on; },
     /** Watch the player from outside; null to stop. */
     orbit: (yaw: number | null, pitch = 0.15, distance = 3.2) => { game.orbit = yaw === null ? null : [yaw, pitch, distance]; },
-    sever, reset,
+    sever, reset, op: (op: number, arg = 0) => input.op(op, arg),
     hurt: (name: LimbName, amount: number) => link.control({ k: 'hurt', bit: LimbBit[name], amount }),
     shoot: (on: boolean) => link.control({ k: 'rules', rules: { shoot: on } }),
     net: (rttMs: number, lossPct = 0) => { link.control({ k: 'net', rttMs, lossPct }); },

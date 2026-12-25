@@ -1,3 +1,4 @@
+import { MODES, type Mode } from '@shared/match';
 import { loadAssets } from './assets';
 import { installDebug } from './debug';
 import { Game } from './game';
@@ -16,7 +17,7 @@ async function main(): Promise<void> {
   installDebug(game);
   const menu = new Menu(game), mode = q.get('mode');
   // Tests and links can skip the menu with ?mode=range, yard or sandbox.
-  if (mode === 'range' || mode === 'yard' || mode === 'sandbox') menu.play(mode); else menu.show('start');
+  if (MODES.includes(mode as Mode)) menu.play(mode as Mode); else menu.show('start');
   window.addEventListener('resize', () => stage.engine.resize());
   // Compile shaders first, so play does not start on a blank screen. Start anyway if one never gets ready.
   await Promise.race([stage.scene.whenReadyAsync(), new Promise((r) => setTimeout(r, 6000))]);

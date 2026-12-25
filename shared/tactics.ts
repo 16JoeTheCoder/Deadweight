@@ -3,7 +3,9 @@
 // Trained offline by shared/train/neat.ts; the game only ever reads the frozen result.
 import { BRAINS } from './brains.ts';
 
-export const In = { BIAS: 0, HURT: 1, PINNED: 2, GUNS: 3, FOES: 4, FRIENDS: 5, FAR: 6, STALE: 7, COVER: 8, AMMO: 9, ODDS: 10, COUNT: 11 } as const;
+export const In = { BIAS: 0, HURT: 1, PINNED: 2, GUNS: 3, FOES: 4, FRIENDS: 5, FAR: 6, STALE: 7, COVER: 8, AMMO: 9, ODDS: 10,
+  /** The ground itself, so the same habits work on maps nobody trained on: how far one sees from here, cover near me and near them, and who stands higher. */
+  OPEN: 11, CLUTTER: 12, THEIRS: 13, ABOVE: 14, COUNT: 15 } as const;
 export const Out = {
   RANGE: 0, REACH: 1, PEEK: 2, TUCK: 3, SHY: 4, BOLD: 5, LOW: 6, FOCUS: 7, STAY: 8, STALK: 9,
   /** One per play in `Play` (PIN to RUSH), read from the leader's network. */

@@ -5,6 +5,7 @@ import type { Game, Mode, DummyKind } from './game';
 import { ACTIONS, ACTION_LIST, GRAPPLE_STOCK, bind, canBind, keyName, resetBinds, save, settings, type Action } from './settings';
 
 const MODES: [Mode, string, string][] = [
+  ['skirmish', 'Skirmish', 'Your machines and a fireteam against five waves.'],
   ['range', 'Range', 'The desert compound with still targets. Nobody shoots.'],
   ['yard', 'Grapple Yard', 'Towers, gaps, overhangs and swing bars, with live tuning.'],
   ['sandbox', 'Sandbox', 'An empty compound. Add dummies one at a time.'],

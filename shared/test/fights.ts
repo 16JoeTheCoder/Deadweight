@@ -19,8 +19,8 @@ const maps = new Map<Level, { nav: Nav; home: Int32Array }>();
 function mapOf(level: Level): { nav: Nav; home: Int32Array } {
   let m = maps.get(level);
   if (!m) {
-    const nav = new Nav(level, new Collider(level.brushes)), region = nav.region[nav.nearest(level.spawn.x, level.spawn.y, level.spawn.z)], home: number[] = [];
-    for (let i = 0; i < nav.n; i++) if (nav.region[i] === region && nav.y[i] < 1.5 && Math.hypot(nav.x[i], nav.z[i]) < 60) home.push(i);
+    const nav = new Nav(level, new Collider(level.brushes)), can = nav.cameFrom(nav.nearest(level.spawn.x, level.spawn.y, level.spawn.z)), home: number[] = [];
+    for (let i = 0; i < nav.n; i++) if (can[i] && nav.byFoot[i] && nav.y[i] < 1.5 && Math.hypot(nav.x[i], nav.z[i]) < 60) home.push(i);
     maps.set(level, m = { nav, home: Int32Array.from(home) });
   }
   return m;

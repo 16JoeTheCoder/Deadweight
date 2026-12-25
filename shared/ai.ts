@@ -1,6 +1,7 @@
 // One fighter's senses, memory and decisions. A mind knows only what it saw, heard or was told,
 // and it acts only by filling in the same command a player sends.
 import { Act, Btn, Ev, LimbBit, Move, Op, allied, bitIndex, machine } from './contracts.ts';
+import { newTrace } from './collide.ts';
 import { clamp, nextSeed, rand, wrapAngle } from './math.ts';
 import { LinkKind, PathQuery, arrived, steer, type CoverPoint, type Nav } from './nav.ts';
 import { ammoOf, isDown } from './player.ts';
@@ -15,6 +16,7 @@ export const Bark = {
 } as const;
 export const Role = { FREE: 0, SUPPRESS: 1, FLANK: 2, ADVANCE: 3, HOLD: 4, FALLBACK: 5, FOLLOW: 6, MOVE: 7 } as const;
 
+const LOOKX = Array.from({ length: 8 }, (_, a) => Math.sin(a * 0.7854)), LOOKZ = Array.from({ length: 8 }, (_, a) => Math.cos(a * 0.7854)), around = newTrace();
 /** Ticks between two looks around. Each mind takes its own turn. */
 const LOOK = 6;
 const NEVER = -1e6;
@@ -216,6 +218,14 @@ export class Mind {
     i[In.BIAS] = 1; i[In.HURT] = this.hurt; i[In.PINNED] = this.pinned; i[In.GUNS] = Math.min(1, guns / 4); i[In.FOES] = Math.min(1.5, foes / 4); i[In.FRIENDS] = Math.min(1.5, near / 4);
     i[In.FAR] = k ? Math.min(1.5, Math.hypot(k.x - s.x, k.z - s.z) / 40) : 1.5; i[In.STALE] = k ? Math.min(1, (w.tick - k.at) / sec(12)) : 1;
     i[In.COVER] = this.settled && this.cover >= 0 ? 1 : 0; i[In.AMMO] = Math.min(1, ammoOf(s) / this.p.guns[s.weapon].mag); i[In.ODDS] = clamp((near + 1 - foes) / 4, -1, 1);
+    // Eight looks around: a street, a courtyard and a room are different fights.
+    let open = 0;
+    const x = eyeX(s), y = s.y + 1.4, z = eyeZ(s);
+    for (let a = 0; a < 8; a++) open += w.col.sweep(x, y, z, LOOKX[a] * 40, 0, LOOKZ[a] * 40, 0, 0, around).t;
+    i[In.OPEN] = open / 8;
+    i[In.CLUTTER] = Math.min(1, this.nav.coversNear(s.x, s.z, 12, this.near) / 30);
+    i[In.THEIRS] = k ? Math.min(1, this.nav.coversNear(k.x, k.z, 12, this.near) / 30) : 0;
+    i[In.ABOVE] = k ? clamp((s.y - k.y) / 5, -1, 1) : 0;
     this.tactics.think();
   }
 
@@ -341,11 +351,13 @@ export class Mind {
       return;
     }
     if (this.walking && !this.settled) this.replan();
-    if (this.oddAt > NEVER && this.hunt > 0 && (!this.walking || this.settled)) { 
+    if (this.oddAt > NEVER && this.hunt > 0 && (!this.walking || this.settled)) {
+      const held = this.settled && this.cover >= 0;
       this.leaveCover(); this.bark(w, Bark.NOISE, 12);
       const o = this.odd; o.x = this.ox; o.y = this.oy; o.z = this.oz;
       const off = Math.hypot(o.x - s.x, o.z - s.z);
-      if (off > 14 && this.hunt > 1 && !this.settled && this.takeBest(w, o)) return;
+      // From cover to cover, but never back and forth between two of them.
+      if (off > 14 && this.hunt > 1 && !held && this.takeBest(w, o)) return;
       // There, and nobody: look round the corners near it.
       if (off < 5) { this.hunt--; o.x += (this.rnd() - 0.5) * 30; o.z += (this.rnd() - 0.5) * 30; }
       if (!this.goTo(o.x, o.y, o.z)) this.hunt--;
@@ -480,6 +492,13 @@ export class Mind {
   /** Walk the path. Sets `mx`, `mz` (a world direction), or returns true when a special move has taken over the whole command. */
   private follow(w: World, c: Player['cmd']): boolean {
     this.mx = this.mz = 0;
+    if (this.hop > 0) {
+      // Wedged somewhere: hop off it, whichever way.
+      if (--this.hop === 0) this.goTo(this.gx, this.gy, this.gz);
+      this.mx = this.hopX; this.mz = this.hopZ;
+      if (this.hop % 20 > 14) c.buttons |= Btn.JUMP;
+      return false;
+    }
     const { path, nav } = this, s = this.p.s;
     if (!this.walking || path.state === 1) return false;
     if (path.state === 3 || path.state === 0) { this.walking = false; this.leaveCover(); this.decideAt = Math.max(this.decideAt, w.tick + sec(0.5)); return false; }
@@ -500,12 +519,18 @@ export class Mind {
     // Getting nowhere: try again from here, then give up on this place.
     if (++this.markT % 60 === 0) {
       const moved = Math.hypot(s.x - this.wasX, s.z - this.wasZ) + Math.abs(s.y - this.wasY);
-      if (moved < 0.5) { this.stuckTicks += 60; if (++this.stuck > 2) { this.stuck = 0; this.walking = false; this.leaveCover(); this.decideAt = w.tick + 5; return false; } this.goTo(this.gx, this.gy, this.gz); return false; }
+      if (moved < 0.5) { this.stuckTicks += 60; if (++this.stuck > 2) { this.stuck = 0; this.walking = false; this.leaveCover(); this.decideAt = w.tick + 5; return false; } const a = this.rnd() * 6.283; this.hopX = Math.sin(a); this.hopZ = Math.cos(a); this.hop = 35; return false; }
       this.stuck = 0;
       this.wasX = s.x; this.wasY = s.y; this.wasZ = s.z;
     }
     const at = path.nodes[this.step], kind = this.step > 0 ? path.kinds[this.step] : LinkKind.WALK;
-    if (kind !== LinkKind.WALK && kind !== LinkKind.STEP) { if (arrived(nav, at, s)) this.step++; else { steer(nav, path.nodes[this.step - 1], at, kind, s, c); return true; } }
+    if (kind !== LinkKind.WALK && kind !== LinkKind.STEP) { if (arrived(nav, at, s)) { this.step++; this.tries = 0; } else if (++this.tries > 240) {
+      // This jump or climb does not work out for us: everyone goes another way for a while.
+      this.tries = 0; this.stuckTicks += 60;
+      (this.side.danger ??= new Float32Array(nav.n))[at] = 60;
+      this.goTo(this.gx, this.gy, this.gz);
+      return false;
+    } else { steer(nav, path.nodes[this.step - 1], at, kind, s, c); return true; } }
     let x = nav.x[at], z = nav.z[at];
     if (this.step >= last) { x = this.gx; z = this.gz; }
     const dx = x - s.x, dz = z - s.z, d = Math.hypot(dx, dz);
@@ -517,6 +542,8 @@ export class Mind {
     if (this.stuck && w.tick % 40 < 3) c.buttons |= Btn.JUMP;
     return false;
   }
+  private hop = 0; private hopX = 0; private hopZ = 0;
+  private tries = 0;
   private wasX = 0; private wasY = 0; private wasZ = 0;
   get where(): { walking: boolean; path: PathQuery; step: number } { return { walking: this.walking, path: this.path, step: this.step }; }
 }

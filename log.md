@@ -136,3 +136,8 @@ Resume from the first item not listed here.
 - Item 6 done: a far gun is one mesh while nothing on it moves.
 - Item 7 done: automatic cover (`takeCover` in `shared/player.ts`, `shared/test/body.test.ts`). A tucked body behind a 1.1 m wall or a corner cannot be hit from in front.
 - Item 10 done (before 8 and 9): part damage replaces health. Lost limbs bleed people out; a machine that runs dry shuts down for 20 s before it is lost.
+- Item 8 done: `shared/nav.ts` builds walking, climbing and grapple links and cover points from the brushes; `F9` shows them. No wall-run links.
+- Item 9 done: sight, hearing, memory and being pinned down (`shared/ai.ts`). Sight checks are 2 to 3 times faster (`Collider.clear`), and state rounding is written out; the AI went from 0.46 to 0.06 ms a tick in a 4 against 4 fight.
+- Items 11 and 12 done: one mind per fighter, `Squad` runs the plays. `shared/tactics.ts` lets a small evolved network nudge tactics within limits, never aim. `shared/train/neat.ts` trains it offline on generated maps and judges it on maps it has never seen.
+- Items 13 and 14 done: command wheel on `Tab`, squad list, callouts, taking over a machine with interact, and Skirmish with five waves.
+- The level generator for Slice 5 came in early (`shared/gen`), because training on one map taught habits for one map.

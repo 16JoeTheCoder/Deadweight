@@ -1,6 +1,6 @@
 // NEAT: evolves the small networks in shared/brains.ts, offline. Run: node shared/train/neat.ts human|robot [generations] [workers]
 // Kept on a short leash: it starts from "change nothing", outputs are bounded in tactics.ts, big networks pay for their size,
-// and the winner is only kept if it beats the hand-tuned habits on fights it has never seen.
+// and the winner is only kept if it beats the hand-tuned habits on maps it has never seen.
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { Worker, isMainThread, parentPort } from 'node:worker_threads';
 import { COMPOUND } from '../compound.ts';
@@ -9,13 +9,23 @@ import { nextSeed, rand } from '../math.ts';
 import { In, NOTHING, Out, type Brain } from '../tactics.ts';
 import { fight, type Fight, type Setup } from '../test/fights.ts';
 import { YARD } from '../yard.ts';
+import { makeLeg, type LegKind } from '../gen/leg.ts';
 
 interface Job { id: number; brain: Brain; foe: Brain | null; seed: number; human: boolean; map: number; us: number; them: number }
-const MAPS: Level[] = [COMPOUND, YARD];
+/** Generated legs of every kind, so habits are learned for ground in general. Training rotates through the first ones; the final exam uses only the last ones. */
+const KINDS: LegKind[] = ['town', 'wadi', 'depot', 'checkpoint', 'ambush'], LEARN = 20, EXAM = 10;
+const maps = new Map<number, Level>();
+function mapNo(i: number): Level {
+  if (i === 0) return COMPOUND;
+  if (i === 1) return YARD;
+  let l = maps.get(i);
+  if (!l) maps.set(i, l = makeLeg(4000 + i * 17, i % 7, KINDS[i % 5], (i >> 1) % 2 ? 1 : 2).level);
+  return l;
+}
 
 if (!isMainThread) {
   parentPort!.on('message', (j: Job) => {
-    const o: Setup = { human: j.human, brain: j.brain, foe: j.foe ?? undefined, level: MAPS[j.map], us: j.us, them: j.them, limit: 90 };
+    const o: Setup = { human: j.human, brain: j.brain, foe: j.foe ?? undefined, level: mapNo(j.map), us: j.us, them: j.them, limit: 90 };
     parentPort!.postMessage({ id: j.id, r: fight(j.seed, o) });
   });
 } else await main();
@@ -97,11 +107,11 @@ async function main(): Promise<void> {
   };
   /** The same mix for everybody: the yardstick, the hand-tuned habits, and the best so far; even numbers and outnumbered; both ends of both maps. */
   let rival: Brain = NOTHING;
-  const trial = async (b: Brain, from: number, n: number, only?: 'stand' | 'hand'): Promise<number> => {
+  const trial = async (b: Brain, from: number, n: number, where: number[], only?: 'stand' | 'hand'): Promise<number> => {
     const all: Promise<number>[] = [];
     for (let i = 0; i < n; i++) {
       const k = i >> 1, foe = only === 'stand' ? null : only === 'hand' ? NOTHING : k % 4 === 0 ? null : k % 4 === 3 ? rival : NOTHING, them = !only && k % 5 === 4 ? 5 : 4;
-      all.push(play({ brain: b, foe, seed: from + i, map: only ? 0 : k % 3 === 2 ? 1 : 0, us: 4, them }).then((r) => (only ? Number(r.winner === 0) : worth(r, 4, them))));
+      all.push(play({ brain: b, foe, seed: from + i, map: where[k % where.length], us: 4, them }).then((r) => (only ? Number(r.winner === 0) : worth(r, 4, them))));
     }
     return (await Promise.all(all)).reduce((x, y) => x + y, 0) / n;
   };
@@ -110,8 +120,9 @@ async function main(): Promise<void> {
   let limit = 1.1;
   const champions: Genome[] = [];
   for (let gen = 0; gen < GENS; gen++) {
-    const from = 100_000 + gen * 1000, t0 = Date.now();
-    await Promise.all(pop.map(async (g) => { g.fit = (await trial(brainOf(g), from, 24)) - g.genes.filter((q) => q.on).length * 0.0015; }));
+    // Six maps a generation, never the same six twice running.
+    const from = 100_000 + gen * 1000, t0 = Date.now(), today = Array.from({ length: 6 }, (_, i) => (gen * 6 + i * 7) % LEARN);
+    await Promise.all(pop.map(async (g) => { g.fit = (await trial(brainOf(g), from, 24, today)) - g.genes.filter((q) => q.on).length * 0.0015; }));
     pop.sort((a, b) => b.fit - a.fit);
     const species: Genome[][] = [];
     for (const g of pop) { const s = species.find((q) => apart(q[0], g) < limit); if (s) s.push(g); else species.push([g]); }
@@ -131,11 +142,13 @@ async function main(): Promise<void> {
   }
   // One lucky generation proves nothing: the last champions meet again on many more fights, then the best on fights nobody has seen.
   const late = champions.slice(-12);
-  const again = await Promise.all(late.map((g) => trial(brainOf(g), 900_000, 200)));
+  const again = await Promise.all(late.map((g) => trial(brainOf(g), 900_000, 200, Array.from({ length: LEARN }, (_, i) => i))));
   const best = brainOf(late[again.indexOf(Math.max(...again))]);
-  const [a0, a1, h, m0, m1] = await Promise.all([trial(NOTHING, 5_000_000, 400, 'stand'), trial(best, 5_000_000, 400, 'stand'), trial(best, 6_000_000, 400, 'hand'), trial(NOTHING, 7_000_000, 400), trial(best, 7_000_000, 400)]);
+  const exam = Array.from({ length: EXAM }, (_, i) => LEARN + i);
+  rival = NOTHING;
+  const [a0, a1, h, m0, m1] = await Promise.all([trial(NOTHING, 5_000_000, 400, exam, 'stand'), trial(best, 5_000_000, 400, exam, 'stand'), trial(best, 6_000_000, 400, exam, 'hand'), trial(NOTHING, 7_000_000, 400, exam), trial(best, 7_000_000, 400, exam)]);
   const pct = (v: number) => `${(v * 100).toFixed(1)}%`;
-  console.log(`unseen fights: stand and shoot ${pct(a0)} -> ${pct(a1)}; against hand-tuned ${pct(h)}; mixed score ${m0.toFixed(3)} -> ${m1.toFixed(3)}`);
+  console.log(`unseen maps: stand and shoot ${pct(a0)} -> ${pct(a1)}; against hand-tuned ${pct(h)}; mixed score ${m0.toFixed(3)} -> ${m1.toFixed(3)}`);
   const kept = m1 > m0 + 0.02 && a1 >= a0 - 0.02;
   console.log(kept ? 'kept' : 'not better: thrown away', JSON.stringify(best));
   const out = process.argv[5];

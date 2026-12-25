@@ -1,9 +1,9 @@
 // The grapple test yard: measured towers, gaps, overhangs and a swing bar, with a few still targets to spear.
-import { box, type Brush, type Level, type Mat } from './collide.ts';
+import { makeBuilder } from './build.ts';
+import type { Level, Mat } from './collide.ts';
 
-const B: Brush[] = [];
-const anchors: [number, number, number][] = [];
-const put = (mat: Mat, x: number, y: number, z: number, w: number, h: number, d: number, tint = 0, solid = true) => B.push(box(mat, x, y + h / 2, z, w, h, d, { tint, solid }));
+const { brushes: B, anchors, put: stand } = makeBuilder();
+const put = (mat: Mat, x: number, y: number, z: number, w: number, h: number, d: number, tint = 0, solid = true) => stand(mat, x, y, z, w, h, d, { tint, solid });
 /** Top rim of a block, as hookable corners. */
 const corners = (x: number, y: number, z: number, w: number, d: number) => { for (const i of [-1, 1]) for (const k of [-1, 1]) anchors.push([x + (i * w) / 2, y, z + (k * d) / 2]); };
 

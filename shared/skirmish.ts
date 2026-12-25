@@ -32,6 +32,8 @@ export class Skirmish {
   constructor(w: World, me: Player, seed: number) {
     this.w = w; this.seed = nextSeed(seed);
     this.nav = new Nav(w.level, w.col);
+    const at = this.nav.nearest(w.level.spawn.x, w.level.spawn.y, w.level.spawn.z), can = this.nav.cameFrom(at);
+    for (let i = 0; i < this.nav.n; i++) if (can[i] && this.nav.byFoot[i] && Math.hypot(this.nav.x[i], this.nav.z[i]) < 75 && this.nav.y[i] < 3) this.doors.push(i);
     w.freeGuns = false;
     w.autoRespawn = false;
     this.squads = [new Squad(seed + 1, true), new Squad(seed + 2, true), new Squad(seed + 3), new Squad(seed + 4)];
@@ -41,6 +43,7 @@ export class Skirmish {
     w.onOp = (p, op, arg) => { if (op >= Op.ORDER_MOVE && op <= Op.ORDER_RECOVER) command(w, this.squads.slice(0, 2), p, op, arg); };
     this.tell();
   }
+  private readonly doors: number[] = [];
   private rnd(): number { this.seed = nextSeed(this.seed); return rand(this.seed); }
   private beside(s: Player['spawn'], i: number): Player['spawn'] { return { x: s.x + (i % 4) * 1.4 - 2.1, y: s.y, z: s.z - 1.5 - Math.floor(i / 4) * 1.5, yaw: s.yaw }; }
   private get foes(): number { let n = 0; for (const p of this.w.players) n += Number(p.team === 1 && p.s.alive === 1); return n; }
@@ -48,10 +51,9 @@ export class Skirmish {
 
   /** Somewhere to walk in from: far from everyone on our side and out of their sight. */
   private entry(): Player['spawn'] | null {
-    const { nav, w } = this, home = nav.region[Math.max(0, nav.nearest(w.level.spawn.x, w.level.spawn.y, w.level.spawn.z))];
+    const { nav, w, doors } = this;
     for (let tries = 0; tries < 60; tries++) {
-      const i = Math.floor(this.rnd() * nav.n);
-      if (nav.region[i] !== home) continue;
+      const i = doors[Math.floor(this.rnd() * doors.length)];
       let ok = true;
       for (const p of w.players) {
         const dx = p.s.x - nav.x[i], dz = p.s.z - nav.z[i], d = Math.hypot(dx, dz);
@@ -72,7 +74,7 @@ export class Skirmish {
     const m = q.add(p, this.nav, skill);
     // They came for a reason: roughly where the noise is.
     const goal = w.players.find((o) => o.team === 0 && o.s.alive);
-    if (goal) { m.ox = goal.s.x + (this.rnd() - 0.5) * 14; m.oy = goal.s.y; m.oz = goal.s.z + (this.rnd() - 0.5) * 14; m.oddAt = w.tick; }
+    if (goal) { m.ox = goal.s.x + (this.rnd() - 0.5) * 14; m.oy = goal.s.y; m.oz = goal.s.z + (this.rnd() - 0.5) * 14; m.oddAt = w.tick; m.hunt = 5; }
     this.owed--;
   }
 
@@ -89,7 +91,7 @@ export class Skirmish {
     } else {
       if (this.owed > 0 && w.tick % 20 === 0 && this.foes < CAP) this.bring();
       // Stragglers come looking, so a wave always ends.
-      if (w.tick % (TICK_HZ * 20) === 0) for (const q of this.squads.slice(2)) for (const m of q.minds) if (m.target < 0) { const o = w.players.find((p) => allied(p.team, 0) && p.s.alive); if (o) { m.ox = o.s.x; m.oy = o.s.y; m.oz = o.s.z; m.oddAt = w.tick; } }
+      if (w.tick % (TICK_HZ * 20) === 0) for (const q of this.squads.slice(2)) for (const m of q.minds) if (m.target < 0) { const o = w.players.find((p) => allied(p.team, 0) && p.s.alive); if (o) { m.ox = o.s.x; m.oy = o.s.y; m.oz = o.s.z; m.oddAt = w.tick; m.hunt = 5; } }
     }
     const left = this.phase === Phase.FIGHT ? this.owed + this.foes : 0;
     if (this.phase === Phase.FIGHT && left === 0) {

@@ -647,6 +647,22 @@ export class Nav {
     const w = Math.ceil(this.tw / 4);
     return clamp(Math.floor((z - this.oz) / 4), 0, Math.ceil(this.td / 4) - 1) * w + clamp(Math.floor((x - this.ox) / 4), 0, w - 1);
   }
+  /** Every node somebody on foot can get from to `goal`: the links followed backwards. */
+  cameFrom(goal: number): Uint8Array {
+    const first = new Int32Array(this.n + 1), into = new Int32Array(this.to.length);
+    for (let l = 0; l < this.to.length; l++) first[this.to[l] + 1]++;
+    for (let i = 0; i < this.n; i++) first[i + 1] += first[i];
+    const at = first.slice();
+    for (let a = 0; a < this.n; a++) for (let l = this.start[a]; l < this.start[a + 1]; l++) into[at[this.to[l]]++] = l;
+    const from = new Int32Array(this.to.length), seen = new Uint8Array(this.n), todo = [goal];
+    for (let a = 0; a < this.n; a++) for (let l = this.start[a]; l < this.start[a + 1]; l++) from[l] = a;
+    seen[goal] = 1;
+    while (todo.length) {
+      const b = todo.pop()!;
+      for (let q = first[b]; q < first[b + 1]; q++) { const l = into[q], a = from[l]; if (!seen[a] && this.kind[l] !== LinkKind.WALLRUN && this.kind[l] !== LinkKind.GRAPPLE) { seen[a] = 1; todo.push(a); } }
+    }
+    return seen;
+  }
   /** Fills `out` with indices into covers within r, and returns how many. */
   coversNear(x: number, z: number, r: number, out: number[]): number {
     const w = Math.ceil(this.tw / 4), a = this.coverCell(x - r, z - r), b = this.coverCell(x + r, z + r);
