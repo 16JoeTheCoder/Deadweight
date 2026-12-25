@@ -103,7 +103,7 @@ test('lag compensation: aiming at what you see hits a moving target', () => {
       const v = c.remotes.get(d.id)!.view, me = c.s;
       const dist = Math.hypot(v.x - me.x, v.z - me.z);
       // Lead only for the bullet's own flight, as a real player would.
-      cmd.yaw = Math.atan2(v.x + (v.vx * dist) / 420 - me.x, v.z - me.z);
+      cmd.yaw = Math.atan2(v.x + (v.vx * dist) / 880 - me.x, v.z - me.z);
       cmd.pitch = Math.atan2(me.y + me.eye - 1.15, dist);
       cmd.buttons = Btn.ADS | (i % 20 === 0 && c.s.recP < 0.002 ? Btn.FIRE : 0);
       d.s.health = 100; d.integrity.fill(1e9);

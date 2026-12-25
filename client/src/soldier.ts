@@ -9,18 +9,20 @@ import { VertexData } from '@babylonjs/core/Meshes/mesh.vertexData';
 import { Act, FULL_BODY_MASK, LimbBit, isPlate, Move, Rope, bitIndex } from '@shared/contracts';
 import { clamp, smooth, wrapAngle } from '@shared/math';
 import { legCount } from '@shared/player';
-import { GUN, WEAPONS } from '@shared/tuning';
+import { GUN, type WeaponDef } from '@shared/tuning';
+import { STOCK_LOADOUT, type GunPoints, type Loadout } from '@shared/gunsmith';
+import { Armoury, GROUPS, type Group } from './guns';
 import type { View } from '@shared/net';
 import { newBeat, playTake } from './takes';
 import { CreateCylinderVertexData } from '@babylonjs/core/Meshes/Builders/cylinderBuilder';
-import type { Assets, Clip, GunPoints, MeshData } from './assets';
+import type { Assets, Clip, MeshData } from './assets';
 import { Pose, qBasis, qEuler, qHand, qMul, qRot, type Q } from './pose';
 import { toMesh, type Stage } from './stage';
 
 /** Shared GPU geometry, made once. */
 export class Models {
   readonly bodies: Mesh[];
-  readonly guns: { body: Mesh; mag: Mesh; at: GunPoints }[];
+  readonly armoury: Armoury;
   readonly launcher: Mesh;
   readonly hook: Mesh;
   readonly brass: Mesh;
@@ -51,7 +53,7 @@ export class Models {
     };
     this.brass = tube('brass', 0.0055, 0.042, [0.85, 0.62, 0.22, 1]);
     this.barrel = tube('barrel', 0.0125, 1, [1, 0.32, 0.06, 1]);
-    this.guns = assets.guns.map((g) => ({ body: make(g.body), mag: make(g.mag), at: g.at }));
+    this.armoury = new Armoury(stage.scene, assets.parts);
     // Compile the variants first needed mid-fight now, so nothing hitches or blinks later.
     this.hook.receiveShadows = true;
     for (const m of [stage.solid, stage.bloody, stage.oily]) void m.forceCompilationAsync(this.hook);
@@ -79,10 +81,15 @@ const mixHold = (o: Hold, b: Hold, t: number): void => {
 
 /** The gun plus both hands: used by first and third person alike. */
 const LYING = Quaternion.RotationYawPitchRoll(0.7, 0, Math.PI / 2);
+interface Carried { def: WeaponDef; at: GunPoints; meshes: Partial<Record<Group, Mesh>> }
 class GunRig {
   readonly node: TransformNode;
-  private readonly meshes: { body: Mesh; mag: Mesh }[];
+  private readonly slots: Carried[] = [];
   private readonly models: Models;
+  private readonly group: number;
+  private readonly full: boolean;
+  private readonly name: string;
+  load: Loadout | null = null;
   readonly q = [0, 0, 0, 1];
   readonly p = [0, 0, 0];
   /** Left hand goal in gun space, and how much the magazine is out. */
@@ -90,25 +97,44 @@ class GunRig {
   weapon = -1;
   shot = 9;
 
-  constructor(models: Models, name: string, parent: TransformNode, group: number) {
-    this.models = models;
+  /** `full`: every detail and moving part; otherwise the far version, in two pieces. */
+  constructor(models: Models, name: string, parent: TransformNode, group: number, full: boolean) {
+    this.models = models; this.group = group; this.full = full; this.name = name;
     this.node = new TransformNode(name, models.stage.scene);
     this.node.parent = parent;
     this.node.rotationQuaternion = Quaternion.Identity();
-    this.meshes = models.guns.map((g) => {
-      const body = models.copy(g.body, `${name}-gun`, this.node), mag = models.copy(g.mag, `${name}-mag`, this.node);
-      body.renderingGroupId = mag.renderingGroupId = group;
-      body.setEnabled(false);
-      mag.setEnabled(false);
-      return { body, mag };
+    this.equip(STOCK_LOADOUT);
+  }
+  /** Swap the meshes for another set of guns. */
+  equip(l: Loadout): void {
+    if (l === this.load) return;
+    this.load = l;
+    for (const c of this.slots) for (const m of Object.values(c.meshes)) m.dispose();
+    this.slots.length = 0;
+    const { stage, armoury } = this.models;
+    l.builds.forEach((b, i) => {
+      const shape = armoury.get(b), from = this.full ? shape.full : shape.far, meshes: Partial<Record<Group, Mesh>> = {};
+      for (const g of GROUPS) {
+        if (!from[g]) continue;
+        const m = meshes[g] = this.models.copy(from[g], `${this.name}-${g}`, this.node);
+        m.material = g === 'glass' ? stage.glass : stage.gun;
+        m.renderingGroupId = this.group;
+        m.receiveShadows = g !== 'glass' && this.group === 0;
+        m.setEnabled(false);
+      }
+      this.slots.push({ def: l.guns[i], at: shape.at, meshes });
     });
   }
-  get at(): GunPoints { return this.models.guns[Math.max(0, this.weapon)].at; }
-  get all(): Mesh[] { return this.meshes.flatMap((m) => [m.body, m.mag]); }
+  private get now3(): Carried { return this.slots[Math.max(0, this.weapon)]; }
+  get at(): GunPoints { return this.now3.at; }
+  get def(): WeaponDef { return this.now3.def; }
+  /** Everything that throws a shadow. */
+  get all(): Mesh[] { return this.slots.flatMap((c) => Object.entries(c.meshes).filter(([g]) => g !== 'glass').map(([, m]) => m)); }
+  get glass(): Mesh[] { return this.slots.flatMap((c) => c.meshes.glass ?? []); }
 
   show(weapon: number, visible: boolean): void {
     this.weapon = weapon;
-    for (let i = 0; i < this.meshes.length; i++) { const on = visible && i === weapon, m = this.meshes[i]; m.body.setEnabled(on); m.mag.setEnabled(on); }
+    this.slots.forEach((c, i) => { const on = visible && i === weapon; for (const m of Object.values(c.meshes)) m.setEnabled(on); });
   }
 
   private fallT = -1;
@@ -137,7 +163,7 @@ class GunRig {
   follow(v: View, dt: number): void {
     const { now, want } = this;
     if (v.act) {
-      playTake(WEAPONS[v.weapon], v.weapon, v.act, v.actU, v.actT, this.models.guns[v.weapon].at, want);
+      playTake(this.def, v.act, v.actU, v.actT, this.at, want);
       if (this.work < 0.02) for (let k = 0; k < 3; k++) now.hand[k] = want.hand[k];
       this.work += (1 - this.work) * ease(18, dt);
       const q = ease(40, dt);
@@ -158,7 +184,7 @@ class GunRig {
   private glow: Mesh | null = null;
   /** A stuck case standing in the port, and the glow of a hot barrel; made only when first needed. */
   private dress(v: View): void {
-    const { at } = this, m = this.meshes[this.weapon].body, on = m.isEnabled(), hot = on ? clamp((v.heat - 0.5) / 0.5, 0, 1) : 0;
+    const { at } = this, m = this.now3.meshes.body!, on = m.isEnabled(), hot = on ? clamp((v.heat - 0.5) / 0.5, 0, 1) : 0;
     const stuck = on && v.jam === 1 && !(v.act >= Act.CLEAR && v.actU > 0.6);
     if (stuck && !this.brass) { this.brass = this.models.copy(this.models.brass, 'brass', this.node); this.brass.renderingGroupId = m.renderingGroupId; this.brass.rotationQuaternion = Quaternion.RotationYawPitchRoll(0.5, -1.05, 0); }
     this.brass?.setEnabled(stuck);
@@ -166,8 +192,8 @@ class GunRig {
     if (hot > 0 && !this.glow) { this.glow = this.models.copy(this.models.barrel, 'glow', this.node); this.glow.material = this.models.stage.ember; this.glow.renderingGroupId = m.renderingGroupId; this.glow.receiveShadows = false; }
     this.glow?.setEnabled(hot > 0);
     if (this.glow && hot > 0) {
-      const from = at.foregrip[2] + 0.06, long = this.weapon === 2 ? 0.05 : at.muzzle[2] - from - 0.01;
-      this.glow.position.set(at.muzzle[0], at.muzzle[1], at.muzzle[2] - long - 0.01);
+      const from = Math.min(at.foregrip[2] + 0.06, at.barrel[2] - 0.1), long = this.def.key === 'pistol' ? 0.05 : at.barrel[2] - from - 0.01;
+      this.glow.position.set(at.barrel[0], at.barrel[1], at.barrel[2] - long - 0.01);
       this.glow.scaling.set(1, 1, long);
       this.glow.visibility = hot * hot * 0.5;
     }
@@ -182,25 +208,31 @@ class GunRig {
     this.node.position.set(this.p[0], this.p[1], this.p[2]);
     this.node.rotationQuaternion!.set(this.q[0], this.q[1], this.q[2], this.q[3]);
 
-    const pump = this.weapon === 1, { body, mag } = this.meshes[this.weapon], { now, work } = this, L = this.left, F = this.at.foregrip;
-    mag.setEnabled(body.isEnabled() && !now.magOut);
-    for (let k = 0; k < 3; k++) { L[k] = F[k] * (k === 2 && this.weapon === 0 ? 0.82 : 1); L[k] += (now.hand[k] - L[k]) * work; }
+    const { at, def } = this, pump = at.pump, { body, mag, bolt, charge } = this.now3.meshes, { now, work } = this, L = this.left, F = at.foregrip;
+    mag!.setEnabled(body!.isEnabled() && !now.magOut);
+    for (let k = 0; k < 3; k++) { L[k] = F[k]; L[k] += (now.hand[k] - L[k]) * work; }
     if (pump) {
       // Rack the fore-end after each shot, or as the reload says.
       const back = Math.max(now.rack * work, v.act ? 0 : Math.sin(clamp((this.shot - 0.22) / 0.4, 0, 1) * Math.PI)) * 0.085;
-      mag.position.set(0, 0, -back);
+      mag!.position.set(0, 0, -back);
       if (!v.act) L[2] -= back;
-    } else mag.position.set(now.mag[0], now.mag[1], now.mag[2]);
+    } else {
+      mag!.position.set(now.mag[0], now.mag[1], now.mag[2]);
+      // The bolt jumps back with each shot, follows the hand when racked, and stands half open on a stuck case.
+      const drawn = now.rack * work, shot = clamp(1 - Math.abs(this.shot / 0.035 - 1), 0, 1), stuck = v.jam && !(v.act >= Act.CLEAR && v.actU > 0.6) ? 0.45 : 0;
+      bolt?.position.set(0, 0, -at.throw * Math.max(drawn, shot, stuck));
+      charge?.position.set(0, 0, -at.throw * drawn);
+    }
     this.dress(v);
     const { J } = pose, right = (v.mask & LimbBit.ARM_R) !== 0, left = (v.mask & LimbBit.ARM_L) !== 0;
     // Pistol grips tilt the hand; the palm sits against the side of the grip.
     if (right) this.hand(pose, 1, J.upperarm_r, J.lowerarm_r, J.hand_r, 0.004, -0.01, 0.0, GRIP_PALM, GRIP_FINGERS);
     if (left && !spareLeft) {
       if (!right) this.hand(pose, -1, J.upperarm_l, J.lowerarm_l, J.hand_l, 0, -0.01, 0, LONE_PALM, GRIP_FINGERS);
-      else if (this.weapon === 2 && work < 0.1) this.hand(pose, -1, J.upperarm_l, J.lowerarm_l, J.hand_l, -0.012, -0.022, 0.03, CUP_PALM, CUP_FINGERS);
+      else if (def.key === 'pistol' && work < 0.1) this.hand(pose, -1, J.upperarm_l, J.lowerarm_l, J.hand_l, -0.012, -0.022, 0.03, CUP_PALM, CUP_FINGERS);
       else {
         // Turning over the top goes by way of the side, so the wrist never flips.
-        const o = now.over, side = 1 - Math.abs(o * 2 - 1);
+        const o = now.over, side = at.upright ? Math.max(1 - Math.abs(o * 2 - 1), 1 - Math.max(work, o)) : 1 - Math.abs(o * 2 - 1);
         for (let k = 0; k < 3; k++) { palm3[k] = FORE_PALM[k] + (OVER_PALM[k] - FORE_PALM[k]) * o + LONE_PALM[k] * side; finger3[k] = FORE_FINGERS[k] + (OVER_FINGERS[k] - FORE_FINGERS[k]) * o; }
         this.hand(pose, -1, J.upperarm_l, J.lowerarm_l, J.hand_l, L[0], L[1], L[2], palm3, finger3);
       }
@@ -218,7 +250,7 @@ class GunRig {
     pose.reach(up, low, end, last, c3[0], c3[1], c3[2], side * 0.55, -1, -0.25, tmpQ);
   }
   /** A point on the gun in world space. */
-  world(name: keyof GunPoints, out: { x: number; y: number; z: number }): void {
+  world(name: 'muzzle' | 'foregrip' | 'eject', out: { x: number; y: number; z: number }): void {
     const p = this.at[name], m = this.node.computeWorldMatrix(true).m;
     out.x = p[0] * m[0] + p[1] * m[4] + p[2] * m[8] + m[12];
     out.y = p[0] * m[1] + p[1] * m[5] + p[2] * m[9] + m[13];
@@ -342,19 +374,27 @@ export class Soldier {
   private fallV = 0;
   private readonly footGoal = new Float32Array(6);
 
-  constructor(models: Models, id: number, kind: number) {
+  /** `own`: the player's body, whose gun keeps every detail. */
+  constructor(models: Models, id: number, kind: number, own = false) {
     this.id = id;
     this.skin = new Skin(models, `soldier${id}`, kind, 0);
-    this.gun = new GunRig(models, `gun${id}`, this.skin.root, 0);
+    this.gun = new GunRig(models, `gun${id}`, this.skin.root, 0, own);
     this.human = kind !== 0;
     this.stage = models.stage;
     this.launcher = this.human ? null : new Launcher(models, `launcher${id}`, this.skin.root, 0);
     this.clips = models.assets.rig.clips;
     this.w[S.ground] = 1;
     this.skin.mesh.receiveShadows = true;
-    for (const m of this.meshes) if (m !== this.launcher?.mesh) models.stage.shadows.addShadowCaster(m, false);
+    for (const m of [this.skin.mesh, ...this.gun.all]) models.stage.shadows.addShadowCaster(m, false);
   }
-  get meshes(): Mesh[] { return [this.skin.mesh, ...this.gun.all, ...(this.launcher ? [this.launcher.mesh] : [])]; }
+  get meshes(): Mesh[] { return [this.skin.mesh, ...this.gun.all, ...this.gun.glass, ...(this.launcher ? [this.launcher.mesh] : [])]; }
+  equip(l: Loadout): void {
+    if (l === this.gun.load) return;
+    const { shadows } = this.stage;
+    for (const m of this.gun.all) shadows.removeShadowCaster(m);
+    this.gun.equip(l);
+    for (const m of this.gun.all) shadows.addShadowCaster(m, false);
+  }
   /** Wounded bodies stay soaked until they respawn. */
   soak(on: boolean): void { this.skin.mesh.material = !on ? this.stage.solid : this.human ? this.stage.bloody : this.stage.oily; }
   /** Where a missing limb was, and which way it pointed. */
@@ -588,12 +628,14 @@ const CARRY_LONG = hold(-0.13, -0.14, 0.14, -1.02, 0.12, -0.12), CARRY_PISTOL = 
 
 /** Eye position in the arms' model space. */
 const EYE = [0, 1.64, 0.12];
-/** Hip, aimed eye distance from the rear sight, and sprint holds, per weapon. */
-const FP = [
-  { hip: hold(0.115, -0.2, 0.36, 0, 0, 0), relief: 0.15, run: hold(0.085, -0.235, 0.27, -0.92, -0.1, 0.12), push: 0.24 },
-  { hip: hold(0.115, -0.175, 0.35, 0, 0, 0), relief: 0.2, run: hold(0.085, -0.225, 0.27, -0.92, -0.1, 0.12), push: 0.32 },
-  { hip: hold(0.09, -0.155, 0.43, 0, -0.03, 0), relief: 0.44, run: hold(0.07, -0.18, 0.34, -0.85, -0.08, 0.05), push: 0.05 },
-];
+/** Hip, aimed eye distance from the rear sight, and sprint holds, per kind of gun. */
+const FP = {
+  rifle: { hip: hold(0.115, -0.2, 0.36, 0, 0, 0), run: hold(0.085, -0.235, 0.27, -0.92, -0.1, 0.12), push: 0.24 },
+  pump: { hip: hold(0.115, -0.175, 0.35, 0, 0, 0), run: hold(0.085, -0.225, 0.27, -0.92, -0.1, 0.12), push: 0.32 },
+  pistol: { hip: hold(0.09, -0.155, 0.43, 0, -0.03, 0), run: hold(0.07, -0.18, 0.34, -0.85, -0.08, 0.05), push: 0.05 },
+};
+/** Eye to sight: arms out for a pistol, close behind a scope, otherwise where the stock puts the head. */
+const reliefOf = (d: WeaponDef, at: GunPoints): number => (d.key === 'pistol' ? 0.44 : d.zoom < 0.6 ? 0.075 : clamp(at.sight[2] - at.stock[2] - 0.2, 0.17, 0.21));
 
 /** First-person arms and gun, drawn over the world. */
 export class Arms {
@@ -606,17 +648,22 @@ export class Arms {
 
   constructor(models: Models, kind: number) {
     this.skin = new Skin(models, 'arms', kind, 1);
-    this.gun = new GunRig(models, 'fpgun', this.skin.root, 1);
+    this.gun = new GunRig(models, 'fpgun', this.skin.root, 1, true);
     this.launcher = new Launcher(models, 'fplauncher', this.skin.root, 1);
     this.aimClip = models.assets.rig.clips.aim;
   }
-  get meshes(): Mesh[] { return [this.skin.mesh, ...this.gun.all, this.launcher.mesh]; }
+  get meshes(): Mesh[] { return [this.skin.mesh, ...this.gun.all, ...this.gun.glass, this.launcher.mesh]; }
   setVisible(on: boolean): void { this.skin.root.setEnabled(on); }
-  shoot(weapon: number): void { this.kickZ += weapon === 1 ? 0.07 : 0.026; this.kickP += weapon === 1 ? 0.1 : weapon === 2 ? 0.075 : 0.024; this.kickR += (Math.random() - 0.42) * (weapon === 1 ? 0.12 : 0.05); this.gun.shot = 0; }
+  shoot(): void {
+    const d = this.gun.def, k = d.kickP * 1000, one = 1 / Math.sqrt(d.pellets);
+    this.kickZ += clamp(0.012 + k * 0.0013, 0.015, 0.07); this.kickP += clamp((d.key === 'pistol' ? 0.03 : 0.008) + k * 0.0018, 0.012, 0.1);
+    this.kickR += (Math.random() - 0.42) * (0.05 + (1 - one) * 0.1); this.gun.shot = 0;
+  }
+  equip(l: Loadout): void { this.gun.equip(l); }
 
   /** Follow the camera transform (position plus yaw, pitch, roll) and pose the hands. */
   update(v: View, cam: { x: number; y: number; z: number; yaw: number; pitch: number; roll: number }, dt: number): void {
-    const { pose } = this.skin, { J } = pose, f = FP[v.weapon], root = this.skin.root;
+    const { pose } = this.skin, { J } = pose, f = FP[this.gun.load!.guns[v.weapon].key], root = this.skin.root;
     const aim = smooth(v.ads), loose = 1 - aim * 0.9;
     // The gun lags the view a little, bobs with steps, and drops when falling.
     const dy = wrapAngle(cam.yaw - this.lastYaw), dp = cam.pitch - this.lastPitch;
@@ -648,7 +695,7 @@ export class Arms {
     if (this.one > 0.01) mixHold(h0, scratch(f.hip.x + 0.035, f.hip.y - 0.035, f.hip.z - 0.03, 0.02, 0.05, 0.38), this.one);
     if (this.low > 0.01) mixHold(h0, scratch(f.hip.x + 0.05, f.hip.y - 0.2, f.hip.z - 0.04, 0.55, 0.2, 0.2), this.low);
     // Aiming puts the sight line exactly on the view axis.
-    mixHold(h0, scratch(-at.sight[0], -at.sight[1], f.relief - at.sight[2]), aim);
+    mixHold(h0, scratch(-at.sight[0], -at.sight[1], reliefOf(this.gun.def, at) - at.sight[2]), aim);
     const s = Math.sin(this.bob), c2 = Math.cos(this.bob * 2);
     h0.x += this.swayX * 0.5 * loose + s * 0.011 * amp * (1 + run); h0.y += this.swayY * 0.45 * loose + c2 * 0.007 * amp * (1 + run) + this.fall * loose;
     h0.yaw += this.swayX * 0.9 * loose; h0.pitch += -this.swayY * 0.7 * loose + s * 0.02 * amp * run; h0.roll += this.swayX * loose;

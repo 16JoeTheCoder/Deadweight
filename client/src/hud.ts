@@ -1,7 +1,7 @@
 // Plain DOM heads-up display. Values are written only when they change.
 import { LIMB_NAMES } from '@shared/contracts';
 import { ACTIONS, ACTION_LIST, keyName, settings } from './settings';
-import { COMBAT, MAGNET, WEAPONS } from '@shared/tuning';
+import { COMBAT, MAGNET, type WeaponDef } from '@shared/tuning';
 
 const SHAPES: Record<string, string> = {
   HEAD: 'M24 2h10v13H24z', TORSO: 'M19 17h20v32H19z', ARM_L: 'M10 18h7v32h-7z', ARM_R: 'M41 18h7v32h-7z', LEG_L: 'M19 51h9v45h-9z', LEG_R: 'M30 51h9v45h-9z',
@@ -15,13 +15,13 @@ export class Hud {
   showInfo = false;
 
   constructor(root: HTMLElement) {
-    root.innerHTML = `<div class="hurt"></div><div class="from"></div><div class="cross"><i></i><i></i><i></i><i></i><i></i></div>
+    root.innerHTML = `<div class="scope" hidden></div><div class="dot" hidden></div><div class="hurt"></div><div class="from"></div><div class="cross"><i></i><i></i><i></i><i></i><i></i></div>
       <svg class="mark" viewBox="-13 -13 26 26" stroke="currentColor" stroke-width="2.4"><path d="M-11-11l6 6M11-11l-6 6M-11 11l6-6M11 11l-6-6"/></svg>
       <div class="hook" hidden></div><div class="blocked" hidden></div><div class="yard" hidden><span>Speed</span><b></b><span>Rope</span><b></b><span>Target</span><b></b></div><div class="ammo"><b></b><br><span></span></div>
       <div class="vitals"><svg viewBox="4 0 50 98">${LIMB_NAMES.map((n) => `<path d="${SHAPES[n]}" fill="${n.startsWith('PLATE') ? '#b08a4e' : '#f0e2c4'}" stroke="#2a1f12"/>`).join('')}</svg>
       <div><div>Health</div><div class="bar hp"><div></div></div><div style="margin-top:8px">Pull charge</div><div class="bar pull"><div></div></div></div></div>
       <div class="msg"></div><div class="info"></div><div class="help" hidden></div>`;
-    for (const c of ['hurt', 'from', 'cross', 'mark', 'hook', 'blocked', 'yard', 'ammo', 'msg', 'info', 'help', 'hp', 'pull']) this.el[c] = root.querySelector(`.${c}`)!;
+    for (const c of ['scope', 'dot', 'hurt', 'from', 'cross', 'mark', 'hook', 'blocked', 'yard', 'ammo', 'msg', 'info', 'help', 'hp', 'pull']) this.el[c] = root.querySelector(`.${c}`)!;
     this.limbs = [...root.querySelectorAll<SVGPathElement>('.vitals path')];
   }
   private set(key: string, value: string, apply: (v: string) => void): void {
@@ -52,17 +52,19 @@ export class Hud {
     this.set(`${k}On`, String(on), () => { this.el[k].hidden = !on; });
     if (on) this.set(k, `${x.toFixed(0)}px,${y.toFixed(0)}px`, () => { this.el[k].style.left = `${x}px`; this.el[k].style.top = `${y}px`; });
   }
-  update(dt: number, s: { health: number; charge: number; mask: number; ammo: number; weapon: number; busy: string; gap: number; aiming: boolean; message: string; info: string }): void {
+  update(dt: number, s: { health: number; charge: number; mask: number; ammo: number; gun: WeaponDef; /** Looking through a scope, or a red dot. */ scope: boolean; dot: boolean; busy: string; gap: number; aiming: boolean; message: string; info: string }): void {
     this.markT -= dt; this.hurtT -= dt; this.fromT -= dt;
     const op = (k: string, v: number) => this.set(`o${k}`, Math.max(0, v).toFixed(2), (t) => { this.el[k].style.opacity = t; });
     op('mark', this.markT * 6); op('hurt', this.hurtT * 2); op('from', this.fromT * 1.5);
     op('cross', s.aiming ? 0 : 1);
+    this.set('scope', String(s.scope), () => { this.el.scope.hidden = !s.scope; });
+    this.set('dot', String(s.dot), () => { this.el.dot.hidden = !s.dot; });
     this.set('gap', s.gap.toFixed(0), () => {
       const g = s.gap, c = this.el.cross.children as unknown as HTMLElement[];
       c[0].style.left = `${-g - 9}px`; c[1].style.left = `${g}px`; c[2].style.top = `${-g - 9}px`; c[3].style.top = `${g}px`;
     });
-    this.set('ammo', `${s.ammo}/${s.weapon}/${s.busy}`, () => {
-      const [b, , t] = this.el.ammo.children as unknown as HTMLElement[], w = WEAPONS[s.weapon];
+    this.set('ammo', `${s.ammo}/${s.gun.name}${s.gun.mag}/${s.busy}`, () => {
+      const [b, , t] = this.el.ammo.children as unknown as HTMLElement[], w = s.gun;
       b.textContent = String(s.ammo);
       b.className = s.ammo <= w.mag * 0.25 ? 'low' : '';
       t.textContent = s.busy || `${w.name}, ${w.mag} rounds`;

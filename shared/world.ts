@@ -8,6 +8,7 @@ import { Bullets } from './bullets.ts';
 import { lerp, segSeg } from './math.ts';
 import { copyState, newPlayerState, stepPlayer, type PlayerEnv, type PlayerState, type Rules } from './player.ts';
 import { CAPS, newCapsules, poseCapsules } from './poses.ts';
+import { STOCK_LOADOUT, type Loadout } from './gunsmith.ts';
 import { COMBAT, DT, GRAPPLE, MAGNET, MOVE, NET, TICK_HZ, WEAPONS, type WeaponDef } from './tuning.ts';
 
 export const PartMode = { REST: 0, LOOSE: 1, RECALL: 2, GRAB: 3, FLIGHT: 4 } as const;
@@ -47,6 +48,9 @@ export interface Player {
   hp: number; armour: number;
   /** Rifle, long gun, sidearm, as this body carries them. */
   guns: readonly WeaponDef[];
+  loadout: Loadout;
+  /** Tick the guns last changed, so clients are told. */
+  equipped: number;
   // Ring of past states for lag compensation.
   hist: Float64Array;
 }
@@ -104,7 +108,7 @@ export class World implements PlayerEnv {
     let id = 0;
     while (used.has(id)) id++;
     const p: Player = {
-      id, team, s: newPlayerState(), cmd: newCmd(), integrity: new Float64Array(LIMB_COUNT), spawn, brain, dummy, mass: COMBAT.bodyMass, hp: COMBAT.health, armour: 1, guns: WEAPONS,
+      id, team, s: newPlayerState(), cmd: newCmd(), integrity: new Float64Array(LIMB_COUNT), spawn, brain, dummy, mass: COMBAT.bodyMass, hp: COMBAT.health, armour: 1, guns: STOCK_LOADOUT.guns, loadout: STOCK_LOADOUT, equipped: this.tick,
       hist: new Float64Array(HN * HF),
     };
     p.s.rng = (id * 7919 + 17) >>> 0;
@@ -130,8 +134,19 @@ export class World implements PlayerEnv {
     s.rng = rng; s.prev = prev; s.health = p.hp; s.weapon = s.nextWeapon = weapon;
     s.x = p.spawn.x; s.y = p.spawn.y; s.z = p.spawn.z;
     s.yaw = p.cmd.yaw = p.spawn.yaw;
+    s.ammo0 = p.guns[0].mag; s.ammo1 = p.guns[1].mag; s.ammo2 = p.guns[2].mag;
     this.restore(p);
     this.emit(Ev.SPAWN, s, 0, s.x, s.y, s.z);
+  }
+
+  /** Hand over three fresh guns, loaded and cold. */
+  equip(p: Player, l: Loadout): void {
+    const s = p.s;
+    p.equipped = this.tick;
+    if (l === p.loadout) return;
+    p.loadout = l; p.guns = l.guns;
+    s.ammo0 = l.guns[0].mag; s.ammo1 = l.guns[1].mag; s.ammo2 = l.guns[2].mag;
+    s.heat0 = s.heat1 = s.heat2 = 0; s.hot = s.jam = 0; s.act = 0; s.reloadT = 0; s.spray = 0;
   }
 
   /** Give back every limb. */

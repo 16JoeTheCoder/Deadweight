@@ -59,3 +59,51 @@ canvas { display: block; width: 100%; height: 100%; outline: none; }
 .yard span { opacity: .75; font-size: 13px; }
 .yard b { white-space: nowrap; font-variant-numeric: tabular-nums; }
 .hook.foe { border-color: #ff6a3d; border-radius: 50%; }
+.scope { inset: 0; background: linear-gradient(#111, #111) 50% 50% / 1.5px 88vh no-repeat, linear-gradient(#111, #111) 50% 50% / 88vh 1.5px no-repeat, linear-gradient(#111, #111) 50% calc(50% + 34vh) / 5px 20vh no-repeat, linear-gradient(#111, #111) calc(50% + 34vh) 50% / 20vh 5px no-repeat, linear-gradient(#111, #111) calc(50% - 34vh) 50% / 20vh 5px no-repeat, radial-gradient(circle at center, #0000 42.5vh, #0a0a0a 44vh, #050505 100%); }
+.dot { left: 50%; top: 50%; width: 5px; height: 5px; margin: -2.5px; border-radius: 50%; background: #d8281c; box-shadow: 0 0 3px #d8281c99; }
+
+.bench { position: fixed; inset: 0; pointer-events: none; font-weight: 500; font-size: 13px; display: grid; grid-template: auto minmax(0, 9fr) minmax(0, 11fr) auto / 304px 1fr 292px; gap: 10px; padding: 12px; box-sizing: border-box; }
+.bench > * { pointer-events: auto; }
+.bench h1 { font-size: 24px; margin: 0 10px 0 2px; font-weight: 800; letter-spacing: -0.02em; }
+.bench h2 { font-size: 14px; margin: 0 0 6px; }
+.bench p { margin: 0 0 8px; opacity: .85; }
+.bench button, .bench select, .bench input:not([type=range]) { font: inherit; color: #f4ead8; background: #33271a; border: 1px solid #5d482d; padding: 5px 9px; }
+.bench button { cursor: pointer; text-align: left; }
+.bench button:hover:not(:disabled), .bench button:focus-visible, .bench select:focus-visible, .bench input:focus-visible { background: #4d3a25; border-color: #ffd894; outline: none; }
+.bench button:disabled { opacity: .45; cursor: default; }
+.bench button.on, .bench button.on:hover:not(:disabled), .bench button.on:focus-visible { background: #ffd894; color: #2a1f12; border-color: #ffd894; }
+.bench .top { grid-area: 1 / 1 / 2 / 4; display: flex; align-items: center; gap: 12px; pointer-events: none; }
+.bench .top > * { pointer-events: auto; }
+.bench .tabs { display: flex; gap: 4px; }
+.bench .tabs small { display: block; font-weight: 400; opacity: .8; }
+.bench .back { margin-left: auto; padding: 8px 18px; }
+.bench .tree, .bench .stats { background: #17110be6; padding: 10px; overflow: auto; min-height: 0; scrollbar-width: thin; }
+.bench .tree { grid-area: 2 / 1; }
+.bench .stats { grid-area: 2 / 3 / 4 / 4; align-self: start; max-height: 100%; box-sizing: border-box; }
+.bench .fits { grid-area: 3 / 1; box-sizing: border-box; overflow: auto; background: #17110be6; padding: 10px; scrollbar-width: thin; }
+.bench .mount { font-size: 12px; }
+.bench .node { display: grid; grid-template-columns: 94px 1fr; gap: 6px; width: 100%; border: 0; border-left: 2px solid #0000; background: none; padding: 2px 6px; }
+.bench .node span { opacity: .7; font-size: 12px; }
+.bench .node b { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.bench .node.empty b { opacity: .45; font-weight: 400; }
+.bench .node.missing b { color: #ff9c6a; }
+.bench .part { display: grid; grid-template-columns: 1fr auto; gap: 1px 8px; width: 100%; margin-bottom: 4px; }
+.bench .part small { grid-column: 1 / 3; opacity: .8; font-weight: 400; }
+.bench .part.no b, .bench .part.no span { opacity: .5; }
+.bench .part.no small { color: #ffb08a; opacity: 1; }
+.bench .head, .bench .stat { display: grid; grid-template-columns: 1fr 74px 78px; gap: 2px 6px; align-items: baseline; font-variant-numeric: tabular-nums; }
+.bench .head { font-size: 12px; opacity: .7; text-align: right; }
+.bench .stat { margin: 5px 0 0; }
+.bench .stat em, .bench .stat b { text-align: right; font-style: normal; white-space: nowrap; }
+.bench .stat em { opacity: .65; }
+.bench .stat i { grid-column: 1 / 4; height: 3px; background: linear-gradient(#e6d6b6, #e6d6b6) 0 0 / var(--b) 100% no-repeat, linear-gradient(#7d684a, #7d684a) 0 0 / var(--a) 100% no-repeat, #ffffff14; }
+.bench .good { color: #a9d68a; }
+.bench .bad { color: #ff9c6a; }
+.bench .warn { color: #ff9c6a; margin: 10px 0 0; opacity: 1; }
+.bench .foot { grid-area: 4 / 1 / 5 / 4; background: #17110be6; padding: 8px 10px; }
+.bench .foot .row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.bench .foot p { margin: 6px 0 0; font-size: 12px; opacity: .7; }
+.bench .foot .main { margin-left: auto; font-weight: 700; padding: 8px 16px; }
+.bench .foot .slide { grid-template-columns: auto 120px; margin: 0; }
+.bench .foot .main:not(:disabled) { background: #c98b3a; border-color: #ffd894; color: #1d140a; }
+.bench .say { position: absolute; left: 0; right: 0; bottom: 104px; margin: auto; width: fit-content; max-width: 460px; text-align: center; font-size: 15px; pointer-events: none; text-shadow: 0 1px 3px #000; }

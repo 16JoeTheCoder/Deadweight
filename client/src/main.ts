@@ -20,7 +20,10 @@ async function main(): Promise<void> {
   window.addEventListener('resize', () => stage.engine.resize());
   // Compile shaders first, so play does not start on a blank screen. Start anyway if one never gets ready.
   await Promise.race([stage.scene.whenReadyAsync(), new Promise((r) => setTimeout(r, 6000))]);
-  stage.engine.runRenderLoop(() => { if (!game.paused) game.frame(Math.min(0.1, stage.engine.getDeltaTime() / 1000)); });
+  stage.engine.runRenderLoop(() => {
+    const dt = Math.min(0.1, stage.engine.getDeltaTime() / 1000);
+    if (menu.bench.open) menu.bench.frame(dt); else if (!game.paused) game.frame(dt);
+  });
 }
 
 main().catch((error) => {

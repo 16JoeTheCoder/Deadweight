@@ -147,8 +147,8 @@ export class Effects {
     this.spin[i] = Math.random() * 6.28; this.grav[i] = grav; this.drag[i] = drag; this.streak[i] = streak;
   }
 
-  muzzle(x: number, y: number, z: number, dx: number, dy: number, dz: number, weapon: number, scale: number): void {
-    const s = (weapon === 1 ? 1.5 : weapon === 2 ? 0.7 : 1) * scale, j = () => (Math.random() - 0.5) * 0.6;
+  muzzle(x: number, y: number, z: number, dx: number, dy: number, dz: number, size: number, scale: number): void {
+    const s = size * scale, j = () => (Math.random() - 0.5) * 0.6;
     // The flame points along the barrel as seen on screen, or up when looking straight down it.
     const m = this.stage.camera.getWorldMatrix().m, right = dx * m[0] + dy * m[1] + dz * m[2], up = dx * m[4] + dy * m[5] + dz * m[6], flat = Math.hypot(right, up), o = 0.04 + 0.05 * s * flat, lift = 0.09 * s * (1 - flat);
     this.spawn(Cell.MUZZLE + Math.floor(Math.random() * 3), true, x + dx * o + m[4] * lift, y + dy * o + m[5] * lift, z + dz * o + m[6] * lift, 0, 0, 0, 0.18 * s, 2, 0.05, 1, 0.85, 0.6, 1);

@@ -1,11 +1,12 @@
 // Player preferences, kept in this browser only.
+import { STOCK_LOADOUT } from '@shared/gunsmith';
 import { GRAPPLE } from '@shared/tuning';
 
 export const ACTIONS = {
   forward: ['Forward', 'KeyW'], back: ['Back', 'KeyS'], left: ['Left', 'KeyA'], right: ['Right', 'KeyD'],
   jump: ['Jump, jump off rope, boost', 'Space'], sprint: ['Sprint', 'ShiftLeft'], slide: ['Slide, crouch', 'KeyC'],
   fire: ['Fire', 'Mouse0'], aim: ['Aim', 'Mouse2'], reload: ['Reload', 'KeyR'],
-  weapon1: ['Rifle', 'Digit1'], weapon2: ['Shotgun', 'Digit2'], weapon3: ['Pistol', 'Digit3'],
+  weapon1: ['First gun', 'Digit1'], weapon2: ['Second gun', 'Digit2'], weapon3: ['Sidearm', 'Digit3'],
   grapple: ['Grapple: hold to fly, tap an enemy to spear', 'KeyE'], kick: ['Kick (harder at speed)', 'KeyV'], magnet: ['Limbs: tap to throw, hold to recall', 'KeyF'],
   camera: ['Switch camera', 'KeyT'], reset: ['Back to start', 'KeyG'], spawn: ['Sandbox: add a dummy', 'KeyB'], help: ['Show controls', 'KeyH'],
 } as const;
@@ -22,6 +23,9 @@ const defaults = () => ({
   jams: true,
   heat: true,
   grapple: {} as Record<string, number>,
+  /** What is carried, and builds saved at the bench: part numbers, see shared/gunsmith.ts. */
+  loadout: STOCK_LOADOUT.codes.map((c) => [...c]),
+  builds: [] as { name: string; code: number[] }[],
 });
 export type Settings = ReturnType<typeof defaults>;
 

@@ -14,13 +14,11 @@ export interface MeshData {
 }
 export interface Clip { frames: number; duration: number; speed: number; data: Int16Array }
 export interface Rig { joints: string[]; parents: number[]; restT: Float32Array; restR: Float32Array; clips: Record<string, Clip> }
-export type GunPoint = 'muzzle' | 'sight' | 'frontSight' | 'grip' | 'foregrip' | 'mag' | 'eject' | 'stock';
-export type GunPoints = Record<GunPoint, [number, number, number]>;
 export interface Assets {
   bodies: MeshData[];
   rig: Rig;
-  /** In WEAPONS order: rifle, shotgun, pistol. Each holds a body and its moving part. */
-  guns: { body: MeshData; mag: MeshData; at: GunPoints }[];
+  /** Every gun part, near and far versions, by model name. */
+  parts: MeshData[];
   /** Forearm launcher and hook, pointing along +Z. */
   launcher: MeshData; hook: MeshData;
 }
@@ -36,7 +34,7 @@ const SIZE: Record<string, number> = { SCALAR: 1, VEC2: 2, VEC3: 3, VEC4: 4 };
 const srgb = (v: number) => Math.pow(v, 1 / 2.2);
 
 /** glTF is right-handed; the game is left-handed. Flipping X converts between them. */
-function readGlb(buf: ArrayBuffer): MeshData[] {
+function readGlb(buf: ArrayBuffer, raw = false): MeshData[] {
   const dv = new DataView(buf), jsonLen = dv.getUint32(12, true);
   const json = JSON.parse(new TextDecoder().decode(new Uint8Array(buf, 20, jsonLen)));
   const bin = 28 + jsonLen;
@@ -57,7 +55,7 @@ function readGlb(buf: ArrayBuffer): MeshData[] {
     const mesh = json.meshes[node.mesh], p = mesh.primitives[0], at = p.attributes;
     const positions = accessor(at.POSITION, 3), normals = accessor(at.NORMAL, 3), colors = accessor(at.COLOR_0, 4);
     for (let i = 0; i < positions.length; i += 3) { positions[i] *= -1; normals[i] *= -1; }
-    for (let i = 0; i < colors.length; i += 4) for (let c = 0; c < 3; c++) colors[i + c] = srgb(colors[i + c]);
+    if (!raw) for (let i = 0; i < colors.length; i += 4) for (let c = 0; c < 3; c++) colors[i + c] = srgb(colors[i + c]);
     // Mirroring also reverses the winding, which is what Babylon's left-handed default expects.
     const indices = Uint32Array.from(accessor(p.indices, 1));
     return {
@@ -114,19 +112,15 @@ function dress(m: MeshData, kind: number): void {
 }
 
 export async function loadAssets(): Promise<Assets> {
-  const glb = (p: string) => get(p).then((r) => r.arrayBuffer()).then(readGlb);
-  const [grapple, bodies, rig, points, ...guns] = await Promise.all([
-    glb('grapple/grapple.glb'), glb('body/soldiers.glb'), loadRig(), get('guns/guns.json').then((r) => r.json()),
-    glb('guns/rifle.glb'), glb('guns/shotgun.glb'), glb('guns/pistol.glb'),
+  const glb = (p: string) => get(p).then((r) => r.arrayBuffer()).then((b) => readGlb(b));
+  const [grapple, bodies, rig, parts] = await Promise.all([
+    glb('grapple/grapple.glb'), glb('body/soldiers.glb'), loadRig(),
+    // Part colours are stored ready to show, with finish and wear in the alpha.
+    get('guns/parts.glb').then((r) => r.arrayBuffer()).then((b) => readGlb(b, true)),
   ]);
-  const names = ['rifle', 'shotgun', 'pistol'];
   bodies.forEach(dress);
   return {
     bodies, rig, launcher: grapple.find((m) => m.name === 'launcher')!, hook: grapple.find((m) => m.name === 'hook')!,
-    guns: guns.map((g, i) => {
-      const at = points[names[i]] as GunPoints;
-      for (const p of Object.values(at)) p[0] *= -1;
-      return { body: g.find((m) => m.name === 'body')!, mag: g.find((m) => m.name === 'mag')!, at };
-    }),
+    parts,
   };
 }

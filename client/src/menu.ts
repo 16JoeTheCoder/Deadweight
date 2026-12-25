@@ -1,5 +1,6 @@
 // Start menu, pause menu, settings and the test-mode panels. Plain DOM over the canvas; nothing here touches the simulation.
 import { GRAPPLE } from '@shared/tuning';
+import { Bench } from './bench';
 import type { Game, Mode, DummyKind } from './game';
 import { ACTIONS, ACTION_LIST, GRAPPLE_STOCK, bind, canBind, keyName, resetBinds, save, settings, type Action } from './settings';
 
@@ -21,6 +22,7 @@ const TUNE: Record<string, [string, number, number]> = {
 export class Menu {
   private readonly root = el('div', 'menu');
   private readonly game: Game;
+  readonly bench: Bench;
   private view: 'start' | 'pause' | 'settings' = 'start';
   /** Action waiting for its new key. */
   private catching: Action | null = null;
@@ -28,8 +30,11 @@ export class Menu {
   constructor(game: Game) {
     this.game = game;
     document.body.append(this.root);
+    this.bench = new Bench(game);
+    this.bench.onClose = () => { this.bench.hide(); this.show(game.mode ? 'pause' : 'start'); };
     window.addEventListener('keydown', (e) => {
       if (this.catching) { e.preventDefault(); e.stopImmediatePropagation(); this.caught(e.code); return; }
+      if (this.bench.open) { if (e.code === 'Escape' && !e.repeat) this.bench.onClose(); return; }
       if (e.code === 'Escape' && !e.repeat) { if (this.open) this.back(); else this.show('pause'); }
       else if (this.open && this.view === 'pause' && e.code === settings.binds.help && !(e.target instanceof HTMLInputElement)) this.show('settings');
     }, true);
@@ -83,7 +88,9 @@ export class Menu {
       if (paused && id === this.game.mode) { b.firstChild!.textContent = `Restart ${name}`; }
       col.append(b);
     }
-    col.append(button('Settings and controls', () => this.show('settings'), 'big'));
+    const smith = button('Gunsmith', () => { this.root.hidden = true; void this.game.sound.start(); this.bench.show(); }, 'big');
+    smith.append(el('small', '', 'Build your three guns from parts.'));
+    col.append(smith, button('Settings and controls', () => this.show('settings'), 'big'));
     this.root.append(col);
     if (paused && this.game.mode === 'yard') this.root.append(this.tuning());
     if (paused && this.game.mode === 'sandbox') this.root.append(this.sandbox());

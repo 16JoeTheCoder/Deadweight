@@ -1,4 +1,5 @@
 // Single source of truth for gameplay tuning. Units: metres, seconds, radians, health points.
+import { STOCK, defOf, type WeaponDef } from './gunsmith.ts';
 // Numbers in MOVE without a comment were tuned by play in Slice 1.
 
 export const TICK_HZ = 60;
@@ -89,61 +90,9 @@ export const GRAPPLE = {
   pullTime: 0.45,
 };
 
-export interface WeaponDef {
-  name: string;
-  auto: boolean;
-  damage: number;
-  pellets: number;
-  speed: number;
-  interval: number;
-  mag: number;
-  /** Seconds to swap the magazine with a round still chambered, and with the gun run dry. */
-  reload: number;
-  reloadEmpty: number;
-  /** Seconds per shell for guns loaded one at a time; 0 for magazines. */
-  shell: number;
-  /** One more round than the magazine holds, when topped up with one chambered. */
-  plusOne: boolean;
-  hip: number;
-  ads: number;
-  kickP: number;
-  kickY: number;
-  /** Recoil path, learnable: climb and sideways push of each shot in a burst, times kickP and kickY. Past the end it loops from `loop`. */
-  climb: readonly number[];
-  drift: readonly number[];
-  loop: number;
-  /** Barrel heat per shot (1 = locks up), and how fast it sheds. */
-  heat: number;
-  cool: number;
-  /** Chance per shot to jam, cold and undamaged, and seconds to clear it. */
-  jam: number;
-  clear: number;
-  adsTime: number;
-  /** Camera fov multiplier when aiming. */
-  zoom: number;
-  push: number;
-}
-
-export const WEAPONS: WeaponDef[] = [
-  {
-    name: 'Rifle', auto: true, damage: 24, pellets: 1, speed: 420, interval: 0.085, mag: 30, reload: 1.9, reloadEmpty: 2.5, shell: 0, plusOne: true,
-    hip: 0.022, ads: 0.0012, kickP: 0.0125, kickY: 0.0062, adsTime: 0.2, zoom: 0.72, push: 0.5,
-    // Up and a touch right, then a long pull left, then back.
-    climb: [1.15, 1.2, 1.25, 1.2, 1.1, 1, 0.9, 0.85, 0.8, 0.75, 0.72, 0.7, 0.7, 0.7, 0.7, 0.7, 0.7, 0.7, 0.7, 0.7, 0.7, 0.7, 0.7, 0.7],
-    drift: [0.1, 0.3, 0.45, 0.6, 0.5, 0.1, -0.5, -0.9, -1.1, -1.2, -1.1, -0.8, -0.3, 0.3, 0.8, 1.1, 1.2, 1.1, 0.8, 0.3, -0.2, -0.6, -0.6, -0.2],
-    loop: 8, heat: 0.03, cool: 0.15, jam: 0.0011, clear: 1.05,
-  },
-  {
-    name: 'Shotgun', auto: false, damage: 13, pellets: 8, speed: 260, interval: 0.8, mag: 6, reload: 0.55, reloadEmpty: 1.05, shell: 0.42, plusOne: false,
-    hip: 0.05, ads: 0.034, kickP: 0.06, kickY: 0.012, adsTime: 0.23, zoom: 0.82, push: 0.9,
-    climb: [1, 1.05, 1.1], drift: [0.6, -0.5, 0.4], loop: 0, heat: 0.075, cool: 0.14, jam: 0.003, clear: 0.9,
-  },
-  {
-    name: 'Pistol', auto: false, damage: 27, pellets: 1, speed: 260, interval: 0.13, mag: 15, reload: 1.35, reloadEmpty: 1.75, shell: 0, plusOne: true,
-    hip: 0.014, ads: 0.0018, kickP: 0.021, kickY: 0.008, adsTime: 0.14, zoom: 0.84, push: 0.5,
-    climb: [1, 1.05, 1.1, 1.05, 1, 0.95], drift: [0.3, 0.5, -0.2, -0.6, -0.3, 0.4], loop: 2, heat: 0.03, cool: 0.17, jam: 0.0014, clear: 0.85,
-  },
-];
+/** The stock guns: rifle, shotgun, pistol. Their numbers come from their parts (shared/parts.ts). */
+export type { WeaponDef } from './gunsmith.ts';
+export const WEAPONS: readonly WeaponDef[] = STOCK.map(defOf);
 
 export const GUN = {
   switchTime: 0.5, recoilRecover: 7,

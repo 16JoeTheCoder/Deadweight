@@ -58,11 +58,11 @@ export function shade(tris, crease = 32) {
 }
 
 /** Write named triangle groups as one GLB, one mesh each. `color(t)` may return [r, g, b, a] per triangle, linear. */
-export async function pack(file, groups, color = (t) => [...t.color, 1]) {
+export async function pack(file, groups, color = (t) => [...t.color, 1], crease = 32) {
   const doc = new Document(), buffer = doc.createBuffer(), scene = doc.createScene(), counts = {};
   const material = doc.createMaterial('vertex').setRoughnessFactor(0.6).setMetallicFactor(0.2);
   for (const [name, raw] of Object.entries(groups)) {
-    const tris = shade(raw), P = [], N = [], C = [], I = [], seen = new Map();
+    const tris = shade(raw, crease), P = [], N = [], C = [], I = [], seen = new Map();
     for (const t of tris) {
       const c = color(t).map((v) => Math.round(Math.min(1, Math.max(0, v)) * 255));
       t.p.forEach((p, i) => {

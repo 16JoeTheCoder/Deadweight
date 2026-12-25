@@ -18,6 +18,7 @@ import type { AbstractMesh } from '@babylonjs/core/Meshes/abstractMesh';
 import { Mesh } from '@babylonjs/core/Meshes/mesh';
 import { VertexData } from '@babylonjs/core/Meshes/mesh.vertexData';
 import type { Brush, Mat } from '@shared/collide';
+import { glassMaterial, gunMaterial } from './guns';
 
 export interface Stage {
   engine: Engine;
@@ -32,6 +33,9 @@ export interface Stage {
   /** The same, soaked in blood or fluid. */
   bloody: StandardMaterial;
   oily: StandardMaterial;
+  /** Gun metal, polymer and wood, and sight glass. */
+  gun: StandardMaterial;
+  glass: StandardMaterial;
   tile: Texture;
 }
 
@@ -108,7 +112,7 @@ export function createStage(canvas: HTMLCanvasElement): Stage {
   const tile = new Texture(`${import.meta.env.BASE_URL}assets/fx/tile.png`, scene);
   tile.anisotropicFilteringLevel = 8;
   buildSky(scene);
-  return { engine, scene, camera, shadows, flash, ember, solid, bloody, oily, tile };
+  return { engine, scene, camera, shadows, flash, ember, solid, bloody, oily, gun: gunMaterial(scene), glass: glassMaterial(scene), tile };
 }
 
 function buildSky(scene: Scene): void {

@@ -2,7 +2,7 @@
 // magazine is, and which sounds land on which moment. First and third person play the same takes.
 import { Act } from '@shared/contracts';
 import { GUN, type WeaponDef } from '@shared/tuning';
-import type { GunPoints } from './assets';
+import type { GunPoints } from '@shared/gunsmith';
 import { clamp, smooth } from '@shared/math';
 
 /** Left-hand places: fore-end, on the magazine, magazine pulled clear, belt pouch, charging handle, handle drawn back, side of the receiver, under the magazine. */
@@ -46,7 +46,7 @@ const pistolClear = (g: readonly number[], twice: boolean): Take => ({
 });
 const PISTOL: Take[] = [pistolSwap(PT, true, 1), pistolSwap(PU, true, 1.05), pistolSwap(PF, true, 0.95), pistolEmpty(PT, true, 1), pistolEmpty(PU, false, 1.05), pistolEmpty(PF, true, 0.95), pistolClear(PT, false), pistolClear(PF, true)];
 /** Belly up for feeding shells: three slightly different leans. */
-const FEED = [[-0.03, 0.05, -0.01, -0.22, -0.1, 0.75], [-0.02, 0.07, -0.02, -0.36, 0, 0.5], [-0.045, 0.045, 0, -0.12, -0.2, 0.95]];
+const FEED = [[-0.07, 0.11, 0.02, -0.3, -0.12, 0.75], [-0.06, 0.12, 0.01, -0.42, 0, 0.5], [-0.085, 0.105, 0.03, -0.2, -0.22, 0.95]];
 
 const PLACES: Record<Place, (g: GunPoints, o: number[]) => void> = {
   fore: (g, o) => { o[0] = g.foregrip[0]; o[1] = g.foregrip[1]; o[2] = g.foregrip[2]; },
@@ -54,8 +54,8 @@ const PLACES: Record<Place, (g: GunPoints, o: number[]) => void> = {
   base: (g, o) => { o[0] = g.mag[0]; o[1] = g.mag[1] - 0.075; o[2] = g.mag[2]; },
   clear: (g, o) => { o[0] = g.mag[0] - 0.03; o[1] = g.mag[1] - 0.19; o[2] = g.mag[2] - 0.03; },
   pouch: (g, o) => { o[0] = g.mag[0] - 0.12; o[1] = g.mag[1] - 0.36; o[2] = g.mag[2] - 0.16; },
-  bolt: (g, o) => { o[0] = -0.012; o[1] = g.eject[1] + 0.03; o[2] = Math.min(0.03, g.eject[2] - 0.08); },
-  back: (g, o) => { o[0] = -0.012; o[1] = g.eject[1] + 0.03; o[2] = Math.min(0.03, g.eject[2] - 0.08) - 0.08; },
+  bolt: (g, o) => { o[0] = g.rack[0] - 0.006; o[1] = g.rack[1] + 0.018; o[2] = g.rack[2]; },
+  back: (g, o) => { o[0] = g.rack[0] - 0.006; o[1] = g.rack[1] + 0.018; o[2] = g.rack[2] - g.throw; },
   side: (g, o) => { o[0] = -0.035; o[1] = g.eject[1] - 0.01; o[2] = g.eject[2] - 0.03; },
   port: (g, o) => { o[0] = -0.1; o[1] = g.eject[1] - 0.02; o[2] = g.eject[2] - 0.03; },
   belt: (g, o) => { o[0] = -0.09; o[1] = -0.26; o[2] = g.eject[2] - 0.12; },
@@ -67,13 +67,13 @@ const A = [0, 0, 0], B = [0, 0, 0];
 export interface Beat { gun: number[]; hand: number[]; mag: number[]; magOut: boolean; rack: number; over: number }
 export const newBeat = (): Beat => ({ gun: [0, 0, 0, 0, 0, 0], hand: [0, 0, 0], mag: [0, 0, 0], magOut: false, rack: 0, over: 0 });
 
-const takeOf = (weapon: number, act: number): Take => (weapon === 2 ? PISTOL : RIFLE)[clamp(act - 1, 0, 7)];
+const takeOf = (w: WeaponDef, act: number): Take => (w.key === 'pistol' ? PISTOL : RIFLE)[clamp(act - 1, 0, 7)];
 
 /** Where everything is `u` (0 to 1) of the way through `act`. */
-export function playTake(w: WeaponDef, weapon: number, act: number, u: number, seconds: number, at: GunPoints, o: Beat): void {
+export function playTake(w: WeaponDef, act: number, u: number, seconds: number, at: GunPoints, o: Beat): void {
   o.mag.fill(0); o.magOut = false; o.rack = o.over = 0;
   if (w.shell) { feed(w, act, u, seconds, at, o); return; }
-  const { keys } = takeOf(weapon, act);
+  const { keys } = takeOf(w, act);
   let i = 0;
   while (i < keys.length - 2 && u >= keys[i + 1][0]) i++;
   const a = keys[i], b = keys[i + 1], t = smooth(clamp((u - a[0]) / (b[0] - a[0]), 0, 1));
@@ -82,6 +82,8 @@ export function playTake(w: WeaponDef, weapon: number, act: number, u: number, s
   for (let k = 0; k < 3; k++) o.hand[k] = A[k] + (B[k] - A[k]) * t;
   const oa = a[2] === 'bolt' || a[2] === 'back' ? 1 : 0, ob = b[2] === 'bolt' || b[2] === 'back' ? 1 : 0;
   o.over = oa + (ob - oa) * t;
+  // The handle and bolt follow the hand back, and run home by themselves.
+  o.rack = b[2] === 'back' ? t : a[2] === 'back' ? Math.max(0, 1 - t * 4) : 0;
   if (a[3] === HAND) { o.mag[0] = o.hand[0] - at.mag[0]; o.mag[1] = o.hand[1] - at.mag[1] + 0.03; o.mag[2] = o.hand[2] - at.mag[2]; }
   else if (a[3] === FALL) { const s = (u - a[0]) * seconds; o.mag[0] = 0.12 * s; o.mag[1] = -0.35 * s - 4.9 * s * s; o.magOut = o.mag[1] < -0.8; }
   else if (a[3] === GONE) o.magOut = true;
@@ -110,8 +112,8 @@ const shells = (w: WeaponDef, act: number, seconds: number): number => {
 };
 
 /** Play the sounds whose moment lies between two points of a take. */
-export function cues(w: WeaponDef, weapon: number, act: number, from: number, to: number, seconds: number, play: (name: string, volume: number, rate: number) => void): void {
-  if (!w.shell) { for (const [u, name, v, r] of takeOf(weapon, act).cues) if (u > from && u <= to) play(name, v, r); return; }
+export function cues(w: WeaponDef, act: number, from: number, to: number, seconds: number, play: (name: string, volume: number, rate: number) => void): void {
+  if (!w.shell) { for (const [u, name, v, r] of takeOf(w, act).cues) if (u > from && u <= to) play(name, v, r); return; }
   if (act >= Act.CLEAR) { if (from < 0.55 && to >= 0.55) play('pump', 0.55, 1); return; }
   const n = shells(w, act, seconds), tail = seconds * (tailOf(w, act) / (tailOf(w, act) + n * w.shell)), each = (seconds - tail) / n;
   for (let k = 0; k < n; k++) { const u = ((k + 0.72) * each) / seconds; if (u > from && u <= to) play('reload_in', 0.4, 1.25 + (k % 3) * 0.05); }

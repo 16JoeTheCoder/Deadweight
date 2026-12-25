@@ -6,7 +6,8 @@ import { Collider, type Level } from './collide.ts';
 import { clamp, lerp, lerpAngle, nextSeed, rand } from './math.ts';
 import { STATE_KEYS, STATE_U32, copyState, heatOf, newPlayerState, quantiseCmd, stepPlayer, type PlayerEnv, type PlayerState, type Rules } from './player.ts';
 import { newCmd, type Player, type World } from './world.ts';
-import { COMBAT, DT, MOVE, NET, TICK_HZ, WEAPONS, type WeaponDef } from './tuning.ts';
+import { CODE_MAX, STOCK_LOADOUT, loadout, type Loadout } from './gunsmith.ts';
+import { COMBAT, DT, MOVE, NET, TICK_HZ, type WeaponDef } from './tuning.ts';
 
 /** The whole surface between a client and the simulation. A WebSocket version would implement this. */
 export interface Transport {
@@ -135,6 +136,8 @@ interface Client {
   dueEvent: number;
   dueTick: number;
   ackTick: number;
+  /** Last loadout request dealt with; 0 before the first. */
+  asked: number;
 }
 
 /** Runs a World for any number of connected clients. */
@@ -147,7 +150,7 @@ export class ServerHost {
 
   join(link: Transport, team: number, spawn: Player['spawn']): Player {
     const player = this.world.add(team, spawn);
-    this.clients.push({ player, link, queue: [], lastSeq: 0, budget: 0, ackEvent: this.world.eventCount, sentEvent: this.world.eventCount, lastCount: this.world.eventCount, dueEvent: 0, dueTick: 0, ackTick: 0 });
+    this.clients.push({ player, link, queue: [], lastSeq: 0, budget: 0, ackEvent: this.world.eventCount, sentEvent: this.world.eventCount, lastCount: this.world.eventCount, dueEvent: 0, dueTick: 0, ackTick: 0, asked: 0 });
     return player;
   }
 
@@ -190,6 +193,12 @@ export class ServerHost {
       if (cmd.seq > newest && c.queue.length < 60) c.queue.push(cmd);
       else spareCmds.push(cmd);
     }
+    // A request for other guns, repeated until answered. Anything that breaks the bench's rules is ignored.
+    const ask = b.ru8();
+    if (!ask || ask === c.asked) return;
+    c.asked = ask;
+    const l = readLoadout(b);
+    if (l) this.world.equip(c.player, l);
   }
 
   private write(c: Client): void {
@@ -201,6 +210,11 @@ export class ServerHost {
     b.u8(c.player.team);
     const r = w.rules;
     b.u8((r.shoot ? 1 : 0) | (r.hurt ? 2 : 0) | (r.jams ? 4 : 0) | (r.heat ? 8 : 0));
+    b.u8(c.asked);
+    // Whose guns changed since the last snapshot the client confirmed. Before the state, so it is replayed with the right ones.
+    const many = b.at;
+    b.u8(0);
+    for (const p of w.players) if (p.equipped >= c.ackTick - 1) { b.u8(p.id); writeLoadout(b, p.loadout); b.bytes[many]++; }
     writeSelf(b, c.player.s);
     b.u8(w.players.length - 1);
     for (const p of w.players) if (p !== c.player) writeRemote(b, p);
@@ -230,6 +244,20 @@ export class ServerHost {
   }
 }
 const spareCmds: Cmd[] = [];
+
+function writeLoadout(b: Buf, l: Loadout): void {
+  for (const code of l.codes) { b.u8(code.length); for (let i = 0; i < code.length; i++) b.u8(code[i]); }
+}
+function readLoadout(b: Buf): Loadout | null {
+  const codes: number[][] = [];
+  for (let i = 0; i < 3; i++) {
+    const n = b.ru8();
+    if (n > CODE_MAX || b.at + n > b.end) return null;
+    codes.push(Array.from(b.bytes.subarray(b.at, b.at + n)));
+    b.at += n;
+  }
+  return loadout(codes);
+}
 
 /**
  * The client's own state goes out lossless, so replaying from it is exact. Most fields sit at their
@@ -459,7 +487,14 @@ export class ClientSession implements PlayerEnv {
   /** Our own team, sent by the server. */
   team = 0;
   /** The same guns the server has for us, and its rules. */
-  guns: readonly WeaponDef[] = WEAPONS;
+  guns: readonly WeaponDef[] = STOCK_LOADOUT.guns;
+  private readonly loadouts = new Map<number, Loadout>();
+  /** What a body carries, as last told by the server. */
+  loadoutOf(id: number): Loadout { return this.loadouts.get(id) ?? STOCK_LOADOUT; }
+  private want: Loadout | null = null;
+  private ask = 0;
+  /** Ask the server for these guns. */
+  request(l: Loadout): void { this.want = l; this.ask = (this.ask % 255) + 1; }
   readonly rules: Rules = { shoot: false, hurt: true, jams: true, heat: true };
   kick(): void { /* the server deals the damage */ }
   spear(): void { /* and tears the limbs */ }
@@ -506,6 +541,8 @@ export class ClientSession implements PlayerEnv {
       b.u16(c.buttons | (c.slot << 12));
       b.u8(clamp(this.serverTickAck - c.viewTick, 0, 255));
     }
+    b.u8(this.want ? this.ask : 0);
+    if (this.want) writeLoadout(b, this.want);
     this.link.send(b.bytes.subarray(0, b.at));
   }
   private serverTickAck = 0;
@@ -521,6 +558,13 @@ export class ClientSession implements PlayerEnv {
     this.team = this.self.team = b.ru8();
     const r = b.ru8();
     this.rules.shoot = !!(r & 1); this.rules.hurt = !!(r & 2); this.rules.jams = !!(r & 4); this.rules.heat = !!(r & 8);
+    if (b.ru8() === this.ask) this.want = null;
+    for (let n = b.ru8(); n > 0; n--) {
+      const id = b.ru8(), l = readLoadout(b);
+      if (!l) continue;
+      this.loadouts.set(id, l);
+      if (id === this.id) this.guns = l.guns;
+    }
     copyState(this.before, this.s);
     const s = this.s;
     readSelf(b, s);

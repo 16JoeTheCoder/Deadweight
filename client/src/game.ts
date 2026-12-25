@@ -13,7 +13,8 @@ import { clamp, lerp, smooth, wrapAngle } from '@shared/math';
 import { ClientSession, Loopback, ServerHost, type View } from '@shared/net';
 import { aimPitch, aimYaw, ammoOf, findHook, newHook, wallSide } from '@shared/player';
 import { Brains, World, newCmd, type Player } from '@shared/world';
-import { DT, GRAPPLE, GUN, WEAPONS } from '@shared/tuning';
+import { DT, GRAPPLE, GUN, type WeaponDef } from '@shared/tuning';
+import { loadout } from '@shared/gunsmith';
 import type { Assets } from './assets';
 import { Sound, surfaceSound } from './audio';
 import { Cell, Effects } from './fx';
@@ -30,9 +31,10 @@ export type Mode = 'range' | 'yard' | 'sandbox';
 export type DummyKind = 'still' | 'walking' | 'armoured';
 interface Loose { id: number; owner: number; bit: number; mesh: Mesh; rot: Quaternion; axis: Vector3; spin: number; x: number; y: number; z: number; dock: number; bled: boolean }
 
-const GUN_SOUND = ['rifle', 'shotgun', 'pistol'];
 const v3 = { x: 0, y: 0, z: 0 }, w3 = { x: 0, y: 0, z: 0 };
 const ease = (rate: number, dt: number) => 1 - Math.exp(-rate * dt);
+/** Muzzle flash size by kind of gun; a suppressor all but hides it. */
+const flashOf = (d: WeaponDef): number => (d.noise < 150 ? 0.25 : d.pellets > 1 ? 1.5 : d.key === 'pistol' ? 0.7 : 1);
 
 export class Game {
   readonly stage: Stage;
@@ -67,6 +69,7 @@ export class Game {
   frameMs = 0;
   readonly perf: SceneInstrumentation;
   private readonly net: NetOptions;
+  readonly assets: Assets;
   private readonly models: Models;
   private readonly hidden = new Set<import('@babylonjs/core/Meshes/abstractMesh').AbstractMesh>();
   private shots = new Bullets();
@@ -92,6 +95,7 @@ export class Game {
     this.hud = hud;
     this.input = input;
     this.net = net;
+    this.assets = assets;
     this.models = new Models(stage, assets);
     this.fx = new Effects(stage);
     this.gore = new Gore(stage, this.fx);
@@ -139,7 +143,8 @@ export class Game {
     else if (mode !== 'sandbox') level.dummies.forEach((d, i) => this.world.add(1, d, Brains.dummy(i === 2), true));
     this.session = new ClientSession(level, this.col, this.link.client);
     this.session.onEvent = (e) => this.event(e);
-    this.me = new Soldier(this.models, player.id, 0);
+    this.me = new Soldier(this.models, player.id, 0, true);
+    this.carry();
     this.input.yaw = level.spawn.yaw;
     this.input.pitch = 0;
     this.applySettings();
@@ -147,6 +152,9 @@ export class Game {
     for (let i = 0; i < 4; i++) this.tick();
   }
   applySettings(): void { Object.assign(this.world.rules, { hurt: settings.hurt, jams: settings.jams, heat: settings.heat }); this.gore.on = settings.gore; if (!settings.gore) this.gore.clear(); }
+
+  /** Ask the server for the guns chosen at the bench. */
+  carry(): void { const l = loadout(settings.loadout); if (l) this.session.request(l); }
 
   /** Sandbox: one more dummy, on the ground where the player is looking. */
   addDummy(): void {
@@ -213,13 +221,16 @@ export class Game {
     const first = this.boom < 0.35 && v.alive === 1 && !this.orbit;
     this.me.update(v, dt);
     for (const m of this.me.meshes) if (first) this.hidden.add(m); else this.hidden.delete(m);
-    this.arms.setVisible(first);
+    const mine = s.loadoutOf(s.id);
+    this.me.equip(mine); this.arms.equip(mine);
+    this.arms.setVisible(first && !(v.ads > 0.86 && s.guns[v.weapon].zoom < 0.6));
     if (first) this.arms.update(v, this.cam, dt);
 
     for (const [id, r] of s.remotes) {
       let q = this.soldiers.get(id);
       if (!r.view.present) { if (q) { this.stopCasting(q); q.dispose(); this.soldiers.delete(id); } continue; }
       if (!q) { q = new Soldier(this.models, id, r.view.team === 0 ? 0 : 1); this.soldiers.set(id, q); }
+      q.equip(s.loadoutOf(id));
       q.update(r.view, dt);
       this.drawRope(q, r.view, false, dt);
     }
@@ -273,7 +284,7 @@ export class Game {
     c.y += (bob - this.dip) * own;
     cam.position.set(c.x, c.y, c.z);
     cam.rotation.set(c.pitch, c.yaw, c.roll);
-    const zoom = lerp(1, WEAPONS[v.weapon].zoom, smooth(v.ads)), going = Math.hypot(v.vx, v.vy, v.vz), rush = clamp((going - 7) / 9, 0, 1) * 0.1 + clamp((going - 16) / 20, 0, 1) * 0.16 + this.pop;
+    const zoom = lerp(1, this.session.guns[v.weapon].zoom, smooth(v.ads)), going = Math.hypot(v.vx, v.vy, v.vz), rush = clamp((going - 7) / 9, 0, 1) * 0.1 + clamp((going - 16) / 20, 0, 1) * 0.16 + this.pop;
     this.pop *= Math.exp(-7 * dt);
     this.fov += ((settings.fov * Math.PI) / 180 * zoom + rush * (1 - v.ads) - this.fov) * ease(18, dt);
     cam.fov = this.fov;
@@ -332,7 +343,7 @@ export class Game {
     const t = q.take;
     if (v.act && v.present) {
       const from = t.act === v.act && v.actU >= t.u ? t.u : 0;
-      cues(WEAPONS[v.weapon], v.weapon, v.act, from, v.actU, v.actT, (name, volume, rate) => this.sound.play(name, volume, rate, mine ? undefined : v, 10));
+      cues(this.session.loadoutOf(v.id).guns[v.weapon], v.act, from, v.actU, v.actT, (name, volume, rate) => this.sound.play(name, volume, rate, mine ? undefined : v, 10));
     }
     t.act = v.act; t.u = v.actU;
     // Fluid or blood on the barrel boils off, so a wounded shooter steams far more.
@@ -392,7 +403,7 @@ export class Game {
     for (let k = 0; k < b.count; k++) {
       const i = b.live[k], v = Math.hypot(b.vx[i], b.vy[i], b.vz[i]), dx = b.vx[i] / v, dy = b.vy[i] / v, dz = b.vz[i] / v;
       const back = (1 - alpha) * DT * v, far = 1.2 - b.life[i], gone = far * v - back, fade = Math.max(0, 1 - gone / 22), o = i * 4;
-      const len = Math.min(b.weapon[i] === 1 ? 2.2 : 5, Math.max(0, gone));
+      const len = Math.min(this.off[o + 3] < 0.5 ? 2.2 : 5, Math.max(0, gone));
       if (len < 0.3) continue;
       this.fx.tracer(b.x[i] - dx * back + this.off[o] * fade, b.y[i] - dy * back + this.off[o + 1] * fade, b.z[i] - dz * back + this.off[o + 2] * fade, dx, dy, dz, len, 0.022, this.off[o + 3]);
     }
@@ -415,7 +426,7 @@ export class Game {
     return false;
   };
   private readonly hitWall = (i: number, x: number, y: number, z: number, nx: number, ny: number, nz: number, brush: number): void => {
-    const mat: Mat = this.col.brushes[brush].mat, small = this.shots.weapon[i] === 1;
+    const mat: Mat = this.col.brushes[brush].mat, small = this.off[i * 4 + 3] < 0.5;
     this.fx.impact(mat, x, y, z, nx, ny, nz, small);
     v3.x = x; v3.y = y; v3.z = z;
     if (!small || Math.random() < 0.3) this.sound.play(surfaceSound(mat), 0.45, 1, v3, 22);
@@ -427,7 +438,7 @@ export class Game {
     const mine = e.who === this.session.id, at = mine ? undefined : e, body = this.soldierOf(e.who), snd = this.sound, view = this.viewOf(e.who);
     switch (e.type) {
       case Ev.FIRE: {
-        const s = this.session.s, n = this.shots.shoot(e.who, e.other, WEAPONS[e.other], e.bits, e.x, e.y, e.z, e.yaw, e.pitch, e.value);
+        const s = this.session.s, def = this.session.loadoutOf(e.who).guns[e.other], n = this.shots.shoot(e.who, e.other, def, e.bits, e.x, e.y, e.z, e.yaw, e.pitch, e.value);
         const cp = Math.cos(e.pitch), dx = Math.sin(e.yaw) * cp, dy = -Math.sin(e.pitch), dz = Math.cos(e.yaw) * cp;
         const first = mine && this.boom < 0.35 && !this.orbit;
         const rig = first ? this.arms.gun : body?.gun;
@@ -435,12 +446,14 @@ export class Game {
         for (let k = this.shots.count - n; k < this.shots.count; k++) {
           const o = this.shots.live[k] * 4;
           this.off[o] = w3.x - e.x - dx * 0.6; this.off[o + 1] = w3.y - e.y - dy * 0.6; this.off[o + 2] = w3.z - e.z - dz * 0.6;
-          this.off[o + 3] = e.other === 1 ? 0.35 : 0.85;
+          this.off[o + 3] = def.pellets > 1 ? 0.35 : 0.85;
         }
-        this.fx.muzzle(w3.x, w3.y, w3.z, dx, dy, dz, e.other, first ? 1 - s.ads * 0.55 : 1);
+        this.fx.muzzle(w3.x, w3.y, w3.z, dx, dy, dz, flashOf(def), first ? 1 - s.ads * 0.55 : 1);
         if (body) body.gun.shot = 0;
-        snd.play(`${GUN_SOUND[e.other]}_${mine ? 'near' : 'mid'}`, mine ? 0.55 : 0.8, 1, at, 60);
-        if (mine) { this.arms.shoot(e.other); this.shake += e.other === 1 ? 0.8 : 0.22; if (e.other === 1) setTimeout(() => snd.play('pump', 0.5), 260); if (ammoOf(s) === 0) snd.play('dry_fire', 0.3); }
+        // Loudness follows the build: a suppressor takes the crack off and carries less far.
+        const quiet = clamp((150 - def.noise) / 25, 0, 1);
+        snd.play(`${def.sound}_${mine && !quiet ? 'near' : 'mid'}`, (mine ? 0.55 : 0.8) * (1 - quiet * 0.55) * clamp(1 + (def.noise - 164) * 0.03, 0.7, 1.3), 1 + quiet * 0.25, at, 60 - quiet * 38);
+        if (mine) { this.arms.shoot(); this.shake += clamp(def.kickP * 14, 0.12, 0.8); if (def.key === 'pump') setTimeout(() => snd.play('pump', 0.5), 260); if (ammoOf(s) === 0) snd.play('dry_fire', 0.3); }
         break;
       }
       case Ev.HIT: {
@@ -519,8 +532,8 @@ export class Game {
     const s = this.session.s, c = this.session, cam = this.stage.camera, e = this.stage.engine;
     this.messageT -= dt;
     this.pulse *= Math.exp(-6 * dt);
-    const w = WEAPONS[v.weapon], spread = lerp(w.hip, w.ads, smooth(v.ads)) + (v.grounded ? 0 : 0.02) + 0.012 * clamp(Math.hypot(v.vx, v.vz) / 8, 0, 1) + s.recP * 0.4 + v.heat * v.heat * GUN.heatSpread;
-    const px = innerHeight / 2 / Math.tan(cam.fov / 2);
+    const w = c.guns[v.weapon], spread = lerp(w.hip, w.ads, smooth(v.ads)) + (v.grounded ? 0 : 0.02) + 0.012 * clamp(Math.hypot(v.vx, v.vz) / 8, 0, 1) + s.recP * 0.4 + v.heat * v.heat * GUN.heatSpread;
+    const px = innerHeight / 2 / Math.tan(cam.fov / 2), first = this.boom < 0.35 && !this.orbit;
     // Show where the grapple would bite, but only if it would.
     let hook = v.alive === 1 && v.rope === Rope.IDLE && v.ads < 0.1 && (v.mask & LimbBit.ARM_L) !== 0 && findHook(s, this.col, this.level, c.see(), this.hookAt), x = 0, y = 0;
     this.hud.reach(hook);
@@ -542,7 +555,7 @@ export class Game {
     }
     this.hud.blocked(this.onScreen.x, this.onScreen.y, stop);
     this.hud.update(dt, {
-      health: v.health, charge: s.charge, mask: v.mask, ammo: ammoOf(s), weapon: v.weapon, busy: v.act ? (v.act >= Act.CLEAR ? 'Clearing jam' : 'Reloading') : v.jam ? 'Jammed' : s.hot & (1 << v.weapon) ? 'Overheated' : v.heat > 0.7 ? 'Barrel hot' : '', gap: clamp(spread * px * 0.75, 3, 80),
+      health: v.health, charge: s.charge, mask: v.mask, ammo: ammoOf(s), gun: w, scope: first && w.zoom < 0.6 && v.ads > 0.86, dot: first && w.zoom >= 0.6 && v.ads > 0.8 && this.arms.gun.glass.some((m) => m.isEnabled()), busy: v.act ? (v.act >= Act.CLEAR ? 'Clearing jam' : 'Reloading') : v.jam ? 'Jammed' : s.hot & (1 << v.weapon) ? 'Overheated' : v.heat > 0.7 ? 'Barrel hot' : '', gap: clamp(spread * px * 0.75, 3, 80),
       aiming: (v.ads > 0.6 && !this.third) || !v.alive, message: this.messageT > 0 ? this.message : '',
       info: this.hud.showInfo ? `${Math.round(e.getFps())} fps  cpu ${this.frameMs.toFixed(1)} ms  sim ${this.simMs.toFixed(2)} ms  draws ${this.draws()}\n${MOVE_NAMES[v.move]}  ${Math.hypot(v.vx, v.vz).toFixed(1)} m/s\nrtt ${(this.link.latency * 2000).toFixed(0)} ms  loss ${(this.link.loss * 100).toFixed(0)}%  corrections ${c.corrections}` : '',
     });
