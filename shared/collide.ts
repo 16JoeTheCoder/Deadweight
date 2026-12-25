@@ -246,6 +246,8 @@ export interface Level {
   brushes: Brush[];
   /** Points the grapple prefers. */
   anchors: [number, number, number][];
+  /** Middles of the 40 m squares the place is made of. Nobody gets further out than the top of the rim around them. */
+  area?: [number, number][];
   spawn: { x: number; y: number; z: number; yaw: number };
   dummies: { x: number; y: number; z: number; yaw: number }[];
   /** Lockers that repair, reload and hand out other guns. */
