@@ -69,3 +69,25 @@ Third-person aim, start menu with settings and rebinding, Grapple Yard, Sandbox,
 
 ### Not checked
 - The marker for blocked shots is covered by tests but was not seen on screen. The swing bar and overhangs were not flown by hand. Other graphics cards and browsers.
+
+## Slice 3, part A2 (branch `slice-3-a2`)
+Learnable recoil, barrel heat, jams, staged reloads with variations, one-armed handling, high-ready run.
+
+### Checked
+- 46 Node tests, 7 of them for recoil paths, heat, jams, reload stages, cancelling and one-armed handling.
+- A Haiku agent measured the build in Chromium: rifle climb peaks at 0.074 to 0.079 rad over three magazines; heat locks after 4.5 s of fire and frees 1.25 s later; clearing a jam takes 0.66 s and one round; a lost arm doubles the reload. No console errors.
+
+### Budgets (24 bodies, 1280x720, production build, 16 limbs severed in 5 s)
+| | Limit | Measured |
+|---|---|---|
+| CPU frame | 8 ms median, 16 ms p99 | 6.7 ms, 7.8 ms |
+| Simulation tick, client and server | 4 ms | 0.67 ms median, 1.41 ms p99 |
+| Draw calls | 250 | 234 |
+| Network, 24 bodies fighting (Node test) | 20 KB/s | 18.5 down, 4.7 up |
+
+### Known
+- A stuck jam shows mainly as text; the gun itself hardly changes. Part A3 replaces the gun models and shows it on the bolt.
+- A fire click made during a reload after running dry is not remembered.
+
+### Not checked
+- Reload clipping close up on every gun, jams and heat on shotgun and pistol in the browser, other graphics cards and browsers.

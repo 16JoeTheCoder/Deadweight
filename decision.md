@@ -71,3 +71,28 @@ Slice 1's code and notes are kept at the git tag `slice1`. Every number below li
 ## Assets
 - `sculta-3d` 0.5.0 (GPL) is a pinned build-time tool only. The launcher and hook come from `tools/sculta/`; the game loads the finished GLB and never imports it.
 - The yard and compound have solid outer ground, and anything beyond 140 m or 12 m below returns to the start.
+
+# Decisions: Slice 3, part A2
+
+Items 4 (reloads, jams, heat) and 5 (recoil, high-ready run) landed in one commit, because they share the same state and animation code.
+
+## Recoil and spread
+- Each gun has a fixed recoil path: the same burst climbs and drifts the same way, so it can be learned. The path resets when you let go. A small random part stays on top.
+- Machines hold steadier than humans (0.72 of the recoil). A lost arm or a hurt arm makes it worse.
+
+## Heat
+- Barrels heat per shot and cool on their own. At full heat the gun locks and frees itself at 62%. Heat widens the spread and raises the jam chance. Hot barrels steam and glow, more so when the shooter is wet with blood or fluid.
+
+## Jams
+- A jam blocks firing until you tap `R`. Clearing costs the stuck round. Heat and arm damage make jams likelier. Both jams and overheating can be switched off in the settings.
+
+## Reloads
+- Rounds count from the moment the magazine is seated: 62% of the way through a reload with a round chambered, 84% after running dry. Firing, sprinting or switching guns breaks off a reload; after running dry only switching does.
+- Rifle and pistol hold one extra round when topped up with one chambered. The shotgun loads shell by shell and can be stopped to fire.
+- One arm takes twice as long. Several variations per reload are picked from the shared seed, so everyone sees the same one.
+
+## Running
+- The gun is carried barrel up and close to the chest. Firing from a run waits until it is level, and a click made on the way is remembered. Measured at 176 to 188 ms.
+
+## Network
+- Other players' look angle up and down is sent more coarsely (under half a degree of error). Their shots still carry exact angles.
