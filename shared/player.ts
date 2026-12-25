@@ -30,7 +30,7 @@ const makeState = () => ({
   wspd: 0, wtime: 0, wturn: 0, wlock: 0, lnx: 0, lnz: 0, wcoyote: 0,
   // Mantle path.
   mt: 0, mdur: 0, m0x: 0, m0y: 0, m0z: 0, m1x: 0, m1y: 0, m1z: 0, mvx: 0, mvz: 0,
-  // Grapple: hook point, flight time left, rope length.
+  // Grapple: hook point, flight time left (then time left to climb the ledge it reached), rope length.
   rope: Rope.IDLE as number, rx: 0, ry: 0, rz: 0, rt: 0, rlen: 0, rcd: 0,
   // Weapons.
   weapon: 0, nextWeapon: 0, switchT: 0, ammo0: WEAPONS[0].mag, ammo1: WEAPONS[1].mag, ammo2: WEAPONS[2].mag,
@@ -246,6 +246,12 @@ function movement(s: PlayerState, c: Cmd, pressed: number, env: PlayerEnv): void
   s.move = Move.AIR;
   if (legs > 0) setHeight(s, wantLow ? MOVE.crouchHeight : MOVE.standHeight, env);
   s.crouched = isLow(s) ? 1 : 0;
+  // Just reeled in to a ledge: climb it, unless you are steering away.
+  if (s.rt > 0 && s.rope === Rope.IDLE) {
+    s.rt -= DT;
+    const hx = s.rx - s.x, hz = s.rz - s.z, hl = Math.hypot(hx, hz);
+    if (legs === 2 && hl > 0.05 && s.ry > s.y && wx * hx + wz * hz >= 0 && tryMantle(s, hx / hl, hz / hl, env, true)) return;
+  }
   if (legs === 2 && !roped && moving) {
     if (tryMantle(s, wx / wl, wz / wl, env)) return;
     if (grabWall(s, wx, wz, env)) return;
@@ -590,13 +596,13 @@ function wallJump(s: PlayerState, env: PlayerEnv): void {
 export const wallSide = (s: PlayerState): number =>
   s.move !== Move.WALLRUN ? 0 : s.wnx * Math.cos(s.yaw) - s.wnz * Math.sin(s.yaw) < 0 ? 1 : -1;
 
-function tryMantle(s: PlayerState, fx: number, fz: number, env: PlayerEnv): boolean {
+function tryMantle(s: PlayerState, fx: number, fz: number, env: PlayerEnv, reeled = false): boolean {
   // Going up fast? Wait: the ledge may clear by itself.
-  if (s.vy > 5) return false;
+  if (s.vy > 5 && !reeled) return false;
   const h = s.height, r = MOVE.radius, hh = h / 2 - r;
   env.col.sweep(s.x, s.y + h / 2, s.z, fx * MANTLE.reach, 0, fz * MANTLE.reach, r, hh, tr);
   if (tr.brush < 0 || Math.abs(tr.ny) > 0.3 || fx * tr.nx + fz * tr.nz > -0.6) return false;
-  if (Math.sin(s.yaw) * tr.nx + Math.cos(s.yaw) * tr.nz > -0.4) return false;
+  if (!reeled && Math.sin(s.yaw) * tr.nx + Math.cos(s.yaw) * tr.nz > -0.4) return false;
   const l = Math.hypot(tr.nx, tr.nz), nx = tr.nx / l, nz = tr.nz / l;
   const inX = fx * MANTLE.reach * tr.t - nx * 0.5, inZ = fz * MANTLE.reach * tr.t - nz * 0.5;
   // Room to rise beside the wall, then a floor to stand on beyond the edge.
@@ -681,6 +687,7 @@ function grapple(s: PlayerState, c: Cmd, pressed: number, env: PlayerEnv): void 
   if (!(c.buttons & Btn.GRAPPLE) || jumped || armCount(s.mask) === 0 || s.stun > 0 || dist < GRAPPLE.arrive || s.move === Move.MANTLE) {
     // Speed carries over; a jump or arriving at the hook adds a hop to clear the edge.
     if (s.rope === Rope.ATTACHED && (jumped || dist < GRAPPLE.arrive)) { s.vy += GRAPPLE.releaseHop; s.jumpBuf = 0; }
+    s.rt = s.rope === Rope.ATTACHED && dist < GRAPPLE.arrive ? GRAPPLE.climbTime : 0;
     s.rope = Rope.IDLE;
     s.rcd = GRAPPLE.cooldown;
     env.emit(Ev.ROPE_END, s, 0, s.rx, s.ry, s.rz);

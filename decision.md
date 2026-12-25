@@ -16,6 +16,7 @@ Slice 1's code and notes are kept at the git tag `slice1`. Every number below li
 - `C` slides when fast and crouches when slow. Ctrl is bound to nothing.
 - Wall-runs turn the view with the wall around corners. A wall-jump still works 0.15 s after leaving the wall.
 - **Grapple:** hold `E` to stay attached, release to let go with your speed. Any wall within 42 m works; anchors (pole tops, roof corners) pull the aim within 10 degrees and show a diamond. Gravity is 60% on the rope, so swings carry.
+- Reeling in to a ledge climbs you onto it by itself for 0.8 s, unless you steer away. (Added after a playtest fell short of the roof.)
 - One arm is enough to grapple; none blocks it.
 
 ## Body and limbs

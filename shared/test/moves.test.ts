@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { Btn, LimbBit, Move, Rope } from '../contracts.ts';
 import { box, type Brush } from '../collide.ts';
+import { COMPOUND } from '../compound.ts';
 import { World, newCmd, Brains, type Player } from '../world.ts';
 
 const FLOOR = box('sand', 0, -0.5, 0, 200, 1, 200);
@@ -147,4 +148,16 @@ test('tap launches a loose limb at an enemy', () => {
   c.buttons = 0;
   run(w, p, c, 60);
   assert.ok(d.s.health < 100, `health ${d.s.health}`);
+});
+
+test('grapple: reeling in to a roof edge puts you on the roof', () => {
+  const w = new World(COMPOUND), p = w.add(0, { x: -14.5, y: 0, z: -2.7, yaw: 0 }), c = newCmd(), s = p.s;
+  for (let i = 0; i < 180 && !(i > 60 && s.grounded); i++) {
+    const dz = 4.3 - s.z;
+    if (i < 25 || s.rope) c.pitch = -Math.atan2(7.4 - s.y - s.eye, dz);
+    c.buttons = i > 10 ? Btn.GRAPPLE : 0;
+    w.stepPlayer(p, c, 0);
+    w.step();
+  }
+  assert.ok(s.grounded && s.y > 6.9, `feet at ${s.y.toFixed(2)}`);
 });

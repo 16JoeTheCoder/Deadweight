@@ -70,6 +70,8 @@ export const GRAPPLE = {
   arrive: 1.7,
   cooldown: 0.35,
   releaseHop: 2.5,
+  /** After reeling in to a ledge you climb onto it by yourself for this long. */
+  climbTime: 0.8,
 };
 
 export interface WeaponDef {
