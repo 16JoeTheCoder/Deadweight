@@ -13,9 +13,13 @@ Other root scripts:
 
 ```bash
 npm test            # simulation tests in Node, about 15 s (Node 22.18 or newer)
-npm run typecheck   # shared/ and client/
+npm run typecheck   # shared/, client/ and server/
 npm run build       # builds client/dist/
+npm run serve       # room server on http://localhost:2567, also hands out client/dist (build first)
+npm run test:server # rooms with real sockets and six players, about 40 s
 ```
+
+Playing with friends on your own computer: `npm run build`, then `npm run serve`, then open http://localhost:2567 in two tabs. With `npm run dev` the page looks for the server on port 2567; without one the game is simply single player and shows no room buttons.
 
 Address options: `?mode=range`, `?mode=yard`, `?mode=sandbox` or `?mode=skirmish` skips the menu; `&wave=5` starts a skirmish at a later wave; `?net=100,5` fakes 100 ms round trip and 5% loss; `?bots=8` is the load test. `window.__DW__` holds the test hooks (`client/src/debug.ts`).
 
@@ -29,7 +33,68 @@ The simulation runs in a web worker. If a page policy (CSP) is ever added, it mu
 
 ## Agentic Deployment
 
-Both targets deploy the static build in `client/dist/`. It is a static site: no server, database, environment variables or secrets in the build. Run `npm install && npm run typecheck && npm test && npm run build` first. Do not commit secrets, `wrangler.toml`/`wrangler.jsonc`, `firebase.json`, or `.firebaserc` if they contain environment-specific IDs or credentials.
+**With friends: the room server below (Tencent Lighthouse, or any Linux box).** It also hands out the page, so nothing else is needed. The Cloudflare and Firebase targets after it carry the single player game only, unless the build points at a room server with `VITE_SERVER=https://<your-domain>` set for `npm run build`.
+
+### Room server (Tencent Lighthouse, 2 cores, 2 GB)
+
+One Node process: the page, the rooms, one thread per fight. It keeps nothing on disk, needs no database and no secrets. Measured on a desktop: about 100 MB and 10 to 15% of one core per fight, plus 100 MB for itself, so 4 rooms (24 players) are the default limit. Pick a region close to the players: every 100 ms of distance is felt.
+
+Needed: SSH access as a user with sudo, ports 80 and 443 open **in the Lighthouse firewall as well as on the machine**, Node 22.18 or newer. For `https` a domain with an A record to the machine. In mainland China regions a domain must have an ICP filing; Hong Kong, Singapore and others need none.
+
+```bash
+# on the server
+sudo apt-get update && sudo apt-get install -y git curl
+curl -fsSL https://deb.nodesource.com/setup_22.x | sudo -E bash - && sudo apt-get install -y nodejs
+sudo git clone https://github.com/16JoeTheCoder/Deadweight.git /opt/deadweight   # a private repository needs a read-only deploy key
+cd /opt/deadweight && sudo npm ci && sudo npm run build
+
+sudo tee /etc/systemd/system/deadweight.service >/dev/null <<'UNIT'
+[Unit]
+Description=Deadweight room server
+After=network.target
+[Service]
+WorkingDirectory=/opt/deadweight
+ExecStart=/usr/bin/node server/src/main.ts
+Environment=PORT=2567 ROOMS=4 PROXY=1 NODE_ENV=production
+DynamicUser=yes
+Restart=always
+RestartSec=2
+MemoryMax=1500M
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+[Install]
+WantedBy=multi-user.target
+UNIT
+sudo systemctl daemon-reload && sudo systemctl enable --now deadweight
+```
+
+**With a domain (do this):** Caddy fetches and renews the certificate by itself and passes the sockets through.
+
+```bash
+sudo apt-get install -y caddy    # not in the list on older systems: see caddyserver.com/docs/install
+printf '%s\n' '<your-domain> {' '  reverse_proxy 127.0.0.1:2567' '}' | sudo tee /etc/caddy/Caddyfile
+sudo systemctl reload caddy
+```
+
+Keep port 2567 closed in the firewall then: `PROXY=1` trusts the address the proxy reports, and without a proxy in front anybody could make one up.
+
+**Without a domain, to try it:** set `Environment=PORT=2567 ROOMS=4` (no `PROXY`), open port 2567, and play at `http://<ip>:2567`. Names and codes then travel unencrypted.
+
+Settings: `PORT` (2567), `ROOMS` (4), `PROXY=1` (behind a proxy only), `ORIGIN=https://<your-domain>` (refuse pages from elsewhere), `SITE` (another folder to hand out).
+
+Update: `cd /opt/deadweight && sudo git pull --ff-only && sudo npm ci && sudo npm run build && sudo systemctl restart deadweight`. A restart ends the fights in progress; the host's browser still holds the run from the last truck and offers `Continue` in a new room.
+
+Verify after deploy:
+1. `systemctl is-active deadweight` prints `active`.
+2. `curl -sf https://<your-domain>/health` returns JSON with `rooms`, `people`, `tickMs` and `memoryMb`.
+3. `curl -sfI https://<your-domain>/` and `/assets/guns/parts.glb` return `200`.
+4. In a browser: `Create room` shows a code; a second browser on another network joins with it, readies up, and both see each other move. Zero console errors.
+5. During a full room `tickMs` stays under 4 and `worstMs` under 16. If not, lower `ROOMS`.
+
+### Static hosting (single player only)
+
+Both targets below deploy the static build in `client/dist/`. It needs no server, database, environment variables or secrets. Run `npm install && npm run typecheck && npm test && npm run build` first. Do not commit secrets, `wrangler.toml`/`wrangler.jsonc`, `firebase.json`, or `.firebaserc` if they contain environment-specific IDs or credentials.
 
 ### Cloudflare (Workers Static Assets)
 
