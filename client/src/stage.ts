@@ -48,6 +48,9 @@ const SUN = new Vector3(-0.62, -0.5, 0.6).normalize();
 export function createStage(canvas: HTMLCanvasElement): Stage {
   const engine = new Engine(canvas, true, { stencil: false, powerPreference: 'high-performance' }, true);
   const scene = new Scene(engine);
+  // We read the mouse ourselves. Babylon would cancel pointerdown, and the browser then never sends mousedown: no firing, no aiming.
+  scene.preventDefaultOnPointerDown = scene.preventDefaultOnPointerUp = false;
+  scene.detachControl();
   scene.skipPointerMovePicking = true;
   scene.autoClear = true;
   scene.clearColor = Color4.FromColor3(HAZE, 1);
