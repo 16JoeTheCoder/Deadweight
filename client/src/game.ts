@@ -43,6 +43,8 @@ export class Game {
   readonly hud: Hud;
   /** Third person when true. */
   third = false;
+  /** Test camera circling the player: [yaw, pitch, distance]. */
+  orbit: [number, number, number] | null = null;
   /** Set by tests to step frames by hand. */
   paused = false;
   now = 0;
@@ -139,7 +141,7 @@ export class Game {
     v.pitch = this.input.pitch;
     this.moveCamera(v, st.eye, dt);
 
-    const first = this.boom < 0.35 && v.alive === 1;
+    const first = this.boom < 0.35 && v.alive === 1 && !this.orbit;
     this.me.update(v, dt);
     for (const m of this.me.meshes) if (first) this.hidden.add(m); else this.hidden.delete(m);
     this.arms.setVisible(first);
@@ -198,6 +200,11 @@ export class Game {
     this.fov += (1.1 * zoom + rush * (1 - v.ads) - this.fov) * ease(18, dt);
     cam.fov = this.fov;
     this.input.zoom = zoom ** 1.3;
+    if (this.orbit) {
+      const [yaw, pitch, d] = this.orbit;
+      cam.position.set(v.x - Math.sin(yaw) * Math.cos(pitch) * d, v.y + 1 + Math.sin(pitch) * d, v.z - Math.cos(yaw) * Math.cos(pitch) * d);
+      cam.rotation.set(pitch, yaw, 0);
+    }
     cam.computeWorldMatrix();
   }
 
@@ -294,7 +301,7 @@ export class Game {
           this.off[o] = w3.x - e.x - dx * 0.6; this.off[o + 1] = w3.y - e.y - dy * 0.6; this.off[o + 2] = w3.z - e.z - dz * 0.6;
           this.off[o + 3] = e.other === 1 ? 0.35 : 0.85;
         }
-        this.fx.muzzle(w3.x, w3.y, w3.z, dx, dy, dz, e.other);
+        this.fx.muzzle(w3.x, w3.y, w3.z, dx, dy, dz, e.other, first ? 1 - s.ads * 0.55 : 1);
         if (body) body.gun.shot = 0;
         snd.play(`${GUN_SOUND[e.other]}_${mine ? 'near' : 'mid'}`, mine ? 0.55 : 0.8, 1, at, 60);
         if (mine) { this.arms.shoot(e.other); this.shake += e.other === 1 ? 0.8 : 0.22; if (e.other === 1) setTimeout(() => snd.play('pump', 0.5), 260); if (ammoOf(s) === 0) snd.play('dry_fire', 0.3); }

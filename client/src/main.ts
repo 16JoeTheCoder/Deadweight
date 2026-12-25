@@ -14,6 +14,7 @@ async function main(): Promise<void> {
   const game = new Game(stage, assets, new Hud(document.getElementById('hud')!), new Input(canvas), { rttMs: rttMs || 0, lossPct: lossPct || 0, bots: Number(q.get('bots') ?? 0) });
   installDebug(game);
   window.addEventListener('resize', () => stage.engine.resize());
+  await stage.scene.whenReadyAsync();
   stage.engine.runRenderLoop(() => { if (!game.paused) game.frame(Math.min(0.1, stage.engine.getDeltaTime() / 1000)); });
 }
 

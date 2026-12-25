@@ -743,7 +743,7 @@ function weapons(s: PlayerState, c: Cmd, pressed: number, env: PlayerEnv): void 
   }
   const ammo = ammoOf(s);
   const firing = (c.buttons & Btn.FIRE) !== 0;
-  if ((pressed & Btn.RELOAD || (ammo === 0 && !firing)) && s.reloadT === 0 && ammo < w.mag && s.switchT === 0 && arms > 0 && !busy && s.fireCd <= 0) {
+  if ((pressed & Btn.RELOAD || (ammo === 0 && !firing && s.fireCd <= 0)) && s.reloadT === 0 && ammo < w.mag && s.switchT === 0 && arms > 0 && !busy) {
     s.reloadT = w.reload * (arms === 1 ? GUN.oneArmReload : 1);
     env.emit(Ev.RELOAD, s, s.weapon, s.x, s.y, s.z);
   }

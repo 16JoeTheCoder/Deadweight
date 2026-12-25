@@ -450,9 +450,9 @@ const CARRY_LONG = hold(-0.1, -0.2, 0.2, 0.5, -0.95, 0.1), CARRY_PISTOL = hold(0
 const EYE = [0, 1.64, 0.12];
 /** Hip, aimed eye distance from the rear sight, and sprint holds, per weapon. */
 const FP = [
-  { hip: hold(0.115, -0.2, 0.36, 0, 0, 0), relief: 0.15, run: hold(0.06, -0.25, 0.32, 0.42, -0.75, 0.25), push: 0.24 },
-  { hip: hold(0.115, -0.175, 0.35, 0, 0, 0), relief: 0.2, run: hold(0.06, -0.24, 0.3, 0.42, -0.75, 0.25), push: 0.32 },
-  { hip: hold(0.09, -0.155, 0.43, 0, -0.03, 0), relief: 0.44, run: hold(0.1, -0.3, 0.34, 0.6, -0.2, 0.1), push: 0.05 },
+  { hip: hold(0.115, -0.2, 0.36, 0, 0, 0), relief: 0.15, run: hold(0.1, -0.2, 0.19, 0.3, -0.85, 0.2), push: 0.24 },
+  { hip: hold(0.115, -0.175, 0.35, 0, 0, 0), relief: 0.2, run: hold(0.1, -0.18, 0.19, 0.3, -0.85, 0.2), push: 0.32 },
+  { hip: hold(0.09, -0.155, 0.43, 0, -0.03, 0), relief: 0.44, run: hold(0.1, -0.21, 0.36, 0.5, -0.35, 0.1), push: 0.05 },
 ];
 
 /** First-person arms and gun, drawn over the world. */

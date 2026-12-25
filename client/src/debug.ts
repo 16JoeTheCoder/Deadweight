@@ -31,6 +31,8 @@ export function installDebug(game: Game): void {
     },
     look: (yaw: number, pitch = 0) => { input.yaw = yaw; input.pitch = pitch; },
     third: (on: boolean) => { game.third = on; },
+    /** Watch the player from outside; null to stop. */
+    orbit: (yaw: number | null, pitch = 0.15, distance = 3.2) => { game.orbit = yaw === null ? null : [yaw, pitch, distance]; },
     sever, reset,
     net: (rttMs: number, lossPct = 0) => { game.link.latency = rttMs / 2000; game.link.loss = lossPct / 100; },
     state: () => {

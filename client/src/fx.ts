@@ -139,8 +139,8 @@ export class Effects {
     this.spin[i] = Math.random() * 6.28; this.grav[i] = grav; this.drag[i] = drag; this.streak[i] = streak;
   }
 
-  muzzle(x: number, y: number, z: number, dx: number, dy: number, dz: number, weapon: number): void {
-    const s = weapon === 1 ? 1.5 : weapon === 2 ? 0.7 : 1, j = () => (Math.random() - 0.5) * 0.6;
+  muzzle(x: number, y: number, z: number, dx: number, dy: number, dz: number, weapon: number, scale: number): void {
+    const s = (weapon === 1 ? 1.5 : weapon === 2 ? 0.7 : 1) * scale, j = () => (Math.random() - 0.5) * 0.6;
     this.spawn(Cell.MUZZLE + Math.floor(Math.random() * 3), true, x + dx * 0.06, y + dy * 0.06, z + dz * 0.06, 0, 0, 0, 0.13 * s, 1.5, 0.045, 1, 0.8, 0.5, 1);
     this.spawn(Cell.GLOW, true, x, y, z, 0, 0, 0, 0.3 * s, 0, 0.05, 1, 0.6, 0.25, 0.5);
     for (let k = 0; k < 2; k++) this.spawn(Cell.SMOKE + k, false, x + dx * 0.1, y + dy * 0.1, z + dz * 0.1, dx * 2 + j(), dy * 2 + 0.5 + j(), dz * 2 + j(), 0.05 * s, 0.7, 0.4 + Math.random() * 0.25, 0.75, 0.7, 0.62, 0.2, -0.5, 3);
