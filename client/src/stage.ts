@@ -1,6 +1,7 @@
 // Engine, sun, sky, haze and the level mesh.
 import { ShaderStore } from '@babylonjs/core/Engines/shaderStore';
 import { shadowsFragmentFunctions } from '@babylonjs/core/Shaders/ShadersInclude/shadowsFragmentFunctions';
+import '@babylonjs/core/Engines/AbstractEngine/abstractEngine.timeQuery';
 import '@babylonjs/core/Engines/Extensions/engine.query';
 import { EngineInstrumentation } from '@babylonjs/core/Instrumentation/engineInstrumentation';
 import { Engine } from '@babylonjs/core/Engines/engine';
