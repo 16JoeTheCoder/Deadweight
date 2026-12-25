@@ -2,8 +2,9 @@
 import type { Mesh } from '@babylonjs/core/Meshes/mesh';
 import { SquadHud, nameOf } from './squad';
 import { Marks } from './marks';
-import { Nav } from '@shared/nav';
+import { LinkKind, Nav } from '@shared/nav';
 import { Phase } from '@shared/skirmish';
+import { Color3 } from '@babylonjs/core/Maths/math.color';
 import { Quaternion, Vector3 } from '@babylonjs/core/Maths/math.vector';
 import { Matrix } from '@babylonjs/core/Maths/math';
 import { SceneInstrumentation } from '@babylonjs/core/Instrumentation/sceneInstrumentation';
@@ -29,6 +30,8 @@ import { cues } from './takes';
 import type { Input } from './input';
 import { keyName, settings } from './settings';
 import { Arms, GunRig, Models, Soldier } from './soldier';
+import { CreateLineSystem } from '@babylonjs/core/Meshes/Builders/linesBuilder';
+import type { LinesMesh } from '@babylonjs/core/Meshes/linesMesh';
 import { propsOf } from './props';
 import { RocketsView } from './rockets';
 import { buildLevelMesh, useDrawList, type Stage } from './stage';
@@ -291,7 +294,7 @@ export class Game {
     this.rockets.update(this.held ? 0 : dt);
     this.warn(dt);
     this.drawBeams(first);
-    if (this.navShown) this.showNav();
+    if (this.navShown) this.showNav(); else if (this.navLines.length) this.hideNav();
     if (v.alive && !this.held) { const go = Math.hypot(v.vx, v.vy, v.vz); if (go > 15) this.fx.rush(v.vx, v.vy, v.vz, clamp((go - 15) / 18, 0, 1)); }
     this.trails();
     this.working(dt);
@@ -776,16 +779,45 @@ export class Game {
   navShown = false;
   private nav: Nav | null = null;
   private navFor: Level | null = null;
+  private navLines: LinesMesh[] = [];
+  private navAsked = false;
+  /** The whole graph once (walking pale, drops and jumps orange, the grapple blue), cover points (low green, high white), and where every fighter is going. */
   private showNav(): void {
-    if (this.navFor !== this.level) { this.nav = new Nav(this.level, this.col); this.navFor = this.level; }
-    const n = this.nav!, v = this.session.self;
-    let left = 700;
-    for (let i = 0; i < n.n && left > 0; i++) {
-      if (Math.abs(n.x[i] - v.x) > 14 || Math.abs(n.z[i] - v.z) > 14 || Math.abs(n.y[i] - v.y) > 7) continue;
-      for (let l = n.start[i]; l < n.start[i + 1]; l++) if (n.kind[l] !== 0 || n.to[l] > i) { left--; this.fx.line(n.x[i], n.y[i] + 0.1, n.z[i], n.x[n.to[l]], n.y[n.to[l]] + 0.1, n.z[n.to[l]], n.kind[l] ? 1 : 0); }
+    if (this.navFor !== this.level) { this.nav = new Nav(this.level, this.col); this.navFor = this.level; this.hideNav(); }
+    const n = this.nav!, { scene } = this.stage;
+    if (!this.navLines.length) {
+      const sets: Vector3[][][] = [[], [], [], [], []];
+      for (let i = 0; i < n.n; i++) for (let l = n.start[i]; l < n.start[i + 1]; l++) {
+        const k = n.kind[l], j = n.to[l];
+        if (k <= LinkKind.STEP && j < i) continue;
+        sets[k <= LinkKind.STEP ? 0 : k === LinkKind.GRAPPLE ? 2 : 1].push([new Vector3(n.x[i], n.y[i] + 0.1, n.z[i]), new Vector3(n.x[j], n.y[j] + 0.1, n.z[j])]);
+      }
+      for (const c of n.covers) sets[c.kind === 1 ? 3 : 4].push([new Vector3(c.x, c.y + 0.1, c.z), new Vector3(c.x, c.y + (c.kind === 1 ? 1 : 1.8), c.z)]);
+      const colours = [[1, 0.95, 0.7], [1, 0.5, 0.1], [0.3, 0.7, 1], [0.3, 1, 0.4], [1, 1, 1]];
+      sets.forEach((lines, i) => { if (!lines.length) return; const m = CreateLineSystem(`nav${i}`, { lines }, scene); m.color = new Color3(...(colours[i] as [number, number, number])); m.isPickable = false; m.applyFog = false; this.navLines.push(m); });
     }
-    for (const c of n.covers) if (Math.hypot(c.x - v.x, c.z - v.z) < 30) this.fx.line(c.x, c.y + 0.2, c.z, c.x, c.y + (c.kind === 1 ? 1 : 1.8), c.z, 1);
+    if (this.navAsked) return;
+    this.navAsked = true;
+    void this.link.report().then((r) => {
+      this.navAsked = false;
+      this.ways?.dispose(); this.ways = null;
+      if (!this.navShown) return;
+      const lines: Vector3[][] = [];
+      for (const m of r.minds) {
+        const b = r.bodies.find((q) => q.id === m.id);
+        if (!b?.alive) continue;
+        const pts = [new Vector3(b.pos[0], b.pos[1] + 1, b.pos[2])];
+        for (let i = 0; i < m.way.length; i += 3) pts.push(new Vector3(m.way[i], m.way[i + 1] + 0.3, m.way[i + 2]));
+        if (pts.length > 1) lines.push(pts);
+        // A second line to whoever they are after.
+        const foe = r.bodies.find((q) => q.id === m.target);
+        if (foe) lines.push([pts[0], new Vector3(foe.pos[0], foe.pos[1] + 1, foe.pos[2])]);
+      }
+      if (lines.length) { this.ways = CreateLineSystem('ways', { lines }, scene); this.ways.color = new Color3(1, 0.15, 0.6); this.ways.isPickable = false; this.ways.applyFog = false; }
+    });
   }
+  private ways: LinesMesh | null = null;
+  private hideNav(): void { for (const m of this.navLines) m.dispose(); this.navLines = []; this.ways?.dispose(); this.ways = null; }
   private readonly aimAt = newAim();
   private readonly stopAt = { x: 0, y: 0, z: 0 };
   private readonly onScreen = { x: 0, y: 0 };
