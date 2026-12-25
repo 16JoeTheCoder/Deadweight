@@ -194,6 +194,14 @@ export const MAGNET = {
 /** Shoulder camera offsets (hip and aiming) and how far the crosshair looks for a point. */
 export const AIM = { back: 2.9, backAds: 1.5, side: 0.6, sideAds: 0.45, up: 0.18, range: 150, rate: 10 };
 
+/** The road trip: extra kilograms of a heavy and a scout frame, what raises heat and how fast it falls, what scrap is found where,
+ *  seconds the gate must be held, seconds a power cell can be held and needs to cool, most enemies at once in each country and most drones, seconds alone before all is lost, seconds between two calls for help. */
+export const ROAD = {
+  heavy: 22, scout: -18, plates: [4, 8, 4, 8, 16, 32],
+  heat: { human: 3, drone: 6, camera: 4, shot: 2, body: 5, fall: 0.35, low: 5 }, scrap: { body: 1, drone: 4, cell: 20 },
+  gate: 300, cell: 20, cool: 12, most: [8, 11], drones: 8, alone: 12, between: 45,
+};
+
 export const NET = { snapshotEvery: 2, interpTicks: 4, maxRewindTicks: 12, maxQueuedCmds: 15, resendTicks: 24 };
 
 export const TUNING = { MOVE, SLIDE, WALL, MANTLE, GRAPPLE, GUN, COMBAT, MAGNET };

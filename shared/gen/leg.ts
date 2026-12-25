@@ -13,7 +13,7 @@ export type Twist = 'none' | 'drones' | 'hunters' | 'bridge-out' | 'convoy' | 's
 /** One block as placed: its brushes are `level.brushes[from]` up to but not including `to`, sorted by material. */
 export interface Placed { name: string; x: number; z: number; w: number; d: number; q: number; flip: boolean; from: number; to: number; sockets: V3[] }
 export interface Leg {
-  seed: number; node: number; level: Level; biome: string;
+  seed: number; node: number; kind: LegKind; act: 1 | 2; level: Level; biome: string;
   start: Slot; exit: Slot; objective: Slot; spawns: Slot[]; lookouts: Slot[]; cameras: Slot[]; droneRoutes: V3[][]; loot: Slot[]; chassis: Slot[]; station: Slot;
   time: 'day' | 'dusk' | 'night'; weather: 'clear' | 'dust' | 'rain'; mix: string; twist: Twist; hash: number;
   /** Attempts used, 1 when the first was good. `problems` is empty unless all eight failed. */
@@ -273,7 +273,7 @@ function attempt(seed: number, node: number, kind: LegKind, act: 1 | 2): { leg: 
   const spawns = spread(good(meta.spawns).filter((s) => { const d = dist2(s, start); return d > far * far && (d > 3600 || !sees(col, s, start)); }), 24, 9);
   const nowhere: Slot = { x: 0, y: -50, z: 0, yaw: 0 };
   const leg: Leg = {
-    seed, node, biome: p.biome, blocks, start, exit, objective: objective ?? nowhere, station: station ?? nowhere, spawns: spawns.map((s) => lookAbout(col, s)),
+    seed, node, kind, act, biome: p.biome, blocks, start, exit, objective: objective ?? nowhere, station: station ?? nowhere, spawns: spawns.map((s) => lookAbout(col, s)),
     level: { brushes, anchors: out.anchors, spawn: start, dummies: [], resupply: station ? [{ x: station.x, y: station.y, z: station.z }] : [] },
     lookouts: spread(good(meta.lookouts), 16, 8).map((s) => lookAbout(col, s)), cameras: spread(meta.cameras, 12, 10), droneRoutes: r.shuffle(meta.droneRoutes).slice(0, 5), loot: spread(good(meta.loot), 14, 6), chassis: spread(good(meta.chassis), 4, 25),
     time: twist === 'blackout' ? 'night' : r.pick(['day', 'day', 'dusk', 'night'] as const), weather: r.chance(0.6) ? 'clear' : act === 1 ? 'dust' : 'rain',

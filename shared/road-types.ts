@@ -27,6 +27,8 @@ export interface RunState {
   node: number; done: number[];
   /** 0 to 100; what is carried into the next leg. */
   heat: number; scrap: number;
+  /** Cans in the truck. A drive burns one; without any the crew walks, and is noticed. */
+  fuel: number;
   /** Indices into `PARTS` of shared/parts.ts. */
   parts: number[];
   /** Part upgrades and spare chassis in the truck, not yet fitted. */
@@ -42,7 +44,7 @@ export interface RoadSetup {
 }
 /** Sent once when a leg ends; `run.ts` folds it into the run. */
 export interface LegResult {
-  won: boolean; heat: number; scrap: number; parts: number[]; upgrades: number[]; chassis: ChassisKind[]; crew: CrewBody[]; stats: Partial<RunStats>; seconds: number;
+  won: boolean; heat: number; scrap: number; fuel: number; parts: number[]; upgrades: number[]; chassis: ChassisKind[]; crew: CrewBody[]; stats: Partial<RunStats>; seconds: number;
 }
 
 // ---------------------------------------------------------------- what the screen sees (net.ts fills `session.road` from the snapshot; null in other modes)
@@ -51,9 +53,19 @@ export const DroneState = { GONE: 0, PATROL: 1, CURIOUS: 2, CHASE: 3, FALLING: 4
 export interface DroneView { id: number; x: number; y: number; z: number; yaw: number; state: number }
 /** `yaw` is where a sweeping camera points now. `state`: 0 broken, 1 sweeping, 2 has seen you, 3 yours. Index matches `leg.cameras`. */
 export interface CameraView { yaw: number; state: number }
+/** What lies at each loot spot. Fixed by the leg, so every screen can mark it without being told. */
+export const Loot = { FUEL: 0, SCRAP: 1, PART: 2, UPGRADE: 3, CHASSIS: 4 } as const;
+/** Two spots in every leg always hold fuel; the rest follow from the leg's own number. */
+export function lootKind(hash: number, i: number): number {
+  if (i === 0 || i === 3) return Loot.FUEL;
+  const u = (Math.imul(hash ^ (i * 0x9e3779b1), 0x85ebca6b) >>> 8) % 100;
+  return u < 48 ? Loot.SCRAP : u < 58 ? Loot.FUEL : u < 82 ? Loot.PART : u < 94 ? Loot.UPGRADE : Loot.CHASSIS;
+}
 export const RoadPhase = { SNEAK: 0, ALARM: 1, HOLD: 2, WON: 3, LOST: 4 } as const;
 export interface RoadView {
   phase: number; heat: number;
+  /** Crouched, still and unseen: heat falls much faster. */
+  low: boolean;
   /** 0 to 1: how close the nearest watcher is to knowing you, and where they stand. */
   suspicion: number; watcher: { x: number; y: number; z: number } | null;
   /** The thing to steal, hold or defend. `holder` is a player id or -1; `burn` 0 to 1 is how hot the cell is. */
@@ -64,7 +76,7 @@ export interface RoadView {
   wave: number; left: number; timer: number; progress: number;
   drones: DroneView[]; cameras: CameraView[];
 }
-export const newRoadView = (): RoadView => ({ phase: 0, heat: 0, suspicion: 0, watcher: null, cell: null, loot: 0, wave: 0, left: 0, timer: 0, progress: 0, drones: [], cameras: [] });
+export const newRoadView = (): RoadView => ({ phase: 0, heat: 0, low: false, suspicion: 0, watcher: null, cell: null, loot: 0, wave: 0, left: 0, timer: 0, progress: 0, drones: [], cameras: [] });
 
 // ---------------------------------------------------------------- functions each side promises
 /** shared/run.ts */

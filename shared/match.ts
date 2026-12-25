@@ -1,6 +1,10 @@
 // One running game on the server side: level, world, host and the control messages a menu or a test may send.
 // The browser runs it in a worker (client/src/host.worker.ts); Node tests run it directly.
 import { standing } from './arsenal.ts';
+import type { LegResult, RoadSetup } from './road-types.ts';
+import { Road } from './road.ts';
+import { command } from './squad.ts';
+import { newRun } from './run.ts';
 import { Skirmish } from './skirmish.ts';
 import { LIMB_NAMES, LimbBit, Move, Op } from './contracts.ts';
 import type { Level } from './collide.ts';
@@ -42,6 +46,8 @@ export interface MatchOptions {
   wave?: number;
   /** The generated leg to play on, instead of a fixed level. */
   leg?: LegSpec;
+  /** What drives onto that leg; a fresh crew when left out. */
+  road?: RoadSetup;
   rules: Partial<Rules>;
   /** Numbers of `TUNING` that differ from the shipped ones. */
   tuning: Record<string, Record<string, number>>;
@@ -68,6 +74,7 @@ export class Match {
   readonly mode: Mode;
   now = 0;
   readonly skirmish: Skirmish | null = null;
+  readonly road: Road | null = null;
 
   constructor(o: MatchOptions) {
     this.mode = o.mode;
@@ -81,7 +88,12 @@ export class Match {
     this.host.join(this.link.server, 0, level.spawn);
     if (o.bots) for (let i = 0; i < o.bots; i++) w.add(i % 2 ? 1 : 2, { x: -8 + (i % 8) * 2.6, y: 0, z: -7 + (i % 3) * 3 + (i >> 3) * 5, yaw: 0 }, endless);
     else if (o.mode === 'skirmish') { this.skirmish = new Skirmish(w, this.host.clients[0].player, o.seed ?? 1); this.skirmish.wave = Math.max(0, Math.min(4, (o.wave ?? 1) - 1)); w.onOp = this.orders(w.onOp!); }
-    else if (o.mode !== 'sandbox') level.dummies.forEach((d, i) => w.add(1, d, Brains.dummy(i === 2), true));
+    else if (o.mode === 'road' && leg) {
+      const setup = o.road ?? { mode: 'road', heat: 0, crew: newRun(o.leg!.seed, []).crew, contract: null, nicknames: {} };
+      this.road = new Road(w, this.host.clients[0].player, leg, setup, (o.seed ?? o.leg!.seed) + o.leg!.node * 7919);
+      this.host.road = this.road.view;
+      w.onOp = this.orders((p, op, arg) => { if (op >= Op.ORDER_MOVE && op <= Op.ORDER_RECOVER) command(w, this.road!.squads.slice(0, 1), p, op, arg); });
+    } else if (o.mode !== 'sandbox') level.dummies.forEach((d, i) => w.add(1, d, Brains.dummy(i === 2), true));
   }
 
   /** Orders go to the squads; taking over another body goes through the host. */
@@ -90,18 +102,20 @@ export class Match {
   }
   /** The next living machine becomes the player's; the old body gets its mind when it returns. */
   private takeOver(p: Player): void {
-    const c = this.host.clients.find((q) => q.player === p), sk = this.skirmish;
+    const c = this.host.clients.find((q) => q.player === p), sk = this.skirmish ?? this.road;
     if (!c || !sk || (p.s.alive && p.s.move !== Move.HEAD)) return;
     const q = sk.squads[0], m = q.minds.find((n) => standing(n.p));
     if (!m) return;
     q.drop(m.p.id);
     this.host.possess(c, m.p);
     q.add(p, sk.nav, 0.85).leash = 9;
-    q.followed = sk.squads[1].followed = m.p;
+    q.followed = m.p;
+    if (sk === this.skirmish) sk.squads[1].followed = m.p;
   }
 
   tick(): void {
     this.skirmish?.tick();
+    this.road?.tick();
     this.host.tick(this.now);
     this.now += DT;
   }
@@ -131,7 +145,7 @@ export class Match {
   /** The truth about everyone, for tests. */
   report() {
     return {
-      minds: this.skirmish?.squads.flatMap((q) => q.minds.map((m) => m.plan())) ?? [],
+      minds: (this.skirmish ?? this.road)?.squads.flatMap((q) => q.minds.map((m) => m.plan())) ?? [],
       tick: this.world.tick, seconds: round(this.world.tick / TICK_HZ),
       bodies: this.world.players.map((p) => ({
         id: p.id, team: p.team, pos: [p.s.x, p.s.y, p.s.z].map(round), move: p.s.move, fluid: round(p.s.fluid), parts: p.s.parts, integrity: Array.from(p.integrity, (n) => Math.round(n)), cover: p.s.cover, peek: round(p.s.peek), alive: !!p.s.alive,
@@ -160,6 +174,7 @@ export type ToHost =
 export type FromHost =
   | { t: 'snap'; gen: number; data: ArrayBuffer; n: number; back: ArrayBuffer[] }
   | { t: 'reply'; id: number; report: Report }
+  | { t: 'result'; gen: number; result: LegResult }
   | { t: 'perf'; ms: number; worst: number };
 
 export const WIRE = 2048;
@@ -170,6 +185,7 @@ export class HostLoop {
   private gen = 0;
   private last = -1;
   private owed = 0;
+  private told = false;
   private readonly spare: ArrayBuffer[] = [];
   private readonly post: (m: FromHost, transfer: ArrayBuffer[]) => void;
   private readonly clock: () => number;
@@ -183,7 +199,7 @@ export class HostLoop {
       case 'start':
         this.match = new Match(m.options);
         this.gen = m.gen;
-        this.owed = 0;
+        this.owed = 0; this.told = false;
         // So there is something to draw behind a menu.
         for (let i = 0; i < 4; i++) this.tick();
         break;
@@ -218,6 +234,7 @@ export class HostLoop {
       const back = this.spare.length > 4 ? this.spare.splice(0, 2) : [];
       this.post({ t: 'snap', gen: this.gen, data, n: d.length, back }, [data, ...back]);
     }
+    if (m.road?.result && !this.told) { this.told = true; this.post({ t: 'result', gen: this.gen, result: m.road.result }, []); }
     if (this.timed % 60 === 0) { const s = Array.from(this.times).sort((a, b) => a - b); this.post({ t: 'perf', ms: s[60], worst: s[118] }, []); }
   }
 }

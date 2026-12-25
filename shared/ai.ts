@@ -15,6 +15,8 @@ export const Bark = {
   CONTACT: 1, LOST: 2, RELOAD: 3, HURT: 4, MAN_DOWN: 5, COVER_ME: 6, FLANKING: 7, PINNING: 8, FALLING_BACK: 9, HOLDING: 10, PUSHING: 11, BAITING: 12, NOISE: 13,
   LEADER_DOWN: 14, ROGER: 15, ARRIVED: 16, CANNOT: 17, RECOVERING: 18, GOT_ONE: 19, HELPING: 20,
 } as const;
+/** How much of a normal look a machine in uniform gets: little from afar, more up close, less in the dark. */
+const disguised = (d: number): number => (d < 3 ? 0.35 : d < 8 ? 0.12 : 0.03) * Mind.sight;
 export const Role = { FREE: 0, SUPPRESS: 1, FLANK: 2, ADVANCE: 3, HOLD: 4, FALLBACK: 5, FOLLOW: 6, MOVE: 7 } as const;
 
 const LOOKX = Array.from({ length: 8 }, (_, a) => Math.sin(a * 0.7854)), LOOKZ = Array.from({ length: 8 }, (_, a) => Math.cos(a * 0.7854)), around = newTrace();
@@ -55,6 +57,8 @@ export class Mind {
   ax = 0; ay = 0; az = 0; leash = 0;
   /** Stay quiet until the target is this close (ambush, bait). */
   holdFire = 0;
+  /** Keep low while nothing happens: the one it follows is sneaking. */
+  low = false;
   /** A place worth looking at, and since when. */
   ox = 0; oy = 0; oz = 0; oddAt = NEVER;
   /** How many more places round there to look at. */
@@ -153,7 +157,7 @@ export class Mind {
       }
       if (sees > 0) {
         const showy = (t.sinceShot < 0.3 ? 3 : 1) * (Math.hypot(t.vx, t.vz) > 6 ? 1.5 : t.height < 1.5 ? 0.6 : 1);
-        k.aware = Math.min(1, k.aware + (LOOK / TICK_HZ) * sees * showy * kind.quick * this.skill / (0.12 + (d / kind.sight) * 0.9));
+        k.aware = Math.min(1, k.aware + (LOOK / TICK_HZ) * sees * showy * kind.quick * this.skill * (o.disguise ? disguised(d) : 1) / (0.12 + (d / kind.sight) * 0.9));
       } else if (w.tick - k.at > sec(2)) k.aware = Math.max(0, k.aware - 0.03);
       const now = sees > 0 && k.aware >= 1;
       if (now) {
@@ -184,7 +188,7 @@ export class Mind {
           if (off < 1.6 && w.col.clear(n.x, n.y, n.z, n.x + n.dx * along * 0.96, n.y + n.dy * along * 0.96, n.z + n.dz * along * 0.96)) this.pinned = Math.min(1, this.pinned + 0.16 * (1.8 - off));
         }
       }
-      if (d > n.range) continue;
+      if (d > n.range || (n.who >= 0 && w.byId(n.who)?.disguise)) continue;
       const err = d * 0.14, x = n.x + (this.rnd() * 2 - 1) * err, z = n.z + (this.rnd() * 2 - 1) * err;
       if (n.who >= 0) { const k = this.known[n.who]; if (!k.visible && w.tick - k.at > sec(0.7)) { this.tell(n.who, x, n.y - 1.5 > s.y - 2 ? Math.max(0, n.y - 1.5) : n.y, z, w.tick, 0.7); } }
       if (this.target < 0) { if (w.tick - this.oddAt > sec(3)) this.decideAt = Math.min(this.decideAt, w.tick + sec(0.3)); this.ox = x; this.oy = n.y; this.oz = z; this.oddAt = w.tick; this.hunt = 3; }
@@ -469,6 +473,7 @@ export class Mind {
     const gun = p.guns[s.weapon], ammo = ammoOf(s), d = k ? Math.hypot(k.x - s.x, k.z - s.z) : 99;
     // Legs: along the path, or side to side while trading shots in the open.
     let wx = this.mx, wz = this.mz;
+    if (this.low && !sees && s.grounded) c.buttons |= Btn.SLIDE;
     // Far off in the open: get low and shoot straight. Close by: keep moving.
     if (!going && !cover && sees && !this.rooted && d > 14 * this.tactics.times(Out.LOW, 3)) c.buttons |= Btn.SLIDE;
     else if (!going && !cover && sees && !this.leash && !this.rooted) {

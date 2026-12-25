@@ -79,8 +79,8 @@ export class Arsenal {
 
   // ---------------------------------------------------------------- carrying
 
-  private cargo(p: Player): Player[] { return this.w.players.filter((o) => o.s.move === Move.CARRIED && carrierOf(o) === p.id); }
-  private lift(p: Player, o: Player): boolean {
+  cargo(p: Player): Player[] { return this.w.players.filter((o) => o.s.move === Move.CARRIED && carrierOf(o) === p.id); }
+  lift(p: Player, o: Player): boolean {
     const mine = this.cargo(p), head = isHead(o);
     if (o.s.on || o === p) return false;
     let slot = 0;
@@ -246,7 +246,7 @@ export class Arsenal {
       if (station) return useOf(Use.PLUG, p.id);
       const cams = w.level.cameras ?? [];
       let best = HEAD.radio, pick = -1;
-      cams.forEach((c, i) => { const d = far(c, s); if (d < best) { best = d; pick = i; } });
+      cams.forEach((c, i) => { const d = far(c, s); if (d < best && (w.extra?.works(i) ?? true)) { best = d; pick = i; } });
       return pick < 0 ? 0 : useOf(Use.CAMERA, pick);
     }
     if (!standing(p)) return 0;
@@ -261,6 +261,8 @@ export class Arsenal {
       const can = head ? (load.filter(isHead).length < USE.heads ? Use.HEAD : 0) : !machine(o.team) ? 0 : isDown(o.s) ? Use.WAKE : lent ? Use.LEND : legless(o) && load.every(isHead) ? Use.BODY : 0;
       if (can) { best = d; found = useOf(can, o.id, can === Use.LEND ? bitIndex(lent) : 0); }
     }
+    const more = found ? 0 : w.extra?.offer(p) ?? 0;
+    if (more) return useOf(Use.TAKE - 1 + more, 0);
     return found || (load.length ? useOf(Use.DROP, 0) : 0);
   }
 
@@ -269,6 +271,7 @@ export class Arsenal {
     switch (kind) {
       case Use.HEAD: case Use.BODY: if (o) this.lift(p, o); break;
       case Use.DROP: this.letGo(p); break;
+      case Use.TAKE: case Use.THROW: case Use.DRESS: w.extra?.use(p, kind - Use.TAKE + 1); break;
       case Use.LEND: if (o) this.lend(p, o, 1 << (use >> 10)); break;
       case Use.CAMERA: p.s.on = 256 + id; break;
       case Use.LEAVE: p.s.on = 0; break;
@@ -343,7 +346,7 @@ export class Arsenal {
       }
       if ((w.tick + p.id * 5) % 20 !== 0 || !s.alive) continue;
       // What a body carries weighs on it.
-      let load = GEAR.mass * (Number(!!(s.gear & Upgrade.SHIELD)) + Number(!!(s.gear & Upgrade.OPTICS)) + Number(!!(s.gear & Upgrade.ACTUATORS)));
+      let load = p.frame + GEAR.mass * (Number(!!(s.gear & Upgrade.SHIELD)) + Number(!!(s.gear & Upgrade.OPTICS)) + Number(!!(s.gear & Upgrade.ACTUATORS)));
       for (const o of w.players) if (o.s.move === Move.CARRIED && carrierOf(o) === p.id) load += o.s.mask === LimbBit.HEAD ? COMBAT.mass[0] : COMBAT.bodyMass * 0.8;
       s.load = load;
       s.gear = machine(p.team) && this.sentryOf(p) ? s.gear | SENTRY_OUT : s.gear & ~SENTRY_OUT;

@@ -1,5 +1,6 @@
 // The page's end of the wire to the worker that runs the game.
 import { WIRE, type Control, type FromHost, type MatchOptions, type Report, type ToHost } from '@shared/match';
+import type { LegResult } from '@shared/road-types';
 import type { Transport } from '@shared/net';
 
 export class HostLink implements Transport {
@@ -9,6 +10,8 @@ export class HostLink implements Transport {
   private gen = 0;
   private readonly waiting: { data: ArrayBuffer; n: number }[] = [];
   private readonly spare: ArrayBuffer[] = [];
+  /** A leg of the road trip is over. */
+  onResult: ((r: LegResult) => void) | null = null;
   private last: ArrayBuffer | null = null;
   private asked = 0;
   private readonly replies = new Map<number, (r: Report) => void>();
@@ -24,6 +27,7 @@ export class HostLink implements Transport {
         // A tab in the background reads nothing: keep only the latest second.
         if (this.waiting.length > 40) this.spare.push(this.waiting.shift()!.data);
       } else if (m.t === 'perf') { this.tickMs = m.ms; this.tickWorst = m.worst; }
+      else if (m.t === 'result') { if (m.gen === this.gen) this.onResult?.(m.result); }
       else { this.replies.get(m.id)?.(m.report); this.replies.delete(m.id); }
     };
     this.worker.onerror = (e) => console.error('host worker', e.message);
