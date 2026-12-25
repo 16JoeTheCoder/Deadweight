@@ -97,11 +97,27 @@ export interface WeaponDef {
   speed: number;
   interval: number;
   mag: number;
+  /** Seconds to swap the magazine with a round still chambered, and with the gun run dry. */
   reload: number;
+  reloadEmpty: number;
+  /** Seconds per shell for guns loaded one at a time; 0 for magazines. */
+  shell: number;
+  /** One more round than the magazine holds, when topped up with one chambered. */
+  plusOne: boolean;
   hip: number;
   ads: number;
   kickP: number;
   kickY: number;
+  /** Recoil path, learnable: climb and sideways push of each shot in a burst, times kickP and kickY. Past the end it loops from `loop`. */
+  climb: readonly number[];
+  drift: readonly number[];
+  loop: number;
+  /** Barrel heat per shot (1 = locks up), and how fast it sheds. */
+  heat: number;
+  cool: number;
+  /** Chance per shot to jam, cold and undamaged, and seconds to clear it. */
+  jam: number;
+  clear: number;
   adsTime: number;
   /** Camera fov multiplier when aiming. */
   zoom: number;
@@ -109,12 +125,44 @@ export interface WeaponDef {
 }
 
 export const WEAPONS: WeaponDef[] = [
-  { name: 'Rifle', auto: true, damage: 24, pellets: 1, speed: 420, interval: 0.085, mag: 30, reload: 2.1, hip: 0.022, ads: 0.0012, kickP: 0.0125, kickY: 0.006, adsTime: 0.2, zoom: 0.72, push: 0.5 },
-  { name: 'Shotgun', auto: false, damage: 13, pellets: 8, speed: 260, interval: 0.8, mag: 6, reload: 2.6, hip: 0.05, ads: 0.034, kickP: 0.06, kickY: 0.012, adsTime: 0.23, zoom: 0.82, push: 0.9 },
-  { name: 'Pistol', auto: false, damage: 27, pellets: 1, speed: 260, interval: 0.13, mag: 15, reload: 1.5, hip: 0.014, ads: 0.0018, kickP: 0.021, kickY: 0.008, adsTime: 0.14, zoom: 0.84, push: 0.5 },
+  {
+    name: 'Rifle', auto: true, damage: 24, pellets: 1, speed: 420, interval: 0.085, mag: 30, reload: 1.9, reloadEmpty: 2.5, shell: 0, plusOne: true,
+    hip: 0.022, ads: 0.0012, kickP: 0.0125, kickY: 0.0062, adsTime: 0.2, zoom: 0.72, push: 0.5,
+    // Up and a touch right, then a long pull left, then back.
+    climb: [1.15, 1.2, 1.25, 1.2, 1.1, 1, 0.9, 0.85, 0.8, 0.75, 0.72, 0.7, 0.7, 0.7, 0.7, 0.7, 0.7, 0.7, 0.7, 0.7, 0.7, 0.7, 0.7, 0.7],
+    drift: [0.1, 0.3, 0.45, 0.6, 0.5, 0.1, -0.5, -0.9, -1.1, -1.2, -1.1, -0.8, -0.3, 0.3, 0.8, 1.1, 1.2, 1.1, 0.8, 0.3, -0.2, -0.6, -0.6, -0.2],
+    loop: 8, heat: 0.03, cool: 0.15, jam: 0.0011, clear: 1.05,
+  },
+  {
+    name: 'Shotgun', auto: false, damage: 13, pellets: 8, speed: 260, interval: 0.8, mag: 6, reload: 0.55, reloadEmpty: 1.05, shell: 0.42, plusOne: false,
+    hip: 0.05, ads: 0.034, kickP: 0.06, kickY: 0.012, adsTime: 0.23, zoom: 0.82, push: 0.9,
+    climb: [1, 1.05, 1.1], drift: [0.6, -0.5, 0.4], loop: 0, heat: 0.075, cool: 0.14, jam: 0.003, clear: 0.9,
+  },
+  {
+    name: 'Pistol', auto: false, damage: 27, pellets: 1, speed: 260, interval: 0.13, mag: 15, reload: 1.35, reloadEmpty: 1.75, shell: 0, plusOne: true,
+    hip: 0.014, ads: 0.0018, kickP: 0.021, kickY: 0.008, adsTime: 0.14, zoom: 0.84, push: 0.5,
+    climb: [1, 1.05, 1.1, 1.05, 1, 0.95], drift: [0.3, 0.5, -0.2, -0.6, -0.3, 0.4], loop: 2, heat: 0.03, cool: 0.17, jam: 0.0014, clear: 0.85,
+  },
 ];
 
-export const GUN = { switchTime: 0.5, recoilRecover: 7, bulletGravity: -9.8, bulletLife: 1.2, oneArmSpread: 1.7, oneArmReload: 2, airSpread: 0.02, moveSpread: 0.012 };
+export const GUN = {
+  switchTime: 0.5, recoilRecover: 7,
+  /** Seeded wobble on top of the recoil path, as a share of the kick. */
+  recoilRandom: 0.16,
+  /** Recoil by body: machines brace better than people. A ruined arm adds up to `hurtArm`. */
+  robotSteady: 0.72, humanSteady: 1, hurtArm: 0.9,
+  /** Shots of the recoil path forgotten per second once the trigger rests. */
+  settle: 36,
+  /** A locked barrel frees up at this heat. Heat widens shots and multiplies the chance to jam. */
+  unlock: 0.62, heatSpread: 0.006, heatJam: 7, hurtJam: 2,
+  /** Share of a reload after which the rounds count, so the rest can be broken off for free. */
+  seated: 0.62, seatedEmpty: 0.84,
+  /** Seconds to bring the gun up to, and down from, the high-ready run. */
+  raise: 0.2, lower: 0.24, ready: 0.25,
+  /** A click this early still fires. */
+  buffer: 0.16,
+  bulletGravity: -9.8, bulletLife: 1.2, oneArmSpread: 1.7, oneArmReload: 2, airSpread: 0.02, moveSpread: 0.012,
+};
 
 export const COMBAT = {
   health: 100,

@@ -1,6 +1,6 @@
 // Projectiles, stored as arrays so firing never allocates. The server uses them for damage, clients for looks.
 import { newTrace, type Collider } from './collide.ts';
-import { DT, GUN, WEAPONS } from './tuning.ts';
+import { DT, GUN, type WeaponDef } from './tuning.ts';
 import { pelletDir } from './player.ts';
 
 const CAPACITY = 256;
@@ -21,8 +21,7 @@ export class Bullets {
   private freeCount = CAPACITY;
 
   /** Spawns every pellet of a shot and returns how many. They are the last n entries of `live`. */
-  shoot(owner: number, weapon: number, seed: number, x: number, y: number, z: number, yaw: number, pitch: number, spread: number): number {
-    const w = WEAPONS[weapon];
+  shoot(owner: number, weapon: number, w: WeaponDef, seed: number, x: number, y: number, z: number, yaw: number, pitch: number, spread: number): number {
     let n = 0;
     for (; n < w.pellets && this.freeCount > 0; n++) {
       const i = this.free[--this.freeCount];

@@ -1,11 +1,11 @@
 // The predicted half of the game: one player's movement, grapple, weapon handling and magnet charge.
 // Everything it needs to continue lives in PlayerState, so a client can copy it, rewind and replay.
-import { Btn, Ev, FULL_BODY_MASK, LimbBit, Move, PARENT_LIMB, Rope, type Cmd } from './contracts.ts';
+import { Act, Btn, Ev, FULL_BODY_MASK, LimbBit, Move, PARENT_LIMB, Rope, type Cmd } from './contracts.ts';
 import { newTrace, type Collider, type Level, type Trace } from './collide.ts';
 import { approach, clamp, lerp, nextSeed, rand, smooth, wrapAngle } from './math.ts';
 import { newAim, solveAim, type Target, type Targets } from './aim.ts';
 import { isLow, legCount, limbPoint, nearLimb } from './poses.ts';
-import { AIM, COMBAT, DT, GRAPPLE, GUN, MAGNET, MANTLE, MOVE, SLIDE, WALL, WEAPONS } from './tuning.ts';
+import { AIM, COMBAT, DT, GRAPPLE, GUN, MAGNET, MANTLE, MOVE, SLIDE, WALL, WEAPONS, type WeaponDef } from './tuning.ts';
 
 const makeState = () => ({
   /** Feet position. */
@@ -43,6 +43,12 @@ const makeState = () => ({
   // Weapons.
   weapon: 0, nextWeapon: 0, switchT: 0, ammo0: WEAPONS[0].mag, ammo1: WEAPONS[1].mag, ammo2: WEAPONS[2].mag,
   fireCd: 0, reloadT: 0, ads: 0, sprintT: 0, recP: 0, recY: 0, sinceShot: 99, kickCd: 0,
+  /** What the hands do while reloadT runs (Act plus a variation), its full length, a click waiting to fire, place on the recoil path. */
+  act: 0, actT: 0, trig: 0, spray: 0,
+  /** Barrel heat per gun; guns locked by heat and guns jammed, as bits by slot. */
+  heat0: 0, heat1: 0, heat2: 0, hot: 0, jam: 0,
+  /** Damage to the arms, 0 to 1; decided by the server. */
+  armHurt: 0,
   // Magnet.
   charge: MAGNET.charge, chargeWait: 0, magHeld: -1, recalling: 0,
   // Decided by the server only.
@@ -66,6 +72,8 @@ function roundState(s: PlayerState): void {
   for (let i = 0; i < KEYS.length - STATE_U32; i++) s[KEYS[i]] = Math.fround(s[KEYS[i]]);
 }
 
+export interface Rules { shoot: boolean; hurt: boolean; jams: boolean; heat: boolean }
+
 export interface PlayerEnv {
   col: Collider;
   level: Level;
@@ -79,6 +87,10 @@ export interface PlayerEnv {
   tap(s: PlayerState): void;
   /** Everyone else, where the acting player sees them. */
   see(): Targets;
+  /** This body's three guns, its team (0 is a machine), and the rules in force. */
+  readonly guns: readonly WeaponDef[];
+  readonly team: number;
+  readonly rules: Rules;
   /** Bodies to keep out of: x, feet y, z, height per entry. */
   bodies: Float64Array;
   bodyCount: number;
@@ -98,6 +110,15 @@ function setAmmo(s: PlayerState, n: number): void {
   else if (s.weapon === 1) s.ammo1 = n;
   else s.ammo2 = n;
 }
+
+export const heatOf = (s: PlayerState): number => (s.weapon === 0 ? s.heat0 : s.weapon === 1 ? s.heat1 : s.heat2);
+function setHeat(s: PlayerState, h: number): void {
+  if (s.weapon === 0) s.heat0 = h;
+  else if (s.weapon === 1) s.heat1 = h;
+  else s.heat2 = h;
+}
+/** Barrels shed heat faster the hotter they are. */
+const cooled = (h: number, rate: number): number => Math.max(0, h - rate * (0.35 + h) * DT);
 
 /** Where shots go, including recoil. */
 export const aimYaw = (s: PlayerState): number => s.yaw + s.recY;
@@ -892,70 +913,126 @@ function kick(s: PlayerState, env: PlayerEnv): void {
 
 // ---------------------------------------------------------------- weapons
 
+/** Stop whatever the hands are doing. A magazine that was not seated yet goes back as it was. */
+function breakOff(s: PlayerState, env: PlayerEnv): void {
+  if (s.reloadT > 0) env.emit(Ev.CANCEL, s, s.weapon, s.x, s.y, s.z);
+  s.reloadT = s.act = s.actT = 0;
+}
+/** Shells still to load with `left` seconds of the reload to go. */
+const shellsLeft = (left: number, tail: number, each: number): number => Math.max(0, Math.ceil((left - tail) / each - 1e-4));
+
 function weapons(s: PlayerState, c: Cmd, pressed: number, env: PlayerEnv): void {
-  const arms = armCount(s.mask);
-  const w = WEAPONS[s.weapon];
+  const arms = armCount(s.mask), { guns, rules } = env;
+  let w = guns[s.weapon], bit = 1 << s.weapon;
   // The left arm is on the rope: the right hand can still shoot, but nothing that takes two hands goes on.
   const roped = s.rope !== Rope.IDLE, busy = roped || s.move === Move.MANTLE, lone = arms === 1 || roped;
   if (!busy) { if (s.rwait) pressed |= Btn.RELOAD; s.rwait = 0; } else if (pressed & Btn.RELOAD) s.rwait = 1;
 
-  // Recoil recovers on its own once you stop shooting.
-  const rec = s.sinceShot > 0.06 ? Math.exp(-GUN.recoilRecover * DT) : 0.985;
+  // Recoil recovers on its own once you stop shooting, and so does your place on the path.
+  const rec = s.sinceShot > 0.1 ? Math.exp(-GUN.recoilRecover * DT) : 0.985;
   s.recP *= rec;
   s.recY *= rec;
+  if (s.sinceShot > 0.16) s.spray = Math.max(0, s.spray - GUN.settle * DT);
   // Leftover cooldown carries over so automatic fire keeps its true rate.
   s.fireCd = s.fireCd > 0 ? s.fireCd - DT : 0;
+  s.trig = pressed & Btn.FIRE ? GUN.buffer + (s.sprintT > GUN.ready ? GUN.lower : 0) : Math.max(0, s.trig - DT);
+
+  s.heat0 = cooled(s.heat0, guns[0].cool); s.heat1 = cooled(s.heat1, guns[1].cool); s.heat2 = cooled(s.heat2, guns[2].cool);
+  if (s.hot) s.hot &= (s.heat0 > GUN.unlock ? 1 : 0) | (s.heat1 > GUN.unlock ? 2 : 0) | (s.heat2 > GUN.unlock ? 4 : 0);
+  if (!rules.heat) s.hot = 0;
+  if (!rules.jams) s.jam = 0;
 
   if (s.switchT > 0) {
     const before = s.switchT;
     s.switchT = Math.max(0, s.switchT - DT);
-    if (before > GUN.switchTime / 2 && s.switchT <= GUN.switchTime / 2) s.weapon = s.nextWeapon;
-  } else if (c.slot !== s.weapon && WEAPONS[c.slot] && arms > 0) {
+    if (before > GUN.switchTime / 2 && s.switchT <= GUN.switchTime / 2) { s.weapon = s.nextWeapon; s.spray = 0; w = guns[s.weapon]; bit = 1 << s.weapon; }
+  } else if (c.slot !== s.weapon && guns[c.slot] && arms > 0) {
+    breakOff(s, env);
     s.nextWeapon = c.slot;
     s.switchT = GUN.switchTime;
-    s.reloadT = 0;
     env.emit(Ev.SWITCH, s, c.slot, s.x, s.y, s.z);
   }
 
+  let ammo = ammoOf(s);
+  const firing = (c.buttons & Btn.FIRE) !== 0, slow = arms === 1 ? GUN.oneArmReload : 1;
   if (s.reloadT > 0 && !roped) {
-    s.reloadT = Math.max(0, s.reloadT - DT);
-    if (s.reloadT === 0) { setAmmo(s, w.mag); env.emit(Ev.RELOADED, s, s.weapon, s.x, s.y, s.z); }
+    const before = s.reloadT, was = before / s.actT, left = Math.max(0, before - DT), now = left / s.actT;
+    s.reloadT = left;
+    if (s.act >= Act.CLEAR) {
+      // The stuck round flies out halfway.
+      if (was > 0.4 && now <= 0.4) { s.jam &= ~bit; if (ammo > 0) setAmmo(s, --ammo); }
+    } else if (w.shell) {
+      const tail = (s.act >= Act.EMPTY ? w.reloadEmpty : w.reload) * slow, each = w.shell * slow, n = shellsLeft(before, tail, each) - shellsLeft(left, tail, each);
+      if (n > 0) setAmmo(s, ammo = Math.min(w.mag, ammo + n));
+    } else {
+      const empty = s.act >= Act.EMPTY, at = 1 - (empty ? GUN.seatedEmpty : GUN.seated);
+      if (was > at && now <= at) setAmmo(s, ammo = w.mag + (w.plusOne && !empty ? 1 : 0));
+    }
+    if (left === 0) { s.act = s.actT = 0; env.emit(Ev.RELOADED, s, s.weapon, s.x, s.y, s.z); }
+    // Pulling the trigger or breaking into a run drops the job, if the gun can fire or the rounds are in.
+    else if (ammo > 0 && (s.jam & bit) === 0 && (pressed & Btn.FIRE || (pressed & Btn.SPRINT && s.act < Act.CLEAR))) breakOff(s, env);
   }
-  const ammo = ammoOf(s);
-  const firing = (c.buttons & Btn.FIRE) !== 0;
-  if ((pressed & Btn.RELOAD || (ammo === 0 && !firing && s.fireCd <= 0)) && s.reloadT === 0 && ammo < w.mag && s.switchT === 0 && arms > 0 && !busy) {
-    s.reloadT = w.reload * (arms === 1 ? GUN.oneArmReload : 1);
-    env.emit(Ev.RELOAD, s, s.weapon, s.x, s.y, s.z);
+  const jammed = (s.jam & bit) !== 0, full = ammo >= w.mag;
+  if (s.reloadT === 0 && s.switchT === 0 && arms > 0 && !busy) {
+    let act: number = Act.NONE, time = 0;
+    if (jammed) { if (pressed & Btn.RELOAD) { act = Act.CLEAR; time = w.clear; } }
+    else if (!full && (pressed & Btn.RELOAD || (ammo === 0 && !firing && s.fireCd <= 0))) {
+      act = ammo > 0 ? Act.TACTICAL : Act.EMPTY;
+      time = (ammo > 0 ? w.reload : w.reloadEmpty) + w.shell * (w.mag - ammo);
+    }
+    if (act) {
+      s.rng = nextSeed(s.rng);
+      s.act = act + Math.min(act === Act.CLEAR ? 1 : 2, Math.floor(rand(s.rng) * 3));
+      s.reloadT = s.actT = time * slow;
+      env.emit(Ev.RELOAD, s, s.act, s.x, s.y, s.z);
+    }
   }
 
   const sprinting = (c.buttons & Btn.SPRINT) !== 0 && s.grounded === 1 && s.move === Move.GROUND && Math.hypot(s.vx, s.vz) > 5.5;
   const aiming = (c.buttons & Btn.ADS) !== 0 && s.reloadT === 0 && s.switchT === 0 && arms > 0 && !busy;
-  s.ads = approach(s.ads, aiming ? 1 : 0, DT / w.adsTime);
-  s.sprintT = approach(s.sprintT, sprinting && !firing && !aiming && s.reloadT === 0 ? 1 : 0, DT / 0.16);
+  const run = sprinting && !firing && s.trig === 0 && !aiming && s.reloadT === 0 && s.switchT === 0;
+  s.sprintT = approach(s.sprintT, run ? 1 : 0, DT / (run ? GUN.raise : GUN.lower));
+  // The sights only come up once the gun is down from the run.
+  s.ads = approach(s.ads, aiming && s.sprintT < 0.5 ? 1 : 0, DT / w.adsTime);
 
-  const trigger = w.auto ? firing : (pressed & Btn.FIRE) !== 0;
-  if (!trigger || arms === 0 || (roped && !(s.mask & LimbBit.ARM_R)) || s.switchT > 0 || s.reloadT > 0 || s.move === Move.MANTLE || s.fireCd > 0 || s.sprintT > 0.6) return;
-  if (ammo === 0) {
-    if (pressed & Btn.FIRE) env.emit(Ev.DRY, s, s.weapon, s.x, s.y, s.z);
+  const trigger = w.auto ? firing : s.trig > 0;
+  if (!trigger || arms === 0 || (roped && !(s.mask & LimbBit.ARM_R)) || s.switchT > 0 || s.reloadT > 0 || s.move === Move.MANTLE || s.fireCd > 0 || s.sprintT > GUN.ready) return;
+  if (ammo === 0 || jammed || s.hot & bit) {
+    if (pressed & Btn.FIRE) env.emit(Ev.DRY, s, jammed ? 1 : s.hot & bit ? 2 : 0, s.x, s.y, s.z);
+    s.trig = 0;
     return;
   }
+  s.trig = 0;
   setAmmo(s, ammo - 1);
   s.fireCd += w.interval;
   s.rng = nextSeed(s.rng);
-  const seed = s.rng;
-  let spread = lerp(w.hip, w.ads, smooth(s.ads));
+  const seed = s.rng, heat = heatOf(s);
+  let spread = lerp(w.hip, w.ads, smooth(s.ads)) + heat * heat * GUN.heatSpread;
   const loose = 1 - s.ads * 0.6;
   if (!s.grounded) spread += GUN.airSpread * loose;
   spread += GUN.moveSpread * loose * clamp(Math.hypot(s.vx, s.vz) / 8, 0, 1);
   if (lone) spread *= GUN.oneArmSpread;
   solveAim(s, aimYaw(s), aimPitch(s), env.col, env.see(), aim);
   env.fire(s, seed, aim.yaw, aim.pitch, spread);
-  s.rng = nextSeed(s.rng);
-  const k = (lone ? 1.6 : 1) * (s.crouched ? 0.8 : 1);
-  s.recP = Math.min(0.2, s.recP + w.kickP * k * (0.85 + 0.3 * rand(s.rng)));
-  s.rng = nextSeed(s.rng);
-  s.recY = clamp(s.recY + w.kickY * k * (rand(s.rng) * 2 - 1), -0.06, 0.06);
+  recoil(s, w, (lone ? 1.6 : 1) * (s.crouched ? 0.8 : 1) * (env.team === 0 ? GUN.robotSteady : GUN.humanSteady) * (1 + s.armHurt * GUN.hurtArm));
   s.sinceShot = 0;
+  if (rules.heat) {
+    setHeat(s, Math.min(1.1, heat + w.heat));
+    if (heat + w.heat >= 1) { s.hot |= bit; env.emit(Ev.OVERHEAT, s, s.weapon, s.x, s.y, s.z); }
+  }
+  s.rng = nextSeed(s.rng);
+  if (rules.jams && ammo > 1 && rand(s.rng) < w.jam * (1 + heat * heat * GUN.heatJam) * (1 + s.armHurt * GUN.hurtJam)) { s.jam |= bit; env.emit(Ev.JAM, s, s.weapon, s.x, s.y, s.z); }
+}
+/** One shot's kick: the gun's own path, plus a little seeded wobble. */
+function recoil(s: PlayerState, w: WeaponDef, k: number): void {
+  let i = Math.floor(s.spray);
+  const n = w.climb.length;
+  if (i >= n) i = w.loop + ((i - n) % (n - w.loop));
+  s.rng = nextSeed(s.rng);
+  s.recP = Math.min(0.2, s.recP + w.kickP * k * (w.climb[i] + GUN.recoilRandom * (rand(s.rng) * 2 - 1)));
+  s.rng = nextSeed(s.rng);
+  s.recY = clamp(s.recY + w.kickY * k * (w.drift[i] + GUN.recoilRandom * 2 * (rand(s.rng) * 2 - 1)), -0.1, 0.1);
+  s.spray++;
 }
 
 // ---------------------------------------------------------------- magnet

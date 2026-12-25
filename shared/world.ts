@@ -6,9 +6,9 @@ import { Collider, newTrace, type Level } from './collide.ts';
 import { Targets, bodyHit, castBody } from './aim.ts';
 import { Bullets } from './bullets.ts';
 import { lerp, segSeg } from './math.ts';
-import { copyState, newPlayerState, stepPlayer, type PlayerEnv, type PlayerState } from './player.ts';
+import { copyState, newPlayerState, stepPlayer, type PlayerEnv, type PlayerState, type Rules } from './player.ts';
 import { CAPS, newCapsules, poseCapsules } from './poses.ts';
-import { COMBAT, DT, GRAPPLE, MAGNET, MOVE, NET, TICK_HZ, WEAPONS } from './tuning.ts';
+import { COMBAT, DT, GRAPPLE, MAGNET, MOVE, NET, TICK_HZ, WEAPONS, type WeaponDef } from './tuning.ts';
 
 export const PartMode = { REST: 0, LOOSE: 1, RECALL: 2, GRAB: 3, FLIGHT: 4 } as const;
 
@@ -45,6 +45,8 @@ export interface Player {
   mass: number;
   /** Health at spawn, and how much tougher than normal the plates are. */
   hp: number; armour: number;
+  /** Rifle, long gun, sidearm, as this body carries them. */
+  guns: readonly WeaponDef[];
   // Ring of past states for lag compensation.
   hist: Float64Array;
 }
@@ -74,7 +76,9 @@ export class World implements PlayerEnv {
   }));
   eventCount = 0;
   /** Switches for calm testing. `hurt` is whether human players take damage. */
-  readonly rules = { shoot: false, hurt: true };
+  readonly rules: Rules = { shoot: false, hurt: true, jams: true, heat: true };
+  get guns(): readonly WeaponDef[] { return this.actor.guns; }
+  get team(): number { return this.actor.team; }
   bodies = new Float64Array(64 * 4);
   bodyCount = 0;
   private actor!: Player;
@@ -100,7 +104,7 @@ export class World implements PlayerEnv {
     let id = 0;
     while (used.has(id)) id++;
     const p: Player = {
-      id, team, s: newPlayerState(), cmd: newCmd(), integrity: new Float64Array(LIMB_COUNT), spawn, brain, dummy, mass: COMBAT.bodyMass, hp: COMBAT.health, armour: 1,
+      id, team, s: newPlayerState(), cmd: newCmd(), integrity: new Float64Array(LIMB_COUNT), spawn, brain, dummy, mass: COMBAT.bodyMass, hp: COMBAT.health, armour: 1, guns: WEAPONS,
       hist: new Float64Array(HN * HF),
     };
     p.s.rng = (id * 7919 + 17) >>> 0;
@@ -157,7 +161,7 @@ export class World implements PlayerEnv {
     const p = this.actor;
     const ex = s.x, ey = s.y + s.eye, ez = s.z;
     this.event(Ev.FIRE, p.id, s.weapon, seed, spread, ex, ey, ez, yaw, pitch);
-    const n = this.bullets.shoot(p.id, s.weapon, seed, ex, ey, ez, yaw, pitch, spread);
+    const n = this.bullets.shoot(p.id, s.weapon, p.guns[s.weapon], seed, ex, ey, ez, yaw, pitch, spread);
     // Catch the new shot up through the past the shooter was looking at.
     for (let k = this.bullets.count - 1, end = this.bullets.count - n; k >= end; k--) {
       let alive = true;
@@ -263,7 +267,7 @@ export class World implements PlayerEnv {
     }
     const v: Player | null = this.hitPlayer as Player | null;
     if (!v) return false;
-    const w = WEAPONS[b.weapon[i]], sp = Math.hypot(b.vx[i], b.vy[i], b.vz[i]);
+    const w = (this.byId(owner)?.guns ?? WEAPONS)[b.weapon[i]], sp = Math.hypot(b.vx[i], b.vy[i], b.vz[i]);
     const team = this.byId(owner)?.team;
     if (team !== v.team) {
       this.damage(v, owner, this.hitBit, w.damage, px + dx * best, py + dy * best, pz + dz * best, b.vx[i] / sp, b.vy[i] / sp, b.vz[i] / sp, w.push * 0.4);
@@ -283,6 +287,7 @@ export class World implements PlayerEnv {
     // A hit breaks a recall, so F must be held again.
     if (s.recalling) { s.recalling = 0; s.magHeld = -1; }
     p.integrity[k] -= amount;
+    this.armHurt(p);
     if (!isPlate(bit)) {
       const core = bit === LimbBit.TORSO || bit === LimbBit.HEAD;
       s.health -= amount * (bit === LimbBit.HEAD ? COMBAT.headMultiplier : core ? 1 : COMBAT.limbHealth);
@@ -291,6 +296,13 @@ export class World implements PlayerEnv {
     this.event(Ev.HIT, p.id, by, bit, kills ? 1 : 0, x, y, z, Math.atan2(dx, dz), -Math.asin(Math.max(-1, Math.min(1, dy))));
     if (p.integrity[k] <= 0 && bit !== LimbBit.TORSO) this.sever(p, bit, dx * 3, 2.5, dz * 3);
     if (kills && s.alive) this.kill(p, by);
+  }
+
+  /** How ruined the arms still attached are, 0 to 1: shaky aim and fumbled rounds. */
+  private armHurt(p: Player): void {
+    const a = bitIndex(LimbBit.ARM_L), b = bitIndex(LimbBit.ARM_R), full = COMBAT.integrity;
+    const l = p.s.mask & LimbBit.ARM_L ? 1 - p.integrity[a] / full[a] : 0, r = p.s.mask & LimbBit.ARM_R ? 1 - p.integrity[b] / full[b] : 0;
+    p.s.armHurt = Math.fround(Math.max(0, Math.min(1, Math.max(l, r))));
   }
 
   kill(p: Player, by: number): void {
@@ -330,6 +342,7 @@ export class World implements PlayerEnv {
     if (parent && !(p.s.mask & parent)) return false;
     p.s.mask |= q.bit;
     p.integrity[bitIndex(q.bit)] = COMBAT.integrity[bitIndex(q.bit)] / 2;
+    this.armHurt(p);
     q.live = false;
     q.changed = this.tick;
     this.event(Ev.DOCK, p.id, q.id, q.bit, 0, q.x, q.y, q.z, 0, 0);
@@ -509,7 +522,8 @@ export const Brains = {
       c.yaw = Math.atan2(foe.s.x - s.x, foe.s.z - s.z) + Math.sin(t * 0.031) * wob;
       c.pitch = Math.atan2(s.y + s.eye - foe.s.y - foe.s.height * 0.7, Math.hypot(foe.s.x - s.x, foe.s.z - s.z)) + Math.sin(t * 0.047) * wob * 0.6;
       // Three rounds, then a pause long enough to answer.
-      if (t % 100 < 16) c.buttons = Btn.FIRE;
+      if (s.jam) c.buttons = t % 30 === 0 ? Btn.RELOAD : 0;
+      else if (t % 100 < 16) c.buttons = Btn.FIRE;
     };
   },
   /** Runs, jumps and shoots constantly: the worst case for budgets. */
@@ -520,6 +534,7 @@ export const Brains = {
     p.cmd.mz = 1;
     p.cmd.mx = Math.sin(t * 0.9);
     p.cmd.slot = 0;
+    if (p.s.jam && w.tick % 30 === 0) { p.cmd.buttons = Btn.RELOAD; return; }
     p.cmd.buttons = Btn.FIRE | (Math.sin(t) > 0.3 ? Btn.ADS : 0) | (Math.sin(t * 1.3) > 0.95 ? Btn.JUMP : 0);
   },
 };

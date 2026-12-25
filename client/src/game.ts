@@ -8,19 +8,20 @@ import { Bullets } from '@shared/bullets';
 import { newTrace, type Collider, type Level, type Mat } from '@shared/collide';
 import { COMPOUND } from '@shared/compound';
 import { YARD } from '@shared/yard';
-import { Btn, Ev, FULL_BODY_MASK, LimbBit, MOVE_NAMES, Move, Rope, isPlate, type GameEvent } from '@shared/contracts';
+import { Act, Btn, Ev, FULL_BODY_MASK, LimbBit, MOVE_NAMES, Move, Rope, isPlate, type GameEvent } from '@shared/contracts';
 import { clamp, lerp, smooth, wrapAngle } from '@shared/math';
 import { ClientSession, Loopback, ServerHost, type View } from '@shared/net';
 import { aimPitch, aimYaw, ammoOf, findHook, newHook, wallSide } from '@shared/player';
 import { Brains, World, newCmd, type Player } from '@shared/world';
-import { DT, GRAPPLE, WEAPONS } from '@shared/tuning';
+import { DT, GRAPPLE, GUN, WEAPONS } from '@shared/tuning';
 import type { Assets } from './assets';
 import { Sound, surfaceSound } from './audio';
-import { Effects } from './fx';
+import { Cell, Effects } from './fx';
 import { Gore } from './gore';
 import type { Hud } from './hud';
+import { cues } from './takes';
 import type { Input } from './input';
-import { settings } from './settings';
+import { keyName, settings } from './settings';
 import { Arms, Models, Soldier } from './soldier';
 import { buildLevelMesh, useDrawList, type Stage } from './stage';
 
@@ -145,7 +146,7 @@ export class Game {
     // A few ticks so there is a first snapshot to draw behind a menu.
     for (let i = 0; i < 4; i++) this.tick();
   }
-  applySettings(): void { this.world.rules.hurt = settings.hurt; this.gore.on = settings.gore; if (!settings.gore) this.gore.clear(); }
+  applySettings(): void { Object.assign(this.world.rules, { hurt: settings.hurt, jams: settings.jams, heat: settings.heat }); this.gore.on = settings.gore; if (!settings.gore) this.gore.clear(); }
 
   /** Sandbox: one more dummy, on the ground where the player is looking. */
   addDummy(): void {
@@ -229,6 +230,7 @@ export class Game {
     this.drawTracers(alpha);
     if (v.alive && !this.held) { const go = Math.hypot(v.vx, v.vy, v.vz); if (go > 15) this.fx.rush(v.vx, v.vy, v.vz, clamp((go - 15) / 18, 0, 1)); }
     this.trails();
+    this.working(dt);
     this.gore.update(dt);
     this.fx.update(dt);
     this.drawHud(v, dt);
@@ -320,6 +322,28 @@ export class Game {
   }
   private readonly lastHook = new Map<number, { x: number; y: number; z: number }>();
 
+  /** Sounds of hands at work, and steam off hot barrels. */
+  private working(dt: number): void {
+    for (const [id, q] of this.soldiers) this.work(q, this.session.remotes.get(id)!.view, q.gun, false, dt);
+    const first = this.boom < 0.35 && !this.orbit;
+    this.work(this.me, this.session.self, first ? this.arms.gun : this.me.gun, true, dt);
+  }
+  private work(q: Soldier, v: View, rig: Soldier['gun'], mine: boolean, dt: number): void {
+    const t = q.take;
+    if (v.act && v.present) {
+      const from = t.act === v.act && v.actU >= t.u ? t.u : 0;
+      cues(WEAPONS[v.weapon], v.weapon, v.act, from, v.actU, v.actT, (name, volume, rate) => this.sound.play(name, volume, rate, mine ? undefined : v, 10));
+    }
+    t.act = v.act; t.u = v.actU;
+    // Fluid or blood on the barrel boils off, so a wounded shooter steams far more.
+    if (v.heat < 0.4 || rig.weapon < 0 || !v.alive) return;
+    const wet = v.health < 60 ? 2.2 : 1, burst = rig.shot < 0.12 ? 0.35 : 1;
+    if (Math.random() > dt * 26 * (v.heat - 0.3) * wet * burst) return;
+    rig.world('muzzle', w3); rig.world('foregrip', v3);
+    const u = Math.random() * 0.6, z = v.heat * 0.34;
+    this.fx.spawn(Cell.SMOKE, false, lerp(w3.x, v3.x, u), lerp(w3.y, v3.y, u) + 0.015, lerp(w3.z, v3.z, u), v.vx * 0.5 + (Math.random() - 0.5) * 0.12, 0.35 + Math.random() * 0.3, v.vz * 0.5 + (Math.random() - 0.5) * 0.12, 0.012, 0.16 * wet, 0.7 + Math.random() * 0.5, 0.86, 0.86, 0.88, Math.min(0.4, z), 0.25, 1);
+  }
+
   /** Smears behind the legless, and pools under limbs that have come to rest. */
   private trails(): void {
     for (const [id, q] of this.soldiers) this.trail(q, this.session.remotes.get(id)!.view);
@@ -403,7 +427,7 @@ export class Game {
     const mine = e.who === this.session.id, at = mine ? undefined : e, body = this.soldierOf(e.who), snd = this.sound, view = this.viewOf(e.who);
     switch (e.type) {
       case Ev.FIRE: {
-        const s = this.session.s, n = this.shots.shoot(e.who, e.other, e.bits, e.x, e.y, e.z, e.yaw, e.pitch, e.value);
+        const s = this.session.s, n = this.shots.shoot(e.who, e.other, WEAPONS[e.other], e.bits, e.x, e.y, e.z, e.yaw, e.pitch, e.value);
         const cp = Math.cos(e.pitch), dx = Math.sin(e.yaw) * cp, dy = -Math.sin(e.pitch), dz = Math.cos(e.yaw) * cp;
         const first = mine && this.boom < 0.35 && !this.orbit;
         const rig = first ? this.arms.gun : body?.gun;
@@ -477,12 +501,8 @@ export class Game {
       case Ev.ROPE_FIRE: snd.play('grapple_fire', 0.6, 1, at, 25); break;
       case Ev.ROPE_HIT: snd.play('grapple_hit', 0.7, 1, mine ? undefined : e, 25); if (e.value === 0) this.fx.impact('metal', e.x, e.y, e.z, 0, 0.5, 0, true); if (mine) { this.pop += 0.07; this.shake += 0.3; } break;
       case Ev.DRY: snd.play('dry_fire', 0.5, 1, at, 10); break;
-      case Ev.RELOAD: {
-        const t = WEAPONS[e.value].reload * 1000;
-        if (e.value === 1) for (let k = 0; k < 4; k++) setTimeout(() => snd.play('reload_in', 0.4, 1.3, at, 10), t * (0.12 + k * 0.25));
-        else { setTimeout(() => snd.play('reload_out', 0.5, 1, at, 10), t * 0.16); setTimeout(() => snd.play('reload_in', 0.5, 1, at, 10), t * 0.64); setTimeout(() => snd.play('bolt', 0.5, 1, at, 10), t * 0.8); }
-        break;
-      }
+      case Ev.JAM: snd.play('dry_fire', 0.7, 0.8, at, 14); snd.play('bolt', 0.25, 1.6, at, 12); if (mine) this.say(`Jammed. Tap ${keyName(settings.binds.reload)} to clear`); break;
+      case Ev.OVERHEAT: snd.play('whoosh', 0.5, 0.5, at, 14); if (mine) this.say('Barrel too hot, let it cool'); break;
       case Ev.SWITCH: snd.play('switch', 0.4, 1, at, 10); break;
       case Ev.KICK: body?.kick(); snd.play('kick', 0.5, 1, at, 15); if (mine) this.shake += 0.4; break;
       case Ev.DEATH: this.gore.bleedOut(body?.human ?? false, e.x, e.y, e.z, body?.human ? 0.95 : 0.7); if (mine) this.say('You are down'); break;
@@ -499,7 +519,7 @@ export class Game {
     const s = this.session.s, c = this.session, cam = this.stage.camera, e = this.stage.engine;
     this.messageT -= dt;
     this.pulse *= Math.exp(-6 * dt);
-    const w = WEAPONS[v.weapon], spread = lerp(w.hip, w.ads, smooth(v.ads)) + (v.grounded ? 0 : 0.02) + 0.012 * clamp(Math.hypot(v.vx, v.vz) / 8, 0, 1) + s.recP * 0.4;
+    const w = WEAPONS[v.weapon], spread = lerp(w.hip, w.ads, smooth(v.ads)) + (v.grounded ? 0 : 0.02) + 0.012 * clamp(Math.hypot(v.vx, v.vz) / 8, 0, 1) + s.recP * 0.4 + v.heat * v.heat * GUN.heatSpread;
     const px = innerHeight / 2 / Math.tan(cam.fov / 2);
     // Show where the grapple would bite, but only if it would.
     let hook = v.alive === 1 && v.rope === Rope.IDLE && v.ads < 0.1 && (v.mask & LimbBit.ARM_L) !== 0 && findHook(s, this.col, this.level, c.see(), this.hookAt), x = 0, y = 0;
@@ -522,7 +542,7 @@ export class Game {
     }
     this.hud.blocked(this.onScreen.x, this.onScreen.y, stop);
     this.hud.update(dt, {
-      health: v.health, charge: s.charge, mask: v.mask, ammo: ammoOf(s), weapon: v.weapon, reload: v.reloadT, gap: clamp(spread * px * 0.75, 3, 80),
+      health: v.health, charge: s.charge, mask: v.mask, ammo: ammoOf(s), weapon: v.weapon, busy: v.act ? (v.act >= Act.CLEAR ? 'Clearing jam' : 'Reloading') : v.jam ? 'Jammed' : s.hot & (1 << v.weapon) ? 'Overheated' : v.heat > 0.7 ? 'Barrel hot' : '', gap: clamp(spread * px * 0.75, 3, 80),
       aiming: (v.ads > 0.6 && !this.third) || !v.alive, message: this.messageT > 0 ? this.message : '',
       info: this.hud.showInfo ? `${Math.round(e.getFps())} fps  cpu ${this.frameMs.toFixed(1)} ms  sim ${this.simMs.toFixed(2)} ms  draws ${this.draws()}\n${MOVE_NAMES[v.move]}  ${Math.hypot(v.vx, v.vz).toFixed(1)} m/s\nrtt ${(this.link.latency * 2000).toFixed(0)} ms  loss ${(this.link.loss * 100).toFixed(0)}%  corrections ${c.corrections}` : '',
     });

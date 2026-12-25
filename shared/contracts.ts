@@ -44,6 +44,9 @@ export const Btn = {
 /** HOOKED: biting an enemy, either about to tear a limb off or waiting to see whether E stays held. */
 export const Rope = { IDLE: 0, FLYING: 1, ATTACHED: 2, HOOKED: 3 } as const;
 
+/** What the hands are doing while `reloadT` runs. Each kind has small seeded variations, added to these. */
+export const Act = { NONE: 0, TACTICAL: 1, EMPTY: 4, CLEAR: 7 } as const;
+
 /** One tick of player intent. Angles are already quantised by `quantiseCmd`, so client and server agree. */
 export interface Cmd {
   seq: number;
@@ -62,10 +65,12 @@ export const Ev = {
   JUMP: 1, LAND: 2, STEP: 3, SLIDE: 4, WALL: 5, MANTLE: 6,
   ROPE_FIRE: 7, ROPE_HIT: 8, ROPE_END: 9,
   FIRE: 10, DRY: 11, RELOAD: 12, RELOADED: 13, SWITCH: 14, KICK: 15,
-  HIT: 16, SEVER: 17, DOCK: 18, DEATH: 19, SPAWN: 20, TAP: 21, TEAR: 22,
+  /** A round stuck, the barrel cooked itself shut, a reload or clearing was broken off. */
+  JAM: 16, OVERHEAT: 17, CANCEL: 18,
+  HIT: 19, SEVER: 20, DOCK: 21, DEATH: 22, SPAWN: 23, TAP: 24, TEAR: 25,
 } as const;
 /** Events up to this one come from predicted code, so the owning client already played them. */
-export const LAST_PREDICTED_EVENT = Ev.KICK;
+export const LAST_PREDICTED_EVENT = Ev.CANCEL;
 
 /** Flat so a pool of them never allocates. Meaning of a/b/n/x.. depends on the type. */
 export interface GameEvent {

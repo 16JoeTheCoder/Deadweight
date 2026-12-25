@@ -52,7 +52,7 @@ export class Hud {
     this.set(`${k}On`, String(on), () => { this.el[k].hidden = !on; });
     if (on) this.set(k, `${x.toFixed(0)}px,${y.toFixed(0)}px`, () => { this.el[k].style.left = `${x}px`; this.el[k].style.top = `${y}px`; });
   }
-  update(dt: number, s: { health: number; charge: number; mask: number; ammo: number; weapon: number; reload: number; gap: number; aiming: boolean; message: string; info: string }): void {
+  update(dt: number, s: { health: number; charge: number; mask: number; ammo: number; weapon: number; busy: string; gap: number; aiming: boolean; message: string; info: string }): void {
     this.markT -= dt; this.hurtT -= dt; this.fromT -= dt;
     const op = (k: string, v: number) => this.set(`o${k}`, Math.max(0, v).toFixed(2), (t) => { this.el[k].style.opacity = t; });
     op('mark', this.markT * 6); op('hurt', this.hurtT * 2); op('from', this.fromT * 1.5);
@@ -61,11 +61,11 @@ export class Hud {
       const g = s.gap, c = this.el.cross.children as unknown as HTMLElement[];
       c[0].style.left = `${-g - 9}px`; c[1].style.left = `${g}px`; c[2].style.top = `${-g - 9}px`; c[3].style.top = `${g}px`;
     });
-    this.set('ammo', `${s.ammo}/${s.weapon}/${s.reload > 0}`, () => {
+    this.set('ammo', `${s.ammo}/${s.weapon}/${s.busy}`, () => {
       const [b, , t] = this.el.ammo.children as unknown as HTMLElement[], w = WEAPONS[s.weapon];
       b.textContent = String(s.ammo);
       b.className = s.ammo <= w.mag * 0.25 ? 'low' : '';
-      t.textContent = s.reload > 0 ? 'Reloading' : `${w.name}, ${w.mag} rounds`;
+      t.textContent = s.busy || `${w.name}, ${w.mag} rounds`;
     });
     this.set('hp', (s.health / COMBAT.health).toFixed(2), (v) => { (this.el.hp.firstChild as HTMLElement).style.transform = `scaleX(${v})`; });
     this.set('pull', (s.charge / MAGNET.charge).toFixed(2), (v) => { (this.el.pull.firstChild as HTMLElement).style.transform = `scaleX(${v})`; });

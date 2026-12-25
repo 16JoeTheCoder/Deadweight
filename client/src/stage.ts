@@ -7,6 +7,7 @@ import { FreeCamera } from '@babylonjs/core/Cameras/freeCamera';
 import { DirectionalLight } from '@babylonjs/core/Lights/directionalLight';
 import { HemisphericLight } from '@babylonjs/core/Lights/hemisphericLight';
 import { PointLight } from '@babylonjs/core/Lights/pointLight';
+import { Constants } from '@babylonjs/core/Engines/constants';
 import { ShadowGenerator } from '@babylonjs/core/Lights/Shadows/shadowGenerator';
 import '@babylonjs/core/Lights/Shadows/shadowGeneratorSceneComponent';
 import { StandardMaterial } from '@babylonjs/core/Materials/standardMaterial';
@@ -24,6 +25,8 @@ export interface Stage {
   camera: FreeCamera;
   shadows: ShadowGenerator;
   flash: PointLight;
+  /** Additive glow for hot barrels. */
+  ember: StandardMaterial;
   /** Vertex-coloured, lit, shared by bodies, guns and loose parts. */
   solid: StandardMaterial;
   /** The same, soaked in blood or fluid. */
@@ -96,10 +99,13 @@ export function createStage(canvas: HTMLCanvasElement): Stage {
   const soaked = (name: string, tint: Color3, shine: number) => { const m = solid.clone(name); m.diffuseColor = tint; m.specularColor = new Color3(shine, shine, shine); m.specularPower = 48; return m; };
   const bloody = soaked('bloody', new Color3(0.92, 0.7, 0.67), 0.22), oily = soaked('oily', new Color3(0.72, 0.72, 0.76), 0.3);
 
+  const ember = new StandardMaterial('ember', scene);
+  ember.disableLighting = true; ember.emissiveColor = Color3.White(); ember.alphaMode = Constants.ALPHA_ADD; ember.fogEnabled = false; ember.disableDepthWrite = true;
+
   const tile = new Texture(`${import.meta.env.BASE_URL}assets/fx/tile.png`, scene);
   tile.anisotropicFilteringLevel = 8;
   buildSky(scene);
-  return { engine, scene, camera, shadows, flash, solid, bloody, oily, tile };
+  return { engine, scene, camera, shadows, flash, ember, solid, bloody, oily, tile };
 }
 
 function buildSky(scene: Scene): void {
