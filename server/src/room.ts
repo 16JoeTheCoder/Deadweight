@@ -1,0 +1,167 @@
+// A room: up to six people, a code to get in, and whatever they are playing. Knows nothing of sockets or threads.
+import { randomBytes, randomInt } from 'node:crypto';
+import { ROOM, ROOM_MODES, cleanName, type FromRoom, type RoomMode, type RoomState, type Seat, type Start, type ToRoom } from '../../shared/lobby.ts';
+import type { MatchOptions } from '../../shared/match.ts';
+import { answer, choices, depart, enlist, finishLeg, load, newRun, setupFor, work } from '../../shared/run.ts';
+import type { LegResult, RunState } from '../../shared/road-types.ts';
+
+/** Somebody's connection. */
+export interface Line { say(m: FromRoom): void; game(data: Uint8Array): void; drop(): void }
+/** A fight in progress. */
+export interface Fight { join(seat: number): void; gone(seat: number): void; input(seat: number, data: Uint8Array): void; stop(): void }
+export interface FightEvents { out(seat: number, data: Uint8Array): void; who(bodies: number[]): void; over(result: LegResult | null, won: boolean, wave: number, progress: number): void; crash(): void }
+export type StartFight = (options: MatchOptions, gen: number, seats: number[], on: FightEvents) => Fight;
+
+interface Person extends Seat { key: string; line: Line | null; away: number }
+/** Minutes a seat waits for its owner, and an empty room for anybody. */
+const KEEP = 3 * 60_000, EMPTY = 10 * 60_000;
+const RULES = { hurt: true, jams: true, heat: true };
+
+export class Room {
+  readonly code: string;
+  readonly seats: (Person | null)[] = Array(ROOM.most).fill(null);
+  private host = 0;
+  private mode: RoomMode = 'road';
+  private phase: RoomState['phase'] = 'lobby';
+  private run: RunState | null = null;
+  private news = '';
+  private node = -1;
+  private fight: Fight | null = null;
+  private start: Start | null = null;
+  private bodies: number[] = [];
+  private gen = 0;
+  private emptyAt: number;
+  private readonly begin: StartFight;
+  private readonly clock: () => number;
+  constructor(code: string, begin: StartFight, clock: () => number = Date.now) { this.code = code; this.begin = begin; this.clock = clock; this.emptyAt = clock(); }
+
+  get people(): number { return this.seats.filter((p) => p?.here).length; }
+  get playing(): boolean { return this.fight !== null; }
+  /** Nobody has been here for a while. */
+  get stale(): boolean { return this.people === 0 && this.clock() - this.emptyAt > EMPTY; }
+
+  /** Take a seat: your own again if the key fits, else a free one. -1 when full. */
+  enter(line: Line, name: string, key = ''): number {
+    let i = key ? this.seats.findIndex((p) => p?.key === key) : -1;
+    if (i >= 0) { const p = this.seats[i]!; if (p.line && p.line !== line) p.line.drop(); p.line = line; p.here = true; p.name = cleanName(name); }
+    else {
+      i = this.seats.indexOf(null);
+      if (i < 0) { i = this.seats.findIndex((p) => p && !p.here); if (i < 0) return -1; }
+      this.seats[i] = { name: cleanName(name), ready: false, here: true, key: randomBytes(12).toString('hex'), line, away: 0 };
+    }
+    if (!this.seats[this.host]?.here) this.host = i;
+    line.say({ t: 'seat', seat: i, key: this.seats[i]!.key, code: this.code });
+    if (this.run && this.phase === 'truck') enlist(this.run, i + 1);
+    this.tell();
+    if (this.fight && this.start) { line.say({ t: 'start', start: this.start }); this.fight.join(i); if (this.bodies.length) line.say({ t: 'who', bodies: this.bodies }); }
+    return i;
+  }
+  /** `kept`: the line broke, so the seat waits. */
+  leave(i: number, line: Line, kept: boolean): void {
+    const p = this.seats[i];
+    if (!p || p.line !== line) return;
+    p.line = null; p.here = p.ready = false; p.away = this.clock();
+    if (!kept) this.seats[i] = null;
+    this.fight?.gone(i);
+    if (this.host === i) { const next = this.seats.findIndex((q) => q?.here); if (next >= 0) this.host = next; }
+    if (!this.people) this.emptyAt = this.clock();
+    this.tell();
+  }
+  /** Now and then: seats nobody came back to are free again. */
+  sweep(): void {
+    let some = false;
+    this.seats.forEach((p, i) => { if (p && !p.here && this.clock() - p.away > KEEP) { this.seats[i] = null; some = true; } });
+    // A fight goes on for a minute without anybody, in case it was only the line.
+    if (this.fight && !this.people && this.clock() - this.emptyAt > 60_000) { this.stop(); if (this.run) this.run.phase = 'truck'; this.phase = this.run ? 'truck' : 'lobby'; }
+    if (some) this.tell();
+  }
+  close(): void { this.stop(); for (const p of this.seats) p?.line?.drop(); }
+
+  input(i: number, data: Uint8Array): void { if (this.fight && data.length > 1 && data[0] === (this.gen & 255)) this.fight.input(i, data.subarray(1)); }
+
+  hear(i: number, m: ToRoom): void {
+    const p = this.seats[i], first = i === this.host, { run } = this;
+    if (!p) return;
+    switch (m.t) {
+      case 'name': p.name = cleanName(m.name); break;
+      case 'ready': p.ready = m.on === true; break;
+      case 'mode': if (!first || this.phase !== 'lobby' || !ROOM_MODES.includes(m.mode)) return; this.mode = m.mode; break;
+      case 'start': if (!first || this.phase !== 'lobby' || this.seats.some((q, k) => q?.here && k !== i && !q.ready)) return; this.go(typeof m.save === 'string' && m.save.length < 20_000 ? m.save : ''); break;
+      case 'truck': if (this.phase !== 'truck' || !run || typeof m.op !== 'string' || !work(run, m.op, m.args)) return; break;
+      case 'answer': { if (!first || this.phase !== 'truck' || !run || !this.may(m.node, true) || !Number.isInteger(m.choice)) return; const said = answer(run, m.node, m.choice); if (!said) return; this.news = said; break; }
+      case 'drive': if (!first || this.phase !== 'truck' || !this.may(m.node, false)) return; this.drive(m.node); break;
+      case 'lobby': if (!first || this.phase === 'lobby') return; this.stop(); this.phase = 'lobby'; this.run = null; for (const q of this.seats) if (q) q.ready = false; break;
+      default: return;
+    }
+    this.tell();
+  }
+  private may(node: unknown, radio: boolean): node is number { return !!this.run && Number.isInteger(node) && choices(this.run).some((n) => n.id === node && (n.kind === 'radio') === radio); }
+  /** The highest seat taken, so that everybody has a machine of their own number. */
+  private get many(): number { return this.seats.reduce((n, p, i) => (p ? i + 1 : n), 0); }
+
+  private go(saved: string): void {
+    const seed = randomInt(1, 0xffffffff), many = Math.max(ROOM.fill, this.many);
+    if (this.mode === 'road') { this.run = load(saved); if (this.run?.phase !== 'truck') this.run = null; this.run ??= newRun(seed, []); enlist(this.run, this.many); this.news = ''; this.phase = 'truck'; return; }
+    this.run = null;
+    if (this.mode === 'skirmish') { this.launch({ mode: 'skirmish', seed }); return; }
+    const hold = this.mode === 'holdout', kinds = ['town', 'wadi', 'depot', 'checkpoint'] as const;
+    this.launch({ mode: 'road', seed, leg: { seed, node: hold ? 12 : 4, kind: hold ? 'finale' : kinds[seed % 4], act: hold || seed % 2 ? 2 : 1 }, road: { mode: this.mode, heat: 0, crew: newRun(seed, [], many).crew, contract: null, nicknames: {} } });
+  }
+  private drive(node: number): void {
+    const run = this.run!;
+    enlist(run, this.many);
+    const s = setupFor(run, node);
+    if (!s) return;
+    this.node = node;
+    depart(run);
+    this.launch({ mode: 'road', seed: randomInt(1, 1e9), ...s });
+  }
+  private launch(s: Omit<Start, 'gen'>): void {
+    this.stop();
+    const gen = ++this.gen, here = this.seats.flatMap((p, i) => (p?.here ? [i] : [])), mine = (f: () => void) => { if (gen === this.gen) f(); };
+    this.start = { gen, ...s }; this.phase = 'play'; this.bodies = [];
+    for (const p of this.seats) { if (p) p.ready = false; p?.line?.say({ t: 'start', start: this.start }); }
+    this.fight = this.begin({ mode: s.mode, rttMs: 0, lossPct: 0, bots: 0, seed: s.seed, leg: s.leg, road: s.road, online: true, rules: RULES, tuning: {} }, gen, here, {
+      out: (seat, data) => mine(() => this.seats[seat]?.line?.game(data)),
+      who: (bodies) => mine(() => { this.bodies = bodies; this.all({ t: 'who', bodies }); }),
+      over: (result, won, wave, progress) => mine(() => this.over(result, won, wave, progress)),
+      crash: () => mine(() => this.over(null, false, 0, 0)),
+    });
+  }
+  private stop(): void { this.fight?.stop(); this.fight = null; this.start = null; this.gen++; }
+  private over(result: LegResult | null, won: boolean, wave: number, progress: number): void {
+    this.stop();
+    const { run } = this;
+    if (run && result) { const n = run.route[this.node], t = result.seconds; finishLeg(run, this.node, result); this.news = `${n.name}, ${Math.floor(t / 60)}:${String(t % 60).padStart(2, '0')}`; }
+    // The game broke rather than ended: back to the truck, nothing lost.
+    else if (run) run.phase = 'truck';
+    this.phase = run?.phase === 'truck' ? 'truck' : 'lobby';
+    this.all({ t: 'over', result, won: run ? run.won || (won && run.phase === 'truck') : won, wave, progress });
+    this.tell();
+    if (this.phase === 'lobby') this.run = null;
+  }
+
+  private all(m: FromRoom): void { for (const p of this.seats) p?.line?.say(m); }
+  private tell(): void {
+    const seats = this.seats.map((p) => p && { name: p.name, ready: p.ready, here: p.here });
+    this.all({ t: 'room', room: { code: this.code, mode: this.mode, host: this.host, seats, phase: this.phase, run: this.run, news: this.news } });
+  }
+}
+
+export class Rooms {
+  readonly list = new Map<string, Room>();
+  private readonly begin: StartFight;
+  readonly most: number;
+  constructor(begin: StartFight, most: number) { this.begin = begin; this.most = most; }
+  make(): Room | null {
+    if (this.list.size >= this.most) this.sweep(true);
+    if (this.list.size >= this.most) return null;
+    let code = '';
+    do code = Array.from({ length: ROOM.code }, () => ROOM.letters[randomInt(ROOM.letters.length)]).join(''); while (this.list.has(code));
+    const r = new Room(code, this.begin);
+    this.list.set(code, r);
+    return r;
+  }
+  /** `hard`: somebody needs the place, so any empty room goes. */
+  sweep(hard = false): void { for (const [code, r] of this.list) { r.sweep(); if (r.stale || (hard && !r.people)) { r.close(); this.list.delete(code); } } }
+}

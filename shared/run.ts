@@ -6,7 +6,9 @@ import type { LegKind } from './gen/leg.ts';
 import { PARTS } from './parts.ts';
 import type { ChassisKind, CrewBody, LegResult, NodeKind, RoadSetup, RouteNode, RunState } from './road-types.ts';
 
-const COLUMNS = 5, NAMES = ['Tin', 'Mortar', 'Hinge', 'Gasket', 'Rook'];
+const COLUMNS = 5, NAMES = ['Tin', 'Mortar', 'Hinge', 'Gasket', 'Rook', 'Shim'];
+/** Machines in the truck; a sixth climbs in when six people play. */
+export const CREW = 5, MOST = NAMES.length;
 /** What the names of places are made of. Invented, and meant to sound like nowhere in particular. */
 const PLACE: Record<1 | 2, [string[], string[]]> = {
   1: [['Dry', 'Red', 'Long', 'Broken', 'Salt', 'Low', 'Crow', 'Nine'], ['Well', 'Mile', 'Kiln', 'Cut', 'Shelf', 'Ford', 'Ridge', 'Post']],
@@ -54,11 +56,11 @@ export const UNLOCKS: Record<string, { text: string; from: string }> = {
   scout: { text: 'Start with a spare scout chassis', from: 'Reach the ruined country' },
   paint: { text: 'Sand and rust paint', from: 'Get home' },
 };
-export function newRun(seed: number, unlocks: readonly string[]): RunState {
+export function newRun(seed: number, unlocks: readonly string[], many = CREW): RunState {
   const has = (u: string) => unlocks.includes(u);
   return {
     version: 1, seed, route: makeRoute(seed), node: -1, done: [], heat: 0, scrap: has('scrap') ? 30 : 10, fuel: 2, parts: [], upgrades: has('optics') ? [Upgrade.OPTICS] : [], chassis: has('scout') ? ['standard', 'scout'] : ['standard'],
-    crew: NAMES.map((_, i) => body(i, i === 1 ? 'heavy' : i === 4 ? 'scout' : 'standard')), contract: null,
+    crew: NAMES.slice(0, many).map((_, i) => body(i, i === 1 ? 'heavy' : i === 4 ? 'scout' : 'standard')), contract: null,
     stats: { kills: 0, limbsLost: 0, limbsLent: 0, headsCarried: 0, spotted: 0, legs: 0, dronesDown: 0, seconds: 0 }, nicknames: {}, phase: 'truck', won: false,
   };
 }
@@ -204,6 +206,19 @@ export function finishLeg(r: RunState, node: number, l: LegResult): void {
 
 // ---------------------------------------------------------------- saving
 
+/** Somebody more to seat: a plain machine joins the truck. */
+export function enlist(r: RunState, many: number): void { while (r.crew.length < Math.min(many, MOST)) r.crew.push(body(r.crew.length, 'standard')); }
+
+/** Everything that can be done to the crew at the truck, by name. Used for every click, here or from a friend's screen; nonsense does nothing. */
+export const TRUCK = { rebuild, buyChassis, repair, charge, buyLimb, moveLimb, fit, takeContract } as const;
+export type TruckOp = keyof typeof TRUCK;
+export type TruckArg = number | string | null;
+export function work(r: RunState, op: string, args: unknown): boolean {
+  if (!Object.hasOwn(TRUCK, op) || !Array.isArray(args) || args.length > 3 || !args.every((a) => a === null || (typeof a === 'number' && Number.isInteger(a)) || (typeof a === 'string' && a.length < 20))) return false;
+  if (op === 'takeContract' && args[0] !== null && !Object.hasOwn(CONTRACTS, String(args[0]))) return false;
+  return (TRUCK[op as TruckOp] as (r: RunState, ...a: TruckArg[]) => boolean)(r, ...args);
+}
+
 export const save = (r: RunState): string => JSON.stringify(r);
 const num = (v: unknown, lo: number, hi: number): v is number => typeof v === 'number' && Number.isFinite(v) && v >= lo && v <= hi;
 /** Null when it is not ours, damaged or from another version. The route is made again from the seed, never trusted. */
@@ -214,11 +229,11 @@ export function load(text: string): RunState | null {
     if (r?.version !== 1 || !num(r.seed, 0, 0xffffffff) || !num(r.heat, 0, 100) || !num(r.scrap, 0, 1e6) || !num(r.fuel, 0, 9)) return null;
     const route = makeRoute(r.seed), node = (n: unknown) => num(n, 0, route.length - 1) && Number.isInteger(n);
     if (!(r.node === -1 || node(r.node)) || !list(r.done, node) || !list(r.parts, (n) => num(n, 0, PARTS.length - 1)) || !list(r.upgrades, (n) => n === 1 || n === 2 || n === 4) || !list(r.chassis, kind)) return null;
-    if (!Array.isArray(r.crew) || r.crew.length !== NAMES.length || !r.crew.every((c, i) => c.slot === i && kind(c.chassis) && num(c.mask, 0, FULL_BODY_MASK) && num(c.parts, 0, 0xffffff) && num(c.power, 0, 100) && num(c.gear, 0, 7) && ['body', 'head', 'lost'].includes(c.state) && Array.isArray(c.limbs) && c.limbs.length === 4 && c.limbs.every((o) => num(o, 0, NAMES.length - 1)))) return null;
+    if (!Array.isArray(r.crew) || r.crew.length < CREW || r.crew.length > MOST || !r.crew.every((c, i) => c.slot === i && kind(c.chassis) && num(c.mask, 0, FULL_BODY_MASK) && num(c.parts, 0, 0xffffff) && num(c.power, 0, 100) && num(c.gear, 0, 7) && ['body', 'head', 'lost'].includes(c.state) && Array.isArray(c.limbs) && c.limbs.length === 4 && c.limbs.every((o) => num(o, 0, r.crew.length - 1) && Number.isInteger(o)))) return null;
     const fresh = newRun(r.seed, []), stats = { ...fresh.stats };
     for (const k of Object.keys(stats) as (keyof typeof stats)[]) if (num(r.stats?.[k], 0, 1e9)) stats[k] = r.stats[k];
     const nicknames: Record<number, string> = {};
-    for (let i = 0; i < NAMES.length; i++) if (typeof r.nicknames?.[i] === 'string') nicknames[i] = r.nicknames[i].slice(0, 24);
+    for (let i = 0; i < r.crew.length; i++) if (typeof r.nicknames?.[i] === 'string') nicknames[i] = r.nicknames[i].slice(0, 24);
     // Quitting in the middle of a leg means starting that leg again.
     return { ...fresh, route, node: r.node, done: r.done, heat: r.heat, scrap: r.scrap, fuel: r.fuel, parts: r.parts, upgrades: r.upgrades, chassis: r.chassis, crew: r.crew.map((c, i) => ({ ...body(i, c.chassis), mask: c.mask, parts: c.parts, power: c.power, gear: c.gear, limbs: c.limbs, state: c.state })), contract: r.contract && CONTRACTS[r.contract] ? r.contract : null, stats, nicknames, phase: r.phase === 'over' ? 'over' : 'truck', won: r.won === true };
   } catch { return null; }
