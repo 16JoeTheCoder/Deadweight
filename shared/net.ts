@@ -1,6 +1,7 @@
 // Multiplayer plumbing, independent of any real network: wire format, server host, client session
 // (prediction, reconciliation, interpolation) and an in-process link with fake latency and loss.
 import { Ev, LAST_PREDICTED_EVENT, Move, Rope, type Cmd, type GameEvent } from './contracts.ts';
+import { Targets } from './aim.ts';
 import { Collider, type Level } from './collide.ts';
 import { clamp, lerp, lerpAngle, nextSeed, rand } from './math.ts';
 import { STATE_KEYS, STATE_U32, copyState, newPlayerState, quantiseCmd, stepPlayer, type PlayerEnv, type PlayerState } from './player.ts';
@@ -152,7 +153,7 @@ export class ServerHost {
         const cmd = c.queue.shift()!;
         c.budget--;
         c.lastSeq = cmd.seq;
-        this.world.stepPlayer(c.player, cmd, cmd.viewTick < 0 ? 0 : this.world.tick - cmd.viewTick);
+        this.world.stepPlayer(c.player, cmd, cmd.viewTick < 0 ? 0 : this.world.tick - cmd.viewTick + 1);
         spareCmds.push(cmd);
       }
     }
@@ -189,6 +190,7 @@ export class ServerHost {
     b.u32(w.tick);
     b.u32(c.lastSeq);
     b.u8(c.player.id);
+    b.u8(c.player.team);
     writeSelf(b, c.player.s);
     b.u8(w.players.length - 1);
     for (const p of w.players) if (p !== c.player) writeRemote(b, p);
@@ -249,6 +251,7 @@ function writeRemote(b: Buf, p: Player): void {
   b.u8(s.move | (s.alive ? 8 : 0) | (s.grounded ? 16 : 0) | (s.crouched ? 32 : 0) | (s.rope << 6));
   b.u8(s.weapon | ((s.wsgn > 0 ? 1 : 0) << 2) | (s.recalling << 3));
   b.u16(s.mask);
+  b.u8(p.mass / 10);
   b.u8(Math.max(0, s.health));
   b.u8(s.ads * 255);
   b.u8(s.sprintT * 255);
@@ -266,7 +269,7 @@ export interface View {
   vx: number; vy: number; vz: number;
   yaw: number; pitch: number;
   move: number; alive: number; grounded: number; crouched: number;
-  weapon: number; mask: number; health: number;
+  weapon: number; mask: number; mass: number; health: number;
   ads: number; sprintT: number; reloadT: number; switchT: number; height: number;
   wsgn: number; wallYaw: number; recalling: number;
   rope: number; rx: number; ry: number; rz: number;
@@ -275,7 +278,7 @@ export interface View {
 }
 export const newView = (id: number): View => ({
   id, team: 0, x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, yaw: 0, pitch: 0, move: 0, alive: 1, grounded: 1, crouched: 0,
-  weapon: 0, mask: 0xfff, health: 100, ads: 0, sprintT: 0, reloadT: 0, switchT: 0, height: 1.9, wsgn: 1, wallYaw: 0, recalling: 0,
+  weapon: 0, mask: 0xfff, mass: 90, health: 100, ads: 0, sprintT: 0, reloadT: 0, switchT: 0, height: 1.9, wsgn: 1, wallYaw: 0, recalling: 0,
   rope: Rope.IDLE, rx: 0, ry: 0, rz: 0, present: true,
 });
 const VIEW_KEYS = Object.keys(newView(0)) as (keyof View)[];
@@ -291,6 +294,7 @@ function readRemote(b: Buf, v: View): void {
   const g = b.ru8();
   v.weapon = g & 3; v.wsgn = g & 4 ? 1 : -1; v.recalling = (g >> 3) & 1;
   v.mask = b.ru16();
+  v.mass = b.ru8() * 10;
   v.health = b.ru8();
   v.ads = b.ru8() / 255; v.sprintT = b.ru8() / 255;
   v.reloadT = (b.ru8() / 255) * WEAPONS[v.weapon].reload * 2;
@@ -305,6 +309,33 @@ function readRemote(b: Buf, v: View): void {
 const RING = 32;
 interface Remote { view: View; snaps: View[]; ticks: Float64Array; head: number }
 export interface PartView { id: number; mode: number; owner: number; bit: number; x: number; y: number; z: number }
+
+/** Blend a remote body's snapshots at time `t` (ticks) into `w`. Keeps w.id and w.present. */
+function viewAt(r: Remote, t: number, w: View): boolean {
+  let lo = -1, hi = -1;
+  for (let i = 0; i < RING; i++) {
+    const k = r.ticks[i];
+    if (k < 0) continue;
+    if (k <= t && (lo < 0 || k > r.ticks[lo])) lo = i;
+    if (k > t && (hi < 0 || k < r.ticks[hi])) hi = i;
+  }
+  if (lo < 0) lo = hi;
+  if (hi < 0) hi = lo;
+  if (lo < 0) return false;
+  const A = r.snaps[lo], B = r.snaps[hi], id = w.id, present = w.present;
+  const span = r.ticks[hi] - r.ticks[lo], u = span > 0 ? (t - r.ticks[lo]) / span : 0;
+  copyView(w, u > 0.5 ? B : A);
+  w.id = id;
+  w.present = present;
+  // Do not slide across the map on a respawn.
+  if (Math.abs(A.x - B.x) + Math.abs(A.z - B.z) < Math.max(4, span) && A.alive === B.alive) {
+    w.x = lerp(A.x, B.x, u); w.y = lerp(A.y, B.y, u); w.z = lerp(A.z, B.z, u);
+    w.vx = lerp(A.vx, B.vx, u); w.vy = lerp(A.vy, B.vy, u); w.vz = lerp(A.vz, B.vz, u);
+    w.yaw = lerpAngle(A.yaw, B.yaw, u); w.pitch = lerp(A.pitch, B.pitch, u);
+    w.ads = lerp(A.ads, B.ads, u); w.sprintT = lerp(A.sprintT, B.sprintT, u);
+  }
+  return true;
+}
 
 /** A client's side of the game: predicts its own player, interpolates everyone else. */
 export class ClientSession implements PlayerEnv {
@@ -365,6 +396,33 @@ export class ClientSession implements PlayerEnv {
     e.x = s.x; e.y = s.y + s.eye; e.z = s.z; e.yaw = yaw; e.pitch = pitch;
     this.onEvent(e);
   }
+  private readonly others = new Targets();
+  private readonly look = newView(0);
+  private seeAt = 0;
+  private seenAt = -1;
+  /** Others as drawn at the tick of the command being run: the server rewinds to the same moment. */
+  see(): Targets {
+    const out = this.others;
+    if (this.seenAt === this.seeAt) return out;
+    this.seenAt = this.seeAt;
+    out.n = 0;
+    const v = this.look;
+    for (const r of this.remotes.values()) {
+      if (!r.view.present || out.n === out.list.length || !viewAt(r, this.seeAt, v) || !v.alive) continue;
+      const t = out.list[out.n++];
+      t.id = r.view.id; t.foe = v.team !== this.team; t.mass = v.mass;
+      t.x = v.x; t.y = v.y; t.z = v.z; t.vx = v.vx; t.vy = v.vy; t.vz = v.vz;
+      t.yaw = v.yaw; t.pitch = v.pitch; t.move = v.move; t.height = v.height; t.mask = v.mask;
+    }
+    return out;
+  }
+  private run(c: Cmd): void {
+    this.seeAt = c.viewTick;
+    this.seenAt = -1;
+    stepPlayer(this.s, c, this);
+  }
+  /** Our own team, sent by the server. */
+  team = 0;
   kick(): void { /* the server decides who was hit */ }
   tap(): void { /* the server picks the part */ }
 
@@ -380,7 +438,7 @@ export class ClientSession implements PlayerEnv {
     c.viewTick = Math.round(this.renderTick);
     quantiseCmd(c);
     copyState(this.prev, this.s);
-    stepPlayer(this.s, c, this);
+    this.run(c);
     this.remember(this.seq);
     const k = Math.exp(-10 * DT);
     this.ex *= k; this.ey *= k; this.ez *= k;
@@ -421,6 +479,7 @@ export class ClientSession implements PlayerEnv {
     this.serverTickAck = tick;
     this.id = b.ru8();
     this.self.id = this.id;
+    this.team = this.self.team = b.ru8();
     copyState(this.before, this.s);
     const s = this.s;
     readSelf(b, s);
@@ -479,7 +538,7 @@ export class ClientSession implements PlayerEnv {
     const off = Math.abs(was[0] - s.x) + Math.abs(was[1] - s.y) + Math.abs(was[2] - s.z);
     this.replaying = true;
     for (let i = seq + 1; i <= this.seq; i++) {
-      stepPlayer(s, this.cmds[i % 128], this);
+      this.run(this.cmds[i % 128]);
       this.remember(i);
     }
     this.replaying = false;
@@ -521,27 +580,7 @@ export class ClientSession implements PlayerEnv {
     v.rope = s.rope; v.rx = s.rx; v.ry = s.ry; v.rz = s.rz;
     const t = this.renderTick - 1 + alpha;
     for (const r of this.remotes.values()) {
-      let lo = -1, hi = -1;
-      for (let i = 0; i < RING; i++) {
-        const k = r.ticks[i];
-        if (k < 0) continue;
-        if (k <= t && (lo < 0 || k > r.ticks[lo])) lo = i;
-        if (k > t && (hi < 0 || k < r.ticks[hi])) hi = i;
-      }
-      if (lo < 0) lo = hi;
-      if (hi < 0) hi = lo;
-      if (lo < 0) continue;
-      const A = r.snaps[lo], B = r.snaps[hi], w = r.view, present = w.present;
-      const span = r.ticks[hi] - r.ticks[lo], u = span > 0 ? (t - r.ticks[lo]) / span : 0;
-      copyView(w, u > 0.5 ? B : A);
-      w.present = present;
-      // Do not slide across the map on a respawn.
-      if (Math.abs(A.x - B.x) + Math.abs(A.z - B.z) < 4 && A.alive === B.alive) {
-        w.x = lerp(A.x, B.x, u); w.y = lerp(A.y, B.y, u); w.z = lerp(A.z, B.z, u);
-        w.vx = lerp(A.vx, B.vx, u); w.vy = lerp(A.vy, B.vy, u); w.vz = lerp(A.vz, B.vz, u);
-        w.yaw = lerpAngle(A.yaw, B.yaw, u); w.pitch = lerp(A.pitch, B.pitch, u);
-        w.ads = lerp(A.ads, B.ads, u); w.sprintT = lerp(A.sprintT, B.sprintT, u);
-      }
+      viewAt(r, t, r.view);
     }
   }
 }

@@ -10,6 +10,9 @@ canvas { display: block; width: 100%; height: 100%; outline: none; }
 .mark { left: 50%; top: 50%; width: 26px; height: 26px; margin: -13px; opacity: 0; color: #fff; }
 .mark.kill { color: #ff7a4d; }
 .hook { width: 14px; height: 14px; margin: -7px; border: 2px solid #ffe2a8; transform: rotate(45deg); box-shadow: 0 0 3px #000a; }
+.blocked { width: 16px; height: 16px; margin: -8px; }
+.blocked::before, .blocked::after { content: ''; position: absolute; left: 7px; width: 2px; height: 16px; background: #ff5a36; box-shadow: 0 0 2px #000; transform: rotate(45deg); }
+.blocked::after { transform: rotate(-45deg); }
 .hurt { inset: 0; opacity: 0; background: radial-gradient(ellipse at center, #0000 55%, #6b1f0aa0 100%); }
 .from { left: 50%; top: 50%; width: 0; height: 0; opacity: 0; }
 .from::before { content: ''; position: absolute; left: -45px; top: -170px; width: 90px; height: 14px; border-top: 5px solid #e8542c; border-radius: 50%; }

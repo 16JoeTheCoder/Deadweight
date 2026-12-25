@@ -3,7 +3,9 @@
 import { Btn, Ev, FULL_BODY_MASK, LimbBit, Move, Rope, type Cmd } from './contracts.ts';
 import { newTrace, type Collider, type Level, type Trace } from './collide.ts';
 import { approach, clamp, lerp, nextSeed, rand, smooth, wrapAngle } from './math.ts';
-import { COMBAT, DT, GRAPPLE, GUN, MAGNET, MANTLE, MOVE, SLIDE, WALL, WEAPONS } from './tuning.ts';
+import { newAim, solveAim, type Targets } from './aim.ts';
+import { isLow, legCount } from './poses.ts';
+import { AIM, COMBAT, DT, GRAPPLE, GUN, MAGNET, MANTLE, MOVE, SLIDE, WALL, WEAPONS } from './tuning.ts';
 
 const makeState = () => ({
   /** Feet position. */
@@ -16,6 +18,8 @@ const makeState = () => ({
   grounded: 1,
   gnx: 0, gny: 1, gnz: 0,
   crouched: 0,
+  /** Shoulder camera: 0 first person, 1 third. */
+  cam: 0,
   stun: 0,
   coyote: 0,
   jumpBuf: 0,
@@ -66,6 +70,8 @@ export interface PlayerEnv {
   fire(s: PlayerState, seed: number, yaw: number, pitch: number, spread: number): void;
   kick(s: PlayerState): void;
   tap(s: PlayerState): void;
+  /** Everyone else, where the acting player sees them. */
+  see(): Targets;
   /** Bodies to keep out of: x, feet y, z, height per entry. */
   bodies: Float64Array;
   bodyCount: number;
@@ -74,9 +80,10 @@ export interface PlayerEnv {
 const tr: Trace = newTrace();
 const tr2: Trace = newTrace();
 const pos = { x: 0, y: 0, z: 0 };
+const aim = newAim();
 
 export const armCount = (m: number): number => Number((m & LimbBit.ARM_L) !== 0) + Number((m & LimbBit.ARM_R) !== 0);
-export const legCount = (m: number): number => Number((m & LimbBit.LEG_L) !== 0) + Number((m & LimbBit.LEG_R) !== 0);
+export { isLow, legCount };
 
 export const ammoOf = (s: PlayerState): number => (s.weapon === 0 ? s.ammo0 : s.weapon === 1 ? s.ammo1 : s.ammo2);
 function setAmmo(s: PlayerState, n: number): void {
@@ -132,6 +139,9 @@ export function stepPlayer(s: PlayerState, c: Cmd, env: PlayerEnv): void {
   }
   s.yaw = c.yaw;
   s.pitch = c.pitch;
+  const third = c.buttons & Btn.THIRD ? 1 : 0;
+  s.cam += (third - s.cam) * (1 - Math.exp(-AIM.rate * DT));
+  if (Math.abs(third - s.cam) < 0.004) s.cam = third;
 
   weapons(s, c, pressed, env);
   grapple(s, c, pressed, env);
@@ -268,9 +278,6 @@ function movement(s: PlayerState, c: Cmd, pressed: number, env: PlayerEnv): void
   }
   integrate(s, env, roped ? GRAPPLE.gravityScale : 1);
 }
-
-/** Not standing at full height. State is float32, so never compare heights exactly. */
-export const isLow = (s: { height: number }): boolean => s.height < MOVE.standHeight - 0.01;
 
 function beginJump(s: PlayerState): void {
   s.move = Move.AIR;
@@ -775,7 +782,8 @@ function weapons(s: PlayerState, c: Cmd, pressed: number, env: PlayerEnv): void 
   if (!s.grounded) spread += GUN.airSpread * loose;
   spread += GUN.moveSpread * loose * clamp(Math.hypot(s.vx, s.vz) / 8, 0, 1);
   if (arms === 1) spread *= GUN.oneArmSpread;
-  env.fire(s, seed, aimYaw(s), aimPitch(s), spread);
+  solveAim(s, aimYaw(s), aimPitch(s), env.col, env.see(), aim);
+  env.fire(s, seed, aim.yaw, aim.pitch, spread);
   s.rng = nextSeed(s.rng);
   const k = (arms === 1 ? 1.6 : 1) * (s.crouched ? 0.8 : 1);
   s.recP = Math.min(0.2, s.recP + w.kickP * k * (0.85 + 0.3 * rand(s.rng)));

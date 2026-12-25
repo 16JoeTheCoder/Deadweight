@@ -1,6 +1,11 @@
 // Hitboxes: capsules from a pose table per movement state and aim pitch. Never taken from rendered bones.
 import { LIMB_COUNT, LimbBit, Move, bitIndex } from './contracts.ts';
-import { isLow, legCount, type PlayerState } from './player.ts';
+import { MOVE } from './tuning.ts';
+import type { PlayerState } from './player.ts';
+
+export const legCount = (m: number): number => Number((m & LimbBit.LEG_L) !== 0) + Number((m & LimbBit.LEG_R) !== 0);
+/** Not standing at full height. State is float32, so never compare heights exactly. */
+export const isLow = (s: { height: number }): boolean => s.height < MOVE.standHeight - 0.01;
 
 /** Joints in body space: x right, y up from the feet, z forward. */
 interface Pose {

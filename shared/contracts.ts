@@ -37,6 +37,8 @@ export const MOVE_NAMES = ['GROUND', 'AIR', 'SLIDE', 'WALLRUN', 'MANTLE'] as con
 
 export const Btn = {
   JUMP: 1, SPRINT: 2, SLIDE: 4, FIRE: 8, ADS: 16, RELOAD: 32, GRAPPLE: 64, MAGNET: 128, KICK: 256,
+  /** View state, not a key: the player is looking through the shoulder camera. */
+  THIRD: 512,
 } as const;
 
 export const Rope = { IDLE: 0, FLYING: 1, ATTACHED: 2 } as const;

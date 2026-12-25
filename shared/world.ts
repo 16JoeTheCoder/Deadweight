@@ -3,6 +3,7 @@ import {
   Btn, Ev, FULL_BODY_MASK, LIMB_COUNT, LimbBit, PARENT_LIMB, bitIndex, isPlate, type Cmd, type GameEvent,
 } from './contracts.ts';
 import { Collider, newTrace, type Level } from './collide.ts';
+import { Targets, bodyHit, castBody } from './aim.ts';
 import { Bullets } from './bullets.ts';
 import { lerp, segSeg } from './math.ts';
 import { copyState, newPlayerState, stepPlayer, type PlayerEnv, type PlayerState } from './player.ts';
@@ -40,6 +41,8 @@ export interface Player {
   brain: ((p: Player, w: World) => void) | null;
   /** Cannot be killed or moved by hits when true; still loses limbs. */
   dummy: boolean;
+  /** Kilograms, for knockback. Anything far heavier than a person cannot be kicked over. */
+  mass: number;
   // Ring of past states for lag compensation.
   hist: Float64Array;
 }
@@ -71,6 +74,8 @@ export class World implements PlayerEnv {
   private actor!: Player;
   private rewind = 0;
   private catchUp = 0;
+  private readonly seen = new Targets();
+  private seenFor = -1;
   private readonly caps = newCapsules();
   private readonly pose = { x: 0, y: 0, z: 0, yaw: 0, pitch: 0, move: 0, height: 0, mask: 0 };
   private hitPlayer: Player | null = null;
@@ -89,7 +94,7 @@ export class World implements PlayerEnv {
     let id = 0;
     while (used.has(id)) id++;
     const p: Player = {
-      id, team, s: newPlayerState(), cmd: newCmd(), integrity: new Float64Array(LIMB_COUNT), spawn, brain, dummy,
+      id, team, s: newPlayerState(), cmd: newCmd(), integrity: new Float64Array(LIMB_COUNT), spawn, brain, dummy, mass: 90,
       hist: new Float64Array(HN * HF),
     };
     p.s.rng = (id * 7919 + 17) >>> 0;
@@ -156,6 +161,22 @@ export class World implements PlayerEnv {
     }
   }
 
+  /** Everyone but the acting player, rewound to what they saw. Built at most once per command. */
+  see(): Targets {
+    const me = this.actor, out = this.seen;
+    if (this.seenFor === me.id) return out;
+    this.seenFor = me.id;
+    out.n = 0;
+    for (const p of this.players) {
+      if (p === me || out.n === out.list.length || !this.loadPose(p, this.rewind)) continue;
+      const t = out.list[out.n++];
+      Object.assign(t, this.pose);
+      t.id = p.id; t.foe = p.team !== me.team; t.mass = p.mass;
+      t.vx = p.s.vx; t.vy = p.s.vy; t.vz = p.s.vz;
+    }
+    return out;
+  }
+
   kick(s: PlayerState): void {
     const me = this.actor, fx = Math.sin(s.yaw), fz = Math.cos(s.yaw), k = COMBAT.kick;
     for (const p of this.players) {
@@ -212,10 +233,8 @@ export class World implements PlayerEnv {
     this.hitPlayer = null;
     for (const p of this.players) {
       if (p.id === owner || !this.loadPose(p, this.catchUp)) continue;
-      const q = this.pose;
-      if (segSeg(px, py, pz, dx, dy, dz, q.x, q.y, q.z, q.x, q.y + q.height, q.z, hitT) > 1.5) continue;
-      const t = this.hitBody(px, py, pz, dx, dy, dz, best);
-      if (t < best) { best = t; this.hitPlayer = p; this.hitBit = this.bodyBit; }
+      const t = castBody(this.pose, px, py, pz, dx, dy, dz, best);
+      if (t < best) { best = t; this.hitPlayer = p; this.hitBit = bodyHit.bit; }
     }
     const v: Player | null = this.hitPlayer as Player | null;
     if (!v) return false;
@@ -226,28 +245,6 @@ export class World implements PlayerEnv {
     }
     return true;
   };
-
-  private bodyBit = 0;
-  /** First part of `pose` the segment enters, as a fraction; sets bodyBit. */
-  private hitBody(px: number, py: number, pz: number, dx: number, dy: number, dz: number, limit: number): number {
-    const c = this.caps, q = this.pose;
-    poseCapsules(q, c);
-    const len = Math.sqrt(dx * dx + dy * dy + dz * dz) || 1;
-    // Hits from in front meet the chest plate, from behind the back plate.
-    const facing = dx * Math.sin(q.yaw) + dz * Math.cos(q.yaw) < 0;
-    let best = limit;
-    for (let k = 0; k < LIMB_COUNT; k++) {
-      const bit = 1 << k;
-      if (!(q.mask & bit)) continue;
-      if ((bit === LimbBit.PLATE_CHEST && !facing) || (bit === LimbBit.PLATE_BACK && facing)) continue;
-      const i = k * CAPS, r = c[i + 6];
-      const d2 = segSeg(px, py, pz, dx, dy, dz, c[i], c[i + 1], c[i + 2], c[i + 3], c[i + 4], c[i + 5], hitT);
-      if (d2 > r * r) continue;
-      const t = Math.max(0, hitT.t - Math.sqrt(r * r - d2) / len);
-      if (t < best) { best = t; this.bodyBit = bit; }
-    }
-    return best;
-  }
 
   damage(p: Player, by: number, bit: number, amount: number, x: number, y: number, z: number, dx: number, dy: number, dz: number, push: number): void {
     const s = p.s;
@@ -412,6 +409,7 @@ export class World implements PlayerEnv {
   /** Run one player's command. `rewind` is how many ticks in the past they saw everyone else. */
   stepPlayer(p: Player, cmd: Cmd, rewind: number): void {
     this.actor = p;
+    this.seenFor = -1;
     this.rewind = Math.max(0, Math.min(NET.maxRewindTicks, Math.round(rewind)));
     if (!p.s.alive) {
       p.s.respawnT -= DT;

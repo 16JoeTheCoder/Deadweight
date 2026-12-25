@@ -18,11 +18,11 @@ export class Hud {
   constructor(root: HTMLElement) {
     root.innerHTML = `<div class="hurt"></div><div class="from"></div><div class="cross"><i></i><i></i><i></i><i></i><i></i></div>
       <svg class="mark" viewBox="-13 -13 26 26" stroke="currentColor" stroke-width="2.4"><path d="M-11-11l6 6M11-11l-6 6M-11 11l6-6M11 11l-6-6"/></svg>
-      <div class="hook" hidden></div><div class="ammo"><b></b><br><span></span></div>
+      <div class="hook" hidden></div><div class="blocked" hidden></div><div class="ammo"><b></b><br><span></span></div>
       <div class="vitals"><svg viewBox="4 0 50 98">${LIMB_NAMES.map((n) => `<path d="${SHAPES[n]}" fill="${n.startsWith('PLATE') ? '#b08a4e' : '#f0e2c4'}" stroke="#2a1f12"/>`).join('')}</svg>
       <div><div>Health</div><div class="bar hp"><div></div></div><div style="margin-top:8px">Pull charge</div><div class="bar pull"><div></div></div></div></div>
       <div class="msg"></div><div class="info"></div><div class="help">${KEYS.map(([k, d]) => `<b>${k}</b><span>${d}</span>`).join('')}</div>`;
-    for (const c of ['hurt', 'from', 'cross', 'mark', 'hook', 'ammo', 'msg', 'info', 'help', 'hp', 'pull']) this.el[c] = root.querySelector(`.${c}`)!;
+    for (const c of ['hurt', 'from', 'cross', 'mark', 'hook', 'blocked', 'ammo', 'msg', 'info', 'help', 'hp', 'pull']) this.el[c] = root.querySelector(`.${c}`)!;
     this.limbs = [...root.querySelectorAll<SVGPathElement>('.vitals path')];
   }
   private set(key: string, value: string, apply: (v: string) => void): void {
@@ -33,9 +33,12 @@ export class Hud {
   hideHelp(): void { this.el.help.style.display = 'none'; }
   hit(kill: boolean): void { this.markT = kill ? 0.45 : 0.2; this.el.mark.classList.toggle('kill', kill); }
   hurt(angle: number): void { this.hurtT = 0.5; this.fromT = 1; this.el.from.style.transform = `rotate(${angle}rad)`; }
-  hook(x: number, y: number, on: boolean): void {
-    this.set('hookOn', String(on), () => { this.el.hook.hidden = !on; });
-    if (on) this.set('hook', `${x.toFixed(0)}px,${y.toFixed(0)}px`, () => { this.el.hook.style.left = `${x}px`; this.el.hook.style.top = `${y}px`; });
+  hook(x: number, y: number, on: boolean): void { this.pin('hook', x, y, on); }
+  /** Where a round will really stop when cover is in the way of the gun. */
+  blocked(x: number, y: number, on: boolean): void { this.pin('blocked', x, y, on); }
+  private pin(k: string, x: number, y: number, on: boolean): void {
+    this.set(`${k}On`, String(on), () => { this.el[k].hidden = !on; });
+    if (on) this.set(k, `${x.toFixed(0)}px,${y.toFixed(0)}px`, () => { this.el[k].style.left = `${x}px`; this.el[k].style.top = `${y}px`; });
   }
   update(dt: number, s: { health: number; charge: number; mask: number; ammo: number; weapon: number; reload: number; gap: number; aiming: boolean; message: string; info: string }): void {
     this.markT -= dt; this.hurtT -= dt; this.fromT -= dt;

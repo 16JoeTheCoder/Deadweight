@@ -141,6 +141,9 @@ export const MAGNET = {
   recallDamagePerMomentum: 0.35,
 };
 
+/** Shoulder camera offsets (hip and aiming) and how far the crosshair looks for a point. */
+export const AIM = { back: 2.9, backAds: 1.5, side: 0.6, sideAds: 0.45, up: 0.18, range: 150, rate: 10 };
+
 export const NET = { snapshotEvery: 2, interpTicks: 4, maxRewindTicks: 12, maxQueuedCmds: 15 };
 
 export const TUNING = { MOVE, SLIDE, WALL, MANTLE, GRAPPLE, GUN, COMBAT, MAGNET };

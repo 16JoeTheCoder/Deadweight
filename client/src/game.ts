@@ -3,15 +3,16 @@ import type { Mesh } from '@babylonjs/core/Meshes/mesh';
 import { Quaternion, Vector3 } from '@babylonjs/core/Maths/math.vector';
 import { Matrix } from '@babylonjs/core/Maths/math';
 import { SceneInstrumentation } from '@babylonjs/core/Instrumentation/sceneInstrumentation';
+import { lineOfFire, newAim, shoulder, solveAim } from '@shared/aim';
 import { Bullets } from '@shared/bullets';
-import { Collider, newTrace, type Mat } from '@shared/collide';
+import { Collider, type Mat } from '@shared/collide';
 import { COMPOUND, SPAWNS } from '@shared/compound';
-import { Ev, FULL_BODY_MASK, LimbBit, MOVE_NAMES, Move, Rope, isPlate, type GameEvent } from '@shared/contracts';
+import { Btn, Ev, FULL_BODY_MASK, LimbBit, MOVE_NAMES, Move, Rope, isPlate, type GameEvent } from '@shared/contracts';
 import { clamp, lerp, smooth, wrapAngle } from '@shared/math';
 import { ClientSession, Loopback, ServerHost, type View } from '@shared/net';
 import { aimPitch, aimYaw, ammoOf, findHook, wallSide } from '@shared/player';
 import { Brains, World, newCmd, type Player } from '@shared/world';
-import { DT, MOVE, WEAPONS } from '@shared/tuning';
+import { DT, WEAPONS } from '@shared/tuning';
 import type { Assets } from './assets';
 import { Sound, surfaceSound } from './audio';
 import { Effects } from './fx';
@@ -25,7 +26,6 @@ interface Loose { id: number; owner: number; bit: number; mesh: Mesh; rot: Quate
 
 const GUN_SOUND = ['rifle', 'shotgun', 'pistol'];
 const v3 = { x: 0, y: 0, z: 0 }, w3 = { x: 0, y: 0, z: 0 };
-const tr = newTrace();
 const ease = (rate: number, dt: number) => 1 - Math.exp(-rate * dt);
 
 export class Game {
@@ -60,7 +60,7 @@ export class Game {
   private readonly loose = new Map<number, Loose>();
   private readonly cmd = newCmd();
   private acc = 0;
-  private boom = 0; private roll = 0; private dip = 0; private fov = 1.1; private eye = MOVE.eyeStand; private shake = 0; private stepBob = 0; private pulse = 0;
+  private dead = 0; private roll = 0; private dip = 0; private fov = 1.1; private shake = 0; private stepBob = 0; private pulse = 0;
   private readonly cam = { x: 0, y: 0, z: 0, yaw: 0, pitch: 0, roll: 0 };
   private lastWall = NaN;
   private message = '';
@@ -99,6 +99,7 @@ export class Game {
   tick(): void {
     const t0 = performance.now();
     this.input.fill(this.cmd);
+    if (this.third) this.cmd.buttons |= Btn.THIRD;
     this.session.tick(this.now, this.cmd);
     this.host.tick(this.now);
     this.now += DT;
@@ -133,13 +134,13 @@ export class Game {
   // ---------------------------------------------------------------- drawing
 
   private draw(dt: number, alpha: number): void {
-    const s = this.session, st = s.s, v = s.self;
+    const s = this.session, v = s.self;
     if (!s.ready) return;
     s.interpolate(alpha);
     // Looking is drawn straight from the mouse, not from the last tick.
     v.yaw = this.input.yaw;
     v.pitch = this.input.pitch;
-    this.moveCamera(v, st.eye, dt);
+    this.moveCamera(v, alpha, dt);
 
     const first = this.boom < 0.35 && v.alive === 1 && !this.orbit;
     this.me.update(v, dt);
@@ -168,10 +169,13 @@ export class Game {
   }
   private stopCasting(q: Soldier): void { for (const m of q.meshes) this.stage.shadows.removeShadowCaster(m); }
 
-  private moveCamera(v: View, eye: number, dt: number): void {
-    const s = this.session.s, c = this.cam, cam = this.stage.camera;
-    this.boom += ((this.third || !v.alive ? 1 : 0) - this.boom) * ease(10, dt);
-    this.eye += (eye - this.eye) * ease(24, dt);
+  /** How far the shoulder camera is out: the simulation's own value, or fully out when dead. */
+  private boom = 0;
+  private moveCamera(v: View, alpha: number, dt: number): void {
+    const s = this.session.s, was = this.session.prev, c = this.cam, cam = this.stage.camera;
+    this.dead = v.alive ? 0 : this.dead + (1 - this.dead) * ease(10, dt);
+    this.boom = Math.max(this.dead, lerp(was.cam, s.cam, alpha));
+    const eye = lerp(was.eye, s.eye, alpha), own = 1 - this.boom;
     this.dip *= Math.exp(-9 * dt);
     this.shake *= Math.exp(-10 * dt);
     const side = wallSide(s), speed = Math.hypot(v.vx, v.vz);
@@ -183,17 +187,14 @@ export class Game {
     c.yaw = v.yaw + s.recY;
     c.pitch = aimPitch(s) - s.pitch + v.pitch;
     c.roll = this.roll + Math.sin(this.now * 60) * this.shake * 0.02;
-    const cp = Math.cos(c.pitch), fx = Math.sin(c.yaw) * cp, fy = -Math.sin(c.pitch), fz = Math.cos(c.yaw) * cp;
     c.x = v.x;
-    c.y = v.y + this.eye - this.dip + bob;
+    c.y = v.y + eye;
     c.z = v.z;
     if (this.boom > 0.01) {
-      // Shoulder camera, pulled in by walls.
-      const rx = Math.cos(c.yaw), rz = -Math.sin(c.yaw), back = lerp(2.9, 1.5, v.ads) * this.boom, out = lerp(0.6, 0.45, v.ads) * this.boom;
-      const dx = -fx * back + rx * out, dy = -fy * back + 0.18 * this.boom, dz = -fz * back + rz * out;
-      this.col.sweep(c.x, c.y, c.z, dx, dy, dz, 0.18, 0, tr);
-      c.x += dx * tr.t; c.y += dy * tr.t; c.z += dz * tr.t;
+      shoulder(this.col, c.x, c.y, c.z, c.yaw, c.pitch, this.boom, v.ads, c);
     }
+    // Bob and landing dip belong to the head; from the shoulder they would pull the crosshair off the shot.
+    c.y += (bob - this.dip) * own;
     cam.position.set(c.x, c.y, c.z);
     cam.rotation.set(c.pitch, c.yaw, c.roll);
     const zoom = lerp(1, WEAPONS[v.weapon].zoom, smooth(v.ads)), rush = clamp((Math.hypot(v.vx, v.vy, v.vz) - 7) / 9, 0, 1) * 0.1;
@@ -375,18 +376,35 @@ export class Game {
     // Show where the grapple would bite, but only if it would.
     let hook = v.alive === 1 && v.rope === Rope.IDLE && v.ads < 0.1 && (v.mask & 12) !== 0 && findHook(s, this.col, COMPOUND, this.hookAt) && this.hookAt.anchor, x = 0, y = 0;
     if (hook) {
-      hookV.set(this.hookAt.x, this.hookAt.y, this.hookAt.z);
-      cam.getViewMatrix().multiplyToRef(cam.getProjectionMatrix(), hookM);
-      Vector3.TransformCoordinatesToRef(hookV, hookM, hookV);
-      hook = hookV.z > 0 && hookV.z < 1;
-      x = (hookV.x * 0.5 + 0.5) * innerWidth; y = (0.5 - hookV.y * 0.5) * innerHeight;
+      hook = this.project(this.hookAt);
+      x = this.onScreen.x; y = this.onScreen.y;
     }
     this.hud.hook(x, y, hook);
+    // In third person the gun may be behind cover the camera sees past: mark where the round really stops.
+    let stop = false;
+    if (v.alive && s.cam > 0.5) {
+      const seen = c.see();
+      solveAim(s, aimYaw(s), aimPitch(s), this.col, seen, this.aimAt);
+      stop = lineOfFire(s, this.aimAt, this.col, seen, this.stopAt) < 1 && this.project(this.stopAt);
+    }
+    this.hud.blocked(this.onScreen.x, this.onScreen.y, stop);
     this.hud.update(dt, {
       health: v.health, charge: s.charge, mask: v.mask, ammo: ammoOf(s), weapon: v.weapon, reload: v.reloadT, gap: clamp(spread * px * 0.75, 3, 80),
       aiming: (v.ads > 0.6 && !this.third) || !v.alive, message: this.messageT > 0 ? this.message : '',
       info: this.hud.showInfo ? `${Math.round(e.getFps())} fps  cpu ${this.frameMs.toFixed(1)} ms  sim ${this.simMs.toFixed(2)} ms  draws ${this.draws()}\n${MOVE_NAMES[v.move]}  ${Math.hypot(v.vx, v.vz).toFixed(1)} m/s\nrtt ${(this.link.latency * 2000).toFixed(0)} ms  loss ${(this.link.loss * 100).toFixed(0)}%  corrections ${c.corrections}` : '',
     });
+  }
+  private readonly aimAt = newAim();
+  private readonly stopAt = { x: 0, y: 0, z: 0 };
+  private readonly onScreen = { x: 0, y: 0 };
+  /** World point to CSS pixels in `onScreen`; false when behind the camera. */
+  private project(p: { x: number; y: number; z: number }): boolean {
+    const cam = this.stage.camera;
+    hookV.set(p.x, p.y, p.z);
+    cam.getViewMatrix().multiplyToRef(cam.getProjectionMatrix(), hookM);
+    Vector3.TransformCoordinatesToRef(hookV, hookM, hookV);
+    this.onScreen.x = (hookV.x * 0.5 + 0.5) * innerWidth; this.onScreen.y = (0.5 - hookV.y * 0.5) * innerHeight;
+    return hookV.z > 0 && hookV.z < 1;
   }
   draws(): number { return this.perf.drawCallsCounter.current; }
   aim(): { yaw: number; pitch: number } { return { yaw: aimYaw(this.session.s), pitch: aimPitch(this.session.s) }; }
