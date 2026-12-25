@@ -1,72 +1,88 @@
-// Keyboard and mouse to one command per tick. Scripts write to the same command through `script`.
+// Keyboard and mouse to one command per tick, through the player's own key binds.
+// Scripts write to the same command through `script`.
 import { Btn, type Cmd } from '@shared/contracts';
 import { clamp } from '@shared/math';
 import { MOVE, WEAPONS } from '@shared/tuning';
+import { ACTION_LIST, settings, type Action } from './settings';
 
-const HOLD: Record<string, number> = {
-  Space: Btn.JUMP, ShiftLeft: Btn.SPRINT, ShiftRight: Btn.SPRINT, KeyC: Btn.SLIDE, KeyE: Btn.GRAPPLE, KeyF: Btn.MAGNET, KeyV: Btn.KICK, KeyR: Btn.RELOAD,
+const HOLD: Partial<Record<Action, number>> = {
+  jump: Btn.JUMP, sprint: Btn.SPRINT, slide: Btn.SLIDE, grapple: Btn.GRAPPLE, magnet: Btn.MAGNET, kick: Btn.KICK, reload: Btn.RELOAD, fire: Btn.FIRE, aim: Btn.ADS,
 };
+const LOOK = 0.0022;
 
 export class Input {
   yaw = 0;
   pitch = 0;
   slot = 0;
-  sensitivity = 0.0022;
   /** Multiplies mouse speed while aiming. */
   zoom = 1;
+  /** False while a menu is up. */
+  active = false;
   /** When set, replaces the keyboard for automated tests. */
   script: Partial<Cmd> | null = null;
-  onCamera = (): void => {};
-  onFirstClick = (): void => {};
+  /** One-shot actions that are not part of the simulation. */
+  onAction: (a: Action) => void = () => {};
   onKey: (code: string) => boolean = () => false;
-  private readonly keys = new Set<string>();
-  private mouse = 0;
+  /** The browser released the mouse (Esc). */
+  onRelease = (): void => {};
+  readonly canvas: HTMLCanvasElement;
+  private readonly down = new Set<Action>();
   /** Buttons tapped since the last tick, so quick presses are never lost. */
   private tapped = 0;
   private dragging = false;
 
   constructor(canvas: HTMLCanvasElement) {
+    this.canvas = canvas;
     canvas.addEventListener('contextmenu', (e) => e.preventDefault());
-    canvas.addEventListener('pointerdown', () => {
-      canvas.focus();
-      this.onFirstClick();
-      if (document.pointerLockElement !== canvas) {
-        // Some embedded pages refuse the lock; dragging still turns the view there.
-        try { void Promise.resolve(canvas.requestPointerLock()).catch(() => undefined); } catch { /* not supported */ }
-      }
-      this.dragging = true;
-    });
     // mousedown also reports extra buttons pressed while one is held, which pointerdown does not.
-    canvas.addEventListener('mousedown', (e) => { const b = e.button === 0 ? Btn.FIRE : e.button === 2 ? Btn.ADS : 0; this.mouse |= b; this.tapped |= b; });
-    window.addEventListener('mouseup', (e) => { this.mouse &= ~(e.button === 0 ? Btn.FIRE : e.button === 2 ? Btn.ADS : 0); this.dragging = false; });
+    canvas.addEventListener('mousedown', (e) => {
+      if (!this.active) return;
+      e.preventDefault();
+      canvas.focus();
+      this.dragging = true;
+      if (document.pointerLockElement !== canvas) this.lock();
+      this.press(`Mouse${e.button}`);
+    });
+    window.addEventListener('mouseup', (e) => { this.release(`Mouse${e.button}`); this.dragging = false; });
     window.addEventListener('mousemove', (e) => {
-      if (document.pointerLockElement !== canvas && !this.dragging) return;
-      const k = this.sensitivity * this.zoom;
+      if (!this.active || (document.pointerLockElement !== canvas && !this.dragging)) return;
+      const k = LOOK * settings.sensitivity * this.zoom;
       this.yaw += e.movementX * k;
       this.pitch = clamp(this.pitch + e.movementY * k, -MOVE.pitchLimit, MOVE.pitchLimit);
     });
-    window.addEventListener('wheel', (e) => { if (e.target === canvas) this.slot = (this.slot + (e.deltaY > 0 ? 1 : WEAPONS.length - 1)) % WEAPONS.length; }, { passive: true });
+    window.addEventListener('wheel', (e) => { if (this.active && e.target === canvas) this.slot = (this.slot + (e.deltaY > 0 ? 1 : WEAPONS.length - 1)) % WEAPONS.length; }, { passive: true });
     window.addEventListener('keydown', (e) => {
-      if (e.target instanceof HTMLInputElement) return;
-      if (e.code === 'Space' || e.code === 'Tab') e.preventDefault();
+      if (!this.active || e.target instanceof HTMLInputElement) return;
+      if (['Space', 'Tab', 'AltLeft'].includes(e.code)) e.preventDefault();
       if (e.repeat) return;
       if (this.onKey(e.code)) { e.preventDefault(); return; }
-      this.keys.add(e.code);
-      this.tapped |= HOLD[e.code] ?? 0;
-      if (e.code === 'KeyT') this.onCamera();
-      const n = Number(e.code.replace('Digit', '')) - 1;
-      if (WEAPONS[n]) this.slot = n;
+      this.press(e.code);
     });
-    window.addEventListener('keyup', (e) => this.keys.delete(e.code));
-    window.addEventListener('blur', () => { this.keys.clear(); this.mouse = 0; });
+    window.addEventListener('keyup', (e) => this.release(e.code));
+    window.addEventListener('blur', () => this.clear());
+    document.addEventListener('pointerlockchange', () => { if (document.pointerLockElement !== canvas && this.active) this.onRelease(); });
   }
+  /** Some embedded pages refuse the lock; dragging still turns the view there. */
+  lock(): void { try { void Promise.resolve(this.canvas.requestPointerLock()).catch(() => undefined); } catch { /* not supported */ } }
+  clear(): void { this.down.clear(); this.tapped = 0; }
+
+  private press(code: string): void {
+    for (const a of ACTION_LIST) {
+      if (settings.binds[a] !== code) continue;
+      this.down.add(a);
+      this.tapped |= HOLD[a] ?? 0;
+      if (a === 'weapon1' || a === 'weapon2' || a === 'weapon3') this.slot = Number(a[6]) - 1;
+      else if (!HOLD[a]) this.onAction(a);
+    }
+  }
+  private release(code: string): void { for (const a of this.down) if (settings.binds[a] === code) this.down.delete(a); }
 
   fill(c: Cmd): void {
-    const k = (code: string) => Number(this.keys.has(code));
-    c.mx = k('KeyD') - k('KeyA');
-    c.mz = k('KeyW') - k('KeyS');
-    c.buttons = this.mouse | this.tapped;
-    for (const code of this.keys) c.buttons |= HOLD[code] ?? 0;
+    const k = (a: Action) => Number(this.down.has(a));
+    c.mx = k('right') - k('left');
+    c.mz = k('forward') - k('back');
+    c.buttons = this.tapped;
+    for (const a of this.down) c.buttons |= HOLD[a] ?? 0;
     this.tapped = 0;
     c.slot = this.slot;
     if (this.script) {

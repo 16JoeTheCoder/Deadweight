@@ -5,23 +5,27 @@ import { Matrix } from '@babylonjs/core/Maths/math';
 import { SceneInstrumentation } from '@babylonjs/core/Instrumentation/sceneInstrumentation';
 import { lineOfFire, newAim, shoulder, solveAim } from '@shared/aim';
 import { Bullets } from '@shared/bullets';
-import { Collider, type Mat } from '@shared/collide';
-import { COMPOUND, SPAWNS } from '@shared/compound';
+import { newTrace, type Collider, type Level, type Mat } from '@shared/collide';
+import { COMPOUND } from '@shared/compound';
+import { YARD } from '@shared/yard';
 import { Btn, Ev, FULL_BODY_MASK, LimbBit, MOVE_NAMES, Move, Rope, isPlate, type GameEvent } from '@shared/contracts';
 import { clamp, lerp, smooth, wrapAngle } from '@shared/math';
 import { ClientSession, Loopback, ServerHost, type View } from '@shared/net';
 import { aimPitch, aimYaw, ammoOf, findHook, wallSide } from '@shared/player';
 import { Brains, World, newCmd, type Player } from '@shared/world';
-import { DT, WEAPONS } from '@shared/tuning';
+import { DT, GRAPPLE, WEAPONS } from '@shared/tuning';
 import type { Assets } from './assets';
 import { Sound, surfaceSound } from './audio';
 import { Effects } from './fx';
 import type { Hud } from './hud';
 import type { Input } from './input';
+import { settings } from './settings';
 import { Arms, Models, Soldier } from './soldier';
 import { buildLevelMesh, useDrawList, type Stage } from './stage';
 
 export interface NetOptions { rttMs: number; lossPct: number; bots: number }
+export type Mode = 'range' | 'yard' | 'sandbox';
+export type DummyKind = 'still' | 'walking' | 'armoured';
 interface Loose { id: number; owner: number; bit: number; mesh: Mesh; rot: Quaternion; axis: Vector3; spin: number; x: number; y: number; z: number; dock: number }
 
 const GUN_SOUND = ['rifle', 'shotgun', 'pistol'];
@@ -30,31 +34,39 @@ const ease = (rate: number, dt: number) => 1 - Math.exp(-rate * dt);
 
 export class Game {
   readonly stage: Stage;
-  readonly world: World;
-  readonly host: ServerHost;
-  readonly link: Loopback;
-  readonly session: ClientSession;
   readonly input: Input;
+  readonly hud: Hud;
   readonly sound = new Sound();
   readonly fx: Effects;
-  readonly me: Soldier;
   readonly arms: Arms;
   readonly soldiers = new Map<number, Soldier>();
-  readonly hud: Hud;
+  // Everything about the current level; `start` replaces it.
+  world!: World;
+  host!: ServerHost;
+  link!: Loopback;
+  session!: ClientSession;
+  me!: Soldier;
+  mode: Mode | null = null;
+  level!: Level;
+  private levelMesh: Mesh | null = null;
+  private col!: Collider;
   /** Third person when true. */
   third = false;
   /** Test camera circling the player: [yaw, pitch, distance]. */
   orbit: [number, number, number] | null = null;
   /** Set by tests to step frames by hand. */
   paused = false;
+  /** A menu is up: draw, but let no time pass. */
+  held = true;
+  dummyKind: DummyKind = 'still';
   now = 0;
   simMs = 0;
   frameMs = 0;
   readonly perf: SceneInstrumentation;
+  private readonly net: NetOptions;
   private readonly models: Models;
   private readonly hidden = new Set<import('@babylonjs/core/Meshes/abstractMesh').AbstractMesh>();
-  private readonly col: Collider;
-  private readonly shots = new Bullets();
+  private shots = new Bullets();
   /** Muzzle offset per bullet slot, so tracers leave the barrel although shots start at the eye. */
   private readonly off = new Float32Array(256 * 4);
   private readonly loose = new Map<number, Loose>();
@@ -71,28 +83,72 @@ export class Game {
     this.stage = stage;
     this.hud = hud;
     this.input = input;
-    this.world = new World(COMPOUND);
-    this.host = new ServerHost(this.world);
-    this.link = new Loopback(net.rttMs / 2000, net.lossPct / 100);
-    const player = this.host.join(this.link.server, 0, SPAWNS[0]);
-    if (!net.bots) COMPOUND.dummies.forEach((d, i) => this.world.add(1, d, i === 2 ? Brains.pace : Brains.still, true));
-    for (let i = 0; i < net.bots; i++) this.world.add(i % 2 ? 1 : 2, { x: -8 + i * 2.6, y: 0, z: -7 + (i % 3) * 3, yaw: 0 }, endless);
-    input.yaw = player.spawn.yaw;
-
-    this.col = this.world.col;
-    this.session = new ClientSession(COMPOUND, this.col, this.link.client);
-    this.session.onEvent = (e) => this.event(e);
+    this.net = net;
     this.models = new Models(stage, assets);
-    buildLevelMesh(stage, COMPOUND.brushes);
     this.fx = new Effects(stage);
-    this.me = new Soldier(this.models, player.id, 0);
     this.arms = new Arms(this.models, 0);
     useDrawList(stage.scene, this.hidden);
     this.perf = new SceneInstrumentation(stage.scene);
     this.perf.captureFrameTime = true;
-    input.onCamera = () => { this.third = !this.third; };
-    input.onFirstClick = () => { hud.hideHelp(); void this.sound.start(); };
+    input.onAction = (a) => {
+      if (a === 'camera') this.third = !this.third;
+      else if (a === 'help') hud.toggleHelp();
+      else if (a === 'reset') this.world.respawn(this.player);
+      else if (a === 'spawn' && this.mode === 'sandbox') this.addDummy();
+    };
+    // Something to look at behind the start menu.
+    this.start('range');
+    this.mode = null;
   }
+
+  /** Load a level fresh: new world, new server, new client. */
+  start(mode: Mode): void {
+    for (const q of [...this.soldiers.values(), ...(this.me ? [this.me] : [])]) { this.stopCasting(q); q.dispose(); }
+    this.soldiers.clear();
+    this.hidden.clear();
+    for (const l of [...this.loose.values()]) this.dropLoose(l);
+    this.shots = new Bullets();
+    this.fx.clear();
+    this.acc = 0;
+    this.message = '';
+    const level = mode === 'yard' ? YARD : COMPOUND, { net } = this;
+    if (level !== this.level) {
+      if (this.levelMesh) { this.stage.shadows.removeShadowCaster(this.levelMesh); this.levelMesh.material?.dispose(); this.levelMesh.dispose(); }
+      this.levelMesh = buildLevelMesh(this.stage, level.brushes);
+    }
+    this.mode = mode;
+    this.level = level;
+    this.world = new World(level);
+    this.col = this.world.col;
+    this.host = new ServerHost(this.world);
+    this.link = new Loopback(net.rttMs / 2000, net.lossPct / 100);
+    const player = this.host.join(this.link.server, 0, level.spawn);
+    if (net.bots) for (let i = 0; i < net.bots; i++) this.world.add(i % 2 ? 1 : 2, { x: -8 + (i % 8) * 2.6, y: 0, z: -7 + (i % 3) * 3 + (i >> 3) * 5, yaw: 0 }, endless);
+    else if (mode !== 'sandbox') level.dummies.forEach((d, i) => this.world.add(1, d, Brains.dummy(i === 2), true));
+    this.session = new ClientSession(level, this.col, this.link.client);
+    this.session.onEvent = (e) => this.event(e);
+    this.me = new Soldier(this.models, player.id, 0);
+    this.input.yaw = level.spawn.yaw;
+    this.input.pitch = 0;
+    this.applySettings();
+    // A few ticks so there is a first snapshot to draw behind a menu.
+    for (let i = 0; i < 4; i++) this.tick();
+  }
+  applySettings(): void { this.world.rules.hurt = settings.hurt; }
+
+  /** Sandbox: one more dummy, on the ground where the player is looking. */
+  addDummy(): void {
+    if (this.world.players.length > 24) { this.say('That is enough dummies'); return; }
+    const s = this.session.s, a = solveAim(s, s.yaw, Math.max(0.02, s.pitch), this.col, this.session.see(), newAim());
+    const back = 0.8 / Math.max(1, Math.hypot(a.x - s.x, a.z - s.z)), far = Math.min(1, 25 / Math.max(1, Math.hypot(a.x - s.x, a.z - s.z))) - back;
+    const x = s.x + (a.x - s.x) * far, z = s.z + (a.z - s.z) * far, top = Math.max(a.y, s.y) + 1.5;
+    const drop = this.col.sweep(x, top, z, 0, -30, 0, 0.35, 0, newTrace()).t * 30;
+    const tough = this.dummyKind === 'armoured';
+    const p = this.world.add(1, { x, y: top - drop - 0.35, z, yaw: Math.atan2(s.x - x, s.z - z) }, Brains.dummy(this.dummyKind === 'walking'), true);
+    if (tough) { p.hp = 200; p.armour = 5; p.mass = 150; this.world.respawn(p); }
+  }
+  clearDummies(): void { for (const p of this.world.players.slice(1)) this.world.remove(p.id); }
+
   get player(): Player { return this.world.players[0]; }
 
   /** Advance the simulation one tick, exactly as the frame loop does. */
@@ -110,11 +166,11 @@ export class Game {
 
   frame(dt: number): void {
     const t0 = performance.now();
-    if (!this.paused) {
+    if (!this.paused && !this.held) {
       this.acc = Math.min(this.acc + dt, 0.1);
       while (this.acc >= DT) { this.tick(); this.acc -= DT; }
     }
-    this.draw(dt, this.paused ? 1 : this.acc / DT);
+    this.draw(dt, this.paused || this.held ? 1 : this.acc / DT);
     this.stage.scene.render();
     this.frameMs = lerp(this.frameMs, performance.now() - t0, 0.05);
   }
@@ -198,7 +254,7 @@ export class Game {
     cam.position.set(c.x, c.y, c.z);
     cam.rotation.set(c.pitch, c.yaw, c.roll);
     const zoom = lerp(1, WEAPONS[v.weapon].zoom, smooth(v.ads)), rush = clamp((Math.hypot(v.vx, v.vy, v.vz) - 7) / 9, 0, 1) * 0.1;
-    this.fov += (1.1 * zoom + rush * (1 - v.ads) - this.fov) * ease(18, dt);
+    this.fov += ((settings.fov * Math.PI) / 180 * zoom + rush * (1 - v.ads) - this.fov) * ease(18, dt);
     cam.fov = this.fov;
     this.input.zoom = zoom ** 1.3;
     if (this.orbit) {
@@ -374,9 +430,14 @@ export class Game {
     const w = WEAPONS[v.weapon], spread = lerp(w.hip, w.ads, smooth(v.ads)) + (v.grounded ? 0 : 0.02) + 0.012 * clamp(Math.hypot(v.vx, v.vz) / 8, 0, 1) + s.recP * 0.4;
     const px = innerHeight / 2 / Math.tan(cam.fov / 2);
     // Show where the grapple would bite, but only if it would.
-    let hook = v.alive === 1 && v.rope === Rope.IDLE && v.ads < 0.1 && (v.mask & 12) !== 0 && findHook(s, this.col, COMPOUND, this.hookAt) && this.hookAt.anchor, x = 0, y = 0;
+    let hook = v.alive === 1 && v.rope === Rope.IDLE && v.ads < 0.1 && (v.mask & 12) !== 0 && findHook(s, this.col, this.level, this.hookAt), x = 0, y = 0;
+    this.hud.reach(hook);
+    if (this.mode === 'yard') {
+      const far = v.rope !== Rope.IDLE ? Math.hypot(v.rx - v.x, v.ry - v.y - 1.3, v.rz - v.z) : 0, to = hook ? Math.hypot(this.hookAt.x - v.x, this.hookAt.y - v.y - 1.7, this.hookAt.z - v.z) : 0;
+      this.hud.yard(`${Math.hypot(v.vx, v.vy, v.vz).toFixed(1)} m/s`, far ? `${far.toFixed(1)} m` : 'none', `${to ? to.toFixed(1) : 'nothing'}${to ? ' of ' : ' within '}${GRAPPLE.range.toFixed(0)} m`);
+    } else this.hud.yard('', '', '');
     if (hook) {
-      hook = this.project(this.hookAt);
+      hook = this.hookAt.anchor && this.project(this.hookAt);
       x = this.onScreen.x; y = this.onScreen.y;
     }
     this.hud.hook(x, y, hook);

@@ -1,13 +1,12 @@
 // Plain DOM heads-up display. Values are written only when they change.
 import { LIMB_NAMES } from '@shared/contracts';
+import { ACTIONS, ACTION_LIST, keyName, settings } from './settings';
 import { COMBAT, MAGNET, WEAPONS } from '@shared/tuning';
 
 const SHAPES: Record<string, string> = {
   HEAD: 'M24 2h10v13H24z', TORSO: 'M19 17h20v32H19z', ARM_L: 'M10 18h7v32h-7z', ARM_R: 'M41 18h7v32h-7z', LEG_L: 'M19 51h9v45h-9z', LEG_R: 'M30 51h9v45h-9z',
   PLATE_SH_L: 'M8 16h10v9H8z', PLATE_SH_R: 'M40 16h10v9H40z', PLATE_CHEST: 'M21 20h16v15H21z', PLATE_BACK: 'M22 37h14v5H22z', PLATE_ARM_L: 'M9 34h9v11H9z', PLATE_ARM_R: 'M40 34h9v11h-9z',
 };
-const KEYS = [['WASD', 'move'], ['Mouse', 'look, fire'], ['Shift', 'sprint'], ['Right mouse', 'aim'], ['Space', 'jump, wall-jump'], ['R', 'reload'], ['C', 'slide, crouch'], ['1 2 3', 'weapons'], ['E', 'hold: grapple'], ['V', 'kick'], ['F', 'tap: throw limb, hold: recall'], ['T', 'camera']];
-
 export class Hud {
   private readonly el: Record<string, HTMLElement> = {};
   private readonly limbs: SVGPathElement[];
@@ -18,11 +17,11 @@ export class Hud {
   constructor(root: HTMLElement) {
     root.innerHTML = `<div class="hurt"></div><div class="from"></div><div class="cross"><i></i><i></i><i></i><i></i><i></i></div>
       <svg class="mark" viewBox="-13 -13 26 26" stroke="currentColor" stroke-width="2.4"><path d="M-11-11l6 6M11-11l-6 6M-11 11l6-6M11 11l-6-6"/></svg>
-      <div class="hook" hidden></div><div class="blocked" hidden></div><div class="ammo"><b></b><br><span></span></div>
+      <div class="hook" hidden></div><div class="blocked" hidden></div><div class="yard" hidden><span>Speed</span><b></b><span>Rope</span><b></b><span>Target</span><b></b></div><div class="ammo"><b></b><br><span></span></div>
       <div class="vitals"><svg viewBox="4 0 50 98">${LIMB_NAMES.map((n) => `<path d="${SHAPES[n]}" fill="${n.startsWith('PLATE') ? '#b08a4e' : '#f0e2c4'}" stroke="#2a1f12"/>`).join('')}</svg>
       <div><div>Health</div><div class="bar hp"><div></div></div><div style="margin-top:8px">Pull charge</div><div class="bar pull"><div></div></div></div></div>
-      <div class="msg"></div><div class="info"></div><div class="help">${KEYS.map(([k, d]) => `<b>${k}</b><span>${d}</span>`).join('')}</div>`;
-    for (const c of ['hurt', 'from', 'cross', 'mark', 'hook', 'blocked', 'ammo', 'msg', 'info', 'help', 'hp', 'pull']) this.el[c] = root.querySelector(`.${c}`)!;
+      <div class="msg"></div><div class="info"></div><div class="help" hidden></div>`;
+    for (const c of ['hurt', 'from', 'cross', 'mark', 'hook', 'blocked', 'yard', 'ammo', 'msg', 'info', 'help', 'hp', 'pull']) this.el[c] = root.querySelector(`.${c}`)!;
     this.limbs = [...root.querySelectorAll<SVGPathElement>('.vitals path')];
   }
   private set(key: string, value: string, apply: (v: string) => void): void {
@@ -30,12 +29,25 @@ export class Hud {
     this.cache.set(key, value);
     apply(value);
   }
-  hideHelp(): void { this.el.help.style.display = 'none'; }
+  toggleHelp(on = this.el.help.hidden): void {
+    this.el.help.hidden = !on;
+    if (on) this.el.help.replaceChildren(...ACTION_LIST.flatMap((a) => [Object.assign(document.createElement('b'), { textContent: keyName(settings.binds[a]) }), Object.assign(document.createElement('span'), { textContent: ACTIONS[a][0] })]));
+  }
   hit(kill: boolean): void { this.markT = kill ? 0.45 : 0.2; this.el.mark.classList.toggle('kill', kill); }
   hurt(angle: number): void { this.hurtT = 0.5; this.fromT = 1; this.el.from.style.transform = `rotate(${angle}rad)`; }
   hook(x: number, y: number, on: boolean): void { this.pin('hook', x, y, on); }
   /** Where a round will really stop when cover is in the way of the gun. */
   blocked(x: number, y: number, on: boolean): void { this.pin('blocked', x, y, on); }
+  /** Crosshair brackets: the grapple has something to bite. */
+  reach(on: boolean): void { this.set('reach', String(on), () => this.el.cross.classList.toggle('reach', on)); }
+  /** Grapple yard numbers; empty strings hide them. */
+  yard(speed: string, rope: string, target: string): void {
+    this.set('yard', speed + rope + target, () => {
+      this.el.yard.hidden = !speed;
+      const b = this.el.yard.querySelectorAll('b');
+      b[0].textContent = speed; b[1].textContent = rope; b[2].textContent = target;
+    });
+  }
   private pin(k: string, x: number, y: number, on: boolean): void {
     this.set(`${k}On`, String(on), () => { this.el[k].hidden = !on; });
     if (on) this.set(k, `${x.toFixed(0)}px,${y.toFixed(0)}px`, () => { this.el[k].style.left = `${x}px`; this.el[k].style.top = `${y}px`; });

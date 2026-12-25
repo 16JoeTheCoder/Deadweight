@@ -128,6 +128,14 @@ export class Effects {
   }
   private ropes = 0;
 
+  /** Forget every particle and mark, for a new level. */
+  clear(): void {
+    this.n = 0;
+    this.decals.pos.fill(0);
+    this.decalAt = 0;
+    this.decalsDirty = true;
+  }
+
   spawn(cell: number, additive: boolean, x: number, y: number, z: number, vx: number, vy: number, vz: number, size: number, grow: number, life: number,
     r: number, g: number, b: number, a: number, grav = 0, drag = 0, streak = 0): void {
     if (this.n >= N) return;

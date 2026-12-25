@@ -43,6 +43,8 @@ export interface Player {
   dummy: boolean;
   /** Kilograms, for knockback. Anything far heavier than a person cannot be kicked over. */
   mass: number;
+  /** Health at spawn, and how much tougher than normal the plates are. */
+  hp: number; armour: number;
   // Ring of past states for lag compensation.
   hist: Float64Array;
 }
@@ -51,6 +53,8 @@ const HF = 9;
 const HN = 16;
 const PARTS = 64;
 const EVENTS = 512;
+/** Metres from the middle; further out the wire format runs out of room. */
+const BOUNDS = 140;
 
 export const newCmd = (): Cmd => ({ seq: 0, mx: 0, mz: 0, yaw: 0, pitch: 0, buttons: 0, slot: 0, viewTick: -1 });
 
@@ -69,6 +73,8 @@ export class World implements PlayerEnv {
     type: 0, tick: 0, who: 0, other: 0, bits: 0, value: 0, x: 0, y: 0, z: 0, yaw: 0, pitch: 0,
   }));
   eventCount = 0;
+  /** Switches for calm testing. `hurt` is whether human players take damage. */
+  readonly rules = { shoot: false, hurt: true };
   bodies = new Float64Array(64 * 4);
   bodyCount = 0;
   private actor!: Player;
@@ -94,7 +100,7 @@ export class World implements PlayerEnv {
     let id = 0;
     while (used.has(id)) id++;
     const p: Player = {
-      id, team, s: newPlayerState(), cmd: newCmd(), integrity: new Float64Array(LIMB_COUNT), spawn, brain, dummy, mass: 90,
+      id, team, s: newPlayerState(), cmd: newCmd(), integrity: new Float64Array(LIMB_COUNT), spawn, brain, dummy, mass: 90, hp: COMBAT.health, armour: 1,
       hist: new Float64Array(HN * HF),
     };
     p.s.rng = (id * 7919 + 17) >>> 0;
@@ -117,7 +123,7 @@ export class World implements PlayerEnv {
   respawn(p: Player): void {
     const s = p.s, rng = s.rng, prev = s.prev, weapon = s.weapon;
     copyState(s, FRESH);
-    s.rng = rng; s.prev = prev; s.weapon = s.nextWeapon = weapon;
+    s.rng = rng; s.prev = prev; s.health = p.hp; s.weapon = s.nextWeapon = weapon;
     s.x = p.spawn.x; s.y = p.spawn.y; s.z = p.spawn.z;
     s.yaw = p.cmd.yaw = p.spawn.yaw;
     this.restore(p);
@@ -127,7 +133,7 @@ export class World implements PlayerEnv {
   /** Give back every limb. */
   restore(p: Player): void {
     p.s.mask = FULL_BODY_MASK;
-    for (let i = 0; i < LIMB_COUNT; i++) p.integrity[i] = COMBAT.integrity[i];
+    for (let i = 0; i < LIMB_COUNT; i++) p.integrity[i] = COMBAT.integrity[i] * (isPlate(1 << i) ? p.armour : 1);
     for (const q of this.parts) if (q.live && q.owner === p.id) { q.live = false; q.changed = this.tick; }
   }
 
@@ -248,7 +254,7 @@ export class World implements PlayerEnv {
 
   damage(p: Player, by: number, bit: number, amount: number, x: number, y: number, z: number, dx: number, dy: number, dz: number, push: number): void {
     const s = p.s;
-    if (!s.alive) return;
+    if (!s.alive || (!this.rules.hurt && !p.brain && by !== p.id)) return;
     const k = bitIndex(bit);
     if (push > 2) s.stun = COMBAT.stun;
     if (!p.dummy || push > 2) {
@@ -424,7 +430,7 @@ export class World implements PlayerEnv {
     }
     this.bodyCount = n;
     stepPlayer(p.s, cmd, this);
-    if (p.s.y < -30) this.respawn(p);
+    if (p.s.y < -12 || Math.abs(p.s.x) > BOUNDS || Math.abs(p.s.z) > BOUNDS) this.respawn(p);
   }
 
   /** Brains, bullets and loose parts. Call once per tick, after the players' own commands. */
@@ -459,6 +465,27 @@ export const Brains = {
     p.cmd.yaw = p.spawn.yaw;
     p.cmd.mx = Math.sin((w.tick / TICK_HZ) * 0.9 + p.id) > 0 ? 0.6 : -0.6;
     p.cmd.buttons = 0;
+  },
+  /** Test dummy: stands or paces, and fires short, imperfect bursts at whoever it can see while `rules.shoot` is on. */
+  dummy(paces: boolean) {
+    return (p: Player, w: World): void => {
+      const c = p.cmd, s = p.s;
+      c.buttons = 0; c.mx = 0; c.pitch = 0; c.yaw = p.spawn.yaw;
+      if (paces) Brains.pace(p, w);
+      if (!w.rules.shoot || !s.alive) return;
+      let foe: Player | null = null, near = 60;
+      for (const o of w.players) {
+        if (o.team === p.team || !o.s.alive) continue;
+        const d = Math.hypot(o.s.x - s.x, o.s.y - s.y, o.s.z - s.z);
+        if (d < near && w.col.clear(s.x, s.y + s.eye, s.z, o.s.x, o.s.y + o.s.height * 0.7, o.s.z)) { near = d; foe = o; }
+      }
+      if (!foe) return;
+      const t = w.tick + p.id * 41, wob = 0.02 + 0.25 / near;
+      c.yaw = Math.atan2(foe.s.x - s.x, foe.s.z - s.z) + Math.sin(t * 0.031) * wob;
+      c.pitch = Math.atan2(s.y + s.eye - foe.s.y - foe.s.height * 0.7, Math.hypot(foe.s.x - s.x, foe.s.z - s.z)) + Math.sin(t * 0.047) * wob * 0.6;
+      // Three rounds, then a pause long enough to answer.
+      if (t % 100 < 16) c.buttons = Btn.FIRE;
+    };
   },
   /** Runs, jumps and shoots constantly: the worst case for budgets. */
   busy(p: Player, w: World): void {

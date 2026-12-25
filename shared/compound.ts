@@ -91,7 +91,7 @@ function palm(x: number, z: number, h: number, lean: number): void {
 
 // ---- ground and perimeter
 put('sand', 0, -1, 0, 72, 1, 72);
-deco('sand', 0, -1.35, 0, 260, 1, 260, { tint: -0.03 });
+put('sand', 0, -1.35, 0, 290, 1, 290, { tint: -0.03 });
 wall('mud', 'x', -32, 32, 32, 0, 5, 1);
 wall('mud', 'x', -32, 32, -32, 0, 5, 1, [{ at: 0, w: 6, y0: 0, y1: 4.2 }]);
 wall('mud', 'z', -32, 32, 32, 0, 5, 1);

@@ -4,14 +4,15 @@ import { TUNING } from '@shared/tuning';
 import type { Game } from './game';
 
 export function installDebug(game: Game): void {
-  const { world, session, input } = game;
-  const sever = (name: LimbName, id = session.id) => { const p = world.byId(id); if (p) world.sever(p, LimbBit[name]); };
+  // The world and session change with the level, so always read them from the game.
+  const { input } = game;
+  const sever = (name: LimbName, id = game.session.id) => { const p = game.world.byId(id); if (p) game.world.sever(p, LimbBit[name]); };
   const nextPlate = () => { const n = LIMB_NAMES.find((k) => isPlate(LimbBit[k]) && game.player.s.mask & LimbBit[k]); if (n) sever(n); };
-  const reset = () => { for (const p of world.players) world.respawn(p); };
+  const reset = () => { for (const p of game.world.players) game.world.respawn(p); };
   const keys: Record<string, () => void> = {
     F1: () => sever('ARM_L'), F2: () => sever('ARM_R'), F3: () => sever('LEG_L'), F4: () => sever('LEG_R'), F6: nextPlate, F8: reset,
     F9: () => { game.hud.showInfo = !game.hud.showInfo; },
-    KeyH: () => world.damage(game.player, session.id, LimbBit.TORSO, 10, game.player.s.x, game.player.s.y + 1.3, game.player.s.z, 0, 0, -1, 0),
+    F7: () => game.world.damage(game.player, game.session.id, LimbBit.TORSO, 10, game.player.s.x, game.player.s.y + 1.3, game.player.s.z, 0, 0, -1, 0),
   };
   if (import.meta.env.DEV) keys.Backquote = togglePanel;
   input.onKey = (code) => { const f = keys[code]; f?.(); return !!f; };
@@ -36,7 +37,7 @@ export function installDebug(game: Game): void {
     sever, reset,
     net: (rttMs: number, lossPct = 0) => { game.link.latency = rttMs / 2000; game.link.loss = lossPct / 100; },
     state: () => {
-      const s = session.s;
+      const { world, session } = game, s = session.s;
       return {
         move: MOVE_NAMES[s.move], pos: [s.x, s.y, s.z].map(round), vel: [s.vx, s.vy, s.vz].map(round), speed: round(Math.hypot(s.vx, s.vz)),
         yaw: round(s.yaw), pitch: round(s.pitch), grounded: !!s.grounded, crouched: !!s.crouched, rope: s.rope, health: round(s.health), alive: !!s.alive,

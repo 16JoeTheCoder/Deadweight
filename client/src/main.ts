@@ -2,10 +2,11 @@ import { loadAssets } from './assets';
 import { installDebug } from './debug';
 import { Game } from './game';
 import { Hud } from './hud';
+import { Menu } from './menu';
 import { Input } from './input';
 import { createStage } from './stage';
 
-/** URL options: ?net=100,5 (round trip ms, loss %) and ?bots=8 (load test, replaces the range dummies). */
+/** URL options: ?mode=range|yard|sandbox skips the menu, ?net=100,5 (round trip ms, loss %) and ?bots=8 (load test, replaces the range dummies). */
 async function main(): Promise<void> {
   const q = new URLSearchParams(location.search), [rttMs, lossPct] = (q.get('net') ?? '0,0').split(',').map(Number);
   const canvas = document.getElementById('view') as HTMLCanvasElement;
@@ -13,6 +14,9 @@ async function main(): Promise<void> {
   const assets = await loadAssets();
   const game = new Game(stage, assets, new Hud(document.getElementById('hud')!), new Input(canvas), { rttMs: rttMs || 0, lossPct: lossPct || 0, bots: Number(q.get('bots') ?? 0) });
   installDebug(game);
+  const menu = new Menu(game), mode = q.get('mode');
+  // Tests and links can skip the menu with ?mode=range, yard or sandbox.
+  if (mode === 'range' || mode === 'yard' || mode === 'sandbox') menu.play(mode); else menu.show('start');
   window.addEventListener('resize', () => stage.engine.resize());
   // Compile shaders first, so play does not start on a blank screen. Start anyway if one never gets ready.
   await Promise.race([stage.scene.whenReadyAsync(), new Promise((r) => setTimeout(r, 6000))]);

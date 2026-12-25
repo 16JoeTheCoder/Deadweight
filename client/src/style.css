@@ -34,3 +34,27 @@ canvas { display: block; width: 100%; height: 100%; outline: none; }
 .tune { position: fixed; right: 8px; top: 8px; max-height: 94vh; overflow: auto; background: #1c150dee; padding: 8px 10px; font: 11px ui-monospace, monospace; }
 .tune label { display: grid; grid-template-columns: 170px 120px 52px; gap: 6px; }
 .tune input { width: 100%; }
+[hidden] { display: none !important; }
+.menu { position: fixed; inset: 0; display: flex; gap: 48px; align-items: flex-start; padding: 9vh 7vw; box-sizing: border-box; overflow: auto; background: linear-gradient(90deg, #1a130cf0 0, #1a130cb0 45%, #1a130c50 100%); font-weight: 500; font-size: 14px; }
+.menu h1 { font-size: 44px; line-height: 1; margin: 0 0 26px; font-weight: 800; letter-spacing: -0.02em; }
+.menu h2 { font-size: 17px; margin: 0 0 4px; }
+.menu p { margin: 0 0 10px; opacity: .8; max-width: 46ch; }
+.menu .note { color: #ffb27a; min-height: 1.4em; margin: 8px 0; }
+.menu .col { display: grid; gap: 10px; width: 330px; flex: none; }
+.menu .panel { background: #1c150de0; padding: 18px 20px; width: 440px; }
+.menu button { font: inherit; color: #f4ead8; background: #3a2c1c; border: 1px solid #6b5233; padding: 7px 12px; cursor: pointer; text-align: left; }
+.menu button:hover, .menu button:focus-visible { background: #5a432a; border-color: #ffd894; outline: none; }
+.menu .big { font-size: 18px; font-weight: 700; padding: 12px 16px; }
+.menu .big small { display: block; font-size: 13px; font-weight: 400; opacity: .8; margin-top: 2px; }
+.menu .row { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin: 5px 0; }
+.menu .key { min-width: 116px; text-align: center; font-weight: 700; }
+.menu .wait { background: #ffd894; color: #2a1f12; }
+.slide { display: grid; grid-template-columns: 150px 1fr 74px; gap: 10px; align-items: center; margin: 5px 0; }
+.slide input { min-width: 0; }
+.slide output { text-align: right; font-variant-numeric: tabular-nums; }
+.slide input, .tick input { accent-color: #ffd894; }
+.tick { display: flex; gap: 10px; align-items: center; cursor: pointer; margin: 4px 0; }
+.cross.reach::before { content: ''; position: absolute; left: -6px; top: -6px; width: 10px; height: 10px; border: 1.5px solid #ffd894; border-radius: 50%; box-shadow: 0 0 2px #000a; }
+.yard { left: 50%; bottom: 26px; transform: translateX(-50%); display: grid; grid-template-columns: auto 90px auto 70px auto 150px; gap: 6px 10px; font-size: 15px; align-items: baseline; }
+.yard span { opacity: .75; font-size: 13px; }
+.yard b { white-space: nowrap; font-variant-numeric: tabular-nums; }
