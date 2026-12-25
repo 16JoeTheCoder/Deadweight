@@ -29,7 +29,7 @@ Slice 1's code and notes are kept at the git tag `slice1`. Every number below li
 
 ## Guns
 - Rifle, shotgun, pistol on `1` `2` `3` or the wheel. Rifle and pistol shots are projectiles (420 and 260 m/s) with drop; the shotgun fires 8 pellets.
-- Aiming places the gun's own sight on the screen centre from its geometry, so any new gun needs only its points in `guns.json`.
+- Aiming places the gun's own sight on the screen centre from its geometry, so any new gun needs only its attach points (since Slice 3 A3 these come from the build, see `shared/gunsmith.ts`).
 - Reload works at any point, including between shots, and starts by itself when empty.
 - An ammo counter stays for now; the magazine check is Slice 4.
 
@@ -96,3 +96,28 @@ Items 4 (reloads, jams, heat) and 5 (recoil, high-ready run) landed in one commi
 
 ## Network
 - Other players' look angle up and down is sent more coarsely (under half a degree of error). Their shots still carry exact angles.
+
+# Decisions: Slice 3, part A3
+
+## Builds
+- A gun is a tree of parts. `shared/parts.ts` lists every part with its size, mounts and effects; `shared/gunsmith.ts` turns a build into the numbers, the attach points and the reasons for refusal. The simulation, the bench and the drawing all read the same result.
+- Refusals come from two checks: the mount itself (an AK handguard does not go on a carbine barrel nut) and the whole gun (a 15 in handguard covers the threads of a 14.5 in barrel).
+- The parts table is append-only. Builds are saved and sent as positions in it, so reordering it would change people's saved guns.
+- Swapping a part keeps everything on it that still fits.
+- You carry two long guns and a sidearm. Changing one takes effect at once, loaded and cold. Part B must decide when that is allowed.
+- Noise is only stored. Lasers and lights change the numbers but draw no beam yet.
+
+## Models
+- All seven platforms are code (`tools/sculta/guns/`), made with `sculta-3d` 0.5.0 at build time. One carbine was finished and checked in the game before the others were started. No Blender and no Quaternius models are used.
+- One file, `parts.glb`, holds every part. A build is merged on loading into at most a few moving groups; other players see a merged version under 2,000 triangles.
+- Colour and finish (metal, steel, polymer, wood, rubber, wear) are stored per corner, and a shader adds the grain and worn edges. There are no textures.
+- Folding iron sights lie flat when an optic is fitted. Magnified scopes show a sharp circle with a bold crosshair, blur everything around it, and hide the gun and arms.
+
+## Bench
+- It has its own scene on the same renderer, and the game is not drawn while it is open.
+- Josef's call: few words. Parts show short plus and minus tags, eight numbers are on screen and the rest are behind More, and parts made for other guns are not listed. Only a clash within the gun shows a reason.
+- The gun stands on a workbench in a small room. Left drag turns the view; holding the right button looks around and WASD flies, Q and E go down and up, Shift is faster. Shift-drag or middle-drag slides the view.
+- A required part can be taken off to look at the gun, but the gun cannot be saved or carried until it is complete.
+
+## Network
+- Builds are sent only when they change, and repeated until confirmed.

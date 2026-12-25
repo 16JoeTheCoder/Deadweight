@@ -15,7 +15,7 @@ export class Hud {
   showInfo = false;
 
   constructor(root: HTMLElement) {
-    root.innerHTML = `<div class="scope" hidden></div><div class="dot" hidden></div><div class="hurt"></div><div class="from"></div><div class="cross"><i></i><i></i><i></i><i></i><i></i></div>
+    root.innerHTML = `<div class="scope" hidden><svg viewBox="-100 -100 200 200" fill="none"><g stroke="#fffc"><path stroke-width="1.5" d="M-100 0H-8M8 0H100M0 8V100M0 -100V-8M-36 -3V3M-27 -2V2M-18 -3V3M18 -3V3M27 -2V2M36 -3V3M-3 18H3M-2 27H2M-3 36H3"/><path stroke-width="3.6" d="M-100 0H-46M46 0H100M0 46V100M0 -100V-46"/></g><g stroke="#000"><path stroke-width=".8" d="M-100 0H-8M8 0H100M0 8V100M0 -100V-8M-36 -3V3M-27 -2V2M-18 -3V3M18 -3V3M27 -2V2M36 -3V3M-3 18H3M-2 27H2M-3 36H3"/><path stroke-width="2.8" d="M-100 0H-46M46 0H100M0 46V100M0 -100V-46"/></g><path stroke="#fff" stroke-width="1.9" d="M-5 0H5M0 -5V5"/><path stroke="#f0200f" stroke-width="1.2" d="M-4.7 0H4.7M0 -4.7V4.7"/></svg></div><div class="dot" hidden></div><div class="hurt"></div><div class="from"></div><div class="cross"><i></i><i></i><i></i><i></i><i></i></div>
       <svg class="mark" viewBox="-13 -13 26 26" stroke="currentColor" stroke-width="2.4"><path d="M-11-11l6 6M11-11l-6 6M-11 11l6-6M11 11l-6-6"/></svg>
       <div class="hook" hidden></div><div class="blocked" hidden></div><div class="yard" hidden><span>Speed</span><b></b><span>Rope</span><b></b><span>Target</span><b></b></div><div class="ammo"><b></b><br><span></span></div>
       <div class="vitals"><svg viewBox="4 0 50 98">${LIMB_NAMES.map((n) => `<path d="${SHAPES[n]}" fill="${n.startsWith('PLATE') ? '#b08a4e' : '#f0e2c4'}" stroke="#2a1f12"/>`).join('')}</svg>

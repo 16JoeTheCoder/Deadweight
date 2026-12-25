@@ -19,7 +19,7 @@ npm run build       # builds client/dist/
 
 Address options: `?mode=range`, `?mode=yard` or `?mode=sandbox` skips the menu; `?net=100,5` fakes 100 ms round trip and 5% loss; `?bots=8` is the load test. `window.__DW__` holds the test hooks (`client/src/debug.ts`).
 
-`tools/sculta/` rebuilds the grapple model with `sculta-3d` (build-time only, GPL). Normal builds do not need it: `node tools/sculta/grapple.mjs`.
+`tools/sculta/` rebuilds the grapple and gun models with `sculta-3d` (build-time only, GPL). Normal builds do not need it: `node tools/sculta/grapple.mjs`, `node tools/sculta/guns/build.mjs` (about 3 s).
 
 ---
 
@@ -54,7 +54,7 @@ Verify after deploy:
 1. Command exits 0 and prints the `*.workers.dev` URL (or custom route).
 2. `curl -sfI "<deployed-url>"` returns HTTP `200` with `content-type: text/html`.
 3. `curl -sfI "<deployed-url>/assets/<hashed-js-from-client/dist/assets>"` returns `200`.
-4. `curl -sfI "<deployed-url>/assets/body/soldiers.glb"`, `/assets/grapple/grapple.glb` and `/assets/sfx/sfx.json` return `200`.
+4. `curl -sfI "<deployed-url>/assets/body/soldiers.glb"`, `/assets/grapple/grapple.glb`, `/assets/guns/parts.glb` and `/assets/sfx/sfx.json` return `200`.
 5. Open `<deployed-url>` in headless browser and verify zero console errors and canvas renders.
 
 ### Firebase (Hosting)
@@ -102,4 +102,5 @@ Verify after deploy:
 1. Command exits 0 and prints the Hosting URL (`https://<project-id>.web.app`).
 2. `curl -sfI "https://<project-id>.web.app"` returns HTTP `200` with `content-type: text/html`.
 3. `curl -sfI "https://<project-id>.web.app/assets/<hashed-js-from-client/dist/assets>"` returns `200`.
-4. Open `https://<project-id>.web.app` in headless browser and verify zero console errors and canvas renders.
+4. The same four asset files as in the Cloudflare list return `200`.
+5. Open `https://<project-id>.web.app` in headless browser and verify zero console errors and canvas renders.

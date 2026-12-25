@@ -91,3 +91,6 @@ Learnable recoil, barrel heat, jams, staged reloads with variations, one-armed h
 
 ### Not checked
 - Reload clipping close up on every gun, jams and heat on shotgun and pistol in the browser, other graphics cards and browsers.
+
+## Slice 3, part A3 (branch `slice-3-a3`)
+Gunsmith: guns built from parts, a bench on the start and pause menus, seven platforms modelled in code. The three old gun models and `tools/assets/guns.mjs` are gone (still in git).

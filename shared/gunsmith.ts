@@ -64,18 +64,18 @@ export function misfit(part: Part, slot: Slot): string {
 export function faults(b: Build): string[] {
   const out: string[] = [], root = partOf(b);
   if (!root?.platform) return ['A build starts with a receiver.'];
-  let barrel = 0, gasAt = 0, tower = false, guard = 0, guardName = '', tube = 0;
+  let barrel = 0, gasAt = 0, tower = false, guard = 0, tube = 0;
   walk(b, (p, x, _y, _z, _o, node, slot) => {
     if (slot) { const m = misfit(p, slot); if (m) out.push(`${p.name}: ${m}`); }
     for (const s of p.slots) if (s.must && !node.on[s.id]) out.push(`${KINDS[s.kind]} missing.`);
     if (p.kind === 'barrel') barrel = p.len!;
     if (p.kind === 'gas') { gasAt = x; tower = p.id === 'ar-gs'; }
-    if (p.kind === 'hand') { guard = p.len ?? 0; guardName = p.name; }
+    if (p.kind === 'hand') { guard = p.len ?? 0; }
     if (p.kind === 'tube') tube = p.len!;
   });
-  if (tower && guard > gasAt - 15) out.push(`${guardName} reaches past the front sight block at ${gasAt} mm. Fit a low-profile gas block or a shorter guard.`);
-  if (guard > barrel - 14 && root.platform.key === 'rifle') out.push(`${guardName} (${guard} mm) covers the muzzle threads of a ${barrel} mm barrel.`);
-  if (tube > barrel + 10) out.push(`The magazine tube (${tube} mm) sticks out past the ${barrel} mm barrel.`);
+  if (tower && guard > gasAt - 15) out.push('Handguard hits the front sight block.');
+  if (guard > barrel - 14 && root.platform.key === 'rifle') out.push('Handguard is too long for this barrel.');
+  if (tube > barrel + 10) out.push('Tube is longer than the barrel.');
   return out;
 }
 
