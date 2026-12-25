@@ -40,3 +40,34 @@ Slice 1's code and notes are kept at the git tag `slice1`. Every number below li
 
 ## Rendering fix worth knowing
 - Babylon's unused contact-hardening shadow code fails to compile on Chrome's OpenGL backend with an NVIDIA card, which left the screen blank. `client/src/stage.ts` cuts it out before any shader is built. If a Babylon upgrade changes that file, test with `--use-angle=gl`.
+
+# Decisions: Slice 3, part A1
+
+## Aim
+- Shots are solved from the eye in shared code: the camera ray finds what the crosshair is on, then the gun fires at that point. Both sides run it, so a third-person shot lands on the crosshair without the client reporting a hit. The shoulder camera's ray starts level with the eye, so nothing behind you can be hit.
+- When cover blocks the gun but not the camera, a marker shows where the round really stops.
+- Rewind was one tick off between what a client drew and what the server checked; both now look at the same moment.
+
+## Menu and test modes
+- Start menu with Compound, Grapple Yard and Sandbox. Changing level rebuilds the world in place. The menu pauses the local game.
+- `G` back to start, `B` adds a dummy (sandbox), `H` shows controls, `F7` hurts you (testing). Ctrl and Esc cannot be bound. Binding a key that is in use swaps the two.
+- The mouse is read by us alone; Babylon's own pointer handling is off, because it stopped the browser sending clicks.
+
+## Grapple
+- Hook flies at 220 m/s and reels at 32 m/s. Arrival is capped at 11 m/s so you land on roofs. `A`/`D` swing, `S` holds the rope length, Space jumps off and then gives one air boost.
+- Hold `E` on an enemy to fly in; tap (under 0.2 s) to tear a limb off after 0.32 s. A hit on the head or torso takes the nearest arm or leg. The limb flies back to you.
+- Only the left arm carries the launcher. Without it there is no grapple. The right hand can still shoot, less accurately; reload waits until you let go.
+- Scenery ropes are not cut when something passes between; ropes on enemies are.
+- A kick above 9 m/s hurts more, above 20 m/s it takes a limb. Very heavy targets throw you back.
+
+## Gore
+- Client only, all from fixed pools: 320 marks, 28 pools of blood, 14 spraying stumps. The oldest is reused. Fewer particles beyond 14 m and 30 m. Small plates cast no shadow, and only the newest 12 loose parts do.
+- Humans bleed red and show flesh and bone at the cut; robots spark and leak dark fluid. Turning gore off removes marks at once.
+- Robots have dark metal skin, a pale faceplate and the forearm launcher; humans have bare skin.
+
+## Network
+- 24 bodies went over 20 KB/s. Fields at rest are now left out, and events go out twice instead of until confirmed, with a full repeat only if confirmations stall.
+
+## Assets
+- `sculta-3d` 0.5.0 (GPL) is a pinned build-time tool only. The launcher and hook come from `tools/sculta/`; the game loads the finished GLB and never imports it.
+- The yard and compound have solid outer ground, and anything beyond 140 m or 12 m below returns to the start.

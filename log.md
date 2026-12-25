@@ -50,3 +50,22 @@ The simulation creates no objects per tick; the engine still boxes decimal numbe
 - `SLICE-1-PROMPT.md`; the Slice 1 client source, `client/public/favicon.svg`, `shared/{GameModeConfig,motion,limbs,index}.ts` (all in the tag `slice1`).
 - Dependencies: `@babylonjs/havok`, `@babylonjs/gui`, `@babylonjs/loaders`, `colyseus.js`, `@vitejs/devtools*`.
 - Kept: `HANDOFF.md` and `PLAN.md`. They describe Milestone 1 and are out of date, but nobody asked for their removal.
+
+## Slice 3, part A1 (branch `slice-3-a1`)
+Third-person aim, start menu with settings and rebinding, Grapple Yard, Sandbox, fast grapple with spears and tearing, momentum kicks, gore, robot and human looks.
+
+### Checked
+- 39 Node tests: aim convergence in both cameras, no tunnelling at top speed, spear, tear and kick damage, events arriving once and in order at 25% loss.
+- Real Chromium on an RTX 3060. A Haiku agent measured movement and grapple in the yard: 10, 20, 30 and 40 m towers reached in 0.95, 1.25, 1.82 and 2.01 s, always ending on the roof; walk 5, sprint 8, slide from 9.7 m/s; jump 1.36 m.
+- That agent found that mouse clicks never reached the game (Babylon cancelled them). Fixed, then checked with real clicks: 10 of 10 aimed shots at 15 m hit.
+
+### Budgets (24 bodies, 1280x720, production build, 16 limbs severed in 5 s)
+| | Limit | Measured |
+|---|---|---|
+| CPU frame | 8 ms median, 16 ms p99 | 6.0 ms, 7.6 ms |
+| Simulation tick, client and server | 4 ms | 0.56 ms median, 1.02 ms p99 |
+| Draw calls | 250 | 234 |
+| Network, 24 bodies fighting (Node test) | 20 KB/s | 19.9 down, 4.7 up |
+
+### Not checked
+- The marker for blocked shots is covered by tests but was not seen on screen. The swing bar and overhangs were not flown by hand. Other graphics cards and browsers.
