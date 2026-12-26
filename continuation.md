@@ -1,6 +1,15 @@
 # Continuation
 
-**After Slice 16 (26 Dec 2026):** Slice 16 is built on branch `slice-16`, with a follow camera, drifts and troubles for the truck on top. See the last section of `log.md` and `decision.md`. Next in `DONT-TOUCH.md`: a quality pass (`QUALITY-PASSES.md`), then Slice 17; read the note at the end of `SLICE-17-PROMPT.md` first, as part of it is done. Everything below is history.
+**Resume here (26 Dec 2026, evening).** Paste this into a new session:
+
+```text
+Read DONT-TOUCH.md, then continuation.md, then "Quality pass 16 progress" in log.md. Finish quality pass 16 on branch quality-16 as QUALITY-PASSES.md describes (it is cut from slice-16, whose pull request is #25). Then push, open a ready pull request into main, do not merge or deploy, and go on to Slice 17 (SLICE-17-PROMPT.md; its last section says what is already done). Write ideas you come across in BACKLOG.md, and build none of them unasked.
+```
+
+- Slice 16 is built, with a follow camera, drifts and troubles for the truck on top: PR 25, waiting for Josef to merge.
+- What the pass has done and what is left: "Quality pass 16 progress" at the end of `log.md`.
+
+Everything below is history.
 
 Updated 26 Dec 2026. Never edit or delete `DONT-TOUCH.md`.
 

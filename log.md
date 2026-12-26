@@ -551,3 +551,9 @@ Tags: `s16-stage2b`, `s16-stage3`, `s16-stage4`, `s16-car`.
 ### Not checked
 - Nobody has played it by hand yet: how the drift feels, whether the troubles are funny or a nuisance.
 - The Lighthouse box: `ROOMS=2` stays until a stress test there says otherwise.
+
+## Quality pass 16 progress (`quality-16`, cut from `slice-16`)
+- **Done: desert heat.** The rule compared degrees with a share and never did anything. The sun now adds 1.2 degrees a second at speed up to 101, a heatwave 2.4 up to 107: a healthy engine sits near 95 and 103, below where damage starts. New test in `faults.test.ts`. Medium trips on the desert: 7 of 7 finish with it, 6 of 7 without.
+- **Done: ramming at 150 ms and 3% loss.** Ten scripted runs of 150 s, weaving into roadside things: Open Road 0 corrections over 2 cm in 5 runs. Dead Road a few, 3 to 10 cm on average; one of 0.72 m, in a run where the script put a thrown-out driver back in the seat. The 1.42 m jump from Slice 16 was not seen again; its cause is still not known.
+- `BACKLOG.md` started: ideas only, Josef picks.
+- **Left:** two windows in a real room at 100 ms and 5% loss, Open and Dead Road; feel and looks; stress test and `?perf=1`; keys and settings; every test file one at a time; the finish (docs, pull request).
