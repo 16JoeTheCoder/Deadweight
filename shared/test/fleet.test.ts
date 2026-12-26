@@ -233,3 +233,16 @@ test('an engine an arm was taken out of can be mended with tools: no endless loo
   v.s[T.ENGINE] = 0.9; hold(w, p, 0.2, {});
   assert.notEqual(part(), ARM_IN);
 });
+
+test('leaving a moving truck as passenger clears the hull with no runaway corrections at 100 ms and 5% loss', () => {
+  const { w, join, run } = online(plain()), a = join(-3, 0), b = join(3, 0), v = w.fleet.add(0, 0, 0, 0);
+  run(0.5, [a, b]);
+  w.fleet.enter(a.p, v, Seat.DRIVER);
+  w.fleet.enter(b.p, v, Seat.GUNNER);
+  run(1.5, [a, b], (t) => { Object.assign(a.cmd, { mz: 1, drive: 16 | (t < 0.7 ? Gear.FIRST : Gear.FIRST + 1) }); });
+  const before = b.c.corrections;
+  w.fleet.leave(b.p);
+  run(1.5, [a, b], () => { Object.assign(a.cmd, { mz: 1, drive: 16 | (Gear.FIRST + 1) }); });
+  assert.ok(b.c.corrections - before <= 3, `passenger exit corrections=${b.c.corrections - before}`);
+  assert.equal(b.p.s.grounded, 1, 'passenger landed cleanly on foot');
+});

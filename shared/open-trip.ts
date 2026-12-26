@@ -607,6 +607,13 @@ export class OpenTrip {
       if (!v || !v.live) { this.enemyTrucks.delete(id); continue; }
       const wz = this.worldZOf(v.s[T.Z]);
       const empty = v.seats.every((s) => s < 0);
+      const hasFriend = v.seats.some((s) => s >= 0 && this.w.byId(s)?.team === 0);
+      const hasFoe = v.seats.some((s) => s >= 0 && (this.w.byId(s)?.team ?? 0) !== 0);
+      if (hasFriend && !hasFoe) {
+        this.enemyTrucks.delete(id);
+        if (!this.friendlyIds.includes(id)) this.friendlyIds.push(id);
+        continue;
+      }
       if (v.s[T.DEAD] || Math.abs(wz - refZ) > 320 || (empty && Math.abs(wz - refZ) > 120)) {
         if (v.s[T.DEAD]) { this.heat = Math.max(0, this.heat - 10); this.scrap += 8; }
         this.w.fleet.remove(v);
