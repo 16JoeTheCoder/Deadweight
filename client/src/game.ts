@@ -745,7 +745,7 @@ export class Game {
     return false;
   };
   private readonly hitWall = (i: number, x: number, y: number, z: number, nx: number, ny: number, nz: number, brush: number): void => {
-    const mat: Mat = this.col.brushes[brush].mat, small = this.off[i * 4 + 3] < 0.5;
+    const mat: Mat = this.col.mat(brush, x, z), small = this.off[i * 4 + 3] < 0.5;
     this.fx.impact(mat, x, y, z, nx, ny, nz, small);
     v3.x = x; v3.y = y; v3.z = z;
     if (!small || Math.random() < 0.3) this.sound.play(surfaceSound(mat), 0.45, 1, v3, 22);

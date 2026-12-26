@@ -8,6 +8,7 @@ import { Foes } from './foes.ts';
 import { Collider, newTrace, type Level } from './collide.ts';
 import { Targets, bodyHit, castBody } from './aim.ts';
 import { Bullets } from './bullets.ts';
+import { CHUNK, shiftSpot, shiftState } from './frame.ts';
 import { lerp, segSeg } from './math.ts';
 import { copyState, isDown, newPlayerState, stepPlayer, type PlayerEnv, type PlayerState, type Rules } from './player.ts';
 import { CAPS, eyeX, eyeZ, newCapsules, poseCapsules } from './poses.ts';
@@ -162,9 +163,32 @@ export class World implements PlayerEnv {
   private hitPlayer: Player | null = null;
   private hitBit = 0;
 
-  constructor(level: Level) {
+  /** The chunk the origin is at (see frame.ts), how far out the world goes, and the depth nobody comes back from. */
+  originX = 0; originZ = 0;
+  edge = BOUNDS; depth = -12;
+  /** Whoever else remembers places. */
+  readonly onShift: ((dx: number, dz: number) => void)[] = [];
+  /** Move everything so that the origin lies at another chunk. */
+  shift(ox: number, oz: number): void {
+    const dx = (this.originX - ox) * CHUNK, dz = (this.originZ - oz) * CHUNK, b = this.bullets;
+    this.originX = ox; this.originZ = oz;
+    for (const p of this.players) {
+      shiftState(p.s, dx, dz);
+      p.spawn = { ...p.spawn, x: p.spawn.x + dx, z: p.spawn.z + dz };
+      for (let i = 0; i < p.hist.length; i += HF) { p.hist[i] += dx; p.hist[i + 2] += dz; }
+    }
+    for (const q of this.parts) shiftSpot(q, dx, dz);
+    for (let k = 0; k < b.count; k++) { b.x[b.live[k]] += dx; b.z[b.live[k]] += dz; }
+    for (const e of this.events) shiftSpot(e, dx, dz);
+    for (const n of this.noises) shiftSpot(n, dx, dz);
+    for (const r of this.foes.rockets) shiftSpot(r, dx, dz);
+    this.seenFor = -1;
+    for (const f of this.onShift) f(dx, dz);
+  }
+
+  constructor(level: Level, col = new Collider(level.brushes)) {
     this.level = level;
-    this.col = new Collider(level.brushes);
+    this.col = col;
     for (let id = 0; id < PARTS; id++) {
       this.parts.push({ id, live: false, owner: 0, origin: 0, bit: 0, mode: 0, by: -1, x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, t: 0, power: 0, hp: 0, hitLo: 0, hitHi: 0, changed: 0, gear: 0, yaw: 0, pitch: 0, aimYaw: 0, aimPitch: 0, weapon: 0, ammo: 0, wait: 0, seen: -1, seed: 0 });
     }
@@ -636,7 +660,7 @@ export class World implements PlayerEnv {
         }
       } else { q.x += dx; q.y += dy; q.z += dz; }
       if (free) q.changed = this.tick;
-      if (q.y < -20) { q.live = false; q.changed = this.tick; if (q.bit === LimbBit.HEAD) { const p = this.byId(q.origin); if (p && !(p.s.mask & LimbBit.HEAD)) this.kill(p, p.id); } }
+      if (q.y < this.depth - 8) { q.live = false; q.changed = this.tick; if (q.bit === LimbBit.HEAD) { const p = this.byId(q.origin); if (p && !(p.s.mask & LimbBit.HEAD)) this.kill(p, p.id); } }
     }
   }
 
@@ -681,7 +705,7 @@ export class World implements PlayerEnv {
     if (cmd.op) this.onOp?.(p, cmd.op, cmd.opArg);
     this.arsenal.use(p, cmd);
     if (p.s.alive && isDown(p.s)) this.drained(p); else if (p.s.alive) p.s.respawnT = 0;
-    if (p.s.y < -12 || Math.abs(p.s.x) > BOUNDS || Math.abs(p.s.z) > BOUNDS) this.respawn(p);
+    if (p.s.y < this.depth || Math.abs(p.s.x) > this.edge || Math.abs(p.s.z) > this.edge) this.respawn(p);
   }
 
   /** Out of blood: dead. A machine only stops, and has a while for somebody to start it again. */

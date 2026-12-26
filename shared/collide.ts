@@ -67,9 +67,9 @@ export interface Trace {
 export const newTrace = (): Trace => ({ t: 1, nx: 0, ny: 0, nz: 0, brush: -1, stuck: false });
 
 const CELL = 4;
-const SKIN = 0.001;
+export const SKIN = 0.001;
 /** Overlaps shallower than this count as resting contact, not as being inside. */
-const TOUCH = 0.0005;
+export const TOUCH = 0.0005;
 
 export class Collider {
   readonly brushes: Brush[];
@@ -195,6 +195,9 @@ export class Collider {
       p.x += pl[at] * push; p.y += pl[at + 1] * push; p.z += pl[at + 2] * push;
     }
   }
+
+  /** What a hit of `sweep` is made of; the place matters only where the ground is one piece. */
+  mat(brush: number, _x: number, _z: number): Mat { return this.brushes[brush].mat; }
 
   /** True when nothing solid lies on the segment. */
   clear(ax: number, ay: number, az: number, bx: number, by: number, bz: number): boolean {

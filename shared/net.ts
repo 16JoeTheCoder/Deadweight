@@ -4,6 +4,7 @@ import { newRoadView, type RoadView } from './road-types.ts';
 import { allied, Ev, FULL_BODY_MASK, LimbBit, Move, PREDICTED, PartMode, Rope, originOf, setOrigin, type Cmd, type GameEvent } from './contracts.ts';
 import { Targets } from './aim.ts';
 import { Collider, type Level } from './collide.ts';
+import { CHUNK, pack, shiftSpot, shiftState, unpack } from './frame.ts';
 import { clamp, lerp, lerpAngle, nextSeed, rand } from './math.ts';
 import { STATE_KEYS, STATE_U32, copyState, heatOf, newPlayerState, quantiseCmd, stepPlayer, type PlayerEnv, type PlayerState, type Rules } from './player.ts';
 import { PARTS, newCmd, type Player, type World } from './world.ts';
@@ -39,9 +40,19 @@ export class Buf {
   ri16(): number { this.at += 2; return this.view.getInt16(this.at - 2); }
   ru32(): number { this.at += 4; return this.view.getUint32(this.at - 4); }
   rf32(): number { this.at += 4; return this.view.getFloat32(this.at - 4); }
+  /** Places are sent as steps from an anchor in whole metres: whoever the packet is for. */
+  private ax = 0; private ay = 0; private az = 0;
+  anchor(x: number, y: number, z: number): void {
+    this.ax = clamp(Math.round(x), -2048, 2047); this.az = clamp(Math.round(z), -2048, 2047); this.ay = clamp(Math.round(y), -128, 127);
+    this.u32(((this.ax + 2048) << 20) | ((this.az + 2048) << 8) | (this.ay + 128));
+  }
+  ranchor(): void { const v = this.ru32(); this.ax = (v >>> 20) - 2048; this.az = ((v >>> 8) & 4095) - 2048; this.ay = (v & 255) - 128; }
+  spot(x: number, y: number, z: number): void { this.i16(pack(x - this.ax)); this.i16(pack(y - this.ay)); this.i16(pack(z - this.az)); }
+  rspot(p: { x: number; y: number; z: number }): void { p.x = this.ax + unpack(this.ri16()); p.y = this.ay + unpack(this.ri16()); p.z = this.az + unpack(this.ri16()); }
 }
+const place = { x: 0, y: 0, z: 0 };
 const STAND = MOVE.standHeight;
-const POS = 200, VEL = 200, ANG = 10000;
+const VEL = 200, ANG = 10000;
 const wrap = (a: number) => Math.atan2(Math.sin(a), Math.cos(a));
 
 // ---------------------------------------------------------------- link
@@ -105,7 +116,7 @@ function writeEvent(b: Buf, e: GameEvent, tick: number): void {
   b.u8(Math.min(255, tick - e.tick));
   b.u8(e.who);
   b.u8(e.other < 0 ? 255 : e.other);
-  b.i16(e.x * POS); b.i16(e.y * POS); b.i16(e.z * POS);
+  b.spot(e.x, e.y, e.z);
   if (shot(e.type)) { b.u32(e.bits); b.i16(wrap(e.yaw) * ANG); b.i16(e.pitch * ANG); b.i16(e.value * ANG); }
   else if (e.type >= Ev.HIT) { b.u16(e.bits); b.i16(wrap(e.yaw) * ANG); b.i16(e.pitch * ANG); b.i16(e.value * 100); }
   else b.i16(e.value * 100);
@@ -115,7 +126,7 @@ function readEvent(b: Buf, e: GameEvent, tick: number): void {
   e.tick = tick - b.ru8();
   e.who = b.ru8();
   e.other = b.ru8();
-  e.x = b.ri16() / POS; e.y = b.ri16() / POS; e.z = b.ri16() / POS;
+  b.rspot(e);
   e.bits = 0; e.yaw = 0; e.pitch = 0;
   if (shot(e.type)) { e.bits = b.ru32(); e.yaw = b.ri16() / ANG; e.pitch = b.ri16() / ANG; e.value = b.ri16() / ANG; }
   else if (e.type >= Ev.HIT) { e.bits = b.ru16(); e.yaw = b.ri16() / ANG; e.pitch = b.ri16() / ANG; e.value = b.ri16() / 100; }
@@ -277,6 +288,8 @@ export class ServerHost {
     b.u8(c.player.id);
     b.u8(c.player.team);
     b.u8(c.epoch);
+    // Which chunk the origin is at now, and the anchor of every place that follows.
+    b.i16(w.originX); b.i16(w.originZ); b.anchor(me.x, me.y, me.z);
     b.u8(c.op);
     const r = w.rules, rules = b.at;
     b.u8((r.shoot ? 1 : 0) | (r.hurt ? 2 : 0) | (r.jams ? 4 : 0) | (r.heat ? 8 : 0));
@@ -334,7 +347,7 @@ export class ServerHost {
       const q = w.parts[(k + w.tick) % PARTS];
       if (!q.changed || !due(q.changed, c.partSent[q.id], c.partOk[q.id], w.tick)) continue;
       b.u8(q.id); b.u8(q.live ? 1 + q.mode : 0);
-      if (q.live) { b.u8(q.owner); b.u8(q.origin); b.u16(q.bit); b.i16(q.x * POS); b.i16(q.y * POS); b.i16(q.z * POS); if (q.mode === PartMode.SENTRY) b.i16(wrap(q.aimYaw) * ANG); }
+      if (q.live) { b.u8(q.owner); b.u8(q.origin); b.u16(q.bit); b.spot(q.x, q.y, q.z); if (q.mode === PartMode.SENTRY) b.i16(wrap(q.aimYaw) * ANG); }
       c.partSent[q.id] = w.tick;
       b.bytes[at]++;
     }
@@ -392,7 +405,7 @@ const X = { MASS: 1, COVER: 2, UPGRADES: 4, WEAK: 8, DISGUISE: 16, FOREIGN: 32, 
 export const LOW_POWER = 20;
 
 /** The road's own section, a fixed small size: about 40 bytes and 9 for every drone. */
-const at = (b: Buf, p: { x: number; y: number; z: number }): void => { b.i16(p.x * POS); b.i16(p.y * POS); b.i16(p.z * POS); };
+const at = (b: Buf, p: { x: number; y: number; z: number }): void => { b.spot(p.x, p.y, p.z); };
 const byte = (n: number): number => Math.round(clamp(n, 0, 1) * 255);
 export function writeRoad(b: Buf, v: RoadView): void {
   b.u8(v.phase | (v.watcher ? 8 : 0) | (v.cell ? 16 : 0) | (v.low ? 32 : 0));
@@ -406,7 +419,7 @@ export function writeRoad(b: Buf, v: RoadView): void {
   b.u8(v.cameras.length);
   for (const c of v.cameras) { b.u8(c.state); b.i8((wrap(c.yaw) / Math.PI) * 127); }
 }
-const spot = (b: Buf): { x: number; y: number; z: number } => ({ x: b.ri16() / POS, y: b.ri16() / POS, z: b.ri16() / POS });
+const spot = (b: Buf): { x: number; y: number; z: number } => { const p = { x: 0, y: 0, z: 0 }; b.rspot(p); return p; };
 export function readRoad(b: Buf, v: RoadView): void {
   const f = b.ru8();
   v.phase = f & 7; v.low = !!(f & 32);
@@ -419,7 +432,7 @@ export function readRoad(b: Buf, v: RoadView): void {
   for (let i = 0; i < v.drones.length; i++) {
     const d = v.drones[i] ??= { id: i, x: 0, y: 0, z: 0, yaw: 0, state: 0 };
     d.state = b.ru8();
-    if (d.state) { d.x = b.ri16() / POS; d.y = b.ri16() / POS; d.z = b.ri16() / POS; d.yaw = b.ri16() / ANG; }
+    if (d.state) { b.rspot(d); d.yaw = b.ri16() / ANG; }
   }
   v.cameras.length = b.ru8();
   for (let i = 0; i < v.cameras.length; i++) { const c = v.cameras[i] ??= { yaw: 0, state: 0 }; c.state = b.ru8(); c.yaw = (b.ri8() / 127) * Math.PI; }
@@ -434,7 +447,7 @@ function writeRemote(b: Buf, p: Player): void {
   const extra = (p.mass !== COMBAT.bodyMass ? X.MASS : 0) | (s.cover || s.lean ? X.COVER : 0) | (s.gear ? X.UPGRADES : 0) | (s.power < LOW_POWER || s.fluid < BODY.low ? X.WEAK : 0) | (foreign ? X.FOREIGN : 0) | (s.parts & 0xfff ? X.PARTS : 0) | (s.on > 0 && s.on < 256 ? X.ON : 0) | (p.disguise ? X.DISGUISE : 0);
   const flags = (moving ? 1 : 0) | (s.ads || s.sprintT ? 2 : 0) | (heat > 40 || s.jam & (1 << s.weapon) ? 4 : 0) | (s.reloadT ? 8 : 0) | (s.switchT ? 16 : 0) | (Math.abs(s.height - STAND) > 0.005 ? 32 : 0) | (whole ? 0 : 64) | (extra ? 128 : 0);
   b.u8(flags);
-  b.i16(s.x * POS); b.i16(s.y * POS); b.i16(s.z * POS);
+  b.spot(s.x, s.y, s.z);
   // Under half a degree of error in where someone else looks up or down; their shots carry exact angles.
   b.i16(wrap(s.yaw) * ANG); b.i8(s.pitch * 80);
   b.u8(s.move | (s.alive ? 8 : 0) | (s.grounded ? 16 : 0) | (s.crouched ? 32 : 0) | (s.rope << 6));
@@ -459,7 +472,7 @@ function writeRemote(b: Buf, p: Player): void {
     if (extra & X.ON) b.u8(s.on);
   }
   if (s.move === Move.WALLRUN) b.i16(Math.atan2(s.wnx, s.wnz) * ANG);
-  if (s.rope) { b.i16(s.rx * POS); b.i16(s.ry * POS); b.i16(s.rz * POS); }
+  if (s.rope) b.spot(s.rx, s.ry, s.rz);
 }
 
 /** What the renderer needs to know about a body. The local player and remote ones look the same. */
@@ -496,7 +509,7 @@ const copyView = (a: View, b: View) => { for (const k of VIEW_KEYS) (a as unknow
 
 function readRemote(b: Buf, v: View): void {
   const flags = b.ru8();
-  v.x = b.ri16() / POS; v.y = b.ri16() / POS; v.z = b.ri16() / POS;
+  b.rspot(v);
   v.yaw = b.ri16() / ANG; v.pitch = b.ri8() / 80;
   const f = b.ru8();
   v.move = f & 7; v.alive = (f >> 3) & 1; v.grounded = (f >> 4) & 1; v.crouched = (f >> 5) & 1; v.rope = f >> 6;
@@ -526,7 +539,7 @@ function readRemote(b: Buf, v: View): void {
   if (extra & X.FOREIGN) { const worn = b.ru8(); for (let i = 0; i < 6; i++) if (worn & (1 << i)) setOrigin(v, i, b.ru8(), -1); }
   v.on = extra & X.ON ? b.ru8() : 0;
   if (v.move === Move.WALLRUN) v.wallYaw = b.ri16() / ANG;
-  if (v.rope) { v.rx = b.ri16() / POS; v.ry = b.ri16() / POS; v.rz = b.ri16() / POS; }
+  if (v.rope) { b.rspot(place); v.rx = place.x; v.ry = place.y; v.rz = place.z; }
 }
 
 // ---------------------------------------------------------------- client
@@ -753,6 +766,9 @@ export class ClientSession implements PlayerEnv {
     this.team = this.self.team = b.ru8();
     const epoch = b.ru8(), moved = this.epoch !== 0 && epoch !== this.epoch;
     this.epoch = epoch;
+    const ox = b.ri16(), oz = b.ri16();
+    if (ox !== this.originX || oz !== this.originZ) this.shift(ox, oz);
+    b.ranchor();
     if (b.ru8() === this.opId) this.opSeq = -1;
     const r = b.ru8();
     this.rules.shoot = !!(r & 1); this.rules.hurt = !!(r & 2); this.rules.jams = !!(r & 4); this.rules.heat = !!(r & 8);
@@ -812,7 +828,7 @@ export class ClientSession implements PlayerEnv {
       q.mode = b.ru8() - 1;
       if (q.mode < 0) continue;
       q.owner = b.ru8(); q.origin = b.ru8(); q.bit = b.ru16();
-      q.x = b.ri16() / POS; q.y = b.ri16() / POS; q.z = b.ri16() / POS;
+      b.rspot(q);
       if (q.mode === PartMode.SENTRY) q.yaw = b.ri16() / ANG;
     }
     // Reconcile: replay everything the server has not seen yet on top of its state.
@@ -841,6 +857,22 @@ export class ClientSession implements PlayerEnv {
         this.prev.x -= dx; this.prev.y -= dy; this.prev.z -= dz;
       } else { copyState(this.prev, s); this.ex = this.ey = this.ez = 0; }
     }
+  }
+
+  /** The chunk the origin is at. A server that has moved its world says so in every packet; this side follows at once. */
+  originX = 0; originZ = 0;
+  onShift: (dx: number, dz: number) => void = () => {};
+  private shift(ox: number, oz: number): void {
+    const dx = (this.originX - ox) * CHUNK, dz = (this.originZ - oz) * CHUNK;
+    this.originX = ox; this.originZ = oz;
+    if (this.firstSnapshot) { this.onShift(dx, dz); return; }
+    shiftState(this.s, dx, dz); shiftState(this.prev, dx, dz);
+    for (const p of this.seen) { p[0] += dx; p[2] += dz; }
+    for (const r of this.remotes.values()) for (const v of [r.view, ...r.snaps]) { shiftSpot(v, dx, dz); v.rx += dx; v.rz += dz; }
+    for (const q of this.parts) if (q.mode >= 0) shiftSpot(q, dx, dz);
+    for (const e of this.pending) shiftSpot(e, dx, dz);
+    this.seenAt = -1;
+    this.onShift(dx, dz);
   }
 
   /** Release remote events when the world being drawn reaches them; hits by or on us show at once. */
