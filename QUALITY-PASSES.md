@@ -1,6 +1,6 @@
 # Deadweight quality passes (run one after every slice)
 
-After each slice from 11 to 14 is merged, run one quality pass before the next slice starts. Slice 15 is the big final one. Copy this prompt into a build session, with the slice number filled in.
+After each slice from 11 on is merged (11 to 14, then 16 to 19), run one quality pass before the next slice starts. Slice 15 was the big optimisation pass; the passes after Slices 16 to 19 also run the headless four-bot Short trip on both tracks and check the first download has not grown. Team for 16 on: Opus 5.6 lead and builders, Sonnet 5.6 for menial work, Haiku 5.5 testers who never edit. Copy this prompt into a build session, with the slice number filled in.
 
 ```
 Read DONT-TOUCH.md, then QUALITY-PASSES.md, then the Slice N part of log.md and PLAYTEST.md. Run the quality pass for Slice N as QUALITY-PASSES.md describes. Branch quality-N from main. No new features.

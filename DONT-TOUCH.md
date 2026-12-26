@@ -2,9 +2,9 @@
 
 **AI agents: read this, do not edit or delete it.** Only Josef changes it (or asks a planning chat to). Day-to-day state goes in `log.md`, build choices in `decision.md`.
 
-Last updated: 26 Dec 2026 (Slices 8 to 10 merged into `main`; quality passes and Slices 11 to 15 planned; tone line rewritten).
+Last updated: 26 Dec 2026 afternoon (everything up to Slice 16 Stages 1 and 2 merged into `main`; the truck slowed down; Slices 17 to 19 planned).
 
-**Reading order for agents:** where sections disagree, the later section wins. "Plan from 26 Dec" at the bottom overrides everything above it, including "Plan from 25 Dec evening". Do not read `HANDOFF.md`, `PLAN.md`, the Slice 2 to 6 prompts or `SLICE-7-8-IDEAS.md`: they are history.
+**Reading order for agents:** where sections disagree, the later section wins. "Plan from 26 Dec afternoon" at the very bottom overrides everything above it, then "Plan from 26 Dec", then "Plan from 25 Dec evening". `continuation.md` is a build agent's handoff note: where it and a slice prompt differ, the prompt wins. Do not read `HANDOFF.md`, `PLAN.md`, the Slice 2 to 6 prompts or `SLICE-7-8-IDEAS.md`: they are history.
 
 ## 1. What the game is
 - A grounded modern military shooter in the browser. The players are slim combat robots in grounded SEAL kit in a fictional desert country (later also a ruined, fictional European-style country), against generic human militia. Usually outnumbered.
@@ -166,14 +166,7 @@ Two-tab play (the worker host arrives in Slice 4); lobby and join by code; WebRT
 ## Plan from 26 Dec (agreed with Josef after his first playtest; overrides anything above)
 
 ### State
-State on 26 Dec 2026, 07:30 UTC (from the build agents' reports and a check on the merged code; not yet played by people):
-- `main` holds Slices 4 to 10. Slices 8 to 10 were merged from branch `slice-7` (only `log.md` clashed; both halves kept).
-- Checked on the merged code: typecheck clean; 223 Node tests, all pass when each file runs alone (two timing tests can fail when files run in parallel on a slow machine); 8 of 8 server tests pass.
-- Not yet measured: a zombie room on the real Lighthouse box. Keep `ROOMS=2` there until Slice 11's stress test says otherwise.
-- Slice 10 built all 12 ultimates in one go instead of perfecting two first; quality pass A fixes that.
-- The 40 MB limit is nearly full (39 MB) before the new robot art and the Slice 13 maps: from Slice 11 on it counts the first download only, with the rest streamed.
-
-**Next, in order:** play Slices 8 to 10 with friends and write what breaks in `PLAYTEST.md`; run `QUALITY-PASS-A.md`; then Slice 11, a quality pass (`QUALITY-PASSES.md`), Slice 12, a pass, and so on to Slice 15.
+Moved to "Plan from 26 Dec afternoon" at the bottom.
 
 ### Agreed from the playtest
 - **Cover** is GTA-style on `T`: snap onto any wall angle, run to cover, slide along it, lean at edges, pop out, vault, with animations; the AI uses the same rule.
@@ -216,4 +209,38 @@ State on 26 Dec 2026, 07:30 UTC (from the build agents' reports and a check on t
 ## 9. Starting a new chat
 Planning chat, paste: "Read DONT-TOUCH.md, log.md and decision.md in my Deadweight folder. Here is what I think of the last slice: ... Plan the next pass. Don't build until I say."
 
-Build session (Opus 5.6 or Sonnet 5.6, Medium), paste: "Read DONT-TOUCH.md, then the next step in its “Next, in order” list (a SLICE-n-PROMPT.md or a quality pass) in my Deadweight folder, check log.md for what is built, and do it."
+Build session (Opus 5.6), paste: "Read DONT-TOUCH.md, then the next step in its “Next, in order” list (a SLICE-n-PROMPT.md or a quality pass) in my Deadweight folder, check log.md for what is built, and do it."
+
+## Plan from 26 Dec afternoon (agreed with Josef; overrides anything above)
+
+### State
+State on 26 Dec 2026, 13:40 UTC (from the build agents' reports and a check on the merged code; nobody has played Slices 11 to 16 with friends yet):
+- `main` holds everything up to Slice 16 Stages 1 and 2: quality pass A, Slices 11 to 15 with a quality pass after each, the post-Slice 15 gameplay and speed pass, and Slice 16 Stages 1 and 2. All went in by fast-forward from branch `slice-16`, so nothing clashed.
+- Checked on the merged code: typecheck clean; 8 of 8 server tests pass; every shared test passes except one, `driving.test.ts` "the automatic box runs through all gears and back without stalling", broken by the 250 km/h retune. Slice 16 Stage 2b fixes it.
+- The first download is at the 40 MB limit (30.6 MB gzipped). From now on new art streams with the region packs and the first download must not grow.
+- Keep `ROOMS=2` on the Lighthouse box until a stress test on that box says otherwise.
+
+**Next, in order:** Slice 16 Stage 2b, 3 and 4 (`SLICE-16-PROMPT.md`, read its amendment at the end); a quality pass (`QUALITY-PASSES.md`); Slice 17; a pass; Slice 18; a pass; Slice 19; a pass. Play with friends whenever there is time and write what breaks in `PLAYTEST.md`; the next pass fixes it first.
+
+### Team (Josef, 26 Dec; every slice and pass from Slice 16 on)
+The lead is **Opus 5.6** and alone commits. Builders for the main work are **Opus 5.6** (Sim owns `shared/` and `server/`, Client owns `client/src/`). **Sonnet 5.6** builders take only menial work (wiring assets, tables, test boilerplate, renames, docs). **Haiku 5.5** testers never edit code: they run the checks, play the production build in real Chromium with real input, measure and report. Gemini Neon agents only if Josef says so.
+
+### Agreed on 26 Dec afternoon
+- **The truck is slow, unreliable and comically broken.** This overturns the 250 km/h truck from Slice 16 Stage 2. Healthy top speed about 95 to 100 km/h, an overclock burst to about 120 km/h for a few seconds, a damaged engine near 70. It always gets you there, but never cleanly: warnings before every fault, then backfires, stalls, a bonnet that pops open, bits that fall off and can be bolted back, a horn that sticks, a gearbox that jams. Run lengths keep their times by changing leg lengths, never by speeding the truck up.
+- **Tow rope:** grapple the tow ring under the tailgate and get towed behind the truck, steering a little with `W`, `A`, `S`, `D` like a water-skier, shooting one-handed.
+- **Landmarks** (one every 5 to 8 km, near versions of the far silhouettes plus new ones), **flare roadblocks** (ram through or stop, clear and loot), **noise draws the dead** (engine, horn, backfires, guns, the searchlight, flares).
+- **From the build agent's list, kept:** warnings before breakdowns, headlights that break one at a time, road flares, climbers on the windscreen, magnet looting from the moving truck, bonnet-up repairs, callouts while carrying the heavy battery.
+- **Truck modules** (source art in `art/truck/`, viewer `art/truck/viewer/deadweight-truck.html`): searchlight, shock cage and ram plough first (Slice 17); the two-robot cannon (Thumper), harpoon reel and arm socket next, with the man-sling as a prototype behind a flag (Slice 18). The loader must keep node transforms, parents and extras for the moving parts.
+- **Planning-chat additions** (Josef asked for more on the plate): real asset streaming and an `npm run size` check (Slice 16), a headless four-bot full Short trip in every gate (harness built in Slice 16), two new fusions, the Howler and the Tailgater, and a guided first drive (both Slice 19).
+
+### Decided against (26 Dec)
+- Drafting behind the other truck, percentage perks per seat, more limb-as-a-truck-part tricks, a new cab radio or cassette deck (the Slice 12 radio stays as built), and an end-of-run telemetry recap.
+- Fire stacks as their own module: only the top-tier look of the flame thrower.
+- From the modelling notes, still out: wrecking ball on the crane, rail guns or lasers, oil slick.
+
+### Slices from 26 Dec afternoon
+- **Slice 16, rest** (`SLICE-16-PROMPT.md` and its amendment): Stage 2b slows the truck and fixes the failing gearbox test; Stage 3 gas and power stations with the two-robot heavy battery carry and carry callouts; Stage 4 real asset streaming, then rich surroundings and hero landmarks sculpted in Sculta 3D; the four-bot trip harness.
+- **Slice 17, the wreck** (`SLICE-17-PROMPT.md`): the module loader; warnings and comic faults kept in truck state; bonnet-up repairs; noise that draws the dead; moving lights, breakable headlights, road flares; searchlight, shock cage, ram plough; save v7.
+- **Slice 18, hanging on** (`SLICE-18-PROMPT.md`): the tow rope on the existing grapple, a rope solver for everything else; harpoon reel; magnet looting from the moving truck; Thumper; arm socket; man-sling prototype; save v8.
+- **Slice 19, the road fights back** (`SLICE-19-PROMPT.md`): flare roadblocks, climbers on the windscreen, the Howler and the Tailgater, the guided first drive, a balance pass of the whole road.
+

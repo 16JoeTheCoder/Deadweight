@@ -1,0 +1,19 @@
+<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Deadweight truck modules</title>
+<meta name="claude:search" content="A 3D viewer of upgrade modules for a game pickup truck. Turn each module around, see it on the truck or alone, play its moving parts, and read how it would play.">
+<style>
+:root{--bg:#14120f;--panel:#1d1a16;--line:#39332a;--ink:#e8e0d0;--mute:#a2988a;--hot:#d98a2b}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.5 ui-sans-serif,system-ui,sans-serif;height:100vh;display:grid;grid-template:auto 1fr/340px 1fr;overflow:hidden}
+header{grid-column:1/-1;display:flex;flex-wrap:wrap;gap:6px;padding:8px 12px;border-bottom:1px solid var(--line);align-items:center}
+header b{font:600 13px ui-monospace,monospace;letter-spacing:.12em;margin-right:10px;color:var(--hot)}
+button{background:var(--panel);color:var(--ink);border:1px solid var(--line);border-radius:3px;padding:5px 10px;font:inherit;cursor:pointer}
+button[aria-pressed=true]{border-color:var(--hot);color:var(--hot)}
+aside{grid-row:2;overflow:auto;padding:14px;border-right:1px solid var(--line)}
+h1{font-size:19px;margin:0 0 2px}h2{font-size:14px;margin:18px 0 4px;color:var(--hot)}.m{color:var(--mute);font:12px ui-monospace,monospace}p{margin:8px 0}
+#view{grid-row:2;min-width:0;min-height:0;position:relative}canvas{display:block}
+#views{position:absolute;right:8px;bottom:8px;display:flex;gap:4px}
+@media(max-width:700px){body{grid-template:auto 55vh 1fr/1fr}aside{grid-row:3;border:0;border-top:1px solid var(--line)}#view{grid-row:2}header b{width:100%}header button{padding:3px 7px;font-size:12px}}
+</style></head><body>
+<header><b>DEADWEIGHT / TRUCK</b><span id="mods" style="display:contents"></span></header>
+<aside id="info"></aside><div id="view"><div id="views"></div></div>
+<script type="application/json" id="data">/*DATA*/</script>
+<script>/*APP*/</script></body></html>

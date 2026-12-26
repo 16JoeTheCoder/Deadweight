@@ -2,6 +2,8 @@
 
 Updated 26 Dec 2026. Never edit or delete `DONT-TOUCH.md`.
 
+**26 Dec afternoon (planning chat):** PRs #15 to #24 and branch `slice-16` (Stages 1 and 2) are now all in `main`. The next step is in `DONT-TOUCH.md` "Plan from 26 Dec afternoon": start with Slice 16 Stage 2b in the amendment at the end of `SLICE-16-PROMPT.md` (the truck is slowed to about 100 km/h; the 250 km/h plan below is overturned). The table below is history.
+
 ## Completed State (Stacked PRs #15–#24 Open — Do NOT Merge or Deploy)
 | Piece | Branch | State |
 |---|---|---|

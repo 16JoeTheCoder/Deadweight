@@ -516,3 +516,9 @@ Branch `slice-15` stacked on `quality-14`.
 - **Verification**: `npm run typecheck` clean, 58/58 shared tests (including new `shared/test/slice16.test.ts`), `npm run test:server` (9/9), `npm run build`, and live Chromium WebGL smoke test (`?mode=open`, `?mode=open&dead=1`, `ERRORS: []`). Stages 3 & 4 (city Gas/Power stations + 2-person co-op heavy battery carry + Sculta 3D Neon 4 High surroundings) remain ready for next session.
 
 
+
+## 26 Dec afternoon: everything merged, the truck slowed, Slices 17 to 19 planned (planning chat, docs and art only)
+- `main` fast-forwarded to `slice-16` (`e32e91b`): quality pass A, Slices 11 to 15 with their quality passes, the post-Slice 15 pass and Slice 16 Stages 1 and 2. No clashes.
+- Checked on the merged code: typecheck clean; server tests 8 of 8; shared tests all pass except `driving.test.ts` "the automatic box runs through all gears and back without stalling" (gear stays at 5 after braking since the 250 km/h retune). Slice 16 Stage 2b fixes it. The game was not run.
+- Josef overturned the 250 km/h truck: about 100 km/h, unreliable and comic. Amendment appended to `SLICE-16-PROMPT.md` (Stage 2b, Stage 3 and 4 changes, team, gates); new `SLICE-17-PROMPT.md`, `SLICE-18-PROMPT.md`, `SLICE-19-PROMPT.md`; `DONT-TOUCH.md` "Plan from 26 Dec afternoon"; `QUALITY-PASSES.md` now covers Slices 16 to 19.
+- Truck module source art added in `art/truck/` (8 modules, near and far GLBs, viewer, notes). Not loaded by the game until Slice 17.

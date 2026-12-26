@@ -1,0 +1,246 @@
+{
+ "scale": 1.18,
+ "modules": [
+  {
+   "id": "thumper",
+   "name": "Thumper",
+   "mount": "GUNPOST (new)",
+   "at": [
+    [
+     0,
+     0.74,
+     -1.55
+    ]
+   ],
+   "near": {
+    "tris": 3748,
+    "bytes": 163376
+   },
+   "nodes": [
+    "base",
+    "yaw",
+    "pitch",
+    "barrel",
+    "breech",
+    "shield",
+    "rack",
+    "shell0",
+    "shell1",
+    "shell2",
+    "shell3",
+    "t2_brake",
+    "t2_tray",
+    "dmg_plate"
+   ],
+   "far": {
+    "tris": 1320,
+    "bytes": 62048
+   }
+  },
+  {
+   "id": "harpoon",
+   "name": "Harpoon reel",
+   "mount": "BUMPER",
+   "at": [
+    [
+     0,
+     0.72,
+     2.5
+    ]
+   ],
+   "near": {
+    "tris": 2252,
+    "bytes": 94100
+   },
+   "nodes": [
+    "base",
+    "drum",
+    "yaw",
+    "spear",
+    "cable",
+    "t2_barbs",
+    "dmg_fray"
+   ],
+   "far": {
+    "tris": 580,
+    "bytes": 27540
+   }
+  },
+  {
+   "id": "plow",
+   "name": "Ram plow",
+   "mount": "BUMPER",
+   "at": [
+    [
+     0,
+     0.72,
+     2.5
+    ]
+   ],
+   "near": {
+    "tris": 1804,
+    "bytes": 78080
+   },
+   "nodes": [
+    "frame",
+    "blade",
+    "ramL",
+    "ramR",
+    "t2_wingL",
+    "t2_wingR",
+    "dmg_gouge"
+   ],
+   "far": {
+    "tris": 616,
+    "bytes": 29084
+   }
+  },
+  {
+   "id": "searchlight",
+   "name": "Searchlight",
+   "mount": "ROOF_F",
+   "at": [
+    [
+     0,
+     1.8,
+     0.1
+    ]
+   ],
+   "near": {
+    "tris": 1808,
+    "bytes": 75312
+   },
+   "nodes": [
+    "base",
+    "yaw",
+    "head",
+    "fx_beam",
+    "t2_twin",
+    "dmg_lens"
+   ],
+   "far": {
+    "tris": 680,
+    "bytes": 30180
+   }
+  },
+  {
+   "id": "shockcage",
+   "name": "Shock cage",
+   "mount": "CAB",
+   "at": [
+    [
+     0,
+     1.4,
+     0.2
+    ]
+   ],
+   "near": {
+    "tris": 4360,
+    "bytes": 170112
+   },
+   "nodes": [
+    "cage",
+    "pack",
+    "charge",
+    "fx_arc",
+    "t2_spikes",
+    "dmg_broken"
+   ],
+   "far": {
+    "tris": 1996,
+    "bytes": 80596
+   }
+  },
+  {
+   "id": "stacks",
+   "name": "Fire stacks",
+   "mount": "LEFT + RIGHT",
+   "at": [
+    [
+     0.94,
+     0.8,
+     0
+    ],
+    [
+     -0.94,
+     0.8,
+     0
+    ]
+   ],
+   "near": {
+    "tris": 2888,
+    "bytes": 138036
+   },
+   "nodes": [
+    "pipe",
+    "flap",
+    "fx_fire",
+    "t2_side",
+    "dmg_split"
+   ],
+   "far": {
+    "tris": 528,
+    "bytes": 24008
+   }
+  },
+  {
+   "id": "armsocket",
+   "name": "Arm socket",
+   "mount": "BED_RR (or BED_RL)",
+   "at": [
+    [
+     0.45,
+     0.76,
+     -2.15
+    ]
+   ],
+   "near": {
+    "tris": 1448,
+    "bytes": 66784
+   },
+   "nodes": [
+    "base",
+    "yaw",
+    "gun",
+    "cables",
+    "fx_arm",
+    "t2_shield",
+    "dmg_spark"
+   ],
+   "far": {
+    "tris": 524,
+    "bytes": 26012
+   }
+  },
+  {
+   "id": "sling",
+   "name": "Man-sling",
+   "mount": "TAIL",
+   "at": [
+    [
+     0,
+     0.85,
+     -2.64
+    ]
+   ],
+   "near": {
+    "tris": 4696,
+    "bytes": 193920
+   },
+   "nodes": [
+    "base",
+    "arm",
+    "springL",
+    "t2_springL",
+    "springR",
+    "t2_springR",
+    "latch",
+    "dmg_bent"
+   ],
+   "far": {
+    "tris": 848,
+    "bytes": 40288
+   }
+  }
+ ]
+}
