@@ -10,6 +10,8 @@ import type { Online } from './online';
 import { icon, safe, ULT_ICONS, type Icon } from './icons';
 import type { LegResult, RoadSetup } from '@shared/road-types';
 import { newRun } from '@shared/run';
+import { Chase, ChaseHud } from './chase';
+import { Fault } from '@shared/fault-kinds';
 import { Marks } from './marks';
 import { Wheel } from './wheel';
 import { LinkKind, Nav } from '@shared/nav';
@@ -18,12 +20,12 @@ import { Land } from '@shared/land';
 import { START, type OpenSpec } from '@shared/open';
 import { Stream } from '@shared/stream';
 import { Bark } from '@shared/ai';
-import { Note, Broke, placeOf, armed as onDuty } from '@shared/contracts';
+import { Note, Broke, placeOf, truckOf, armed as onDuty } from '@shared/contracts';
 import type { Award } from './awards';
 import { Chatter } from './chatter';
 import { CHUNK } from '@shared/frame';
 import { RoadPhase } from '@shared/road-types';
-import { CRADLE, Gear, PLACES, SEATS, SPOTS, Seat, T, TRUCK, TRUCK_SIZE, gearName, onTruck } from '@shared/truck';
+import { CRADLE, Gear, SEATS, SPOTS, Seat, T, TRUCK, TRUCK_SIZE, gearName, onTruck } from '@shared/truck';
 import { OVERCLOCK, REBUILD } from '@shared/fleet';
 import { Ground } from './ground';
 import { HaulView } from './haul-view';
@@ -120,6 +122,10 @@ export class Game {
   private col!: Collider;
   /** Third person when true. */
   third = false;
+  /** The same for the truck: seen from behind it. */
+  outside = false;
+  private readonly chase = new Chase();
+  private readonly chaseHud = new ChaseHud(document.querySelector('#hud')!);
   /** Test camera circling the player: [yaw, pitch, distance]. */
   orbit: [number, number, number] | null = null;
   beside = 0;
@@ -223,7 +229,7 @@ export class Game {
     this.perf.captureFrameTime = true;
     const ring = (w: Wheel): void => { input.onMove = (x, y) => w.point(x, y); input.onScroll = (by) => w.cycle(by); };
     input.onAction = (a) => {
-      if (a === 'camera') this.third = !this.third;
+      if (a === 'camera') { if (this.session.s.seat && placeOf(this.session.s.seat) < CRADLE) this.outside = !this.outside; else this.third = !this.third; }
       else if (a === 'help') hud.toggleHelp();
       else if (this.squad.open && a.startsWith('weapon')) this.squad.choose(a === 'weapon1' ? 1 : a === 'weapon2' ? 2 : 0);
       else if (a === 'command' && this.squad.on && this.bare) input.op(Op.TAKE_OVER);
@@ -480,7 +486,7 @@ export class Game {
     if (this.seatMode) this.cmd.buttons &= ~Btn.USE;
     this.stream?.step(this.session.s.z, this.session.s.z);
     // Behind cover one always looks over the shoulder.
-    if (this.third || this.session.s.cover || this.session.s.cgt > 0) this.cmd.buttons |= Btn.THIRD;
+    if ((this.third && !this.session.s.seat) || this.session.s.cover || this.session.s.cgt > 0) this.cmd.buttons |= Btn.THIRD;
     if (this.session.s.cover === 2 && (this.cmd.buttons & Btn.FIRE) !== 0 && (this.cmd.buttons & Btn.ADS) === 0 && !this.coverHinted) {
       this.coverHinted = true;
       this.say(`Hold ${keyName(settings.binds.aim)} to peek around high cover`, 3.5);
@@ -570,7 +576,7 @@ export class Game {
     this.trucks.floorAt = (x, z) => (this.land ? this.land.height(x, z) : 0);
     this.crowd.col = this.col;
     const heldCrate = s.crates.find((c) => c.live && c.by === s.id);
-    this.trucks.update(s, this.cam, v, (this.cmd.drive & 8) !== 0, dt, this.held && !this.online, settings.graphics === 'high' && !this.third && !this.orbit && !this.fly, settings.graphics === 'low', heldCrate?.up ?? 0);
+    this.trucks.update(s, this.cam, v, (this.cmd.drive & 8) !== 0, dt, this.held && !this.online, settings.graphics === 'high' && !this.third && this.chase.k < 0.3 && !this.orbit && !this.fly, settings.graphics === 'low', heldCrate?.up ?? 0);
     this.crates.update(s.crates, s.mines, this.held && !this.online ? 0 : dt);
     this.batteries.update(s.batteries, this.bodyAt);
     this.me.grip = this.batteries.grip(s.id); this.arms.hauls = s.s.haul > 0;
@@ -582,7 +588,7 @@ export class Game {
     }
     this.crowd.update(s, dt, settings.graphics === 'low');
     const ride = this.trucks.riding(v);
-    this.turnWith(v, ride);
+    this.turnWith(v, ride, real);
     this.moveCamera(v, alpha, real, ride);
     if (this.fly) { const c = this.cam, { camera } = this.stage; Object.assign(c, this.fly); c.roll = 0; camera.position.set(c.x, c.y, c.z); camera.rotation.set(c.pitch, c.yaw, 0); camera.computeWorldMatrix(); }
     else if (!this.orbit) this.elsewhere(away);
@@ -727,12 +733,21 @@ export class Game {
   private pop = 0;
   /** Sitting, the view turns with the truck, and a driver cannot look through their own back. */
   private turned = NaN;
-  private turnWith(v: View, r: Riding | null): void {
+  private turnWith(v: View, r: Riding | null, dt: number): void {
     if (!r) { this.turned = NaN; return; }
     const yaw = Math.atan2(r.axes[6], r.axes[8]), { input } = this;
     if (Number.isFinite(this.turned) && input.script?.yaw === undefined) input.yaw += wrapAngle(yaw - this.turned);
     this.turned = yaw;
-    if (r.place === Seat.DRIVER) { const off = wrapAngle(input.yaw - yaw); input.yaw += clamp(off, -2.3, 2.3) - off; input.pitch = clamp(input.pitch, -1.1, 1.05); }
+    if (r.place === Seat.DRIVER) {
+      const off = wrapAngle(input.yaw - yaw), far = this.outside ? 3.2 : 2.3;
+      input.yaw += clamp(off, -far, far) - off; input.pitch = clamp(input.pitch, -1.1, 1.05);
+      // From outside nobody has to steer the view: it comes back behind the truck by itself.
+      if (this.outside && !input.script) {
+        const back = this.chase.looked(wrapAngle(input.yaw - yaw), input.pitch, dt) > 1.3 && Math.hypot(v.vx, v.vz) > 3 ? 1 - Math.exp(-dt * 2.6) : 0;
+        input.yaw -= wrapAngle(input.yaw - yaw) * back; input.pitch += (0.06 - input.pitch) * back;
+        this.chase.left(wrapAngle(input.yaw - yaw), input.pitch);
+      }
+    }
     v.yaw = input.yaw; v.pitch = input.pitch;
     this.session.carry(v);
   }
@@ -750,13 +765,6 @@ export class Game {
     c.x += a[0] * n.x + a[3] * n.y + a[6] * n.z; c.y += a[1] * n.x + a[4] * n.y + a[7] * n.z; c.z += a[2] * n.x + a[5] * n.y + a[8] * n.z;
     const rel = wrapAngle(v.yaw - Math.atan2(a[6], a[8]));
     if (r.place === Seat.DRIVER) {
-      if (this.third) {
-        // Outside: from behind and above, never below the ground.
-        const d = 6.8, cp = Math.cos(v.pitch * 0.8 + 0.16), y = v.y + 0.5 + Math.sin(v.pitch * 0.8 + 0.16) * d + 1.1;
-        c.x = v.x - a[0] * PLACES[0].x - Math.sin(v.yaw) * cp * d; c.z = v.z - a[2] * PLACES[0].x - Math.cos(v.yaw) * cp * d; c.y = Math.max(y, this.land ? this.land.height(c.x, c.z) + 0.6 : y);
-        c.yaw = v.yaw; c.pitch = v.pitch * 0.8 + 0.12; c.roll = 0; this.boom = 1;
-        return;
-      }
       // Looking round, the head comes along: over the shoulder for reversing, down to the dials.
       const side = Math.sin(rel) * 0.09, down = clamp(v.pitch - 0.2, 0, 0.8) * 0.05;
       c.x += a[0] * side + a[6] * down; c.y += a[1] * side + a[7] * down; c.z += a[2] * side + a[8] * down;
@@ -786,8 +794,12 @@ export class Game {
     c.x = eyeX(v);
     c.y = v.y + eye;
     c.z = eyeZ(v);
+    const t = ride && this.session.truck;
     if (ride) this.seatCamera(v, ride, dt);
-    else if (this.boom > 0.01) {
+    // Whoever takes aim looks along the barrel again.
+    const out = t ? this.chase.update(this.outside && v.alive === 1 && v.ads < 0.3 && !this.session.job, dt, t.now[0], t.now[1], t.now[2], t.now[TRUCK_POSE.VX], t.now[TRUCK_POSE.VX + 2], ride.axes, v.yaw, v.pitch, c, this.col, truckOf(v.seat), (x, z) => (this.land ? this.land.height(x, z) : -1e9)) : (this.chase.k = 0);
+    if (ride) this.boom = Math.max(this.boom, out);
+    if (!ride && this.boom > 0.01) {
       shoulder(this.col, c.x, c.y, c.z, c.yaw, c.pitch, this.boom, v.ads, c, lerp(handOf(was), handOf(s), alpha), COVER.lift * lerp(was.cup, s.cup, alpha));
     }
     // Bob and landing dip belong to the head; from the shoulder they would pull the crosshair off the shot.
@@ -1233,6 +1245,14 @@ export class Game {
         const rig = this.trucks.rigOf(e.other);
         if (e.bits === Rig.FITTED) { rig?.flash(e.value); rig?.weldSparks(e.value, this.fx); snd.play('impact_metal', 0.85, 0.7, e, 35); snd.play('reload_in', 0.7, 0.8, e, 25); if (mine) this.say('Part bolted on'); }
         else if (e.bits === Rig.TAKEN) { snd.play('switch', 0.6, 0.9, e, 18); if (mine) { recordBlueprint(1 << (e.value & 63)); this.say(`Carrying ${upName(e.value)}`); } }
+        else if (e.bits === Rig.BANG) {
+          const q = this.session.trucks.find((o) => o.id === e.other && o.present);
+          snd.play('shotgun_mid', 0.8, 1.35, e, 60); this.fx.puff(e.x, e.y, e.z, 0.7, 5, 1.2);
+          if (q) for (let i = 0; i < 9; i++) this.fx.spawn(Cell.GLOW, true, e.x, e.y, e.z, q.now[TRUCK_POSE.VX] * 0.8 + (Math.random() - 0.5) * 2, 0.4 + Math.random(), q.now[TRUCK_POSE.VX + 2] * 0.8 + (Math.random() - 0.5) * 2, 0.3 + Math.random() * 0.25, -0.4, 0.12 + Math.random() * 0.16, 1, 0.5, 0.14, 0.9, -1, 0.5);
+          if (this.session.truck?.id === e.other) this.shake += 0.35;
+        }
+        else if (e.bits === Rig.THUMP) { snd.play((e.value & 15) === Fault.BONNET ? 'kick' : 'impact_plate', 0.8, (e.value & 15) === Fault.BONNET ? 0.6 : 0.9, e, 30); if (e.value & 16) snd.play('reload_in', 0.6, 0.8, e, 20); if (this.session.truck?.id === e.other) this.shake += 0.25; }
+        else if (e.bits === Rig.FAULT) { if (e.value === Fault.BONNET) snd.play('kick', 0.9, 0.5, e, 40); else if (e.value === Fault.GEARBOX || e.value === Fault.WOBBLE) snd.play('impact_metal', 0.9, 0.5, e, 40); else if (e.value === Fault.ELECTRICS) snd.play('ult_zap', 0.35, 1.5, e, 25); }
         else if (e.bits === Rig.LIFTED) { snd.play(e.value ? 'reload_in' : 'impact_metal', 0.7, e.value ? 0.55 : 0.5, e, 24); }
         else if (e.bits === Rig.POWERED) { snd.play('reload_in', 1, 0.5, e, 40); snd.play('ult_ice', 0.5, 0.7, e, 40); this.fx.spark(e.x, e.y + 0.6, e.z, 22); this.say(`Battery in  +${e.value}`); }
         else if (e.bits === Rig.BOOM) { this.fx.puff(e.x, e.y + 0.5, e.z, Math.max(1.2, e.value * 0.35), 14, 2.5); this.fx.spark(e.x, e.y + 0.5, e.z, 18); snd.play('shotgun_mid', 1, 0.38, e, 90); snd.play('kick', 0.9, 0.4, e, 90); }
@@ -1309,8 +1329,9 @@ export class Game {
     const s = this.session.s, key = `<kbd>${safe(keyName(settings.binds.interact))}</kbd>`, tap = s.offer & 0x7fff, hold = s.offer >>> 16, what = hold & 15, id = (hold >> 4) & 63, seat = (tap >> 4) & 15;
     const line = (i: Icon, text: string, u = -1): string => `<span>${key}${icon(i)}<b>${safe(text)}</b>${u >= 0 ? `<i class="hold" style="--v:${u.toFixed(2)}"></i>` : ''}</span>`;
     const out: string[] = [];
-    if (tap && (tap & 15) === Use.SEAT) out.push(s.seat ? line('exit', 'Get out') : line('road', SEAT_NAMES[seat] ?? 'Get in'));
-    if (s.seat && placeOf(s.seat) < CRADLE && !this.session.job) out.push(line('move', 'Hold: choose seat'));
+    if (tap && (tap & 15) === Use.MEND) out.push(line('hand', FISTS[this.session.trucks.find((q) => q.present && (s.seat ? q.id === truckOf(s.seat) : q.fault && Math.hypot(q.now[0] - s.x, q.now[2] - s.z) < 9))?.fault ?? 0] ?? 'Hit it'));
+    else if (tap && (tap & 15) === Use.SEAT) out.push(s.seat ? line('exit', 'Get out') : line('road', SEAT_NAMES[seat] ?? 'Get in'));
+    if (s.seat && placeOf(s.seat) < CRADLE && !this.session.job) out.push(line('move', 'Hold: choose seat'), `<span><kbd>${safe(keyName(settings.binds.camera))}</kbd>${icon('camera')}<b>${this.outside ? 'Inside' : 'Outside'}</b></span>`);
     else if (hold) out.push(what === Use.MEND ? (id === 10 ? line('arm', 'Hold: plug arm in engine', s.useT) : id === 11 ? line('arm', 'Hold: take arm back', s.useT) : id === OVERCLOCK ? line('power', 'Hold: overclock') : id === REBUILD ? line('head', hold >> 15 ? 'Hold: junk body' : `Hold: rebuild, ${(hold >> 10) * 5} scrap`, s.useT) : id === FIT ? line('repair', (hold >> 10) === PARTS_MOUNT ? 'Hold: install spare parts' : 'Hold: bolt part onto truck', s.useT) : line('repair', `Hold: repair ${(PARTS[id] ?? 'part').toLowerCase()}`)) : what === Use.SWAP ? line('move', `Hold: ${(SEAT_NAMES[id] ?? 'move over').toLowerCase()}`, s.useT) : line('road', 'Hold: heave it over'));
     return out.join('');
   }
@@ -1381,7 +1402,16 @@ export class Game {
       gear: gearName(t.gear), kmh: Math.round(Math.hypot(t.now[TRUCK_POSE.VX], t.now[TRUCK_POSE.VX + 2]) * 3.6), fuel: t.fuel, cell: t.charge,
       stall: t.stall, up: stick && t.gear < Gear.TOP && rev > TRUCK.light - 350, lug: stick && t.gear > Gear.FIRST && rev < 1400, hand: (this.cmd.drive & 8) !== 0,
       hot: t.temp > 108 || t.radiator > 0.33, oil: t.oil < 0.3 || t.sump > 0.33, worn: t.wear > 0.5, flat: t.flat.some((f) => f > 0.33), hurt: t.engine > 0.33 || t.hull < 0.45,
+      fault: t.fault ? SIGNS[t.fault] : null, soon: t.warn,
     } : null;
+    const car = this.chase.k > 0.5 && v.alive === 1 ? c.truck : null, slid = car && Math.hypot(car.now[TRUCK_POSE.VX], car.now[TRUCK_POSE.VX + 2]) > 4 ? wrapAngle(Math.atan2(car.now[TRUCK_POSE.VX], car.now[TRUCK_POSE.VX + 2]) - Math.atan2(car.axes[6], car.axes[8])) * 57.3 : 0;
+    const trouble = c.truck?.fault ? [[SIGNS[c.truck.fault], c.truck.warn ? 'warn soon' : 'bad']] as [Icon, string][] : [];
+    this.chaseHud.update(car ? {
+      gear: gearName(car.gear), kmh: Math.round(Math.hypot(car.now[TRUCK_POSE.VX], car.now[TRUCK_POSE.VX + 2]) * 3.6), rev: car.now[TRUCK_POSE.REV] / TRUCK.limit, due: !!drive?.up, fuel: car.fuel, cell: car.charge, stall: car.stall,
+      drift: Math.abs(slid) > 11 && Math.abs(slid) < 90 ? Math.round(slid / 2) * 2 : 0, driver: !!drive,
+      lamps: [...trouble, ...(car.temp > 108 || car.radiator > 0.33 ? [['heat', 'bad']] : []), ...(car.oil < 0.3 || car.sump > 0.33 ? [['oil', 'bad']] : []), ...(car.engine > 0.33 || car.hull < 0.45 ? [['repair', 'bad']] : []), ...(car.flat.some((f) => f > 0.33) ? [['tyre', 'warn']] : [])] as [Icon, string][],
+    } : null);
+    this.hud.outside = !!car;
     this.hud.update(dt, {
       parts: v.parts, body: this.condition(v), worn: v.alive ? Math.min(1, Math.max(faint(s), s.torsoHurt * 0.7, partState(v.parts, 0) / 3)) : 0, charge: s.charge, mask: v.mask, ammo: ammoOf(s), gun: w, scope: first && w.zoom < 0.6 && v.ads > 0.86, dot: first && w.zoom >= 0.6 && v.ads > 0.8 && this.arms.gun.glass.some((m) => m.isEnabled()), busy: v.act ? (v.act >= Act.CLEAR ? 'Clearing jam' : 'Reloading') : v.jam ? 'Jammed' : s.hot & (1 << v.weapon) ? 'Overheated' : v.heat > 0.7 ? 'Barrel hot' : '', gap: clamp(spread * px * 0.75, 3, 80),
       aiming: (v.ads > 0.6 && this.boom < 0.35) || !v.alive || !!drive, message: this.messageT > 0 ? this.message : '',
@@ -1453,6 +1483,9 @@ export class Game {
   aim(): { yaw: number; pitch: number } { return { yaw: aimYaw(this.session.s), pitch: aimPitch(this.session.s) }; }
 }
 const lookQ = new Quaternion(), lookE = new Vector3(), still = newView(0);
+/** What a fist does about each trouble, and its sign on the dash. */
+const FISTS: Record<number, string> = { [Fault.BONNET]: 'Slam bonnet', [Fault.HORN]: 'Hit horn', [Fault.GEARBOX]: 'Free gears', [Fault.ELECTRICS]: 'Hit dash', [Fault.THROTTLE]: 'Free pedal', [Fault.WOBBLE]: 'Tighten nuts' };
+const SIGNS: readonly Icon[] = ['fault', 'bang', 'power', 'bonnet', 'horn', 'gearbox', 'light', 'pedal', 'nut', 'engine', 'heat', 'oil', 'clutch', 'tyre'];
 const PARTS = ['Engine', 'Radiator', 'Oil sump', 'Clutch', 'Fuel tank', 'Front left wheel', 'Front right wheel', 'Rear left wheel', 'Rear right wheel', 'Truck'], SEAT_NAMES = ['Drive', 'Ride in front', 'Man the gun', 'Ride left', 'Ride right', 'Ride at the back', 'Roof platform'];
 const spinQ = Quaternion.Identity(), hookV = Vector3.Zero(), hookM = Matrix.Identity();
 const sgIn = Vector3.Zero(), sgGrip = Vector3.Zero(), sgWay = Vector3.Zero(), sgGoal = Vector3.Zero(), sgTurn = Quaternion.Identity();

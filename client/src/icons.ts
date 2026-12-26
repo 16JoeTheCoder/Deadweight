@@ -57,6 +57,13 @@ export const ICONS = {
   engine: 'M7 3h8v2.500h-2.500V7H17l2 3h2V8h2v10h-2v-2h-2v4H8l-3-3H3v2H1v-9h2v3h2V7h4.500V5.500H7z',
   radiator: 'M2 4h20v16H2zM5 7v10h2V7zM9 7v10h2V7zM13 7v10h2V7zM17 7v10h2V7zM4 1h5v2H4zM15 21h5v2h-5z',
   clutch: `${DOT(12, 12, 11)}${DOT(12, 12, 7)}${DOT(12, 12, 3)}M11 5.500h2v3h-2zM11 15.500h2v3h-2zM5.500 11h3v2h-3zM15.500 11h3v2h-3z`,
+  // The truck's own troubles
+  horn: 'M1 9h5l9-6v18l-9-6H1zM17 8.500l2-1.500a8 8 0 0 1 0 10l-2-1.500a5.500 5.500 0 0 0 0-7zM20.500 5l2-1.500a13 13 0 0 1 0 17l-2-1.500a10.500 10.500 0 0 0 0-14z',
+  bonnet: 'M2 13L17 2l2 2.500L6 14h16v7H2zM5 16v2h4v-2zM15 16v2h4v-2z',
+  gearbox: 'M4 2h3v8h3.500V2h3v8H17V2h3v11h-6.500v9h-3v-9H4zM16 16l1.500-1.500 2 2 2-2L23 16l-2 2 2 2-1.500 1.500-2-2-2 2L16 20l2-2z',
+  bang: 'M12 0l2.500 6L20 2.500 18.500 9l5.500 1.500-5 3.500 3.500 5.500-6.500-1-1 5.500-4-4.500L6 23l.500-6L0 16l5-4L1 6.500 7.500 7 8 1.500l3 4z',
+  pedal: 'M8 1h8l2 15H6zM9.500 4v2h5V4zM9.200 8v2h5.600V8zM9 12v2h6v-2zM3 18h18v4H3z',
+  nut: `M12 1l9.500 5.500v11L12 23l-9.500-5.500v-11z${DOT(12, 12, 4.8)}`,
   shiftUp: 'M12 3l11 12h-6.500v6h-9v-6H1z', shiftDown: 'M12 21L1 9h6.500V3h9v6H23z',
 } as const;
 export type Icon = keyof typeof ICONS;

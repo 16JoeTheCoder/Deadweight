@@ -18,6 +18,12 @@ export const person = (p: Player): boolean => p.team === 0 && !p.brain && !p.dum
 /** A person with a body to walk about in. */
 const walker = (p: Player): boolean => person(p) && p.s.alive === 1 && !p.s.seat && !isHead(p);
 
+/** Which of two trucks leads: the one somebody is in, then the one further on. An empty one that stands ahead leads nobody. */
+export function ahead(v: Vehicle, than: Vehicle | null): boolean {
+  if (!than) return true;
+  const a = v.seats.some((q) => q >= 0), b = than.seats.some((q) => q >= 0);
+  return a !== b ? a : v.s[T.Z] > than.s[T.Z];
+}
 /** Should a machine driving `v` hold still: a person is on foot beside it. */
 export function awaits(w: World, v: Vehicle): boolean {
   for (const p of w.players) if (walker(p) && Math.hypot(p.s.x - v.s[T.X], p.s.z - v.s[T.Z]) < WAIT) return true;
@@ -104,7 +110,7 @@ export class Crew {
   /** The furthest truck of ours still running. */
   lead(): Vehicle | null {
     let best: Vehicle | null = null;
-    for (const id of this.ids) { const v = this.w.fleet.list[id]; if (v && v.live && !v.s[T.DEAD] && (!best || v.s[T.Z] > best.s[T.Z])) best = v; }
+    for (const id of this.ids) { const v = this.w.fleet.list[id]; if (v && v.live && !v.s[T.DEAD] && ahead(v, best)) best = v; }
     return best;
   }
   tick(): void {

@@ -58,6 +58,7 @@ export class Sound {
     const pulse = (t: number, sharp: number): number => { const c = t * fire, k = Math.floor(c) & 3, u = c - Math.floor(c); return uneven[k] * (Math.exp(-u * sharp) * Math.sin(TAU * u * 1.6) - 0.25 * Math.exp(-u * 3)); };
     put('engine', 0.96, (t) => { hiss += 0.12 * (Math.random() * 2 - 1 - hiss); low += 0.09 * (pulse(t, 5) + 0.18 * Math.sin(TAU * 25 * t) - low); return low * 1.9 + hiss * 0.16; });
     put('engine_load', 0.96, (t) => { hiss += 0.5 * (Math.random() * 2 - 1 - hiss); mid += 0.3 * (pulse(t, 11) - mid); return Math.tanh(mid * 3.2 + hiss * 0.22 * (0.5 + Math.abs(pulse(t, 6)))) * 0.62; });
+    put('horn_on', 1, (t) => Math.tanh(Math.sign(Math.sin(TAU * 392 * t)) * 0.4 + Math.sign(Math.sin(TAU * 311 * t)) * 0.4 + Math.sin(TAU * 784 * t) * 0.3) * 0.5);
     let a = 0, b = 0; put('tyres', 2, () => { a += 0.06 * (Math.random() * 2 - 1 - a); b += 0.25 * (Math.random() * 2 - 1 - b); return a * 2.4 + b * 0.25; });
     let p = 0, w = 0; put('skid', 1.5, (t) => { w += 0.02 * (Math.random() * 2 - 1 - w); p += (TAU * (760 + 900 * w)) / R; b += 0.4 * (Math.random() * 2 - 1 - b); return (Math.sin(p) * 0.35 + Math.sin(p * 1.51 + t) * 0.2) * (0.7 + b) + b * 0.4; });
   }

@@ -569,6 +569,7 @@ function writeTruck(b: Buf, v: Vehicle, news: boolean, garageOpen = false): void
   for (let i = 0; i < MOUNTS; i++) b.u8(v.kit[i]);
   for (let i = 0; i < LOOKS; i++) b.u8(v.looks[i]);
   for (let i = 0; i < HABITS; i++) b.u8(habit(v.habits, i));
+  b.u8(s[T.FAULT] | (s[T.WARN] > 0 ? 16 : 0));
   b.u8((v.radio & 3) | (garageOpen ? 4 : 0) | (v.docked >= 0 ? 8 : 0));
   if (v.docked >= 0) { b.u8(v.docked); b.u8(v.dockMount >= 0 ? v.dockMount : 0); }
 }
@@ -786,7 +787,7 @@ export interface TruckView {
   id: number; kind: number; present: boolean;
   now: Float64Array; axes: Float64Array;
   gear: number; dead: boolean; fire: boolean; stall: boolean; braking: boolean; cranking: boolean;
-  temp: number; hull: number; belt: number; oil: number; fuel: number; wear: number; engine: number; radiator: number; sump: number; tank: number; /** What its battery holds. */ charge: number;
+  temp: number; hull: number; belt: number; oil: number; fuel: number; wear: number; engine: number; radiator: number; sump: number; tank: number; /** What its battery holds. */ charge: number; /** What is going wrong (fault-kinds.ts), and whether it only announces itself yet. */ fault: number; warn: boolean; /** How far it is let go into a drift; known only of the one driven here. */ drift: number;
   flat: Float64Array; bent: Float64Array; sprung: Float64Array; glass: Uint8Array;
   dents: Dent[]; /** Goes up with every new or changed dent. */ marks: number;
   /** Slice 12: fitted upgrade bytes, show-off looks, habit levels (0..3), radio level (0..3), docked player, garage open. */
@@ -802,7 +803,7 @@ export interface MineView { live: boolean; x: number; y: number; z: number; fall
 export const TRUCK_POSE = P;
 const newTruckView = (id: number): TruckView => ({
   id, kind: 0, present: false, now: new Float64Array(POSE), axes: newAxes(), gear: 1, dead: false, fire: false, stall: false, braking: false, cranking: false,
-  temp: 70, hull: 1, belt: 0, oil: 1, fuel: 1, wear: 0, engine: 0, radiator: 0, sump: 0, tank: 0, charge: 1, flat: new Float64Array(4), bent: new Float64Array(4), sprung: new Float64Array(4), glass: new Uint8Array(6), dents: [], marks: 0,
+  temp: 70, hull: 1, belt: 0, oil: 1, fuel: 1, wear: 0, engine: 0, radiator: 0, sump: 0, tank: 0, charge: 1, fault: 0, warn: false, drift: 0, flat: new Float64Array(4), bent: new Float64Array(4), sprung: new Float64Array(4), glass: new Uint8Array(6), dents: [], marks: 0,
   kit: new Uint8Array(MOUNTS), looks: new Uint8Array(LOOKS), habits: new Uint8Array(HABITS), radio: 0, docked: -1, dockMount: -1, garageOpen: false, own: false,
   snaps: Array.from({ length: RING }, () => new Float64Array(POSE)), ticks: new Float64Array(RING).fill(-1), head: -1,
 });
@@ -1368,6 +1369,7 @@ export class ClientSession implements PlayerEnv {
       for (let i = 0; i < MOUNTS; i++) v.kit[i] = b.ru8();
       for (let i = 0; i < LOOKS; i++) v.looks[i] = b.ru8();
       for (let i = 0; i < HABITS; i++) v.habits[i] = b.ru8();
+      const fk = b.ru8(); v.fault = fk & 15; v.warn = (fk & 16) !== 0;
       const rf = b.ru8();
       v.radio = rf & 3;
       v.garageOpen = !!(rf & 4);
@@ -1407,7 +1409,7 @@ export class ClientSession implements PlayerEnv {
         axesOf(n, v.axes);
         const ahead = o[T.VX] * v.axes[6] + o[T.VY] * v.axes[7] + o[T.VZ] * v.axes[8];
         for (let i = 0; i < 4; i++) { const w = W0 + i * WN; n[P.SPRING + i] = lerp(a[w], o[w], alpha); n[P.SLIP + i] = o[w + TW.SPIN] * TRUCK.radius - ahead; v.flat[i] = o[w + TW.FLAT]; }
-        v.gear = o[T.GEAR]; v.stall = o[T.STALL] > 0; v.cranking = o[T.CRANK] > 0; v.temp = o[T.TEMP]; v.oil = o[T.OIL]; v.fuel = o[T.FUEL]; v.charge = o[T.CHARGE]; v.wear = o[T.WEAR];
+        v.gear = o[T.GEAR]; v.stall = o[T.STALL] > 0; v.cranking = o[T.CRANK] > 0; v.temp = o[T.TEMP]; v.oil = o[T.OIL]; v.fuel = o[T.FUEL]; v.charge = o[T.CHARGE]; v.fault = o[T.FAULT]; v.warn = o[T.WARN] > 0; v.drift = o[T.DRIFT]; v.wear = o[T.WEAR];
       } else if (truckAt(v, t, n)) axesOf(n, v.axes);
     }
   }

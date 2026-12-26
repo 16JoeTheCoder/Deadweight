@@ -12,7 +12,8 @@ import {
 } from './truck.ts';
 import { DT, HEAD, TICK_HZ } from './tuning.ts';
 import { HABITS, Habit, LOOKS, MOUNTS, MOUNT_AT, Mount, Up, power, tune, upAt } from './upgrades.ts';
-import { FIT, WORKSHOP, armour } from './workshop.ts';
+import { FIT, THUMP, WORKSHOP, armour } from './workshop.ts';
+import { canThump, thump } from './faults.ts';
 import type { Player, World } from './world.ts';
 
 /** Special Use.MEND part ids for plugging a robot's right arm into a dead engine, and taking it back. */
@@ -563,7 +564,8 @@ export class Fleet implements TruckEnv {
       }
       if (!hold && seat !== Seat.DRIVER && seat !== DOCK_SEAT && fast >= STILL && this.w.mechanics && own.s[T.OC] < 0.9 && !own.s[T.DEAD]) hold = useOf(Use.MEND, OVERCLOCK);
       if (!hold && seat !== DOCK_SEAT && fast < STILL) { const to = this.next(own, seat, p); if (to >= 0) hold = useOf(Use.SWAP, to); }
-      return ((fast < SLOW ? useOf(Use.SEAT, 0) : 0) | (hold << 16)) >>> 0;
+      const tap = canThump(own, p, seat) ? useOf(Use.MEND, THUMP) : fast < SLOW ? useOf(Use.SEAT, 0) : 0;
+      return (tap | (hold << 16)) >>> 0;
     }
     if (!onFoot(s.move) || (machine(p.team) && (isDown(s) || !(s.mask & LimbBit.HEAD)))) return 0;
     // A core at one's feet comes before the truck beside it.
@@ -574,6 +576,7 @@ export class Fleet implements TruckEnv {
       const a = v.axes, x = s.x - v.s[T.X], z = s.z - v.s[T.Z], lx = x * a[0] + z * a[2], lz = x * a[6] + z * a[8], fast = Math.hypot(v.s[T.VX], v.s[T.VZ]);
       if (a[4] < 0.5) return fast < STILL ? (useOf(Use.RIGHT, v.id) << 16) >>> 0 : 0;
       if (fast > SLOW || v.seats.some((id) => { const o = id >= 0 ? this.w.byId(id) : undefined; return o && !allied(o.team, p.team); })) continue;
+      if (canThump(v, p, -1)) return (useOf(Use.MEND, THUMP) | 1 << 15) >>> 0;
       let seat = -1, best = 1.7 * TRUCK_SCALE, part = -1, near = 1.5 * TRUCK_SCALE, fit = 0;
       for (let k = 0; k < SEATS; k++) {
         if (k === Seat.ROOF && power(v.kit, Up.PLATFORM) <= 0) continue;
@@ -628,7 +631,7 @@ export class Fleet implements TruckEnv {
     if (jobs?.jobs.has(p.id)) { if (held && p.held < 0) { jobs.stop(p.id); p.held = 1; s.offer = 0; } else if (!held) p.held = -1; s.useT = 0; return true; }
     if (!held) {
       if (p.wantParts) { if (v && (hold >> 4 & 63) === REBUILD && (hold & 15) === Use.MEND) w.pods?.chosen(v, p.wantParts, p.id); p.wantParts = 0; }
-      if (p.held < 0.3 && tap && v) { if (s.seat) this.leave(p); else this.enter(p, v, (tap >> 4) & 15); }
+      if (p.held < 0.3 && tap && v) { if ((tap & 15) === Use.MEND) { if (canThump(v, p, s.seat ? placeOf(s.seat) : -1)) thump(w, v, p.id); } else if (s.seat) this.leave(p); else this.enter(p, v, (tap >> 4) & 15); }
       p.using = 0; s.useT = 0;
       return true;
     }

@@ -109,7 +109,9 @@ export class Hud {
     this.set(`${k}On`, String(on), () => { this.el[k].hidden = !on; });
     if (on) this.set(k, `${x.toFixed(0)}px,${y.toFixed(0)}px`, () => { this.el[k].style.left = `${x}px`; this.el[k].style.top = `${y}px`; });
   }
-  update(dt: number, s: { /** Two bits of damage per part, words for the body's worst trouble, and how far gone it is (0 to 1). */ parts: number; body: string; worn: number; charge: number; mask: number; ammo: number; gun: WeaponDef; /** Looking through a scope, or a red dot. */ scope: boolean; dot: boolean; busy: string; gap: number; aiming: boolean; message: string; note: string; /** What interact would do, as markup made by the game. */ ask: string; askLow?: boolean; askDim?: boolean; drive?: { gear: string; kmh: number; fuel: number; cell: number; stall: boolean; /** Shift now: the revs are near the light, or the engine lugs. */ up: boolean; lug: boolean; hand: boolean; hot: boolean; oil: boolean; worn: boolean; flat: boolean; hurt: boolean } | null; info: string }): void {
+  /** Seen from outside the truck has a dial of its own (chase.ts). */
+  outside = false;
+  update(dt: number, s: { /** Two bits of damage per part, words for the body's worst trouble, and how far gone it is (0 to 1). */ parts: number; body: string; worn: number; charge: number; mask: number; ammo: number; gun: WeaponDef; /** Looking through a scope, or a red dot. */ scope: boolean; dot: boolean; busy: string; gap: number; aiming: boolean; message: string; note: string; /** What interact would do, as markup made by the game. */ ask: string; askLow?: boolean; askDim?: boolean; drive?: { gear: string; kmh: number; fuel: number; cell: number; stall: boolean; /** Shift now: the revs are near the light, or the engine lugs. */ up: boolean; lug: boolean; hand: boolean; hot: boolean; oil: boolean; worn: boolean; flat: boolean; hurt: boolean; fault: Icon | null; soon: boolean } | null; info: string }): void {
     this.markT -= dt; this.hurtT -= dt; this.fromT -= dt;
     const op = (k: string, v: number) => this.set(`o${k}`, Math.max(0, v).toFixed(2), (t) => { this.el[k].style.opacity = t; });
     this.popT -= dt;
@@ -123,6 +125,7 @@ export class Hud {
       c[0].style.left = `${-g - 9}px`; c[1].style.left = `${g}px`; c[2].style.top = `${-g - 9}px`; c[3].style.top = `${g}px`;
     });
     this.set('driving', String(!!s.drive), () => { this.el.ammo.hidden = !!s.drive; this.el.drive.hidden = !s.drive; });
+    this.set('outside', String(this.outside), () => this.el.drive.classList.toggle('away', this.outside));
     if (s.drive) {
       const d = s.drive, f = Math.max(0, Math.min(1, d.fuel));
       this.set('gear', `${d.gear}/${d.stall}/${d.up}`, () => { this.el.gear.textContent = d.gear; this.el.gear.className = `gear${d.stall ? ' bad' : d.up ? ' due' : ''}`; });
@@ -137,9 +140,9 @@ export class Hud {
       this.set('fuel', `${f.toFixed(2)}/${f < 0.15}`, () => { this.el.fuel.classList.toggle('low', f < 0.15); (this.el.fuel.querySelector('.bar div') as HTMLElement).style.transform = `scaleX(${f.toFixed(2)})`; });
       const q = Math.max(0, Math.min(1, d.cell));
       this.set('cell', q.toFixed(2), () => { const e = this.el.drive.querySelector('.charge') as HTMLElement; e.classList.toggle('low', q < 0.2); (e.querySelector('.bar div') as HTMLElement).style.transform = `scaleX(${q.toFixed(2)})`; });
-      const lamps: [boolean, Icon, boolean][] = [[d.stall, 'power', true], [d.hot, 'heat', true], [d.oil, 'oil', true], [d.hurt, 'repair', true], [d.worn, 'part', false], [d.flat, 'tyre', false], [d.hand, 'brake', false]];
-      const lk = lamps.map(([on]) => Number(on)).join('');
-      this.set('lamps', lk, () => { this.el.lamps.innerHTML = lamps.filter(([on]) => on).map(([, i, bad]) => icon(i, bad ? 'bad' : 'warn')).join(''); });
+      const lamps: [boolean, Icon, boolean][] = [[!!d.fault, d.fault ?? 'fault', !d.soon], [d.stall, 'power', true], [d.hot, 'heat', true], [d.oil, 'oil', true], [d.hurt, 'repair', true], [d.worn, 'part', false], [d.flat, 'tyre', false], [d.hand, 'brake', false]];
+      const lk = lamps.map(([on]) => Number(on)).join('') + (d.fault ?? '') + d.soon;
+      this.set('lamps', lk, () => { this.el.lamps.innerHTML = lamps.filter(([on]) => on).map(([, i, bad], k) => icon(i, bad ? 'bad' : k === 0 && d.fault ? 'warn soon' : 'warn')).join(''); });
     } else this.set('ammo', `${s.ammo}/${s.gun.name}${s.gun.mag}/${s.busy}`, () => {
       const [b, , t] = this.el.ammo.children as unknown as HTMLElement[], w = s.gun;
       b.textContent = String(s.ammo);
