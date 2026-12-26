@@ -1,5 +1,5 @@
 // Skirmish: your machines and a fireteam against waves of people, with a locker to go back to.
-import { Ev, FIRETEAM, Kit, Op, Upgrade, allied } from './contracts.ts';
+import { Ev, FIRETEAM, Kit, Op, Upgrade, allied, isOrder } from './contracts.ts';
 import { PRESETS, STOCK, encode, loadout, type Loadout } from './gunsmith.ts';
 import { nextSeed, rand } from './math.ts';
 import { Nav } from './nav.ts';
@@ -46,7 +46,7 @@ export class Skirmish {
     for (let i = 0; i < FRIENDS; i++) this.squads[0].add(w.add(0, this.beside(me.spawn, i)), this.nav, 0.85);
     for (let i = 0; i < FIRETEAM_SIZE; i++) this.squads[1].add(w.add(FIRETEAM, this.beside(me.spawn, i + FRIENDS)), this.nav, 0.7);
     for (const q of this.squads.slice(0, 2)) q.order(w, Op.ORDER_FOLLOW, 0, 0, 0, -1, me);
-    w.onOp = (p, op, arg) => { if (op >= Op.ORDER_MOVE && op <= Op.ORDER_RECOVER) command(w, this.squads.slice(0, 2), p, op, arg); };
+    w.onOp = (p, op, arg) => { if (isOrder(op)) command(w, this.squads.slice(0, 2), p, op, arg); };
     this.tell();
   }
   private barred = 0;
@@ -124,7 +124,7 @@ export class Skirmish {
     const { w } = this;
     if (this.phase < Phase.WON) this.returns();
     for (const q of this.squads) q.update(w);
-    this.squads[0].keepUp(); this.squads[1].keepUp();
+    this.squads[0].keepUp(this.w); this.squads[1].keepUp(this.w);
     if (this.phase >= Phase.WON) return;
     if (this.phase !== Phase.FIGHT) {
       const before = Math.ceil(this.timer);

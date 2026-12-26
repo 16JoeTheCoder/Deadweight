@@ -7,8 +7,8 @@ import { LinkKind, PathQuery, arrived, steer, type CoverPoint, type Nav } from '
 import { ammoOf, isDown } from './player.ts';
 import { eyeX, eyeZ } from './poses.ts';
 import { In, Out, Tactics, brainFor, type Brain } from './tactics.ts';
-import { BODY, COMBAT, DT, FOES, TICK_HZ } from './tuning.ts';
-import { PartMode, type Player, type World } from './world.ts';
+import { BODY, COMBAT, DT, FOES, MOVE, TICK_HZ } from './tuning.ts';
+import { PartMode, type Part, type Player, type World } from './world.ts';
 import { isHead } from './arsenal.ts';
 
 export const Bark = {
@@ -382,6 +382,22 @@ export class Mind {
 
   /** A friend whose head lies about, or who has shut down. */
   fetch = -1;
+  /** Something to go and get for a player: a loose part, or a thing that is picked up by standing on it. */
+  job: { x: number; y: number; z: number; part: Part | null; to: Player } | null = null;
+  private bring(w: World, c: Cmd): number {
+    const s = this.p.s, j = this.job!, q = j.part;
+    if (q) { if (!q.live || q.mode !== PartMode.REST && q.mode !== PartMode.LOOSE) { this.job = null; return 0; } j.x = q.x; j.y = q.y; j.z = q.z; }
+    const dx = j.x - s.x, dz = j.z - s.z, d = Math.hypot(dx, dz);
+    if (d < (q ? 1.5 : 0.9) && Math.abs(j.y - s.y) < 1.6) {
+      this.walking = false; this.job = null;
+      // Thrown so that it lands at the feet of whoever asked.
+      if (q) { const o = j.to.s, tx = o.x - q.x, tz = o.z - q.z, l = Math.hypot(tx, tz) || 1, T = 0.4 + l * 0.03, k = Math.max(0, l - 1) / l / T; q.mode = PartMode.LOOSE; q.vx = tx * k; q.vz = tz * k; q.vy = (o.y - q.y) / T - 0.5 * MOVE.gravity * T; q.changed = w.tick; c.yaw = this.yaw = Math.atan2(tx, tz); }
+      this.bark(w, Bark.ARRIVED, 2);
+      return 0;
+    }
+    if (!this.walking || Math.hypot(this.gx - j.x, this.gz - j.z) > 1.5) { this.leaveCover(); if (!this.goTo(j.x, j.y, j.z)) { this.job = null; this.bark(w, Bark.CANNOT, 2); return 0; } }
+    return 1;
+  }
   /** A scrap hunter's way out, and how far off a marksman likes to stay. */
   exit: { x: number; y: number; z: number } | null = null;
   far = 0;
@@ -433,7 +449,7 @@ export class Mind {
     this.pinned = Math.max(0, this.pinned - DT * 0.35);
     this.listen(w);
     if ((w.tick + p.id) % LOOK === 0) { this.look(w); this.pick(w); }
-    const busy = this.fetch >= 0 && !(this.target >= 0 && this.known[this.target].visible) ? this.errand(w, c) : s.gear & Kit.HUNTER && this.pinned < 0.6 ? this.scavenge(w, c) : 0;
+    const busy = this.fetch >= 0 && !(this.target >= 0 && this.known[this.target].visible) ? this.errand(w, c) : this.job ? this.bring(w, c) : s.gear & Kit.HUNTER && this.pinned < 0.6 ? this.scavenge(w, c) : 0;
     if (busy === 2) return;
     if (w.tick >= this.decideAt && !this.rooted && !busy) this.decide(w);
     if (this.path.state === 1) this.path.step(120);

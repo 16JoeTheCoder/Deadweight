@@ -6,7 +6,7 @@ import { Road } from './road.ts';
 import { command } from './squad.ts';
 import { newRun } from './run.ts';
 import { Skirmish } from './skirmish.ts';
-import { LIMB_NAMES, LimbBit, Move, Op } from './contracts.ts';
+import { LIMB_NAMES, LimbBit, Move, Op, isOrder } from './contracts.ts';
 import type { Level } from './collide.ts';
 import { COMPOUND } from './compound.ts';
 import { Mind } from './ai.ts';
@@ -101,7 +101,7 @@ export class Match {
       const setup = o.road ?? { mode: 'road', heat: 0, crew: newRun(o.leg!.seed, []).crew, contract: null, nicknames: {} };
       this.road = new Road(w, me, leg, setup, (o.seed ?? o.leg!.seed) + o.leg!.node * 7919);
       this.host.road = this.road.view;
-      w.onOp = this.orders((p, op, arg) => { if (op >= Op.ORDER_MOVE && op <= Op.ORDER_RECOVER) command(w, this.road!.squads.slice(0, 1), p, op, arg); });
+      w.onOp = this.orders((p, op, arg) => { if (isOrder(op)) command(w, this.road!.squads.slice(0, 1), p, op, arg); });
     } else if (o.mode !== 'sandbox') level.dummies.forEach((d, i) => w.add(1, d, Brains.dummy(i === 2), true));
     if (o.online) this.seats();
   }

@@ -60,6 +60,8 @@ export class Road implements Extra {
     if (friends) for (const c of setup.crew.slice(1)) if (c.state !== 'lost') { const p = w.add(0, this.beside(leg.start, this.crew.length)); this.board(p, c); this.squads[0].add(p, this.nav, MATES); }
     if (setup.mode === 'holdout') for (let i = 0; i < 3; i++) { const p = w.add(0, this.beside(leg.start, this.crew.length)); this.crew.push(p); this.squads[0].add(p, this.nav, MATES); }
     this.squads[0].followed = me;
+    this.squads[0].doors = leg.doors;
+    this.squads[0].things = () => leg.loot.filter((_, i) => this.view.loot & (1 << i));
     for (const m of this.squads[0].minds) { m.role = Role.FOLLOW; m.leash = 9; }
     // Heads that wait for a body ride in the player's bag, as many as fit.
     for (let i = 1; i < this.crew.length; i++) if (setup.crew.find((c) => c.slot === this.slotOf(this.crew[i]))?.state === 'head') { w.arsenal.pop(this.crew[i], this.crew[i].id, 0, 0, 0); w.arsenal.lift(me, this.crew[i]); }
@@ -475,7 +477,7 @@ export class Road implements Extra {
   // ---------------------------------------------------------------- the clock
 
   /** Before the world steps. */
-  tick(): void { for (const q of this.squads) q.update(this.w); this.squads[0].keepUp(); }
+  tick(): void { for (const q of this.squads) q.update(this.w); this.squads[0].keepUp(this.w); }
   /** After everybody has moved. */
   step(): void {
     if (!this.lent) this.dress();

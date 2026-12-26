@@ -98,7 +98,11 @@ export const Op = {
   EMOTE_1: 7, EMOTE_2: 8, EMOTE_3: 9, EMOTE_4: 10, PING: 11, REBUILD: 12, THROW_HEAD: 13, SENTRY: 14, TAKE_OVER: 15, LIGHT: 16, GIVE_UP: 17,
   ORDER_MOVE: 20, ORDER_HOLD: 21, ORDER_FOLLOW: 22, ORDER_COVER: 23, ORDER_SUPPRESS: 24, ORDER_FLANK: 25,
   ORDER_BREACH: 26, ORDER_GRAPPLE: 27, ORDER_REGROUP: 28, ORDER_RECOVER: 29,
+  /** What these mean depends on what you look at: see `command` in squad.ts. */
+  ORDER_ATTACK: 30, ORDER_FETCH: 31,
 } as const;
+
+export const isOrder = (op: number): boolean => op >= Op.ORDER_MOVE && op <= Op.ORDER_FETCH;
 
 /** One tick of player intent. Angles are already quantised by `quantiseCmd`, so client and server agree. */
 export interface Cmd {

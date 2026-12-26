@@ -9,8 +9,8 @@ import { Wheel } from './wheel';
 
 /** Clockwise from the top: going there, fighting there, staying, and coming back. */
 const ORDERS: [number, Icon, string][] = [
-  [Op.ORDER_MOVE, 'move', 'Go'], [Op.ORDER_BREACH, 'breach', 'Breach'], [Op.ORDER_FLANK, 'flank', 'Flank'], [Op.ORDER_SUPPRESS, 'suppress', 'Suppress'],
-  [Op.ORDER_FOLLOW, 'follow', 'Follow'], [Op.ORDER_RECOVER, 'recover', 'Recover'], [Op.ORDER_HOLD, 'hold', 'Hold'], [Op.ORDER_COVER, 'cover', 'Cover'],
+  [Op.ORDER_MOVE, 'move', 'Go'], [Op.ORDER_ATTACK, 'breach', 'Attack'], [Op.ORDER_COVER, 'cover', 'Cover'],
+  [Op.ORDER_FOLLOW, 'follow', 'Follow'], [Op.ORDER_HOLD, 'hold', 'Hold'], [Op.ORDER_FETCH, 'recover', 'Fetch'],
 ];
 /** Who an order is for. */
 const WHO: Icon[] = ['follow', 'chassis', 'people'];
@@ -80,7 +80,7 @@ export class SquadHud {
     let { pick } = this.wheel;
     if (pick < 0) {
       if (now - this.at > 0.25) return null;
-      const again = now - this.tapped < 0.7, op = again ? Op.ORDER_FOLLOW : foe ? Op.ORDER_SUPPRESS : Op.ORDER_MOVE;
+      const again = now - this.tapped < 0.7, op = again ? Op.ORDER_FOLLOW : foe ? Op.ORDER_ATTACK : Op.ORDER_MOVE;
       this.tapped = again ? -9 : now;
       pick = ORDERS.findIndex(([o]) => o === op);
     }
