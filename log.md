@@ -346,7 +346,7 @@ Breaks the game:
 - B3 fixed. In Dead Road nobody took an empty wheel while people rode [Dead 30m room, stay at the gun].
 - B4 fixed. No ultimate was ever drawn: a second `case Ev.NOTE` could not be reached [any mode, key 4].
 - B5 fixed. Cores, feeding, repair answers and overclock could not be reached with any key; the question pack was never loaded in play.
-- B6 open. Long Haul: encounters, regions, places and the Giant are numbers only, nothing is drawn; bullets cannot hurt the Giant; its place is in the wrong coordinates after 1 km.
+- B6 fixed. Long Haul: encounters, regions, places and the Giant are numbers only, nothing is drawn; bullets cannot hurt the Giant; its place is in the wrong coordinates after 1 km.
 - B7 fixed. Long Haul had no crew, and losing the truck did not end the run.
 - B8 fixed. Shots at the dead gave no sign of a hit or a kill.
 - B9 fixed. A core was lost with the torso and wiped when put back on one's feet.
@@ -359,6 +359,10 @@ Looks bad:
 
 Feels bad:
 - F1 hint added. With gears by hand, holding W stays in first or second at 40 km/h until the engine boils.
+- B11 fixed. Whoever died in an open-road mode came back at the start of the road, kilometres behind the truck, and the whole road between was built in one tick (up to 385 ms). Trips stalled for ever. Now they come back at the truck, in a seat if it is moving.
+- B12 fixed. On any hill the dead took the ground for a wall and ran sideways, so most of a horde circled 50 to 120 m off.
+- B13 fixed. A machine rider whose gun jammed once never fired again; nobody mended a dead truck with no person about; a driver waited for ever behind an empty wreck.
+- F4 fixed. 80 km/h through the dead was free. Each body at speed now costs radiator and a little speed, glass cracks, leapers may land on the truck. Without anybody doing anything the Long Haul breaks down first after 11 to 17 minutes and goes on; short trips and Dead Road can still be won.
 - F2 fixed. Few of the dead come near a moving truck.
 - F3 fixed. A runner within about 4 m of the truck's middle dies, even beside or behind it.
 

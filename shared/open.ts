@@ -55,7 +55,7 @@ export class Open {
     this.stream.step(startZ - w.originZ * CHUNK - 40, startZ - w.originZ * CHUNK + 40);
     w.edge = 1e9; w.depth = -400; w.freeGuns = false;
     const count = Math.max(1, Math.min(2, spec.trucks || 1));
-    const friendlyIds: number[] = [];
+    const friendlyIds = this.friendly;
     for (let i = 0; i < count; i++) {
       const z = startZ - i * APART, x = this.stream.road.x(z);
       const lx = x - w.originX * CHUNK, lz = z - w.originZ * CHUNK;
@@ -77,6 +77,23 @@ export class Open {
       this.trip = spec.trip ? new OpenTrip(w, land, this.stream.road, length, friendlyIds, { checkpoint: spec.checkpoint }) : null;
     }
   }
+  private readonly gone = new Set<number>();
+  private readonly friendly: number[] = [];
+  /** A new body stands beside the truck, never back at the start of the road; if the truck is driving, in it. */
+  private comeBack(): void {
+    const { w } = this;
+    let v: Vehicle | null = null;
+    for (const q of w.fleet.list) if (q.live && !q.s[T.DEAD] && this.friendly.includes(q.id) && (!v || q.s[T.Z] > v.s[T.Z])) v = q;
+    if (!v) return;
+    for (const p of w.players) {
+      if (p.team !== 0) continue;
+      if (!p.s.alive) this.gone.add(p.id);
+      else if (this.gone.delete(p.id) && !p.s.seat && Math.hypot(v.s[T.VX], v.s[T.VZ]) > 3) { const k = v.seats.findIndex((s) => s < 0); if (k >= 0) w.fleet.enter(p, v, k); }
+      const side = p.id & 1 ? 2.6 : -2.6, back = (p.id % 3) * 1.3;
+      p.spawn.x = v.s[T.X] + v.axes[0] * side - v.axes[6] * back; p.spawn.z = v.s[T.Z] + v.axes[2] * side - v.axes[8] * back;
+      p.spawn.y = this.land.height(p.spawn.x, p.spawn.z) + 0.1; p.spawn.yaw = Math.atan2(v.axes[6], v.axes[8]);
+    }
+  }
   /** Before the world's own tick. */
   tick(): void {
     const { w, land } = this;
@@ -91,6 +108,7 @@ export class Open {
         land.origin(w.originX, w.originZ);
       }
     }
+    this.comeBack();
     this.trip?.tick();
     this.dead?.tick();
     this.haul?.tick();

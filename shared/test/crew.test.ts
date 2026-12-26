@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import { Match } from '../match.ts';
 import { RoadPhase } from '../road-types.ts';
 import { Seat, T } from '../truck.ts';
-import { placeOf } from '../contracts.ts';
+import { Broke, placeOf } from '../contracts.ts';
 
 const link = { send() {}, receive: () => null };
 const match = (open: object): Match => new Match({ mode: 'open', rttMs: 0, lossPct: 0, bots: 0, rules: { hurt: false }, tuning: {}, online: true, open: { seed: 7, trucks: 1, length: 'short', trip: true, ...open } } as never);
@@ -30,6 +30,26 @@ for (const [name, more] of Object.entries(modes)) {
     assert.ok(placeOf(b.player.s.seat) >= 0);
   });
 }
+const run = (m: Match, s: number): void => { for (let i = 0; i < s * 60; i++) m.tick(); };
+test('whoever dies far down the road comes back at the truck, never at the start', () => {
+  const m = match({}), w = m.world, me = m.attach(link, 0).player, v = w.fleet.list[0];
+  if (!me.s.seat || placeOf(me.s.seat) === Seat.DRIVER) w.fleet.enter(me, v, v.seats.findIndex((s, k) => k > 0 && s < 0));
+  run(m, 40);
+  const bot = w.players.find((p) => p.brain && p.team === 0 && placeOf(p.s.seat) !== Seat.DRIVER)!;
+  assert.ok(v.s[T.Z] + w.originZ * 128 > 400, 'the truck is well away');
+  w.kill(bot, bot.id);
+  run(m, 5);
+  assert.ok(bot.s.alive); assert.ok(bot.s.seat, 'back aboard a moving truck');
+  assert.ok(Math.hypot(bot.spawn.x - v.s[T.X], bot.spawn.z - v.s[T.Z]) < 8);
+});
+test('riders clear a jammed gun and mend a dead engine by themselves', () => {
+  const m = match({ haul: true }), w = m.world; m.attach(link, 0);
+  run(m, 5);
+  const v = w.fleet.list[0], bot = w.players.find((p) => p.brain && placeOf(p.s.seat) > Seat.GUNNER)!;
+  bot.s.jam = 1; w.fleet.setPart(v, Broke.ENGINE, 1);
+  run(m, 90);
+  assert.equal(bot.s.jam & 1, 0); assert.ok(w.fleet.state(v, Broke.ENGINE) < 0.94, 'it runs again');
+});
 test('haul: losing the truck ends the run', () => {
   const m = match({ length: 'long', haul: true });
   m.attach(link, 0); m.world.fleet.list[0].s[T.DEAD] = 1;
