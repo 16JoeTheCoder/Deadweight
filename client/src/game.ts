@@ -859,6 +859,11 @@ export class Game {
       const px = v.x - b.x[i], pz = v.z - b.z[i], l = dx * dx + dz * dz || 1e-9, t = clamp((px * dx + pz * dz) / l, 0, 1), y = b.y[i] + dy * t - v.y;
       if (t <= maxT && y > 0 && y < v.height && (px - dx * t) ** 2 + (pz - dz * t) ** 2 < 0.055) return true;
     }
+    for (const v of this.session.zombies) {
+      if (!v.present) continue;
+      const px = v.x - b.x[i], pz = v.z - b.z[i], l = dx * dx + dz * dz || 1e-9, t = clamp((px * dx + pz * dz) / l, 0, 1), y = b.y[i] + dy * t - (this.land ? this.land.height(v.x, v.z) : v.y);
+      if (t <= maxT && y > 0 && y < 1.8 && (px - dx * t) ** 2 + (pz - dz * t) ** 2 < 0.09) return true;
+    }
     return false;
   };
   private readonly hitWall = (i: number, x: number, y: number, z: number, nx: number, ny: number, nz: number, brush: number): void => {
