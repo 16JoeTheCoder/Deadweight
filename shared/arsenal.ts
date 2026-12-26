@@ -49,7 +49,7 @@ export class Arsenal {
     p.integrity[0] = Math.min(p.integrity[0], HEAD.strength);
     s.mask = LimbBit.HEAD; s.foreign = s.from0 = s.from1 = 0;
     s.move = Move.HEAD; s.height = HEAD.height; s.eye = HEAD.eye;
-    s.grounded = s.crouched = s.stun = s.rope = s.cover = s.peek = s.lean = s.reloadT = s.act = s.ads = s.sprintT = s.switchT = 0;
+    s.grounded = s.crouched = s.stun = s.rope = s.cover = s.cgt = s.peek = s.lean = s.reloadT = s.act = s.ads = s.sprintT = s.switchT = 0;
     s.gear &= Upgrade.OPTICS;
     s.recalling = 0; s.magHeld = -1; s.fluid = 1; s.power = 100; s.respawnT = 0; s.on = 0; s.load = 0; s.useT = 0;
     p.using = 0;
@@ -144,7 +144,7 @@ export class Arsenal {
     const q = w.detach(p, LimbBit.ARM_R, 1);
     if (!q) return;
     q.mode = PartMode.SENTRY; q.x = x; q.z = z; q.y = w.floor(x, s.y + 0.6, z) + SENTRY.height;
-    q.vx = q.vy = q.vz = 0; q.yaw = s.yaw; q.pitch = 0; q.aimYaw = s.yaw; q.aimPitch = 0; q.weapon = s.weapon; q.ammo = ammo; q.wait = 0.5; q.hp = Math.max(q.hp, SENTRY.strength); q.seen = -1;
+    q.vx = q.vy = q.vz = 0; q.yaw = s.yaw; q.pitch = 0; q.aimYaw = s.yaw; q.aimPitch = 0; q.weapon = s.weapon; q.ammo = ammo; q.wait = SENTRY.unfold; q.hp = Math.max(q.hp, SENTRY.strength); q.seen = -1;
     if (s.weapon === 0) s.ammo0 = 0; else if (s.weapon === 1) s.ammo1 = 0; else s.ammo2 = 0;
   }
   private guard(q: Part): void {

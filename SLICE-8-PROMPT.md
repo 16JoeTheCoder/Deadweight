@@ -66,6 +66,62 @@ Rebase under loss; 30 km with no drift; chunk sets identical on client and serve
 ## Finish
 Update `log.md`, `decision.md` and `SETUP.md` (agentic deployment for Cloudflare and Firebase, plus the Lighthouse room server). Push `slice-8`, open a ready pull request, do not merge or deploy. End with plain text: what is new, the controls, five things to try first, and a ready-to-paste deployment prompt.
 
+# Slice 8 amendment: manual truck (overrides SLICE-8-PROMPT.md where they differ)
+
+Save this at the end of SLICE-8-PROMPT.md and track it in log.md. If any of the truck is already built, revise it rather than building a second one.
+
+## Vehicle state (add to item 5)
+- Gears R, N, 1-5, engine RPM, engine temperature, oil, clutch wear, stalled flag. Deterministic, in `shared/`, replayed in driver prediction.
+- Automatic clutch, no clutch key. Shift near the shift light. Upshifting too early lugs the engine and can stall it. Downshifting too far over-revs and damages it.
+- Hard shifts wear the clutch. A worn clutch slips: revs climb, little push.
+- After a stall, hold W to crank (longer if the engine is damaged).
+
+## Controls
+- Driver only: W throttle, S brake, A/D steer, Q shift down, E shift up, Space handbrake. Reverse: Q down through N to R, or hold S 0.5 s at a standstill.
+- Separate driving key table with its own conflict check. Do not merge into the on-foot keys (existing saves would push Q/E onto Y/U).
+- The command carries the wanted gear and handbrake in a seat byte, flagged by the last spare command bit, so shifts survive packet loss.
+
+## Damage and repair (add to item 11)
+- Parts: engine, radiator, oil, clutch, fuel tank, four tyres. Radiator damage overheats; oil loss damages the engine.
+- A rider repairs only what their seat can reach (hold X).
+
+## Cockpit and glass (add to item 10)
+- First-person cockpit; the wheel turns with steering; rear mirror (low resolution, High only).
+- Dashboard: rev counter with shift light, gear, speed, fuel, temperature, oil, clutch lamp, engine diagram.
+- Windows crack, hole and break, decided by the server. A broken side window leaves a real opening (zombies will reach through it in Slice 9).
+
+## Trucks per squad (replaces "two pickups")
+- 1-4 players: one truck. 5-6 players: two. Bots fill empty seats.
+- If the only truck is destroyed, resume at the last checkpoint.
+- Add a test option that forces two trucks, so truck loss can be tested in two windows.
+
+## Tests
+Gear, stall and clutch behaviour deterministic on replay; shifting correct at 100 ms and 5% loss; old key saves load without rebinding.
+
+# Slice 8 amendment 2: suspension, handling and crash damage
+
+Josef, 26 Dec 2026: "Also make suspension feel real and driving feel realistic. And car needs to be able to take damage. Beaming level. So how to optimize that" (BeamNG level). This adds to the text above; where numbers differ, the budgets here win.
+
+## Driving (in `shared/`, server and prediction alike)
+- The truck is one rigid body with six degrees of freedom, stepped at 240 Hz inside the 60 Hz tick (4 substeps), no allocations.
+- Each wheel has its own spring, damper with different bump and rebound, travel with bump stops, and unsprung bounce; anti-roll bars front and rear. The ground under a wheel comes from one ray per wheel per tick and its plane is reused by the substeps.
+- Tyres: grip rises with slip, peaks, then falls; sideways and lengthways grip share one circle; load, surface (road, sand, gravel, mud, wet) and tyre state change it. Weight transfer, brake dive, squat, lift-off and handbrake slides come out of this, never from scripted effects.
+- Torque curve through gearbox, differential and clutch to the driven wheels; engine braking; rolling and air drag.
+- Forgiving on purpose: light steering help at speed, hard to roll over on flat ground, easy to set back on its wheels.
+
+## Crash damage: exact where it matters, detailed where it shows
+- The server decides. Every impact becomes a dent: where on the body, direction, energy, 8 bytes, sent once in order; at most 32 kept (near ones merge), saved with the truck, replayed for whoever joins late.
+- From dents the server derives what changes driving: bent wheel and pull to one side, broken spring, jammed or lost door, bonnet, bumper, cracked radiator, leaking tank, broken glass and lights. Same parts and repair as in the manual truck amendment.
+- The client crumples the metal: a cage of about 200 points and 800 beams with bend limits (they yield, stay bent, and snap), solved for about 0.3 s after a dent, then asleep. Its shape is written into the vertex buffer only while it moves, so a wreck costs nothing per frame. Panels that tear off become pooled loose pieces.
+- Looks never feed back into the simulation. Two screens show the same dents, not necessarily the same crease.
+- Low graphics: a coarser cage and at most one truck crumpling at a time. Enemy cars far away take the same dents with the far model.
+
+## Budgets
+- Server: all vehicles together under 0.6 ms per tick with 6 vehicles. Client crumpling under 2 ms per frame while it happens, zero when asleep. Dent traffic zero between crashes.
+
+## Tests
+- Same input, same path and same dents on replay; prediction with 100 ms and 5% loss without visible corrections when driving, braking and landing from a jump; dents survive save, load and late joining; a truck at rest on a slope does not creep or jitter; speed, braking distance and turning circle within set ranges; the budgets above measured.
+
 ## Amendment, 26 Dec 2026: the manual truck (overrides the rest of this prompt where they differ)
 Track it in `log.md` under "Slice 8 progress". If part of the truck is already built, revise it rather than building a second one. Slice 9 (zombies) builds on all of this.
 

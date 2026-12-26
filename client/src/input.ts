@@ -6,7 +6,7 @@ import { MOVE, WEAPONS } from '@shared/tuning';
 import { ACTION_LIST, settings, type Action } from './settings';
 
 const HOLD: Partial<Record<Action, number>> = {
-  jump: Btn.JUMP, sprint: Btn.SPRINT, slide: Btn.SLIDE, grapple: Btn.GRAPPLE, magnet: Btn.MAGNET, kick: Btn.KICK, reload: Btn.RELOAD, fire: Btn.FIRE, aim: Btn.ADS, interact: Btn.USE,
+  jump: Btn.JUMP, sprint: Btn.SPRINT, slide: Btn.SLIDE, grapple: Btn.GRAPPLE, magnet: Btn.MAGNET, kick: Btn.KICK, reload: Btn.RELOAD, fire: Btn.FIRE, aim: Btn.ADS, interact: Btn.USE, cover: Btn.COVER,
 };
 const LOOK = 0.0022;
 
@@ -71,7 +71,10 @@ export class Input {
   }
   /** Some embedded pages refuse the lock; dragging still turns the view there. */
   lock(): void { try { void Promise.resolve(this.canvas.requestPointerLock()).catch(() => undefined); } catch { /* not supported */ } }
-  clear(): void { if (this.down.has('command')) this.onLetGo('command'); this.down.clear(); this.tapped = 0; this.ops.length = 0; }
+  holding(a: Action): boolean { return this.down.has(a); }
+  /** Everything let go at once, without doing what letting go would do. */
+  onClear = (): void => {};
+  clear(): void { this.onClear(); this.down.clear(); this.tapped = 0; this.ops.length = 0; }
 
   private press(code: string): void {
     for (const a of ACTION_LIST) {

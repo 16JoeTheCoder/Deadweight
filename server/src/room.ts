@@ -1,8 +1,8 @@
 // A room: up to six people, a code to get in, and whatever they are playing. Knows nothing of sockets or threads.
-import { randomBytes, randomInt } from 'node:crypto';
+import { createHash, randomBytes, randomInt } from 'node:crypto';
 import { ROOM, ROOM_MODES, cleanName, type FromRoom, type RoomMode, type RoomState, type Seat, type Start, type ToRoom } from '../../shared/lobby.ts';
 import type { MatchOptions } from '../../shared/match.ts';
-import { answer, choices, depart, enlist, finishLeg, load, newRun, setupFor, work } from '../../shared/run.ts';
+import { answer, choices, depart, enlist, finishLeg, load, newRun, save, setupFor, work } from '../../shared/run.ts';
 import type { LegResult, RunState } from '../../shared/road-types.ts';
 
 /** Somebody's connection. */
@@ -12,7 +12,11 @@ export interface Fight { join(seat: number, fresh: boolean): void; gone(seat: nu
 export interface FightEvents { out(seat: number, data: Uint8Array): void; who(bodies: number[]): void; over(result: LegResult | null, won: boolean, wave: number, progress: number): void; crash(): void }
 export type StartFight = (options: MatchOptions, gen: number, seats: number[], on: FightEvents) => Fight;
 
-interface Person extends Seat { key: string; line: Line | null; away: number }
+/** `lock`: a hash of the key its owner holds; the key itself is not kept. */
+interface Person extends Seat { lock: string; line: Line | null; away: number }
+/** A room as written to disk. A fight is never in it: what is there instead is the truck before it. */
+export interface Saved { v: 1; mode: RoomMode; host: number; run: string; news: string; cut: boolean; seats: ({ name: string; lock: string } | null)[] }
+const hash = (key: string): string => createHash('sha256').update(key).digest('hex');
 /** Rooms one address may have. */
 const OWN = 2;
 /** Minutes a seat waits for its owner, and an empty room for anybody. */
@@ -32,6 +36,10 @@ export class Room {
   private start: Start | null = null;
   private bodies: number[] = [];
   private gen = 0;
+  /** The run as it was at the last truck, while a leg is being driven. */
+  private before = '';
+  /** Something worth writing down has changed. */
+  onChange: () => void = () => {};
   emptyAt: number;
   /** Address it was made from. */
   maker = '';
@@ -40,22 +48,38 @@ export class Room {
   constructor(code: string, begin: StartFight, clock: () => number = Date.now) { this.code = code; this.begin = begin; this.clock = clock; this.emptyAt = clock(); }
 
   get people(): number { return this.seats.filter((p) => p?.here).length; }
+  /** For the disk. */
+  get saved(): Saved {
+    const run = this.phase === 'play' ? this.before : this.run ? save(this.run) : '';
+    return { v: 1, mode: this.mode, host: this.host, run, news: this.phase === 'play' ? '' : this.news, cut: this.phase === 'play', seats: this.seats.map((p) => p && { name: p.name, lock: p.lock }) };
+  }
+  /** Back from the disk: at the truck or in the lobby, everybody still on their way. False when it makes no sense. */
+  restore(s: Saved): boolean {
+    if (s?.v !== 1 || !ROOM_MODES.includes(s.mode) || !Array.isArray(s.seats) || s.seats.length !== ROOM.most || typeof s.run !== 'string') return false;
+    const now = this.clock(), run = s.run ? load(s.run) : null;
+    s.seats.forEach((p, i) => { this.seats[i] = p && typeof p.lock === 'string' && /^[0-9a-f]{64}$/.test(p.lock) ? { name: cleanName(p.name), ready: false, here: false, lock: p.lock, line: null, away: now } : null; });
+    this.mode = s.mode; this.host = Number.isInteger(s.host) && this.seats[s.host] ? s.host : 0; this.emptyAt = now;
+    if (run?.phase === 'truck') { this.run = run; this.phase = 'truck'; this.news = s.cut ? 'The server was restarted. Back at the last truck' : String(s.news ?? '').slice(0, 200); }
+    return true;
+  }
   get playing(): boolean { return this.fight !== null; }
   /** Nobody has been here for a while. */
   get stale(): boolean { return this.people === 0 && this.clock() - this.emptyAt > EMPTY; }
 
   /** Take a seat: your own again if the key fits, else a free one. -1 when full. */
   enter(line: Line, name: string, key = ''): number {
-    let i = key ? this.seats.findIndex((p) => p?.key === key) : -1;
+    const lock = key && hash(key);
+    let i = lock ? this.seats.findIndex((p) => p?.lock === lock) : -1;
     const fresh = i < 0;
     if (i >= 0) { const p = this.seats[i]!; if (p.line && p.line !== line) p.line.drop(); p.line = line; p.here = true; p.name = cleanName(name); }
     else {
       i = this.seats.indexOf(null);
       if (i < 0) { i = this.seats.findIndex((p) => p && !p.here); if (i < 0) return -1; }
-      this.seats[i] = { name: cleanName(name), ready: false, here: true, key: randomBytes(12).toString('hex'), line, away: 0 };
+      key = randomBytes(12).toString('hex');
+      this.seats[i] = { name: cleanName(name), ready: false, here: true, lock: hash(key), line, away: 0 };
     }
     if (!this.seats[this.host]?.here) this.host = i;
-    line.say({ t: 'seat', seat: i, key: this.seats[i]!.key, code: this.code });
+    line.say({ t: 'seat', seat: i, key, code: this.code });
     if (this.run && this.phase === 'truck') enlist(this.run, i + 1);
     this.tell();
     if (this.fight && this.start) { line.say({ t: 'start', start: this.start }); this.fight.join(i, fresh); if (this.bodies.length) line.say({ t: 'who', bodies: this.bodies }); }
@@ -77,7 +101,7 @@ export class Room {
     let some = false;
     this.seats.forEach((p, i) => { if (p && !p.here && this.clock() - p.away > KEEP) { this.seats[i] = null; some = true; } });
     // A fight goes on for a minute without anybody, in case it was only the line.
-    if (this.fight && !this.people && this.clock() - this.emptyAt > 60_000) { this.stop(); if (this.run) this.run.phase = 'truck'; this.phase = this.run ? 'truck' : 'lobby'; }
+    if (this.fight && !this.people && this.clock() - this.emptyAt > 60_000) { this.stop(); if (this.run) this.run.phase = 'truck'; this.phase = this.run ? 'truck' : 'lobby'; this.onChange(); }
     if (some) this.tell();
   }
   close(): void { this.stop(); for (const p of this.seats) p?.line?.drop(); }
@@ -107,7 +131,7 @@ export class Room {
   private go(saved: string): void {
     const seed = randomInt(1, 0xffffffff), many = Math.max(ROOM.fill, this.many);
     if (this.mode === 'road') { this.run = load(saved); if (this.run?.phase !== 'truck') this.run = null; this.run ??= newRun(seed, []); enlist(this.run, this.many); this.news = ''; this.phase = 'truck'; return; }
-    this.run = null;
+    this.run = null; this.before = '';
     if (this.mode === 'skirmish') { this.launch({ mode: 'skirmish', seed }); return; }
     const hold = this.mode === 'holdout', kinds = ['town', 'wadi', 'depot', 'checkpoint'] as const;
     this.launch({ mode: 'road', seed, leg: { seed, node: hold ? 12 : 4, kind: hold ? 'finale' : kinds[seed % 4], act: hold || seed % 2 ? 2 : 1 }, road: { mode: this.mode, heat: 0, crew: newRun(seed, [], many).crew, contract: null, nicknames: {} } });
@@ -117,7 +141,7 @@ export class Room {
     enlist(run, this.many);
     const s = setupFor(run, node);
     if (!s) return;
-    this.node = node;
+    this.node = node; this.before = save(run);
     depart(run);
     this.launch({ mode: 'road', seed: randomInt(1, 1e9), ...s });
   }
@@ -143,11 +167,12 @@ export class Room {
     this.phase = run?.phase === 'truck' ? 'truck' : 'lobby';
     this.all({ t: 'over', result, won: run ? run.won || (won && run.phase === 'truck') : won, wave, progress });
     this.tell();
-    if (this.phase === 'lobby') this.run = null;
+    if (this.phase === 'lobby') { this.run = null; this.onChange(); }
   }
 
-  private all(m: FromRoom): void { for (const p of this.seats) p?.line?.say(m); }
+  all(m: FromRoom): void { for (const p of this.seats) p?.line?.say(m); }
   private tell(): void {
+    this.onChange();
     const seats = this.seats.map((p) => p && { name: p.name, ready: p.ready, here: p.here });
     this.all({ t: 'room', room: { code: this.code, mode: this.mode, host: this.host, seats, phase: this.phase, run: this.run, news: this.news } });
   }
@@ -157,9 +182,20 @@ export class Rooms {
   readonly list = new Map<string, Room>();
   private readonly begin: StartFight;
   readonly most: number;
+  /** Told of every room that changed, and of every one that is gone. */
+  onChange: (r: Room) => void = () => {};
+  onGone: (r: Room) => void = () => {};
   constructor(begin: StartFight, most: number) { this.begin = begin; this.most = most; }
+  private add(code: string): Room { const r = new Room(code, this.begin); r.onChange = () => { if (this.list.get(code) === r) this.onChange(r); }; this.list.set(code, r); return r; }
+  private drop(r: Room): void { r.close(); this.list.delete(r.code); this.onGone(r); }
+  restore(code: string, s: Saved): boolean {
+    if (this.list.size >= this.most || this.list.has(code)) return false;
+    const ok = this.add(code).restore(s);
+    if (!ok) this.list.delete(code);
+    return ok;
+  }
   make(maker = ''): Room | null {
-    const now = Date.now(), empty = (r: Room): boolean => !r.people && now - r.emptyAt > 60_000, drop = (r?: Room): void => { if (r) { r.close(); this.list.delete(r.code); } }, all = () => [...this.list.values()].sort((a, b) => a.emptyAt - b.emptyAt);
+    const now = Date.now(), empty = (r: Room): boolean => !r.people && now - r.emptyAt > 60_000, drop = (r?: Room): void => { if (r) this.drop(r); }, all = () => [...this.list.values()].sort((a, b) => a.emptyAt - b.emptyAt);
     if (maker && all().filter((r) => r.maker === maker).length >= OWN) drop(all().find((r) => r.maker === maker && !r.people));
     if (maker && all().filter((r) => r.maker === maker).length >= OWN) return null;
     // Full: only the room that has stood empty longest goes, and only if its people had time to come back.
@@ -167,10 +203,9 @@ export class Rooms {
     if (this.list.size >= this.most) return null;
     let code = '';
     do code = Array.from({ length: ROOM.code }, () => ROOM.letters[randomInt(ROOM.letters.length)]).join(''); while (this.list.has(code));
-    const r = new Room(code, this.begin);
+    const r = this.add(code);
     r.maker = maker;
-    this.list.set(code, r);
     return r;
   }
-  sweep(): void { for (const [code, r] of this.list) { r.sweep(); if (r.stale) { r.close(); this.list.delete(code); } } }
+  sweep(): void { for (const r of this.list.values()) { r.sweep(); if (r.stale) this.drop(r); } }
 }

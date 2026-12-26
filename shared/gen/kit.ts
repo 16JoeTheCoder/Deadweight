@@ -1,6 +1,6 @@
 // What level blocks are made with: seeded random numbers, boxes that are bit-identical in every browser, and local
 // coordinates that turn by quarters. Nothing here may call Math.sin, cos, hypot or pow.
-import { makeBuilder, type Builder } from '../build.ts';
+import { makeBuilder, type Builder, type Hole } from '../build.ts';
 import { box, type BoxOpts, type Brush, type Mat } from '../collide.ts';
 import { nextSeed, rand } from '../math.ts';
 
@@ -74,10 +74,28 @@ function exactBox(mat: Mat, x: number, y: number, z: number, w: number, h: numbe
 export interface Meta {
   starts: Slot[]; exits: Slot[]; objectives: Slot[]; spawns: Slot[]; lookouts: Slot[]; cameras: Slot[]; droneRoutes: V3[][];
   loot: Slot[]; chassis: Slot[]; stations: Slot[];
+  /** The middle of each doorway into a building, facing in. */
+  doors: Slot[];
 }
 export type SlotKind = Exclude<keyof Meta, 'droneRoutes'>;
-export const newMeta = (): Meta => ({ starts: [], exits: [], objectives: [], spawns: [], lookouts: [], cameras: [], droneRoutes: [], loot: [], chassis: [], stations: [] });
-export interface Out { brushes: Brush[]; anchors: V3[]; meta: Meta }
+export const newMeta = (): Meta => ({ starts: [], exits: [], objectives: [], spawns: [], lookouts: [], cameras: [], droneRoutes: [], loot: [], chassis: [], stations: [], doors: [] });
+/** What a group of brushes stands for, so that the client can draw a car where the rules know three boxes. Rules never read it. */
+export interface Art {
+  kind: string;
+  /** Place, quarter turns and mirror, like `Place`. */
+  x: number; y: number; z: number; q: number; flip: boolean;
+  w: number; h: number; d: number;
+  /** A number whose meaning belongs to the kind. */
+  n: number;
+  tint: number;
+  /** What it is part of. */
+  up: Art | null;
+  holes: Opening[];
+}
+/** A door or window: middle of its foot in the world, and the quarter its outside faces (0 is +z, 1 is +x). `inner` ones join two rooms. */
+export interface Opening { x: number; y: number; z: number; q: number; w: number; h: number; t: number; door: boolean; inner: boolean }
+export type Tagged = Brush & { art?: Art };
+export interface Out { brushes: Tagged[]; anchors: V3[]; meta: Meta; art?: Art | null }
 export const newOut = (): Out => ({ brushes: [], anchors: [], meta: newMeta() });
 /** Mirror in x first, then `q` quarter turns, then a move. */
 export interface Place { x: number; y: number; z: number; q: number; flip: boolean }
@@ -93,7 +111,7 @@ export const TOWN: Look = {
   rock: ['rubble', -0.12], road: ['concrete', -0.95], pave: ['concrete', -0.2], ground: ['rubble', -0.05],
 };
 
-export interface Kit extends Omit<Builder, 'brushes' | 'anchors'> {
+export interface Kit extends Omit<Builder, 'brushes' | 'anchors' | 'wall'> {
   r: Rng; look: Look;
   /** A kit in local coordinates of this one. */
   at(x: number, z: number, q?: number, flip?: boolean, y?: number): Kit;
@@ -103,6 +121,12 @@ export interface Kit extends Omit<Builder, 'brushes' | 'anchors'> {
   ramp(mat: Mat, x: number, y: number, z: number, dir: number, w: number, rise: number, slope?: Slope, t?: number, tint?: number): void;
   slot(kind: SlotKind, x: number, z: number, y?: number, yaw?: number): void;
   route(points: V3[]): void;
+  /** Everything built until the returned function is called belongs to one thing. */
+  tag(kind: string, o?: { x?: number; y?: number; z?: number; q?: number; w?: number; h?: number; d?: number; n?: number; tint?: number }): () => void;
+  /** Notes an opening `at` metres along a wall, `y` its foot. `side` is where its outside lies across the wall, 0 between two rooms. */
+  hole(axis: 'x' | 'z', at: number, across: number, y: number, w: number, h: number, t: number, door: boolean, side: number): void;
+  /** As in the builder; outer walls are those off the middle. */
+  wall(mat: Mat, axis: 'x' | 'z', a: number, b: number, across: number, y: number, h: number, t: number, holes?: Hole[], side?: number): void;
 }
 
 export function makeKit(out: Out, r: Rng, look: Look, p: Place): Kit {
@@ -125,8 +149,31 @@ export function makeKit(out: Out, r: Rng, look: Look, p: Place): Kit {
     out.brushes.push(box(mat, (x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2, x1 - x0, y1 - y0, z1 - z0, { solid: o.solid ?? true, tint: o.tint ?? 0 }));
   };
   const b = makeBuilder(add, (x, y, z) => { out.anchors.push(place(x, y, z)); });
+  const slot: Kit['slot'] = (kind, x, z, y = 0, yaw = 0) => {
+    const c = place(x, y, z);
+    let n = spin(yaw);
+    if (n > 48) n -= 96;
+    out.meta[kind].push({ x: c[0], y: c[1], z: c[2], yaw: Math.round(n * STEP * 1000) / 1000 });
+  };
+  const tag: Kit['tag'] = (kind, o = {}) => {
+    const c = place(o.x ?? 0, o.y ?? 0, o.z ?? 0), up = out.art ?? null, from = out.brushes.length, q = o.q ?? 0;
+    const art: Art = { kind, x: c[0], y: c[1], z: c[2], q: (p.q + (p.flip ? 4 - q : q)) % 4, flip: p.flip, w: o.w ?? 0, h: o.h ?? 0, d: o.d ?? 0, n: o.n ?? 0, tint: o.tint ?? 0, up, holes: [] };
+    out.art = art;
+    return () => { for (let i = from; i < out.brushes.length; i++) out.brushes[i].art ??= art; out.art = up; };
+  };
+  const hole: Kit['hole'] = (axis, at, across, y, w, h, t, door, side) => {
+    const c = axis === 'x' ? place(at, y, across) : place(across, y, at), out3 = axis === 'x' ? (side < 0 ? SOUTH : NORTH) : side < 0 ? WEST : EAST;
+    out.art?.holes.push({ x: c[0], y: c[1], z: c[2], q: spin(out3) / 24, w, h, t, door, inner: !side });
+    if (door && side) { if (axis === 'x') slot('doors', at, across, y, out3 + 48); else slot('doors', across, at, y, out3 + 48); }
+  };
   return {
-    ...b, r, look, loose,
+    ...b, r, look, loose, slot, tag, hole,
+    wall: (mat, axis, a, e, across, y, h, t, holes = [], side = Math.sign(across)) => {
+      b.wall(mat, axis, a, e, across, y, h, t, holes);
+      for (const o of holes) hole(axis, o.at, across, y + o.y0, o.w, o.y1 - o.y0, t, o.y0 < 0.05 && o.y1 > 2.2, side);
+    },
+    crate: (x, y, z, s, yaw) => { const done = tag('crate', { x, y, z, w: s, h: s, d: s }); b.crate(x, y, z, s, yaw); done(); },
+    pole: (x, z, h) => { const done = tag('pole', { x, z, h }); b.pole(x, z, h); done(); },
     at: (x, z, q = 0, flip = false, y = 0) => {
       const [a, c] = map(x, z);
       return makeKit(out, r, look, { x: a, y: p.y + y, z: c, q: (p.q + (p.flip ? 4 - q : q)) % 4, flip: p.flip !== flip });
@@ -136,12 +183,6 @@ export function makeKit(out: Out, r: Rng, look: Look, p: Place): Kit {
       // Middle of the top face, then down half the thickness along its normal.
       const m = place(x, y, z), f = (L / 2) * c - (t / 2) * -s;
       out.brushes.push(exactBox(mat, m[0] + sy * f, m[1] + (L / 2) * s - (t / 2) * c, m[2] + cy * f, cm(w), t, L, [cy, sy], [c, -s], true, tint));
-    },
-    slot: (kind, x, z, y = 0, yaw = 0) => {
-      const c = place(x, y, z);
-      let n = spin(yaw);
-      if (n > 48) n -= 96;
-      out.meta[kind].push({ x: c[0], y: c[1], z: c[2], yaw: Math.round(n * STEP * 1000) / 1000 });
     },
     route: (pts) => { out.meta.droneRoutes.push(pts.map(([x, y, z]) => place(x, y, z))); },
   };

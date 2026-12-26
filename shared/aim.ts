@@ -4,18 +4,18 @@ import { newTrace, type Collider } from './collide.ts';
 import { lerp, segSeg } from './math.ts';
 import { CAPS, eyeX, eyeZ, newCapsules, poseCapsules } from './poses.ts';
 import type { PlayerState } from './player.ts';
-import { AIM } from './tuning.ts';
+import { AIM, COVER } from './tuning.ts';
 
 /** Another living body as the acting player sees it (the server rewinds, the client interpolates). */
 export interface Target {
   id: number; foe: boolean; mass: number;
   x: number; y: number; z: number; vx: number; vy: number; vz: number;
   yaw: number; pitch: number; move: number; height: number; mask: number;
-  cover: number; peek: number; lean: number;
+  cover: number; peek: number; lean: number; cnx: number; cnz: number; cside: number;
 }
 /** Reused list: only the first `n` entries count. */
 export class Targets {
-  readonly list: Target[] = Array.from({ length: 64 }, () => ({ id: 0, foe: false, mass: 90, x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, yaw: 0, pitch: 0, move: 0, height: 1.9, mask: 0, cover: 0, peek: 0, lean: 0 }));
+  readonly list: Target[] = Array.from({ length: 64 }, () => ({ id: 0, foe: false, mass: 90, x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, yaw: 0, pitch: 0, move: 0, height: 1.9, mask: 0, cover: 0, peek: 0, lean: 0, cnx: 0, cnz: 0, cside: 1 }));
   n = 0;
   find(id: number): Target | null {
     for (let i = 0; i < this.n; i++) if (this.list[i].id === id) return this.list[i];
@@ -48,13 +48,15 @@ export function castBody(q: Parameters<typeof poseCapsules>[0], px: number, py: 
   return best;
 }
 
+/** Which shoulder the camera looks over, and how far out: wider while hidden at an edge, to see round it. */
+export const handOf = (s: { csh: number; lean: number; peek: number }): number => s.csh * (1 + (Math.max(0, -s.lean * s.csh) / COVER.tuck) * COVER.swing * (1 - s.peek));
 export interface CamPose { x: number; y: number; z: number }
 const tr = newTrace();
 /** Shoulder camera for an eye position and view direction; `boom` 0 is first person. Pulled in by walls. */
-export function shoulder(col: Collider, x: number, y: number, z: number, yaw: number, pitch: number, boom: number, ads: number, out: CamPose): void {
+export function shoulder(col: Collider, x: number, y: number, z: number, yaw: number, pitch: number, boom: number, ads: number, out: CamPose, hand = 1, lift = 0): void {
   const cp = Math.cos(pitch), fx = Math.sin(yaw) * cp, fy = -Math.sin(pitch), fz = Math.cos(yaw) * cp;
-  const back = lerp(AIM.back, AIM.backAds, ads) * boom, side = lerp(AIM.side, AIM.sideAds, ads) * boom;
-  const dx = -fx * back + Math.cos(yaw) * side, dy = -fy * back + AIM.up * boom, dz = -fz * back - Math.sin(yaw) * side;
+  const back = lerp(AIM.back, AIM.backAds, ads) * boom, side = lerp(AIM.side, AIM.sideAds, ads) * boom * hand;
+  const dx = -fx * back + Math.cos(yaw) * side, dy = -fy * back + (AIM.up + lift) * boom, dz = -fz * back - Math.sin(yaw) * side;
   col.sweep(x, y, z, dx, dy, dz, 0.18, 0, tr);
   out.x = x + dx * tr.t; out.y = y + dy * tr.t; out.z = z + dz * tr.t;
 }
@@ -69,7 +71,7 @@ export function solveAim(s: PlayerState, yaw: number, pitch: number, col: Collid
   const ex = eyeX(s), ey = s.y + s.eye, ez = eyeZ(s);
   let ox = ex, oy = ey, oz = ez;
   if (s.cam > 0) {
-    shoulder(col, ex, ey, ez, yaw, pitch, s.cam, s.ads, cam);
+    shoulder(col, ex, ey, ez, yaw, pitch, s.cam, s.ads, cam, handOf(s), COVER.lift * s.cup);
     // Start level with the eye, so nothing between the camera and the player is picked.
     const lead = (ex - cam.x) * fx + (ey - cam.y) * fy + (ez - cam.z) * fz + 0.3 * s.cam;
     ox = cam.x + fx * lead; oy = cam.y + fy * lead; oz = cam.z + fz * lead;

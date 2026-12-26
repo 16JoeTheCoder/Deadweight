@@ -44,8 +44,9 @@ test('gunfire and drones raise heat; steps of it bring more people once', () => 
   const m = start({ heat: 24 }), r = m.road!, me = r.crew[0], foe = m.world.players.find((p) => p.team === 1)!;
   Object.assign(me.s, { x: foe.s.x + 6, y: foe.s.y, z: foe.s.z });
   m.world.rules.hurt = false;
-  go(m, 12);
-  assert.ok(r.view.heat > 25, `heat ${r.view.heat}`); const n = notes(m);
+  // Read as it goes: a fight writes many events over them.
+  const n: number[] = []; go(m, 12, () => n.push(...notes(m)));
+  assert.ok(r.view.heat > 25, `heat ${r.view.heat}`);
   assert.ok(n.includes(Note.SEEN)); assert.equal(n.filter((k) => k === Note.REINFORCED).length >= 1, true);
 });
 test('a uniform holds from afar, and a machine-like act within sight ends it', () => {

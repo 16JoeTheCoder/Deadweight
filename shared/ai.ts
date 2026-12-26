@@ -1,14 +1,14 @@
 // One fighter's senses, memory and decisions. A mind knows only what it saw, heard or was told,
 // and it acts only by filling in the same command a player sends.
-import { Act, Btn, Ev, Kit, LimbBit, Move, Op, allied, bitIndex, machine, type Cmd } from './contracts.ts';
+import { Act, Btn, Ev, Kit, LimbBit, Move, Op, allied, bitIndex, machine, type Cmd, Rope } from './contracts.ts';
 import { newTrace } from './collide.ts';
 import { clamp, nextSeed, rand, wrapAngle } from './math.ts';
 import { LinkKind, PathQuery, arrived, steer, type CoverPoint, type Nav } from './nav.ts';
 import { ammoOf, isDown } from './player.ts';
 import { eyeX, eyeZ } from './poses.ts';
 import { In, Out, Tactics, brainFor, type Brain } from './tactics.ts';
-import { BODY, COMBAT, DT, FOES, TICK_HZ } from './tuning.ts';
-import { PartMode, type Player, type World } from './world.ts';
+import { BODY, COMBAT, DT, FOES, MOVE, TICK_HZ } from './tuning.ts';
+import { PartMode, type Part, type Player, type World } from './world.ts';
 import { isHead } from './arsenal.ts';
 
 export const Bark = {
@@ -22,6 +22,8 @@ export const Role = { FREE: 0, SUPPRESS: 1, FLANK: 2, ADVANCE: 3, HOLD: 4, FALLB
 const LOOKX = Array.from({ length: 8 }, (_, a) => Math.sin(a * 0.7854)), LOOKZ = Array.from({ length: 8 }, (_, a) => Math.cos(a * 0.7854)), around = newTrace();
 /** Ticks between two looks around. Each mind takes its own turn. */
 const LOOK = 6;
+/** Nobody near and nobody watching: look and decide this many times less often. */
+const DOZE = 4, DOZE_FAR = 60;
 const NEVER = -1e6;
 const sec = (s: number): number => Math.round(s * TICK_HZ);
 
@@ -48,6 +50,8 @@ export class Mind {
   /** Range cut by dust or darkness (1 is a clear day). */
   static sight = 1;
   target = -1;
+  /** What of a machine an enemy shoots at just now: 0 the body, 1 and 2 an arm, 3 and 4 a leg, 5 the head. Picked anew every burst or so. */
+  private spot = 0; private spotAt = 0;
   /** The yardstick for tests: the same eyes and hands, but it stands where it is and shoots. */
   rooted = false;
   /** 0 to 1: how pinned down by near misses. */
@@ -130,13 +134,30 @@ export class Mind {
     return fresh;
   }
 
+  private doze = 1;
+  /** Is anybody about who could tell the difference? People count as watching when they face this way. */
+  private drowse(w: World): void {
+    const s = this.p.s; let foe = Infinity, person = Infinity, seen = this.target >= 0;
+    for (const o of w.players) {
+      if (o === this.p || !o.s.alive) continue;
+      const dx = s.x - o.s.x, dz = s.z - o.s.z, d = Math.hypot(dx, dz);
+      if (!allied(o.team, this.p.team)) foe = Math.min(foe, d);
+      if (o.brain || o.dummy) continue;
+      person = Math.min(person, d);
+      if ((dx * Math.sin(o.s.yaw) + dz * Math.cos(o.s.yaw)) > d * 0.5) seen = true;
+    }
+    this.path.near = person === Infinity ? foe : person;
+    const was = this.doze; this.doze = !seen && Math.min(foe, person) > DOZE_FAR ? DOZE : 1;
+    if (was > this.doze) this.decideAt = Math.min(this.decideAt, w.tick + sec(0.5));
+  }
+
   private look(w: World): void {
     const s = this.p.s, { kind } = this, ex = eyeX(s), ey = s.y + s.eye, ez = eyeZ(s), fx = Math.sin(s.yaw), fz = Math.cos(s.yaw);
     const range = kind.sight * Mind.sight, blind = (s.parts & 3) >= 2 ? 0.5 : 1;
     for (const o of w.players) {
       if (o === this.p || allied(o.team, this.p.team)) continue;
       const k = this.known[o.id], t = o.s;
-      if (o.markedBy >= 0 && allied(o.markedBy, this.p.team) && w.tick - o.marked < LOOK) this.tell(o.id, t.x, t.y, t.z, w.tick, 0.9);
+      if (o.markedBy >= 0 && allied(o.markedBy, this.p.team) && w.tick - o.marked < LOOK * this.doze) this.tell(o.id, t.x, t.y, t.z, w.tick, 0.9);
       if (!t.alive || t.move === Move.CARRIED) {
         // Seeing somebody fall, or having had them in sight: they are no longer a worry.
         if (k.visible || (k.at > NEVER && w.tick - k.at > sec(2) && w.col.clear(ex, ey, ez, t.x, t.y + 0.3, t.z))) { k.at = NEVER; k.aware = 0; }
@@ -157,13 +178,13 @@ export class Mind {
       }
       if (sees > 0) {
         const showy = (t.sinceShot < 0.3 ? 3 : 1) * (Math.hypot(t.vx, t.vz) > 6 ? 1.5 : t.height < 1.5 ? 0.6 : 1);
-        k.aware = Math.min(1, k.aware + (LOOK / TICK_HZ) * sees * showy * kind.quick * this.skill * (o.disguise ? disguised(d) : 1) / (0.12 + (d / kind.sight) * 0.9));
+        k.aware = Math.min(1, k.aware + ((LOOK * this.doze) / TICK_HZ) * sees * showy * kind.quick * this.skill * (o.disguise ? disguised(d) : 1) / (0.12 + (d / kind.sight) * 0.9));
       } else if (w.tick - k.at > sec(2)) k.aware = Math.max(0, k.aware - 0.03);
       const now = sees > 0 && k.aware >= 1;
       if (now) {
         if (!k.visible && w.tick - k.at > sec(6)) this.bark(w, Bark.CONTACT);
         k.x = t.x; k.y = t.y; k.z = t.z; k.vx = t.vx; k.vz = t.vz; k.at = w.tick;
-        k.since += LOOK;
+        k.since += LOOK * this.doze;
       } else k.since = 0;
       k.visible = now;
       if (!now && k.at > NEVER && w.tick - k.at > sec(25)) {
@@ -331,7 +352,7 @@ export class Mind {
 
   private decide(w: World): void {
     const s = this.p.s, k = this.target >= 0 ? this.known[this.target] : null, { role } = this;
-    this.decideAt = w.tick + sec(1.2 + this.rnd());
+    this.decideAt = w.tick + sec(1.2 + this.rnd()) * this.doze;
     this.ponder(w, k);
     const fromPost = this.leash ? Math.hypot(s.x - this.ax, s.z - this.az) : 0;
     if (k) {
@@ -380,6 +401,22 @@ export class Mind {
 
   /** A friend whose head lies about, or who has shut down. */
   fetch = -1;
+  /** Something to go and get for a player: a loose part, or a thing that is picked up by standing on it. */
+  job: { x: number; y: number; z: number; part: Part | null; to: Player } | null = null;
+  private bring(w: World, c: Cmd): number {
+    const s = this.p.s, j = this.job!, q = j.part;
+    if (q) { if (!q.live || q.mode !== PartMode.REST && q.mode !== PartMode.LOOSE) { this.job = null; return 0; } j.x = q.x; j.y = q.y; j.z = q.z; }
+    const dx = j.x - s.x, dz = j.z - s.z, d = Math.hypot(dx, dz);
+    if (d < (q ? 1.5 : 0.9) && Math.abs(j.y - s.y) < 1.6) {
+      this.walking = false; this.job = null;
+      // Thrown so that it lands at the feet of whoever asked.
+      if (q) { const o = j.to.s, tx = o.x - q.x, tz = o.z - q.z, l = Math.hypot(tx, tz) || 1, T = 0.4 + l * 0.03, k = Math.max(0, l - 1) / l / T; q.mode = PartMode.LOOSE; q.vx = tx * k; q.vz = tz * k; q.vy = (o.y - q.y) / T - 0.5 * MOVE.gravity * T; q.changed = w.tick; c.yaw = this.yaw = Math.atan2(tx, tz); }
+      this.bark(w, Bark.ARRIVED, 2);
+      return 0;
+    }
+    if (!this.walking || Math.hypot(this.gx - j.x, this.gz - j.z) > 1.5) { this.leaveCover(); if (!this.goTo(j.x, j.y, j.z)) { this.job = null; this.bark(w, Bark.CANNOT, 2); return 0; } }
+    return 1;
+  }
   /** A scrap hunter's way out, and how far off a marksman likes to stay. */
   exit: { x: number; y: number; z: number } | null = null;
   far = 0;
@@ -426,16 +463,19 @@ export class Mind {
   drive(w: World): void {
     const { p } = this, s = p.s, c = p.cmd;
     c.mx = c.mz = 0; c.buttons = 0; c.op = Op.NONE; c.opArg = 0;
+    const was = s.prev & Btn.COVER;
     if (!s.alive || (this.robot && isDown(s)) || s.move === Move.CARRIED || s.move === Move.HEAD) { c.yaw = s.yaw; c.pitch = s.pitch; if (!s.alive && this.cover >= 0) this.leaveCover(); this.walking = false; this.fetch = -1; if (s.alive && isHead(p) && !s.on) { if ((this.bare += DT) > 45) { c.op = Op.GIVE_UP; this.bare = 0; } } else this.bare = 0; return; }
     this.pinned = Math.max(0, this.pinned - DT * 0.35);
     this.listen(w);
-    if ((w.tick + p.id) % LOOK === 0) { this.look(w); this.pick(w); }
-    const busy = this.fetch >= 0 && !(this.target >= 0 && this.known[this.target].visible) ? this.errand(w, c) : s.gear & Kit.HUNTER && this.pinned < 0.6 ? this.scavenge(w, c) : 0;
+    if ((w.tick + p.id) % LOOK === 0) { this.drowse(w); if (this.doze === 1 || (w.tick + p.id) % (LOOK * DOZE) === 0) { this.look(w); this.pick(w); } }
+    const busy = this.fetch >= 0 && !(this.target >= 0 && this.known[this.target].visible) ? this.errand(w, c) : this.job ? this.bring(w, c) : s.gear & Kit.HUNTER && this.pinned < 0.6 ? this.scavenge(w, c) : 0;
     if (busy === 2) return;
     if (w.tick >= this.decideAt && !this.rooted && !busy) this.decide(w);
-    if (this.path.state === 1) this.path.step(120);
+    if (this.path.state === 1) w.paths.ask(this.path);
 
     const k = this.target >= 0 ? this.known[this.target] : null, sees = !!k?.visible, fresh = !!k && w.tick - k.at < sec(4);
+    // Off the wall before going anywhere.
+    if (this.walking && (s.cover || s.cgt > 0)) { if (!was) c.buttons |= Btn.COVER; c.yaw = this.yaw; c.pitch = this.pitch; return; }
     if (this.follow(w, c)) { this.yaw = c.yaw; this.pitch = c.pitch; return; }
     const cover = this.settled && this.cover >= 0 ? this.nav.covers[this.cover] : null, going = this.mx !== 0 || this.mz !== 0;
 
@@ -447,7 +487,14 @@ export class Mind {
     if (k && (sees || (fresh && (!going || stalk)))) {
       // Once the sights are steady, go for the head.
       const target = w.byId(this.target)!, steady = !this.rooted && k.since > 24 && Math.hypot(k.x - s.x, k.z - s.z) < 30;
-      const h = sees ? (k.head || steady ? target.s.height - 0.13 : target.s.height * 0.66) : 1.25, sx = sees ? eyeX(target.s) - target.s.x : 0, sz = sees ? eyeZ(target.s) - target.s.z : 0;
+      let h = sees ? (k.head || steady ? target.s.height - 0.13 : target.s.height * 0.66) : 1.25, sx = sees ? eyeX(target.s) - target.s.x : 0, sz = sees ? eyeZ(target.s) - target.s.z : 0;
+      // Enemies fight a machine by taking it apart; the player's own squad knows better.
+      if (p.team !== 0 && machine(target.team) && !k.head && sees && target.s.move !== Move.HEAD) {
+        if (w.tick >= this.spotAt) { const r = this.rnd(); this.spotAt = w.tick + sec(0.5 + this.rnd() * 0.6); this.spot = r < 0.6 ? 0 : r < 0.95 ? 1 + Math.floor((r - 0.6) / 0.0875) : 5; }
+        const q = this.spot, tall = target.s.height, side = q === 0 || q === 5 || !(target.s.mask & (2 << q)) ? 0 : q & 1 ? -1 : 1, wide = side * (q < 3 ? 0.27 : 0.13);
+        h = q === 5 ? tall - 0.13 : side && q > 2 ? (target.s.cover ? tall * 0.66 : tall * 0.27) : tall * 0.66;
+        sx += Math.cos(target.s.yaw) * wide; sz -= Math.sin(target.s.yaw) * wide;
+      }
       const dx0 = k.x + sx - eyeX(s), dz0 = k.z + sz - eyeZ(s), far = Math.hypot(dx0, dz0) || 1, age = (w.tick - k.at) * DT, fly = far / p.guns[s.weapon].speed + (sees ? age : 0);
       const dx = dx0 + k.vx * fly, dz = dz0 + k.vz * fly;
       const t = w.tick * DT + p.id * 7.3, calm = 0.35 + 1.9 * Math.exp(-(k.since * DT) / 0.65) * (cover ? 0.45 : 1), move = clamp(Math.hypot(s.vx, s.vz) / 6, 0, 1);
@@ -461,6 +508,7 @@ export class Mind {
     else yaw += Math.sin(w.tick * 0.011 + p.id) * 0.006;
 
     // Tucked behind cover the body must face it.
+    if (cover && !s.cover && s.cgt <= 0 && !was) c.buttons |= Btn.COVER;
     if (cover) {
       const wall = Math.atan2(cover.fx, cover.fz);
       if (!this.out || Math.abs(wrapAngle(yaw - wall)) > 0.75) { if (this.out && k && fresh) { this.leaveCover(); this.decideAt = w.tick; } else { yaw = wall; pitch = 0; } }
@@ -586,7 +634,7 @@ export class Mind {
       this.wasX = s.x; this.wasY = s.y; this.wasZ = s.z;
     }
     const at = path.nodes[this.step], kind = this.step > 0 ? path.kinds[this.step] : LinkKind.WALK;
-    if (kind !== LinkKind.WALK && kind !== LinkKind.STEP) { if (arrived(nav, at, s)) { this.step++; this.tries = 0; } else if (++this.tries > 240) {
+    if (kind !== LinkKind.WALK && kind !== LinkKind.STEP) { if (arrived(nav, at, s)) { this.step++; this.tries = 0; } else if (s.rcd > 0 && kind === LinkKind.GRAPPLE && s.rope === Rope.IDLE ? false : ++this.tries > 300) {
       // This jump or climb does not work out for us: everyone goes another way for a while.
       this.tries = 0; this.stuckTicks += 60;
       (this.side.danger ??= new Float32Array(nav.n))[at] = 60;

@@ -6,7 +6,7 @@ import { COMPOUND } from '../compound.ts';
 import { Collider } from '../collide.ts';
 import { ClientSession, Loopback, ServerHost } from '../net.ts';
 import { newSocket, socket } from '../poses.ts';
-import { DT } from '../tuning.ts';
+import { DT, SENTRY } from '../tuning.ts';
 import { World, newCmd, type Player } from '../world.ts';
 
 const spot = (x: number, z: number, yaw = 0) => ({ x, y: 0.02, z, yaw });
@@ -98,6 +98,25 @@ test('a planted arm shoots what it sees, can be destroyed, and comes home', () =
   run(w, 5); run(w, 5, new Map([[a, { op: Op.SENTRY }]]));
   w.arsenal.hurt(w.arsenal.sentryOf(a)!, foe.id, 999, 0, 0, 0, 0);
   assert.equal(w.arsenal.sentryOf(a), null);
+});
+test('the stand unfolds before the arm shoots, folds before it leaves, and comes home on an arc', () => {
+  const { w, p: [a] } = setup([0, -20]);
+  w.add(1, spot(0, -10));
+  run(w, 5); run(w, 1, new Map([[a, { op: Op.SENTRY }]]));
+  const q = w.arsenal.sentryOf(a)!, t0 = w.tick, full = q.ammo;
+  while (q.ammo === full && w.tick - t0 < 120) run(w, 1);
+  assert.ok((w.tick - t0) * DT >= SENTRY.unfold - 2 * DT, `first shot after ${(w.tick - t0) * DT} s`);
+  a.s.z = -32;
+  const from = q.z, pull = new Map([[a, { buttons: Btn.MAGNET }]]);
+  let up = 0, side = 0, wait = 0;
+  for (let i = 0; i < 240 && q.live; i++) {
+    run(w, 1, pull);
+    if (q.mode === PartMode.RECALL && q.z === from) wait++;
+    if (q.live) { up = Math.max(up, q.y); side = Math.max(side, Math.abs(q.x - a.s.x)); }
+  }
+  assert.ok(a.s.mask & LimbBit.ARM_R, 'home');
+  assert.ok(Math.abs(wait * DT - SENTRY.fold) < 0.05, `folded for ${wait * DT} s`);
+  assert.ok(up > 1.6 && side > 0.5, `rose to ${up}, swung ${side}`);
 });
 test('a shut-down friend is started by a held key, or carried after a tap', () => {
   const { w, p: [a, b] } = setup([0, -19], [0, -18]);

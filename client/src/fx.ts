@@ -94,6 +94,8 @@ export class Effects {
   private readonly ropeV: Float32Array;
   private readonly ropeSegs = 14;
   private readonly stage: Stage;
+  /** A fire or a lamp that stays: it borrows the light of the muzzle flash. */
+  hearth: { x: number; y: number; z: number; power: number } | null = null;
   private flashT = 0;
   /** Low graphics: fewer particles. */
   low = false;
@@ -196,6 +198,12 @@ export class Effects {
   tracer(x: number, y: number, z: number, dx: number, dy: number, dz: number, length: number, width: number, alpha: number): void {
     this.streakQuad(this.glow, x, y, z, dx, dy, dz, length, width, Cell.STREAK, 1, 0.78, 0.45, alpha);
   }
+  /** The magnet's pull: a cold streak. Call each frame. */
+  tow(x: number, y: number, z: number, dx: number, dy: number, dz: number, length: number, width: number, alpha: number): void { this.streakQuad(this.glow, x, y, z, dx, dy, dz, length, width, Cell.STREAK, 0.35, 0.72, 1, alpha); }
+  /** A handful of sparks where metal meets metal. */
+  spark(x: number, y: number, z: number, n: number): void {
+    for (let i = 0; i < n; i++) { const a = Math.random() * 6.28, v = 0.8 + Math.random() * 2.2; this.spawn(Cell.STREAK, true, x, y, z, Math.sin(a) * v, 0.5 + Math.random() * 2, Math.cos(a) * v, 0.006, 0, 0.12 + Math.random() * 0.18, 1, 0.75, 0.4, 0.9, -9, 0.5, 0.03); }
+  }
   private streakQuad(q: Quads, x: number, y: number, z: number, dx: number, dy: number, dz: number, length: number, width: number, cell: number, r: number, g: number, b: number, alpha: number): void {
     const cam = this.stage.camera.position;
     if (q.used >= q.cap) return;
@@ -239,10 +247,12 @@ export class Effects {
   /** A grapple line with a little slack. `taut` 0..1. Call each frame, before update(). */
   line(x0: number, y0: number, z0: number, x1: number, y1: number, z1: number, taut: number): void {
     if (this.ropes >= 8) return;
-    const s = this.ropeSegs, v = this.ropeV, base = this.ropes++ * (s + 1) * 9, len = Math.hypot(x1 - x0, y1 - y0, z1 - z0), t = performance.now() / 1000;
+    const s = this.ropeSegs, v = this.ropeV, base = this.ropes++ * (s + 1) * 9, len = Math.hypot(x1 - x0, y1 - y0, z1 - z0), t = performance.now() / 1000, eye = this.stage.camera.position;
     for (let i = 0; i <= s; i++) {
       const u = i / s, e = Math.sin(u * Math.PI), sag = e * len * 0.05 * (1 - taut), w = e * (1 - taut) * 0.12 * Math.sin(u * 22 - t * 40);
-      const x = x0 + (x1 - x0) * u + w, y = y0 + (y1 - y0) * u - sag, z = z0 + (z1 - z0) * u + w * 0.6, r = 0.013;
+      const x = x0 + (x1 - x0) * u + w, y = y0 + (y1 - y0) * u - sag, z = z0 + (z1 - z0) * u + w * 0.6;
+      // Thin at the hand, and still a line far away.
+      const r = Math.min(0.02, 0.003 + Math.hypot(x - eye.x, y - eye.y, z - eye.z) * 0.0011);
       const o = base + i * 9;
       v[o] = x + r; v[o + 1] = y; v[o + 2] = z; v[o + 3] = x - r * 0.5; v[o + 4] = y + r; v[o + 5] = z + r * 0.5; v[o + 6] = x - r * 0.5; v[o + 7] = y - r * 0.6; v[o + 8] = z - r;
     }
@@ -281,7 +291,9 @@ export class Effects {
     }
     this.ropes = 0;
     this.flashT -= dt;
-    this.stage.flash.intensity = Math.max(0, this.flashT) * 11;
+    const { flash } = this.stage, h = this.hearth;
+    flash.intensity = Math.max(0, this.flashT) * 11; flash.range = 6;
+    if (h && this.flashT <= 0) { flash.position.set(h.x, h.y, h.z); flash.intensity = h.power * 1.1; flash.range = 8; }
   }
   private kill(i: number): void {
     const l = --this.n;

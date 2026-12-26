@@ -5,7 +5,11 @@ import { COMPOUND } from '../compound.ts';
 import { YARD } from '../yard.ts';
 import { nextSeed, rand } from '../math.ts';
 import { LinkKind, Nav, PathQuery, arrived, steer } from '../nav.ts';
+import { Btn } from '../contracts.ts';
+import { copyState, newPlayerState } from '../player.ts';
 import { World, newCmd } from '../world.ts';
+
+const FRESH = newPlayerState();
 
 let seed = 1;
 const rnd = () => { seed = nextSeed(seed); return rand(seed); };
@@ -60,7 +64,8 @@ function walker(level: Level, nav: Nav) {
   const w = new World({ ...level, dummies: [], resupply: undefined }), p = w.add(0, { x: 0, y: 0, z: 0, yaw: 0 }), c = newCmd();
   return {
     put(a: number) { w.respawn(p); Object.assign(p.s, { x: nav.x[a], y: nav.y[a], z: nav.z[a] }); c.buttons = 0; },
-    follow(a: number, b: number, kind: number, ticks = 180) {
+    /** A flight may first have to wait for the winch. */
+    follow(a: number, b: number, kind: number, ticks = kind === LinkKind.GRAPPLE ? 540 : 180) {
       for (let i = 0; i < ticks; i++) {
         steer(nav, a, b, kind, p.s, c);
         w.stepPlayer(p, c, 0);
@@ -129,6 +134,20 @@ LEVELS.forEach(([name, level], v) => test(`${name}: nodes cover the floor`, (t) 
   t.diagnostic(`${all} floor points: ${pc(near)} walk to a node within 1.5 m; from the spawn ${pc(foot)} on foot, ${pc(rope)} with a rope`);
   assert.ok(near / all > 0.98);
   assert.equal(nav.byFoot[nav.nearest(level.spawn.x, level.spawn.y, level.spawn.z)], 1);
+}));
+
+LEVELS.forEach(([name, level], v) => test(`${name}: a press at a cover point takes that cover`, (t) => {
+  const w = new World(level), p = w.add(0, level.spawn), c = newCmd(), all = NAVS[v].covers, step = Math.max(1, Math.floor(all.length / 300));
+  let tried = 0, took = 0;
+  for (let i = 0; i < all.length; i += step) {
+    const k = all[i];
+    copyState(p.s, FRESH); Object.assign(p.s, { x: k.x, y: k.y, z: k.z });
+    c.yaw = Math.atan2(k.fx, k.fz);
+    for (let n = 0; n < 40; n++) { c.buttons = n ? 0 : Btn.COVER; w.stepPlayer(p, c, 0); }
+    tried++; took += Number(p.s.cover === k.kind && Math.hypot(p.s.x - k.x, p.s.z - k.z) < 0.5);
+  }
+  t.diagnostic(`${took} of ${tried}`);
+  assert.ok(took > tried * 0.97, `${took} of ${tried}`);
 }));
 
 LEVELS.forEach(([name, level], v) => test(`${name}: cover points match the player's cover rule`, (t) => {

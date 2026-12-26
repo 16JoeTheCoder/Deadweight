@@ -61,7 +61,7 @@ export class Pose {
   readonly extra: Float32Array;
   private readonly hasExtra: Uint8Array;
   private readonly bindQ: Float32Array;
-  private readonly bindP: Float32Array;
+  readonly bindP: Float32Array;
   private total = 0;
 
   constructor(rig: Rig) {

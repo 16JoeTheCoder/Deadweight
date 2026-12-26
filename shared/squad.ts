@@ -1,14 +1,15 @@
 // Fighters working together: they tell each other what they see, a leader runs plays, and orders from a player override them.
 import { standing } from './arsenal.ts';
 import { isDown } from './player.ts';
-import { FIRETEAM, Move, Op, allied, machine } from './contracts.ts';
+import { FIRETEAM, LimbBit, Move, Op, allied, isPlate, machine } from './contracts.ts';
 import { Bark, Mind, Role, strength, type Command } from './ai.ts';
 import { newAim, solveAim } from './aim.ts';
 import { nextSeed, rand } from './math.ts';
 import { Out, type Brain } from './tactics.ts';
 import type { Nav } from './nav.ts';
 import { DT, TICK_HZ } from './tuning.ts';
-import type { Player, World } from './world.ts';
+import type { Slot } from './gen/kit.ts';
+import { PartMode, type Player, type World } from './world.ts';
 
 export const Play = { NONE: 0, PIN: 1, BOUND: 2, HOLD: 3, FALLBACK: 4, BAIT: 5, RUSH: 6 } as const;
 const PLAYS = 7;
@@ -178,13 +179,20 @@ export class Squad implements Command {
 
   /** Everyone stays round a moving point until told otherwise. */
   followed: Player | null = null;
+  /** Ways into buildings, and things worth fetching just now; whoever makes the level fills them in. */
+  doors: readonly Slot[] = [];
+  things: () => readonly { x: number; y: number; z: number }[] = () => [];
+  /** At a door: first beside it, then in, all together. */
+  private entry: { x: number; y: number; z: number; yaw: number; at: number } | null = null;
   order(w: World, op: number, x: number, y: number, z: number, foe: number, from: Player): void {
     let i = 0;
+    if (op === Op.ORDER_FETCH) { this.get(w, x, z, from); return; }
+    this.entry = null;
     this.followed = op === Op.ORDER_FOLLOW || op === Op.ORDER_REGROUP ? from : null;
     const live = this.minds.filter((m) => m.p.s.alive);
     for (const m of live) {
       const a = (i++ / Math.max(1, live.length)) * 6.283, s = m.p.s;
-      m.holdFire = 0; m.low = false;
+      m.holdFire = 0; m.low = false; m.job = null;
       m.role = Role.HOLD; m.leash = 5; m.ax = x; m.ay = y; m.az = z;
       if (foe >= 0) { const o = w.byId(foe)!.s; m.tell(foe, o.x, o.y, o.z, w.tick, 0.95); }
       switch (op) {
@@ -193,19 +201,54 @@ export class Squad implements Command {
         case Op.ORDER_HOLD: m.ax = s.x; m.ay = s.y; m.az = s.z; break;
         case Op.ORDER_SUPPRESS: m.role = Role.SUPPRESS; m.ax = s.x; m.ay = s.y; m.az = s.z; m.leash = 12; if (foe < 0) this.mark(w, m, x, y, z); break;
         case Op.ORDER_FLANK: m.role = Role.FLANK; m.leash = 0; if (foe < 0) this.mark(w, m, x, y, z); break;
+        // Somebody keeps their heads down while the rest go round.
+        case Op.ORDER_ATTACK: if (live.length > 1 ? i % 2 : Math.hypot(x - s.x, z - s.z) > 25) { m.role = Role.SUPPRESS; m.ax = s.x; m.ay = s.y; m.az = s.z; m.leash = 12; } else { m.role = Role.FLANK; m.leash = 0; } break;
         case Op.ORDER_BREACH: m.role = Role.ADVANCE; m.leash = 6; m.goTo(x + Math.cos(a), y, z + Math.sin(a)); break;
         case Op.ORDER_FOLLOW: m.role = Role.FOLLOW; m.leash = 9; break;
         case Op.ORDER_REGROUP: m.role = Role.FOLLOW; m.leash = 5; m.goTo(from.s.x, from.s.y, from.s.z); break;
         case Op.ORDER_RECOVER: m.role = Role.HOLD; m.ax = s.x; m.ay = s.y; m.az = s.z; m.leash = 8; break;
       }
     }
-    live[0]?.bark(w, op === Op.ORDER_SUPPRESS ? Bark.PINNING : op === Op.ORDER_FLANK ? Bark.FLANKING : op === Op.ORDER_RECOVER ? Bark.RECOVERING : op === Op.ORDER_HOLD ? Bark.HOLDING : Bark.ROGER, 0);
+    live[0]?.bark(w, op === Op.ORDER_SUPPRESS ? Bark.PINNING : op === Op.ORDER_FLANK || op === Op.ORDER_ATTACK ? Bark.FLANKING : op === Op.ORDER_RECOVER ? Bark.RECOVERING : op === Op.ORDER_HOLD ? Bark.HOLDING : Bark.ROGER, 0);
+  }
+  /** Up against the wall on both sides of a door, then through it. */
+  enter(w: World, d: Slot): void {
+    this.followed = null;
+    this.entry = { x: d.x, y: d.y, z: d.z, yaw: d.yaw, at: w.tick + TICK_HZ * 7 };
+    this.file(w, false);
+    this.minds.find((m) => m.p.s.alive)?.bark(w, Bark.ROGER, 0);
+  }
+  private file(w: World, go: boolean): void {
+    const e = this.entry!, fx = Math.sin(e.yaw), fz = Math.cos(e.yaw);
+    let i = 0;
+    for (const m of this.minds) {
+      if (!standing(m.p)) continue;
+      const side = i & 1 ? 1 : -1, row = i++ >> 1, out = go ? 1.6 + row * 1.5 : -0.8, wide = go ? side * 0.9 : side * (1.3 + row * 0.9);
+      m.job = null; m.low = false; m.holdFire = go ? 0 : 6; m.role = go ? Role.ADVANCE : Role.MOVE; m.leash = go ? 7 : 2;
+      m.goTo(m.ax = e.x + fx * out + fz * wide, m.ay = e.y, m.az = e.z + fz * out - fx * wide);
+    }
+    if (go) { this.entry = null; this.say(w, Bark.PUSHING); }
+  }
+  /** The nearest free hand goes for the nearest head, loose part or can of fuel, and the rest carry on. */
+  private get(w: World, x: number, z: number, from: Player): void {
+    const s = from.s, near = (o: { x: number; z: number }) => Math.min(Math.hypot(o.x - x, o.z - z), Math.hypot(o.x - s.x, o.z - s.z)), team = from.team;
+    let best = 60, head = -1, job: Mind['job'] = null;
+    for (const o of w.players) if (o !== from && o.s.alive && !o.s.on && allied(o.team, team) && (o.s.move === Move.HEAD || (machine(o.team) && isDown(o.s))) && near(o.s) < best) { best = near(o.s); head = o.id; }
+    for (const q of w.parts) { const o = w.byId(q.origin); if (q.live && (q.mode === PartMode.REST || q.mode === PartMode.LOOSE) && !isPlate(q.bit) && q.bit !== LimbBit.HEAD && o && allied(o.team, team) && near(q) < best) { best = near(q); head = -1; job = { x: q.x, y: q.y, z: q.z, part: q, to: from }; } }
+    for (const l of this.things()) if (near(l) < best) { best = near(l); head = -1; job = { x: l.x, y: l.y, z: l.z, part: null, to: from }; }
+    const to = head >= 0 ? w.byId(head)!.s : job;
+    let who: Mind | null = null, far = 1e9;
+    if (to) for (const m of this.minds) { const d = Math.hypot(m.p.s.x - to.x, m.p.s.z - to.z); if (standing(m.p) && m.p !== from && m.fetch < 0 && !m.job && d < far) { far = d; who = m; } }
+    if (!who) { this.say(w, Bark.CANNOT); return; }
+    if (head >= 0) who.fetch = head; else who.job = job;
+    who.bark(w, Bark.ROGER, 0);
   }
   /** "Shoot at that place": the nearest enemy to it that anyone has heard of. */
   private mark(w: World, m: Mind, x: number, y: number, z: number): void { m.ox = x; m.oy = y; m.oz = z; m.oddAt = w.tick; }
   /** Keep the leash on whoever is being followed. */
   private pace = 0;
-  keepUp(): void {
+  keepUp(w: World): void {
+    if (this.entry && w.tick % 10 === 0) { const e = this.entry; if (w.tick > e.at || this.minds.every((m) => !standing(m.p) || Math.hypot(m.p.s.x - m.ax, m.p.s.z - m.az) < 1.2)) this.file(w, true); }
     const f = this.followed;
     if (!f) return;
     for (const m of this.minds) { m.ax = f.s.x; m.ay = f.s.y; m.az = f.s.z; }
@@ -233,8 +276,25 @@ export function command(w: World, squads: readonly Squad[], from: Player, op: nu
   // A wall or an enemy in mid-air is not a place to stand: drop to the floor in front of it.
   const back = 0.6 / Math.max(1, Math.hypot(aim.x - s.x, aim.z - s.z)), x = aim.x + (s.x - aim.x) * back, z = aim.z + (s.z - aim.z) * back;
   const foe = aim.who >= 0 && !allied(w.byId(aim.who)!.team, from.team) ? aim.who : -1, y = w.floor(x, aim.y + 0.3, z);
+  // Attack: an enemy is shot at and gone round, a doorway stormed, a high wall climbed; anywhere else is simply charged.
+  let door: Slot | null = null, up: number[] | null = null;
+  if (op === Op.ORDER_ATTACK && foe < 0) {
+    let near = 2.4;
+    for (const d of squads[0]?.doors ?? []) { const l = Math.hypot(d.x - aim.x, d.z - aim.z); if (l < near && Math.abs(aim.y - d.y - 1.2) < 1.8) { near = l; door = d; } }
+    if (!door && aim.y > y + 1.5) up = above(squads[0]?.minds[0]?.nav, aim.x, aim.y, aim.z, y + 2.4);
+    op = up ? Op.ORDER_GRAPPLE : Op.ORDER_BREACH;
+  }
   for (const q of squads) {
     const people = q.minds[0]?.p.team === FIRETEAM;
-    if (group === 0 || (group === 1 && !people) || (group === 2 && people)) q.order(w, op, x, y, z, foe, from);
+    if (group === 0 || (group === 1 && !people) || (group === 2 && people)) { if (door) q.enter(w, door); else if (up) q.order(w, op, up[0], up[1], up[2], foe, from); else q.order(w, op, x, y, z, foe, from); }
   }
+}
+/** The place to stand on top of the wall somebody points at, if there is a way up. */
+function above(nav: Nav | undefined, x: number, y: number, z: number, least: number): number[] | null {
+  if (!nav) return null;
+  for (let k = 0; k < 24; k++) {
+    const r = 0.8 + (k >> 3) * 0.8, a = k * 0.785, n = nav.nearest(x + Math.sin(a) * r, y + 3, z + Math.cos(a) * r);
+    if (n >= 0 && nav.y[n] > least && nav.y[n] < y + 7 && nav.byRope[n]) return [nav.x[n], nav.y[n], nav.z[n]];
+  }
+  return null;
 }

@@ -13,7 +13,7 @@ import { choices, depart, finishLeg, newRun, setupFor } from '@shared/run';
 import type { LegResult, RoadMode } from '@shared/road-types';
 import { STOCK_LOADOUT, decode, partOf, type Build } from '@shared/gunsmith';
 import { PARTS } from '@shared/parts';
-import { NAME, ACTIONS, ACTION_LIST, GRAPPLE_STOCK, bind, canBind, keyName, resetBinds, save, settings, type Action } from './settings';
+import { NAME, ACTIONS, ACTION_LIST, newKeys, toldKeys, GRAPPLE_STOCK, bind, canBind, keyName, resetBinds, save, settings, type Action } from './settings';
 
 /** What there is to play. The road comes first and largest; the last three are for practice. */
 /** Roadsides wide enough for the squad to stand abreast. */
@@ -24,9 +24,9 @@ const button = (text: string, on: () => void, cls = ''): HTMLButtonElement => { 
 
 /** Grapple values worth tuning by hand: label, lowest, highest. */
 const TUNE: Record<string, [string, number, number]> = {
-  hookSpeed: ['Hook speed, m/s', 40, 400], reel: ['Reel speed, m/s', 5, 45], reelAccel: ['Reel pull, m/s²', 20, 400], maxSpeed: ['Top speed, m/s', 10, 45],
-  swing: ['A/D swing, m/s²', 0, 160], swingReel: ['Reel while swinging', 0, 1], gravityScale: ['Gravity on the rope', 0, 1], boost: ['Air boost, m/s', 0, 25],
-  releaseHop: ['Hop on release, m/s', 0, 10], cooldown: ['Cooldown, s', 0, 1], range: ['Range, m', 10, 80], assist: ['Aim assist, rad', 0, 0.4], windup: ['Spear windup, s', 0, 1],
+  hookSpeed: ['Hook speed, m/s', 40, 400], reel: ['Reel in, m/s', 4, 45], letOut: ['Let out, m/s', 1, 20], reelAccel: ['Reel pull, m/s²', 20, 400], maxSpeed: ['Top speed, m/s', 10, 45],
+  swing: ['A/D push, m/s²', 0, 60], gravityScale: ['Gravity on the rope', 0, 1], boost: ['Air boost, m/s', 0, 25],
+  releaseHop: ['Hop on release, m/s', 0, 10], cooldown: ['Cooldown, s', 0, 8], spearCooldown: ['Spear cooldown, s', 0, 5], range: ['Range, m', 10, 80], assist: ['Aim assist, rad', 0, 0.4], windup: ['Spear windup, s', 0, 1],
 };
 
 /** Over plain http the browser has no clipboard, so fall back to the old way. */
@@ -39,7 +39,10 @@ const copy = async (s: string): Promise<boolean> => {
 /** Every part of a build, by number. */
 const partsIn = (b: Build): number[] => [PARTS.indexOf(partOf(b)), ...Object.values(b.on).flatMap(partsIn)];
 
-const NO: Record<string, string> = { code: 'No room with that code', full: 'That room is full', busy: 'The server is full', slow: 'Wait a minute', line: 'No connection' };
+const NO: Record<string, string> = { code: 'No room with that code', full: 'That room is full', busy: 'The server is full', slow: 'Wait a minute', line: 'No connection', old: 'The server is being updated. Try again in a minute' };
+/** When this tab was last loaded again for a new build, and the code it was after. */
+const AGAIN = 'deadweight.again';
+const again = (): { at: number; code: string } => { try { const a = JSON.parse(sessionStorage.getItem(AGAIN) ?? 'null'); return { at: Number(a?.at) || 0, code: String(a?.code ?? '') }; } catch { return { at: 0, code: '' }; } };
 
 export class Menu {
   private readonly root = el('div', 'menu');
@@ -63,13 +66,15 @@ export class Menu {
     document.body.append(this.root);
     this.bench = new Bench(game);
     this.bench.onClose = () => { this.bench.hide(); if (this.bench.owned) this.toTruck(); else this.show(game.mode ? 'pause' : 'start'); };
-    this.lineOut.innerHTML = `${icon('again')}Reconnecting`; this.lineOut.hidden = true; document.body.append(this.lineOut);
+    this.lineOut.hidden = true; this.lineOut.setAttribute('role', 'status'); setInterval(() => this.sign(), 1000); document.body.append(this.lineOut);
     this.together();
     this.truck.onDrive = (n) => { if (this.online.room) this.online.say({ t: 'drive', node: n }); else this.drive(n); };
     this.truck.onLeave = () => { this.truck.hide(); this.show('start'); };
     this.truck.onGuns = () => { this.truck.hide(); void game.sound.start(); this.bench.owned = new Set([...STOCK_LOADOUT.builds.flatMap(partsIn), ...settings.loadout.flatMap((c) => { const b = decode(c); return b ? partsIn(b) : []; }), ...((this.online.room?.run ?? runs.run)?.parts ?? [])]); this.bench.show(); };
+    this.truck.onCrew = (crew, names, boxes, picked) => { game.lineup.work(crew, names, boxes); game.lineup.picked = picked; };
     this.truck.sound = (n) => { void game.sound.start().then(() => game.sound.play(n as never, 0.5)); };
     game.onLeg = (r) => this.over(r);
+    game.onStand = (won, wave) => { this.stop(); this.end.show(won, won ? 'Held' : 'Overrun', [['wave', wave, 'Waves']], [['again', 'Again', () => this.play('skirmish')], ['leave', 'Menu', () => this.show('start')]]); };
     window.addEventListener('keydown', (e) => {
       if (this.catching) { e.preventDefault(); e.stopImmediatePropagation(); this.caught(e.code); return; }
       if (this.truck.open || this.end.open) { if (e.code === 'Escape' && !e.repeat && this.truck.open) this.truck.onLeave(); return; }
@@ -110,6 +115,7 @@ export class Menu {
     // Down the road from the gate, looking back at it, with the sun on their faces.
     const { start: q } = legOf({ seed, node: 0, kind, act: 1 });
     game.lineup.at = { x: q.x + Math.sin(q.yaw) * 7.4, y: q.y, z: q.z + Math.cos(q.yaw) * 7.4, yaw: q.yaw + Math.PI };
+    game.stage.mood('dusk', 'clear');
     game.orbit = [q.yaw, 0.02, 6.6]; game.beside = 1.45;
   }
   /** Who stands there: you, and the machines of the run in progress as they are, missing arms and all. */
@@ -122,7 +128,7 @@ export class Menu {
       return;
     }
     const crew = runs.run?.crew ?? newRun(1, []).crew, nick = runs.run?.nicknames ?? {};
-    this.game.lineup.show(crew.filter((c) => c.slot === 0 || c.state === 'body').map((c) => (c.slot ? { name: nick[c.slot] ?? c.name, bot: true, mask: c.mask } : { name: settings.name, you: true, mask: c.state === 'body' ? c.mask : undefined })));
+    this.game.lineup.show(crew.filter((c) => c.slot === 0 || c.state === 'body').map((c) => (c.slot ? { name: nick[c.slot] ?? c.name, bot: true, mask: c.mask, look: c.look } : { name: settings.name, you: true, mask: c.state === 'body' ? c.mask : undefined, look: c.look })));
   }
   play(mode?: Mode): void {
     this.scene(false);
@@ -133,6 +139,7 @@ export class Menu {
     this.game.input.canvas.focus();
     this.game.input.lock();
     void this.game.sound.start();
+    if (newKeys) { this.game.say(`Some keys are new. ${keyName(settings.binds.cover)}: cover. Hold ${keyName(settings.binds.ping)}: turret, head, light, gestures. ${keyName(settings.binds.help)}: all keys`, 9); toldKeys(); }
   }
   private back(): void {
     if (this.view === 'settings') this.show(this.game.mode ? 'pause' : 'start');
@@ -154,12 +161,23 @@ export class Menu {
     const { online: o, truck } = this, alone = { act: truck.act, reply: truck.reply };
     const lobby = (): boolean => this.open && this.view === 'start';
     o.onNo = (why) => { this.say = NO[why] ?? ''; if (lobby()) { this.squad(); this.render(); } };
-    o.onGone = () => { this.say = NO.line; this.lineOut.hidden = true; this.home2(); };
+    o.onGone = () => { this.say = NO.line; this.home2(); };
+    o.onRestart = (n) => { this.back60 = performance.now() + n * 1000; this.sign(); };
+    o.onOld = (code) => {
+      this.home2();
+      // Once only: if the new page is not there yet, loading it again and again helps nobody.
+      if (Date.now() - again().at < 60_000) { this.say = NO.old; this.render(); return; }
+      try { sessionStorage.setItem(AGAIN, JSON.stringify({ at: Date.now(), code })); } catch { this.say = 'New version. Reload the page'; this.render(); return; }
+      this.root.replaceChildren(); this.loading = true; this.sign();
+      setTimeout(() => location.reload(), 1800);
+    };
+    o.fixes = () => (this.game.online ? this.game.session.corrections : 0);
     o.onStart = (s) => this.begin(s);
     o.onOver = (m) => { this.ended = { m, image: this.game.postcard() }; };
     o.onRoom = () => {
       const { room } = o;
-      this.lineOut.hidden = !o.lost;
+      if (o.lost) this.back60 = 0;
+      this.sign();
       if (!room) return;
       this.say = '';
       const names = room.seats.map((p) => (p?.here ? p.name : ''));
@@ -179,6 +197,15 @@ export class Menu {
     };
     this.alone = () => { truck.act = alone.act; truck.reply = alone.reply; truck.names = []; truck.drives = true; this.aboard = false; };
     void o.look().then((there) => { if (!there) return; if (o.old) o.join(settings.name, o.old); if (lobby()) this.render(); });
+  }
+  /** When the server goes down, by our clock; 0 when it does not. */
+  private back60 = 0; private loading = false;
+  /** The one line at the top about the line to the server. */
+  private sign(): void {
+    const { online: o } = this, left = Math.ceil((this.back60 - performance.now()) / 1000);
+    const text = this.loading ? 'New version, loading it' : o.lost ? 'Reconnecting' : o.room && left > 0 ? `Short restart in ${left} s. Your room stays` : '';
+    this.lineOut.hidden = !text;
+    if (text && this.lineOut.textContent !== text) this.lineOut.innerHTML = `${icon('again')}${text}`;
   }
   private alone: () => void = () => {};
   /** The truck has been shown since it was reached; after that it opens only when asked. */
@@ -241,7 +268,7 @@ export class Menu {
     const { room } = this.online;
     if (!room && !runs.run) runs.begin();
     if (room && !room.run) { this.home2(); return; }
-    this.stop(); this.root.hidden = true; this.end.hide(); this.aboard = !!room;
+    this.stop(); this.root.hidden = true; this.end.hide(); this.aboard = !!room; this.scene(true);
     this.truck.show(room?.run ?? runs.run!, news);
   }
   /** Freeze the world and give the mouse back. */
@@ -293,6 +320,7 @@ export class Menu {
       if (game.online) { if (this.online.first) list.append(pick('', 'back', 'End for all', '', () => this.online.say({ t: 'lobby' }))); }
       else if (this.leg >= 0) list.append(pick('', 'road', 'Back to the truck', '', () => this.toTruck()));
       else list.append(pick('', 'again', 'Restart', '', () => { if (game.trip?.road) this.single(game.trip.road.mode); else this.play(game.mode!); }));
+      if (game.mode !== 'road' && game.mode !== 'skirmish' && !game.online) list.append(pick('', 'back', 'Back to start', '', () => { game.toStart(); this.play(); }));
       if (game.mode !== 'road') list.append(pick('', 'guns', 'Guns', '', () => this.smith()));
       list.append(pick('', 'settings', 'Settings', '', () => this.show('settings')), game.online ? pick('', 'leave', 'Leave room', '', () => { this.online.leave(); this.home2(); }) : pick('', 'leave', 'Menu', '', leave));
       box.append(list);
@@ -338,12 +366,12 @@ export class Menu {
     if (paused && game.mode === 'sandbox') this.root.append(this.sandbox());
     if (paused || settings.name) box.querySelector<HTMLElement>('.go, .main')?.focus({ preventScroll: true });
   }
-  private typed = '';
+  private typed = Date.now() - again().at < 60_000 ? again().code : '';
   private smith(): void { this.root.hidden = true; void this.game.sound.start(); this.bench.owned = null; this.bench.show(); }
 
   private tuning(): HTMLElement {
     const p = el('div', 'panel'), g = GRAPPLE as Record<string, number>;
-    p.append(el('h2', '', 'Grapple tuning'), el('p', '', 'Save keeps them for every mode.'));
+    p.append(el('h2', '', 'Grapple tuning'), el('p', '', 'Save keeps them for this yard. The fights use the shipped ones.'));
     for (const [k, [label, lo, hi]] of Object.entries(TUNE)) if (k in g) p.append(slider(label, g[k], lo, hi, (hi - lo) / 200, (v) => { this.game.tune('GRAPPLE', k, v); }, (v) => +v.toFixed(2) + ''));
     const row = el('div', 'row');
     const saveB = button('Save', () => {
@@ -358,13 +386,13 @@ export class Menu {
 
   private sandbox(): HTMLElement {
     const p = el('div', 'panel'), g = this.game;
-    p.append(el('h2', '', 'Sandbox'), el('p', '', `Dummies appear where you are looking. ${keyName(settings.binds.spawn)} adds one of the chosen kind while playing.`));
+    p.append(el('h2', '', 'Sandbox'), el('p', '', `Dummies appear where you are looking. `.trim()));
     // The world stands still behind the menu, so let it take one step to show the change.
     const later = () => void g.link.step().then(() => { g.session.poll(); if (this.open) this.render(); });
     const kinds: [DummyKind, string][] = [['still', 'Still'], ['walking', 'Walking'], ['armoured', 'Armoured'], ['friend', 'Friendly machine']];
     for (const [k, name] of kinds) {
       const row = el('div', 'row');
-      row.append(button(`Add ${name.toLowerCase()}`, () => { g.dummyKind = k; g.addDummy(); later(); }), el('span', '', g.dummyKind === k ? `chosen for ${keyName(settings.binds.spawn)}` : ''));
+      row.append(button(`Add ${name.toLowerCase()}`, () => { g.dummyKind = k; g.addDummy(); later(); }));
       p.append(row);
     }
     p.append(toggle('Dummies shoot', g.session.rules.shoot, (v) => { g.session.rules.shoot = v; g.link.control({ k: 'rules', rules: { shoot: v } }); }));

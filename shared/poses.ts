@@ -1,6 +1,7 @@
 // Hitboxes: capsules from a pose table per movement state and aim pitch. Never taken from rendered bones.
 import { LIMB_COUNT, LimbBit, Move, bitIndex } from './contracts.ts';
-import { MOVE } from './tuning.ts';
+import { lerpAngle } from './math.ts';
+import { COVER, MOVE } from './tuning.ts';
 import type { PlayerState } from './player.ts';
 
 export const legCount = (m: number): number => Number((m & LimbBit.LEG_L) !== 0) + Number((m & LimbBit.LEG_R) !== 0);
@@ -45,8 +46,14 @@ const BALL: Pose = { ...PRONE, neck: [0, 0.13, 0], head: [0, 0.15, 0], hip: [0, 
 /** How far the head and shoulders move sideways at a full lean, metres. */
 export const LEAN = 0.8;
 /** Where the eye is on the ground plan: beside the body while leaning out of cover. */
-export const eyeX = (s: { x: number; yaw: number; lean: number }): number => (s.lean === 0 ? s.x : s.x + Math.cos(s.yaw) * s.lean * LEAN);
-export const eyeZ = (s: { z: number; yaw: number; lean: number }): number => (s.lean === 0 ? s.z : s.z - Math.sin(s.yaw) * s.lean * LEAN);
+export const eyeX = (s: { x: number; cnz: number; lean: number }): number => s.x - s.cnz * s.lean * LEAN;
+export const eyeZ = (s: { z: number; cnx: number; lean: number }): number => s.z + s.cnx * s.lean * LEAN;
+/** Which way the body stands: with its back quarter to the wall while hidden, where it looks once out. */
+export function bodyYaw(p: { yaw: number; cover: number; peek: number; cnx: number; cnz: number; cside: number }): number {
+  if (!p.cover || p.peek >= 1) return p.yaw;
+  const along = Math.cos(COVER.turn) * p.cside, away = Math.sin(COVER.turn);
+  return lerpAngle(Math.atan2(p.cnx * away - p.cnz * along, p.cnz * away + p.cnx * along), p.yaw, p.peek);
+}
 
 /** Where a carrier holds a head (four places round the hips) or a whole body (across the shoulders). */
 export const newSocket = (): { x: number; y: number; z: number } => ({ x: 0, y: 0, z: 0 });
@@ -55,14 +62,14 @@ export function socket(c: { x: number; y: number; z: number; yaw: number; height
   to.x = c.x + cos * side - sin * back; to.y = c.y + c.height * (head ? 0.48 : 0.74); to.z = c.z - sin * side - cos * back;
 }
 
-export interface PoseInput { x: number; y: number; z: number; yaw: number; pitch: number; move: number; height: number; mask: number; cover: number; peek: number; lean: number }
+export interface PoseInput { x: number; y: number; z: number; yaw: number; pitch: number; move: number; height: number; mask: number; cover: number; peek: number; lean: number; cnx: number; cnz: number; cside: number }
 
 /** Stride of the capsule table: ax ay az bx by bz radius, one row per LimbBit index. */
 export const CAPS = 7;
 export const newCapsules = (): Float64Array => new Float64Array(LIMB_COUNT * CAPS);
 
 let out: Float64Array;
-let ox = 0, oy = 0, oz = 0, sy = 0, cy = 1, sp = 0, cp = 1, waist = 1, shift = 0;
+let ox = 0, oy = 0, oz = 0, sy = 0, cy = 1, sp = 0, cp = 1, waist = 1, shiftX = 0, shiftZ = 0;
 
 /** Upper body points swing about the waist with the aim. */
 function put(i: number, x: number, y: number, z: number, upper: number): void {
@@ -73,10 +80,10 @@ function put(i: number, x: number, y: number, z: number, upper: number): void {
     y = ny;
   }
   // The feet follow a lean halfway, as a side step.
-  x += shift * (0.45 + 0.55 * upper);
-  out[i] = ox + x * cy + z * sy;
+  const k = 0.45 + 0.55 * upper;
+  out[i] = ox + shiftX * k + x * cy + z * sy;
   out[i + 1] = oy + y;
-  out[i + 2] = oz + z * cy - x * sy;
+  out[i + 2] = oz + shiftZ * k + z * cy - x * sy;
 }
 function cap(bit: number, a: number[], b: number[], side: number, r: number, upper: number, ta = 0, tb = 1): void {
   const i = bitIndex(bit) * CAPS;
@@ -109,9 +116,10 @@ export function poseCapsules(p: PoseInput | PlayerState, to: Float64Array): void
   const q = ball ? BALL : low ? PRONE : p.move === Move.SLIDE ? SLIDING : isLow(p) ? (p.cover === 1 ? TUCK : CROUCH) : STAND;
   out = to;
   ox = p.x; oy = p.y; oz = p.z;
-  sy = Math.sin(p.yaw); cy = Math.cos(p.yaw);
-  shift = p.lean * LEAN;
-  const aim = low ? 0 : p.pitch * 0.8;
+  const yaw = bodyYaw(p);
+  sy = Math.sin(yaw); cy = Math.cos(yaw);
+  shiftX = -p.cnz * p.lean * LEAN; shiftZ = p.cnx * p.lean * LEAN;
+  const aim = low ? 0 : p.pitch * 0.8 * (p.cover ? p.peek : 1);
   sp = Math.sin(aim); cp = Math.cos(aim);
   waist = q.hip[1];
   cap(LimbBit.HEAD, q.neck, q.head, 1, 0.13, 1, 0.55, 1);

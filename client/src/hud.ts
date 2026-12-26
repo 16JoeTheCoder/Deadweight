@@ -1,5 +1,6 @@
 // Plain DOM heads-up display. Values are written only when they change.
 import { figure } from './figure';
+import { icon } from './icons';
 import { ACTIONS, ACTION_LIST, keyName, settings } from './settings';
 import { partState } from '@shared/player';
 import { MAGNET, type WeaponDef } from '@shared/tuning';
@@ -14,11 +15,11 @@ export class Hud {
   constructor(root: HTMLElement) {
     root.innerHTML = `<div class="scope" hidden><svg viewBox="-100 -100 200 200" fill="none"><g stroke="#fffc"><path stroke-width="1.5" d="M-100 0H-8M8 0H100M0 8V100M0 -100V-8M-36 -3V3M-27 -2V2M-18 -3V3M18 -3V3M27 -2V2M36 -3V3M-3 18H3M-2 27H2M-3 36H3"/><path stroke-width="3.6" d="M-100 0H-46M46 0H100M0 46V100M0 -100V-46"/></g><g stroke="#000"><path stroke-width=".8" d="M-100 0H-8M8 0H100M0 8V100M0 -100V-8M-36 -3V3M-27 -2V2M-18 -3V3M18 -3V3M27 -2V2M36 -3V3M-3 18H3M-2 27H2M-3 36H3"/><path stroke-width="2.8" d="M-100 0H-46M46 0H100M0 46V100M0 -100V-46"/></g><path stroke="#fff" stroke-width="1.9" d="M-5 0H5M0 -5V5"/><path stroke="#f0200f" stroke-width="1.2" d="M-4.7 0H4.7M0 -4.7V4.7"/></svg></div><div class="dot" hidden></div><div class="worn"></div><div class="hurt"></div><div class="from"></div><div class="cross"><i></i><i></i><i></i><i></i><i></i></div>
       <svg class="mark" viewBox="-13 -13 26 26" stroke="currentColor" stroke-width="2.4"><path d="M-11-11l6 6M11-11l-6 6M-11 11l6-6M11 11l-6-6"/></svg>
-      <div class="hook" hidden></div><div class="blocked" hidden></div><div class="yard" hidden><span>Speed</span><b></b><span>Rope</span><b></b><span>Target</span><b></b></div><div class="ammo"><b></b><br><span></span></div>
+      <div class="hook" hidden></div><div class="spot" hidden>${icon('cover')}</div><div class="blocked" hidden></div><div class="yard" hidden><span>Speed</span><b></b><span>Rope</span><b></b><span>Target</span><b></b></div><div class="ammo"><b></b><br><span></span></div>
       <div class="vitals">${figure()}
       <div><div class="body"></div><div class="bar pull"><div></div></div></div></div>
       <div class="msg"></div><div class="note"></div><div class="ask"></div><div class="info"></div><div class="help" hidden></div>`;
-    for (const c of ['scope', 'dot', 'hurt', 'from', 'cross', 'mark', 'hook', 'blocked', 'yard', 'ammo', 'msg', 'note', 'ask', 'info', 'help', 'body', 'worn', 'pull']) this.el[c] = root.querySelector(`.${c}`)!;
+    for (const c of ['scope', 'dot', 'hurt', 'from', 'cross', 'mark', 'hook', 'spot', 'blocked', 'yard', 'ammo', 'msg', 'note', 'ask', 'info', 'help', 'body', 'worn', 'pull']) this.el[c] = root.querySelector(`.${c}`)!;
     this.limbs = [...root.querySelectorAll<SVGPathElement>('.vitals path')];
   }
   private set(key: string, value: string, apply: (v: string) => void): void {
@@ -34,6 +35,8 @@ export class Hud {
   hit(kill: boolean): void { this.markT = kill ? 0.45 : 0.2; this.el.mark.classList.toggle('kill', kill); }
   hurt(angle: number): void { this.hurtT = 0.5; this.fromT = 1; this.el.from.style.transform = `rotate(${angle}rad)`; }
   hook(x: number, y: number, on: boolean, foe: boolean): void { this.pin('hook', x, y, on); if (on) this.set('foe', String(foe), () => this.el.hook.classList.toggle('foe', foe)); }
+  /** The cover a press would take. */
+  cover(x: number, y: number, on: boolean, near: boolean): void { this.pin('spot', x, y, on); if (on) this.set('near', String(near), () => this.el.spot.classList.toggle('near', near)); }
   /** Where a round will really stop when cover is in the way of the gun. */
   blocked(x: number, y: number, on: boolean): void { this.pin('blocked', x, y, on); }
   /** Crosshair brackets: the grapple has something to bite. */

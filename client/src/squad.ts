@@ -4,12 +4,14 @@ import { Bark } from '@shared/ai';
 import { Phase } from '@shared/skirmish';
 import type { View } from '@shared/net';
 import { figure } from './figure';
+import { lookOf } from './looks';
 import { icon, safe, type Icon } from './icons';
+import { Wheel } from './wheel';
 
 /** Clockwise from the top: going there, fighting there, staying, and coming back. */
 const ORDERS: [number, Icon, string][] = [
-  [Op.ORDER_MOVE, 'move', 'Go'], [Op.ORDER_BREACH, 'breach', 'Breach'], [Op.ORDER_FLANK, 'flank', 'Flank'], [Op.ORDER_SUPPRESS, 'suppress', 'Suppress'],
-  [Op.ORDER_FOLLOW, 'follow', 'Follow'], [Op.ORDER_RECOVER, 'recover', 'Recover'], [Op.ORDER_HOLD, 'hold', 'Hold'], [Op.ORDER_COVER, 'cover', 'Cover'],
+  [Op.ORDER_MOVE, 'move', 'Go'], [Op.ORDER_ATTACK, 'breach', 'Attack'], [Op.ORDER_COVER, 'cover', 'Cover'],
+  [Op.ORDER_FOLLOW, 'follow', 'Follow'], [Op.ORDER_HOLD, 'hold', 'Hold'], [Op.ORDER_FETCH, 'recover', 'Fetch'],
 ];
 /** Who an order is for. */
 const WHO: Icon[] = ['follow', 'chassis', 'people'];
@@ -21,6 +23,8 @@ export const nameCrew = (names: string[]): void => { crew = names; };
 let friends = new Map<number, string>();
 export const nameFriends = (m: Map<number, string>): void => { friends = m; };
 export const nameOf = (id: number, team: number): string => friends.get(id) ?? (machine(team) ? crew[id] ?? MACHINES[id % MACHINES.length] : PEOPLE[id % PEOPLE.length]);
+/** Every machine on your side looks like its name; the others keep the factory's paint. */
+export const lookOfBody = (id: number): number => lookOf(id, (i) => MACHINES[i % MACHINES.length]);
 const SHOUTS: Record<number, string> = {
   [Bark.CONTACT]: 'Contact!', [Bark.LOST]: 'Lost them', [Bark.RELOAD]: 'Reloading!', [Bark.HURT]: 'I am hit!', [Bark.MAN_DOWN]: 'Man down!', [Bark.COVER_ME]: 'Moving, cover me!', [Bark.FLANKING]: 'Going around the side!',
   [Bark.PINNING]: 'Keeping their heads down!', [Bark.FALLING_BACK]: 'Fall back!', [Bark.HOLDING]: 'Holding here', [Bark.PUSHING]: 'Push up!', [Bark.BAITING]: 'Let them come', [Bark.NOISE]: 'I heard something', [Bark.LEADER_DOWN]: 'The boss is down!',
@@ -36,27 +40,22 @@ const el = (cls: string, text = ''): HTMLElement => Object.assign(document.creat
 
 export class SquadHud {
   private readonly root = el('squad');
-  private readonly wheel = el('wheel'); private readonly items: Element[]; private readonly who = el('who'); private readonly ring: Element[];
+  readonly wheel: Wheel;
   private readonly list = el('mates'); private readonly talk = el('talk'); private readonly wave = el('wave'); private readonly goal = el('goal');
   private readonly rows = new Map<number, HTMLElement>();
   private readonly tags = new Map<number, HTMLElement>();
   private readonly lines: { el: HTMLElement; t: number }[] = [];
   private readonly cache = new Map<string, string>();
-  open = false;
-  private x = 0; private y = 0; private pick = 0; private group = 0;
+  get open(): boolean { return this.wheel.open; }
+  private group = 0;
   /** Where the last order pointed, and how long its marker still shows. */
   readonly mark = { x: 0, y: 0, z: 0, t: 0 };
   phase = -1; private count = 0; private left = 0; private timer = 0; private waves = 0;
 
   constructor(parent: HTMLElement) {
-    // A ring of eight slices; the word shows only for the one you are on.
-    const n = ORDERS.length, p = (r: number, a: number) => `${(Math.sin(a) * r).toFixed(1)} ${(-Math.cos(a) * r).toFixed(1)}`, wide = Math.PI / n - 0.03;
-    this.wheel.innerHTML = `<svg viewBox="-170 -170 340 340">${ORDERS.map((_, i) => { const a = (i / n) * 2 * Math.PI; return `<path d="M${p(74, a - wide)}L${p(160, a - wide)}A160 160 0 0 1 ${p(160, a + wide)}L${p(74, a + wide)}A74 74 0 0 0 ${p(74, a - wide)}z"/>`; }).join('')}</svg>${ORDERS.map(([, i], k) => { const a = (k / n) * 2 * Math.PI; return `<span style="left:${(Math.sin(a) * 117).toFixed(0)}px;top:${(-Math.cos(a) * 117).toFixed(0)}px">${icon(i)}</span>`; }).join('')}`;
-    this.ring = [...this.wheel.querySelectorAll('path')].filter((q) => q.parentElement!.parentElement === this.wheel);
-    this.items = [...this.wheel.querySelectorAll('span')];
-    this.wheel.append(this.who);
-    this.wheel.hidden = true; this.goal.hidden = true;
-    this.root.append(this.wheel, this.list, this.talk, this.wave, this.goal);
+    this.goal.hidden = true;
+    this.wheel = new Wheel(this.root);
+    this.root.append(this.list, this.talk, this.wave, this.goal);
     parent.append(this.root);
   }
   private set(e: HTMLElement, key: string, v: string): void { if (this.cache.get(key) !== v) { this.cache.set(key, v); e.textContent = v; } }
@@ -74,32 +73,21 @@ export class SquadHud {
   // ---------------------------------------------------------------- the wheel
   /** `people`: there is a fireteam to tell apart. */
   private people = false; private at = 0; private tapped = -9;
-  show(now: number): void { this.open = true; this.at = now; this.x = this.y = 0; this.pick = -1; this.wheel.hidden = false; this.point(0, 0); }
-  close(): void { this.open = false; this.wheel.hidden = true; }
-  point(dx: number, dy: number): void {
-    this.x += dx; this.y += dy;
-    const l = Math.hypot(this.x, this.y), n = ORDERS.length;
-    if (l > 90) { this.x *= 90 / l; this.y *= 90 / l; }
-    if (dx || dy) this.pick = l < 18 ? this.pick : Math.round(((Math.atan2(this.x, -this.y) + 2 * Math.PI) % (2 * Math.PI)) / ((2 * Math.PI) / n)) % n;
-    this.paint();
-  }
-  /** The mouse wheel goes round as well. */
-  cycle(by: number): void { const n = ORDERS.length; this.pick = this.pick < 0 ? (by > 0 ? 0 : n - 1) : (this.pick + by + n) % n; this.x = this.y = 0; this.paint(); }
-  private paint(): void {
-    this.items.forEach((e, i) => e.classList.toggle('on', i === this.pick)); this.ring.forEach((e, i) => e.classList.toggle('on', i === this.pick));
-    this.who.innerHTML = `<b>${this.pick < 0 ? 'Orders' : ORDERS[this.pick][2]}</b>${this.people ? `<div>${[1, 2, 0].map((g, i) => `<i class="${this.group === g ? 'on' : ''}">${icon(WHO[g])}<small>${i + 1}</small></i>`).join('')}</div>` : ''}`;
-  }
-  choose(group: number): void { this.group = group; this.paint(); }
+  show(now: number): void { this.at = now; this.wheel.show(ORDERS.map(([, i, text]) => ({ icon: i, text })), 'Orders'); this.groups(); }
+  close(): void { this.wheel.close(); }
+  private groups(): void { this.wheel.note(this.people ? `<div>${[1, 2, 0].map((g, i) => `<i class="${this.group === g ? 'on' : ''}">${icon(WHO[g])}<small>${i + 1}</small></i>`).join('')}</div>` : ''); }
+  choose(group: number): void { this.group = group; this.groups(); }
   /** Let go: the order, or null when nothing was chosen. A quick tap sends them where you look (at an enemy: at him), a second one calls them back. */
   release(now: number, foe: boolean): { op: number; group: number; icon: Icon; text: string } | null {
     this.close();
-    if (this.pick < 0) {
+    let { pick } = this.wheel;
+    if (pick < 0) {
       if (now - this.at > 0.25) return null;
-      const again = now - this.tapped < 0.7, op = again ? Op.ORDER_FOLLOW : foe ? Op.ORDER_SUPPRESS : Op.ORDER_MOVE;
+      const again = now - this.tapped < 0.7, op = again ? Op.ORDER_FOLLOW : foe ? Op.ORDER_ATTACK : Op.ORDER_MOVE;
       this.tapped = again ? -9 : now;
-      this.pick = ORDERS.findIndex(([o]) => o === op);
+      pick = ORDERS.findIndex(([o]) => o === op);
     }
-    const [op, i, text] = ORDERS[this.pick];
+    const [op, i, text] = ORDERS[pick];
     return { op, group: this.people ? this.group : 0, icon: i, text };
   }
 
@@ -118,7 +106,7 @@ export class SquadHud {
   }
   mode(e: GameEvent): void { this.phase = e.value; this.count = e.bits; this.left = e.other; this.timer = e.x; this.waves = e.y; }
 
-  update(dt: number, remotes: Iterable<View>, team: number, at: (p: { x: number; y: number; z: number }) => { x: number; y: number } | null, far: (v: View) => number, dead: boolean, takeKey: string, resetKey: string): void {
+  update(dt: number, remotes: Iterable<View>, team: number, at: (p: { x: number; y: number; z: number }) => { x: number; y: number } | null, far: (v: View) => number, dead: boolean, takeKey: string): void {
     if (!this.on) return;
     for (let i = this.lines.length - 1; i >= 0; i--) { const l = this.lines[i]; if ((l.t -= dt) <= 0) { l.el.remove(); this.lines.splice(i, 1); } else if (l.t < 0.6) l.el.style.opacity = String(l.t / 0.6); }
     this.timer = Math.max(0, this.timer - dt);
@@ -151,7 +139,7 @@ export class SquadHud {
     const t = Math.ceil(this.timer);
     const key = (k: string) => `<kbd>${safe(k)}</kbd>`, n = (i: Icon, v: string | number) => `${icon(i)}<b>${v}</b>`;
     const html = dead && this.phase < Phase.WON ? (others ? `${key(takeKey)}${n('chassis', 'Take over')}` : '') : this.phase === Phase.READY ? n('clock', t) : this.phase === Phase.FIGHT ? n('wave', `${this.count}/${this.waves}`) + n('foe', this.left) : this.phase === Phase.PAUSE ? n('wave', `${this.count}/${this.waves}`) + n('repair', t)
-      : this.phase === Phase.WON ? `${n('finale', 'Held')}${key(resetKey)}${icon('again')}` : this.phase === Phase.LOST ? `${n('lost', `Wave ${this.count}`)}${key(resetKey)}${icon('again')}` : '';
+      : this.phase === Phase.WON ? `${n('finale', 'Held')}` : this.phase === Phase.LOST ? `${n('lost', `Wave ${this.count}`)}` : '';
     if (this.cache.get('wave') !== html) { this.cache.set('wave', html); this.wave.innerHTML = html; }
   }
 }

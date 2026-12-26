@@ -452,7 +452,7 @@ function writeRemote(b: Buf, p: Player): void {
   if (extra) {
     b.u8(extra);
     if (extra & X.MASS) b.u8(p.mass / 10);
-    if (extra & X.COVER) { b.u8(s.cover | (Math.round(s.peek * 63) << 2)); b.i8(s.lean * 127); }
+    if (extra & X.COVER) { b.u8(s.cover | (s.cside > 0 ? 4 : 0) | (Math.round(s.peek * 31) << 3)); b.i8(s.lean * 127); b.u8(Math.round((Math.atan2(s.cnx, s.cnz) / (2 * Math.PI)) * 256) & 255); }
     if (extra & X.UPGRADES) b.u8(s.gear);
     if (extra & X.PARTS) b.u16(s.parts & 0xfff);
     if (extra & X.FOREIGN) { b.u8(foreign); for (let i = 0; i < 6; i++) if (foreign & (1 << i)) b.u8(originOf(s, i, p.id)); }
@@ -477,7 +477,7 @@ export interface View {
   heat: number; jam: number;
   wsgn: number; wallYaw: number; recalling: number;
   rope: number; rx: number; ry: number; rz: number;
-  cover: number; peek: number; lean: number;
+  cover: number; peek: number; lean: number; cnx: number; cnz: number; cside: number;
   gear: number; weak: number; parts: number; disguise: number;
   /** Who carries this body: id + 1, and the place in the bag from bit 6. */
   on: number;
@@ -489,7 +489,7 @@ export interface View {
 export const newView = (id: number): View => ({
   id, team: 0, x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, yaw: 0, pitch: 0, move: 0, alive: 1, grounded: 1, crouched: 0,
   weapon: 0, mask: 0xfff, mass: 90, ads: 0, sprintT: 0, act: 0, actU: 0, actT: 1, heat: 0, jam: 0, switchT: 0, height: 1.9, wsgn: 1, wallYaw: 0, recalling: 0,
-  rope: Rope.IDLE, rx: 0, ry: 0, rz: 0, cover: 0, peek: 0, lean: 0, gear: 0, weak: 0, parts: 0, disguise: 0, on: 0, foreign: 0, from0: 0, from1: 0, present: true,
+  rope: Rope.IDLE, rx: 0, ry: 0, rz: 0, cover: 0, peek: 0, lean: 0, cnx: 0, cnz: 0, cside: 1, gear: 0, weak: 0, parts: 0, disguise: 0, on: 0, foreign: 0, from0: 0, from1: 0, present: true,
 });
 const VIEW_KEYS = Object.keys(newView(0)) as (keyof View)[];
 const copyView = (a: View, b: View) => { for (const k of VIEW_KEYS) (a as unknown as Record<string, unknown>)[k] = b[k]; };
@@ -517,8 +517,8 @@ function readRemote(b: Buf, v: View): void {
   if (flags & 64) { v.mask = b.ru16(); }
   const extra = flags & 128 ? b.ru8() : 0;
   v.mass = extra & X.MASS ? b.ru8() * 10 : COMBAT.bodyMass;
-  v.cover = v.peek = v.lean = v.foreign = v.from0 = v.from1 = 0;
-  if (extra & X.COVER) { const k = b.ru8(); v.cover = k & 3; v.peek = (k >> 2) / 63; v.lean = b.ri8() / 127; }
+  v.cover = v.peek = v.lean = v.cnx = v.cnz = v.foreign = v.from0 = v.from1 = 0;
+  if (extra & X.COVER) { const k = b.ru8(); v.cover = k & 3; v.cside = k & 4 ? 1 : -1; v.peek = (k >> 3) / 31; v.lean = b.ri8() / 127; const a = (b.ru8() / 256) * 2 * Math.PI; v.cnx = Math.sin(a); v.cnz = Math.cos(a); }
   v.gear = extra & X.UPGRADES ? b.ru8() : 0;
   v.weak = extra & X.WEAK ? 1 : 0;
   v.disguise = extra & X.DISGUISE ? 1 : 0;
@@ -589,6 +589,8 @@ export class ClientSession implements PlayerEnv {
   ex = 0; ey = 0; ez = 0;
   corrections = 0;
   worst = 0;
+  /** Share of the server's pictures that never came, over the last few seconds. */
+  loss = 0;
   serverTick = 0;
   /** Server time being drawn, in ticks. */
   renderTick = 0;
@@ -649,7 +651,7 @@ export class ClientSession implements PlayerEnv {
       const t = out.list[out.n++];
       t.id = r.view.id; t.foe = !allied(v.team, this.team); t.mass = v.mass;
       t.x = v.x; t.y = v.y; t.z = v.z; t.vx = v.vx; t.vy = v.vy; t.vz = v.vz;
-      t.yaw = v.yaw; t.pitch = v.pitch; t.move = v.move; t.height = v.height; t.mask = v.mask; t.cover = v.cover; t.peek = v.peek; t.lean = v.lean;
+      t.yaw = v.yaw; t.pitch = v.pitch; t.move = v.move; t.height = v.height; t.mask = v.mask; t.cover = v.cover; t.peek = v.peek; t.lean = v.lean; t.cnx = v.cnx; t.cnz = v.cnz; t.cside = v.cside;
     }
     return out;
   }
@@ -744,6 +746,7 @@ export class ClientSession implements PlayerEnv {
     if (tick <= this.serverTickAck && !this.firstSnapshot) return;
     const newer = (tick - this.serverTickAck) / NET.snapshotEvery;
     this.ackBits = this.firstSnapshot || newer > 32 ? 0 : (((newer < 32 ? this.ackBits << newer : 0) | (1 << (newer - 1))) >>> 0);
+    if (!this.firstSnapshot) for (let i = Math.min(newer, 60); i > 0; i--) this.loss += ((i > 1 ? 1 : 0) - this.loss) * 0.01;
     this.serverTickAck = tick;
     this.id = b.ru8();
     this.self.id = this.id;
@@ -875,7 +878,7 @@ export class ClientSession implements PlayerEnv {
     v.heat = heatOf(s); v.jam = (s.jam >> s.weapon) & 1;
     v.switchT = s.switchT; v.height = s.height;
     v.wsgn = s.wsgn; v.wallYaw = Math.atan2(s.wnx, s.wnz); v.recalling = s.recalling;
-    v.cover = s.cover; v.peek = lerp(a.peek, s.peek, alpha); v.lean = lerp(a.lean, s.lean, alpha); v.parts = s.parts; v.gear = s.gear; v.foreign = s.foreign; v.from0 = s.from0; v.from1 = s.from1; v.weak = s.power < LOW_POWER || s.fluid < BODY.low ? 1 : 0;
+    v.cover = s.cover; v.peek = lerp(a.peek, s.peek, alpha); v.lean = lerp(a.lean, s.lean, alpha); v.cnx = s.cnx; v.cnz = s.cnz; v.cside = s.cside; v.parts = s.parts; v.gear = s.gear; v.foreign = s.foreign; v.from0 = s.from0; v.from1 = s.from1; v.weak = s.power < LOW_POWER || s.fluid < BODY.low ? 1 : 0;
     v.rope = s.rope; v.rx = s.rx; v.ry = s.ry; v.rz = s.rz;
     const t = this.renderTick - 1 + alpha;
     for (const r of this.remotes.values()) {

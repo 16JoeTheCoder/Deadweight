@@ -5,12 +5,13 @@ import { Matrix, Quaternion } from '@babylonjs/core/Maths/math.vector';
 import { Mesh } from '@babylonjs/core/Meshes/mesh';
 import { SubMesh } from '@babylonjs/core/Meshes/subMesh';
 import { TransformNode } from '@babylonjs/core/Meshes/transformNode';
+import { StandardMaterial } from '@babylonjs/core/Materials/standardMaterial';
 import { VertexData } from '@babylonjs/core/Meshes/mesh.vertexData';
 import { originOf, Act, FULL_BODY_MASK, LimbBit, isPlate, Move, Rope, bitIndex } from '@shared/contracts';
-import { LEAN } from '@shared/poses';
+import { LEAN, bodyYaw } from '@shared/poses';
 import { clamp, smooth, wrapAngle } from '@shared/math';
 import { legCount } from '@shared/player';
-import { GUN, type WeaponDef } from '@shared/tuning';
+import { COVER, GUN, type WeaponDef } from '@shared/tuning';
 import { STOCK_LOADOUT, type GunPoints, type Loadout } from '@shared/gunsmith';
 import { Armoury, GROUPS, type Group } from './guns';
 import type { View } from '@shared/net';
@@ -19,7 +20,11 @@ import { newBeat, playTake } from './takes';
 import { CreateCylinderVertexData } from '@babylonjs/core/Meshes/Builders/cylinderBuilder';
 import type { Assets, Clip, MeshData } from './assets';
 import { Pose, qBasis, qEuler, qHand, qMul, qRot, type Q } from './pose';
+import { dressed, paintOf } from './looks';
+import { Ragdoll, type Shove } from './ragdoll';
 import { toMesh, type Stage } from './stage';
+
+const q4 = [0, 0, 0, 1], tmpQ4 = (q: Quaternion): number[] => { q4[0] = q.x; q4[1] = q.y; q4[2] = q.z; q4[3] = q.w; return q4; };
 
 /** Shared GPU geometry, made once. */
 export class Models {
@@ -30,12 +35,14 @@ export class Models {
   readonly brass: Mesh;
   /** Unit-long tube along +Z, a hair wider than a barrel. */
   readonly barrel: Mesh;
+  readonly light: Mesh;
   readonly assets: Assets;
   readonly stage: Stage;
+  readonly make: (d: MeshData) => Mesh;
   constructor(stage: Stage, assets: Assets) {
     this.stage = stage;
     this.assets = assets;
-    const make = (d: MeshData): Mesh => {
+    const make = this.make = (d: MeshData): Mesh => {
       const v = new VertexData();
       v.positions = d.positions; v.normals = d.normals; v.colors = d.colors; v.indices = d.indices;
       if (d.joints && d.weights) { v.matricesIndices = d.joints; v.matricesWeights = d.weights; }
@@ -55,6 +62,7 @@ export class Models {
     };
     this.brass = tube('brass', 0.0055, 0.042, [0.85, 0.62, 0.22, 1]);
     this.barrel = tube('barrel', 0.0125, 1, [1, 0.32, 0.06, 1]);
+    this.light = tube('light', 0.0026, 1, [1, 1, 1, 1]);
     this.armoury = new Armoury(stage.scene, assets.parts);
     // Compile the variants first needed mid-fight now, so nothing hitches or blinks later.
     this.hook.receiveShadows = true;
@@ -281,11 +289,14 @@ class Skin {
   readonly pose: Pose;
   private readonly skeleton: Skeleton;
   private shown = -1;
-  readonly data: MeshData;
+  data: MeshData;
+  private readonly plain: MeshData;
+  private look = -1;
+  private readonly models: Models;
 
   constructor(models: Models, name: string, kind: number, group: number) {
     const scene = models.stage.scene;
-    this.data = models.assets.bodies[kind];
+    this.data = this.plain = models.assets.bodies[kind]; this.models = models;
     this.root = new TransformNode(name, scene);
     this.root.rotationQuaternion = Quaternion.Identity();
     this.mesh = models.copy(models.bodies[kind], `${name}-body`, this.root);
@@ -320,17 +331,36 @@ class Skin {
     }
     this.mesh.setEnabled(mask !== 0);
   }
+  /** Put on somebody's paint and kit. */
+  wear(look: number): void {
+    if (look === this.look) return;
+    this.look = look;
+    const w = dressed(look, this.plain, this.pose.J, this.pose.bindP, this.models.make), was = this.mesh.geometry;
+    w.mesh.geometry!.applyToMesh(this.mesh);
+    if (was && !was.meshes.length) was.dispose();
+    this.data = w.data; this.shown = -1; this.worn = '';
+  }
+  /** Damaged parts glow red (on the workshop floor, not in a fight). */
+  glow = false;
+  /** Parts picked up on the screen, in amber. */
+  marked = 0;
   private worn = '';
   /** Borrowed limbs keep their owner's paint. */
   paint(v: View): void {
-    const key = v.foreign ? `${v.foreign}/${v.from0}/${v.from1}` : '';
+    const hurt = this.glow ? v.parts & 0xfff : 0, key = v.foreign || hurt || this.marked ? `${v.foreign}/${v.from0}/${v.from1}/${hurt}/${this.marked}` : '';
     if (key === this.worn) return;
     this.worn = key;
     // Until now the vertices were shared with everybody.
     this.mesh.makeGeometryUnique();
     const c = Float32Array.from(this.data.colors);
     for (let i = 0; i < 6; i++) {
-      if (!(v.foreign & (1 << i))) continue;
+      const h = (hurt >> (i * 2)) & 3, own = v.foreign & (1 << i) && this.look >= 0 ? paintOf(ownerLook(originOf(v, i, 0))) : null;
+      if (h || own) {
+        const [start, count] = this.data.ranges[i], red = h * 0.27;
+        for (let k = start; k < start + count; k++) { const o = this.data.indices[k] * 4, f = own ?? this.data.colors; c[o] = f[o] * (1 - red) + red * 1.7; for (let a = 1; a < 3; a++) c[o + a] = f[o + a] * (1 - red) + red * 0.06; }
+      }
+      if (this.marked & (1 << i)) { const [start, count] = this.data.ranges[i]; for (let k = start; k < start + count; k++) { const o = this.data.indices[k] * 4; c[o] = c[o] * 0.4 + 0.75; c[o + 1] = c[o + 1] * 0.4 + 0.48; c[o + 2] = c[o + 2] * 0.4 + 0.08; } }
+      if (own || !(v.foreign & (1 << i))) continue;
       const tint = PAINT[originOf(v, i, 0) % PAINT.length], [start, count] = this.data.ranges[i];
       for (let k = start; k < start + count; k++) { const o = this.data.indices[k] * 4; for (let a = 0; a < 3; a++) c[o + a] = this.data.colors[o + a] * tint[a]; }
     }
@@ -338,6 +368,9 @@ class Skin {
   }
   dispose(): void { this.skeleton.dispose(); this.mesh.dispose(); this.root.dispose(); }
 }
+/** Whose limb it was: the game knows who wears what. */
+let ownerLook: (id: number) => number = () => 0;
+export const looksFrom = (f: (id: number) => number): void => { ownerLook = f; };
 const PAINT = [[1.5, 0.75, 0.55], [0.6, 1, 1.5], [1.4, 1.25, 0.5], [0.7, 1.35, 0.7], [1.35, 0.7, 1.3], [1.6, 1.6, 1.6]];
 
 /** The grapple launcher strapped to a left forearm. */
@@ -432,9 +465,21 @@ export class Soldier {
     const x = dir.x - at.x, y = dir.y - at.y, z = dir.z - at.z, l = Math.hypot(x, y, z) || 1;
     dir.x = x / l; dir.y = y / l; dir.z = z / l;
   }
-  dispose(): void { this.gun.node.dispose(); this.skin.dispose(); }
+  dispose(): void { this.rag?.stop(); this.gun.node.dispose(); this.skin.dispose(); }
+  /** Falling, or lying where it fell. */
+  rag: Ragdoll | null = null;
+  /** Something to do while nobody shoots: bends the pose before it is solved, then places hands and feet. */
+  idle: { armed: boolean; before(pose: Pose): void; after(pose: Pose): void } | null = null;
+  private living = false;
+  private hitT = 0;
+  private readonly shove: Shove = { x: 0, y: 0, z: 0, dx: 0, dy: 0, dz: 0, power: 0 };
+  /** Hit just now: if this was the last one, this is the way it falls. */
+  struck(x: number, y: number, z: number, dx: number, dy: number, dz: number, power: number): void {
+    Object.assign(this.shove, { x, y, z, dx, dy, dz, power }); this.hitT = 0.35;
+    this.rag?.push(this.shove);
+  }
   /** Start upright, as the body it takes over from stood. */
-  stand(from?: Soldier): void { this.w.fill(0); this.time.fill(0); this.w[from ? from.state : S.ground] = 1; this.state = -1; this.hadGun = false; this.shownMask = FULL_BODY_MASK; this.gun.held(); }
+  stand(from?: Soldier): void { this.w.fill(0); this.time.fill(0); this.w[from ? from.state : S.ground] = 1; this.state = -1; this.hadGun = false; this.shownMask = FULL_BODY_MASK; this.gun.held(); this.rag?.stop(); this.rag = null; this.living = false; }
 
   kick(): void { this.kickT = 0; }
   /** Flinch away from a hit. The direction is in world space, `yaw` is the body's. */
@@ -444,8 +489,45 @@ export class Soldier {
     this.hvz += (dz * c + dx * s) * power;
   }
 
+  /** Back onto a wall: the hips give and the spine rocks. */
+  thump(): void { this.landDip = 0.1; this.hvz -= 2.2; this.hvx += 0.8; }
+  /** In cover: how much the wall decides where the body faces (0 to 1), which way that is, and the side step's own speed. */
+  private hug = 0; private hugYaw = 0; private stepWas = 0;
+  /** What the head has to turn to look where the player looks. */
+  private glance = 0;
+  /** Time not yet drawn, and where the body was drawn last. */
+  private owed = 0; private lx = 0; private ly = 0; private lz = 0; private frame = 0;
+  /** Like `update`, but limbs move only every `every` frames (0: not at all); the body itself is always where it should be. */
+  glide(v: View, dt: number, every: number): void {
+    this.owed = Math.min(this.owed + dt, 0.1);
+    // What starts or ends here (a fall, a fresh body) is never put off.
+    const due = every === 1 || (every > 0 && (++this.frame + this.id) % every === 0) || this.rag !== null || this.living !== (v.alive === 1 && v.move < Move.HEAD);
+    if (due) { this.update(v, this.owed); this.owed = 0; }
+    else { const p = this.skin.root.position; p.x += v.x - this.lx; p.y += v.y - this.ly; p.z += v.z - this.lz; }
+    this.lx = v.x; this.ly = v.y; this.lz = v.z;
+  }
   update(v: View, dt: number): void {
+    // Hidden, a body stands with its back quarter to the wall; the rest of the figure follows from that.
+    const { yaw, vx, vz } = v, tucked = { yaw, cover: v.cover, peek: 0, cnx: v.cnx, cnz: v.cnz, cside: v.cside };
+    if (v.cover) { const to = bodyYaw(tucked); this.hugYaw = this.hug < 0.02 ? to : this.hugYaw + wrapAngle(to - this.hugYaw) * ease(9, dt); }
+    this.hug += ((v.cover ? 1 : 0) - this.hug) * ease(v.cover ? 13 : 9, dt);
+    if (!v.cover && this.hug < 0.01) this.hug = 0;
+    const hidden = this.hug * (1 - smooth(v.peek)), step = v.lean * LEAN * 0.45, side = dt > 0 ? clamp((step - this.stepWas) / dt, -3, 3) : 0;
+    this.stepWas = step;
+    if (hidden > 0 && v.alive) v.yaw = yaw + wrapAngle(this.hugYaw - yaw) * hidden;
+    // Stepping out is walked, not slid.
+    v.vx -= v.cnz * side; v.vz += v.cnx * side;
+    const look = clamp(wrapAngle(yaw - v.yaw), -1.9, 1.9);
+    this.glance += (look * hidden - this.glance) * ease(12, dt);
+    this.draw(v, dt, hidden);
+    v.yaw = yaw; v.vx = vx; v.vz = vz;
+  }
+  private draw(v: View, dt: number, hidden: number): void {
     const { pose } = this.skin, { J } = pose, c = this.clips;
+    this.hitT -= dt;
+    if (v.alive) { if (this.rag) { this.rag.stop(); this.rag = null; } }
+    else if (this.living && Ragdoll.col && v.move < Move.HEAD) { const r = this.skin.root, q = r.rotationQuaternion!, e = r.position; this.rag = new Ragdoll(pose, [q.x, q.y, q.z, q.w], e.x, e.y, e.z, v.vx, v.vy, v.vz, this.hitT > 0 ? this.shove : null); }
+    this.living = v.alive === 1 && v.move < Move.HEAD;
     const sin = Math.sin(v.yaw), cos = Math.cos(v.yaw);
     const lx = v.vx * cos - v.vz * sin, lz = v.vz * cos + v.vx * sin;
     const raw = Math.hypot(v.vx, v.vz);
@@ -502,7 +584,7 @@ export class Soldier {
     this.hvx += (-this.hx * 190 - this.hvx * 17) * dt; this.hvz += (-this.hz * 190 - this.hvz * 17) * dt;
     this.hx += this.hvx * dt; this.hz += this.hvz * dt;
 
-    const armed = v.alive === 1 && v.move < Move.HEAD && state !== S.climb && state !== S.crawl && (v.mask & (LimbBit.ARM_L | LimbBit.ARM_R)) !== 0;
+    const armed = v.alive === 1 && v.move < Move.HEAD && state !== S.climb && state !== S.crawl && (v.mask & (LimbBit.ARM_L | LimbBit.ARM_R)) !== 0 && this.idle?.armed !== false;
     const long = v.weapon !== 2, blade = armed ? (long ? 0.42 : 0.12) * (1 - v.sprintT * 0.6) : 0;
     const crawl = shareW[S.crawl], up = armed ? 1 : 0.3;
     const move = g * (1 - idleW) + cr;
@@ -518,13 +600,20 @@ export class Soldier {
     pose.turn(J.spine_03, pitch * 0.3 + this.hz * 0.4, twist * 0.33, -this.hx * 0.4);
     pose.turn(J.neck_01, pitch * 0.2, -blade, 0);
     // Out of cover the spine bends over the stepping leg; ducked, everything folds under a metre.
-    if (v.lean) { const b = -v.lean * 0.2; pose.turn(J.spine_01, 0, 0, b); pose.turn(J.spine_02, 0, 0, b); pose.turn(J.spine_03, 0, 0, b * 0.6); pose.turn(J.neck_01, 0, 0, -b * 1.4); }
+    if (v.lean && v.peek) { const b = -v.lean * 0.2 * v.peek; pose.turn(J.spine_01, 0, 0, b); pose.turn(J.spine_02, 0, 0, b); pose.turn(J.spine_03, 0, 0, b * 0.6); pose.turn(J.neck_01, 0, 0, -b * 1.4); }
     this.tuck += ((v.cover === 1 && v.crouched && !v.peek ? 1 : 0) - this.tuck) * ease(14, dt);
+    if (hidden > 0.01) {
+      // Weight back on the wall, chest open to the way it will come out, head round to look; at an edge the head cranes out a little.
+      const edge = v.cover === 2 ? clamp(-v.lean / COVER.tuck, -1, 1) : 0, turn = this.glance;
+      pose.turn(J.spine_01, -0.07 * hidden, turn * 0.1, 0); pose.turn(J.spine_02, -0.05 * hidden, turn * 0.12, 0); pose.turn(J.spine_03, 0, turn * 0.13, 0);
+      pose.turn(J.neck_01, 0.05 * hidden, turn * 0.25, -edge * v.cside * 0.05); pose.turn(J.Head, 0, turn * 0.3, -edge * 0.12 * hidden);
+    }
     if (this.tuck > 0.01) { pose.pelvis[1] -= 0.12 * this.tuck; pose.turn(J.spine_01, 0.25 * this.tuck, 0, 0); pose.turn(J.neck_01, -0.2 * this.tuck, 0, 0); }
     if (armed && long && v.ads > 0.01) pose.turn(J.Head, 0.06 * v.ads, 0, -0.16 * v.ads);
     if (crawl > 0.01) pose.pelvis[1] += (0.2 - pose.pelvis[1]) * crawl;
     if (legs === 1 && state === S.ground) pose.pelvis[1] += Math.abs(Math.sin(this.phase * Math.PI * 2)) * 0.07 * clamp(raw, 0, 1) - 0.03;
 
+    this.idle?.before(pose);
     pose.solve();
     // Keep the feet where the clip put them while the hips dip or a kick shifts the weight.
     this.kickT += dt;
@@ -538,7 +627,7 @@ export class Soldier {
     this.roll += (roll - this.roll) * ease(9, dt);
     const root = this.skin.root;
     const step = v.lean * LEAN * 0.45;
-    root.position.set(v.x + cos * step, v.y, v.z - sin * step);
+    root.position.set(v.x - v.cnz * step, v.y, v.z + v.cnx * step);
     qEuler(tmpQ, state === S.hang ? clamp(lz * 0.03, -0.35, 0.35) : 0, v.yaw, this.roll);
     root.rotationQuaternion!.set(tmpQ[0], tmpQ[1], tmpQ[2], tmpQ[3]);
 
@@ -549,11 +638,13 @@ export class Soldier {
       this.gun.held();
       this.gun.show(v.weapon, armed);
       this.gun.follow(v, dt);
-      if (armed) this.holdGun(v, long, useLeft);
+      if (armed) this.holdGun(v, long, useLeft, hidden);
       if (v.alive) this.hadGun = armed;
     }
     if (useLeft && v.alive) this.reachRope(v, sin, cos);
     this.act(v, dt);
+    this.idle?.after(pose);
+    if (this.rag) { this.rag.update(dt, v.x, v.y, v.z); this.rag.write(pose, tmpQ4(root.rotationQuaternion!), root.position.x, root.position.y, root.position.z); }
     if (v.move === Move.HEAD || v.move === Move.CARRIED) this.loosely(v, raw, dt);
     this.skin.paint(v);
     this.launcher?.update(pose, (v.mask & this.shownMask & LimbBit.ARM_L) !== 0);
@@ -611,7 +702,7 @@ export class Soldier {
     pose.reach(J.thigh_r, J.calf_r, J.foot_r, pose.n, f[3], f[4], f[5], 0.1, 0.1, 1, null);
   }
 
-  private holdGun(v: View, long: boolean, useLeft: boolean): void {
+  private holdGun(v: View, long: boolean, useLeft: boolean, hidden: number): void {
     const { pose } = this.skin, { J, wp } = pose, at = this.gun.at;
     // Shoulder pocket for long guns, arms out in front of the neck for the pistol.
     const sh = J.upperarm_r * 3, nk = J.neck_01 * 3;
@@ -621,6 +712,8 @@ export class Soldier {
     const kick = Math.exp(-this.gun.shot * 16);
     h0.z -= 0.035 * kick; h0.pitch -= 0.05 * kick;
     if (v.sprintT > 0) mixHold(h0, long ? CARRY_LONG : CARRY_PISTOL, smooth(v.sprintT));
+    // Behind cover the muzzle points up, close to the chest.
+    if (hidden > 0.01 && !v.act) mixHold(h0, long ? READY_LONG : READY_PISTOL, smooth(hidden));
     this.gun.lean(h0);
     h0.y -= 0.07 * this.gun.work;
     if (v.switchT > 0) { const t = 1 - Math.abs(v.switchT / GUN.switchTime - 0.5) * 2; mixHold(h0, scratch(0.02, -0.4, 0.16, 1, -0.4, 0), smooth(t)); }
@@ -694,6 +787,8 @@ const STUMP: Record<number, [string, string]> = {
   [LimbBit.HEAD]: ['neck_01', 'Head'], [LimbBit.ARM_L]: ['upperarm_l', 'lowerarm_l'], [LimbBit.ARM_R]: ['upperarm_r', 'lowerarm_r'], [LimbBit.LEG_L]: ['thigh_l', 'calf_l'], [LimbBit.LEG_R]: ['thigh_r', 'calf_r'],
 };
 // High-ready: barrel up, stock low against the chest, muzzle clear of friends.
+/** High ready: in cover. */
+const READY_LONG = hold(-0.1, -0.2, 0.17, -1.1, 0.25, -0.1), READY_PISTOL = hold(-0.03, -0.1, 0.22, -1.15, 0.1, 0);
 const CARRY_LONG = hold(-0.13, -0.14, 0.14, -1.02, 0.12, -0.12), CARRY_PISTOL = hold(-0.02, -0.12, 0.24, -0.95, 0.05, 0);
 
 // ---------------------------------------------------------------- first person
@@ -714,6 +809,8 @@ export class Arms {
   readonly skin: Skin;
   readonly gun: GunRig;
   readonly launcher: Launcher;
+  /** On the launcher: how far the winch has rested, and the spear. */
+  private readonly gauges: { bar: Mesh; tint: StandardMaterial; full: number }[];
   private readonly aimClip: Clip;
   private swayX = 0; private swayY = 0; private bob = 0; private low = 0; private one = 0; private lastYaw = 0; private lastPitch = 0; private fall = 0;
   private kickZ = 0; private kickP = 0; private kickR = 0;
@@ -722,6 +819,13 @@ export class Arms {
     this.skin = new Skin(models, 'arms', kind, 1);
     this.gun = new GunRig(models, 'fpgun', this.skin.root, 1, true);
     this.launcher = new Launcher(models, 'fplauncher', this.skin.root, 1);
+    this.gauges = [0, 1].map((i) => {
+      const bar = models.copy(models.light, `gauge${i}`, this.launcher.mesh), tint = models.stage.ember.clone(`gauge${i}`);
+      const box = this.launcher.mesh.getBoundingInfo().boundingBox;
+      bar.material = tint; bar.renderingGroupId = 1; bar.receiveShadows = false;
+      bar.position.set(i ? -0.012 : 0.004, box.maximum.y + 0.002, box.minimum.z + 0.02);
+      return { bar, tint, full: (box.maximum.z - box.minimum.z) * (i ? 0.22 : 0.44) };
+    });
     this.aimClip = models.assets.rig.clips.aim;
   }
   get meshes(): Mesh[] { return [this.skin.mesh, ...this.gun.all, ...this.gun.glass, this.launcher.mesh]; }
@@ -734,7 +838,12 @@ export class Arms {
   equip(l: Loadout): void { this.gun.equip(l); }
 
   /** Follow the camera transform (position plus yaw, pitch, roll) and pose the hands. */
-  update(v: View, cam: { x: number; y: number; z: number; yaw: number; pitch: number; roll: number }, dt: number): void {
+  update(v: View, cam: { x: number; y: number; z: number; yaw: number; pitch: number; roll: number }, dt: number, winch = 1, spear = 1): void {
+    for (let i = 0; i < 2; i++) {
+      const k = i ? spear : winch, g = this.gauges[i], busy = k < 1;
+      g.bar.scaling.z = Math.max(0.02, k) * g.full;
+      g.tint.emissiveColor.copyFromFloats(busy ? 1 : 0.25, busy ? 0.45 : 0.75, busy ? 0.06 : 0.35);
+    }
     const { pose } = this.skin, { J } = pose, f = FP[this.gun.load!.guns[v.weapon].key], root = this.skin.root;
     const aim = smooth(v.ads), loose = 1 - aim * 0.9;
     // The gun lags the view a little, bobs with steps, and drops when falling.

@@ -3,6 +3,8 @@ import { WIRE } from '@shared/match';
 import type { FromRoom, RoomState, Start, ToRoom } from '@shared/lobby';
 import type { Transport } from '@shared/net';
 
+declare const __BUILD__: string;
+const build = __BUILD__;
 const SEAT = 'deadweight.seat', TRY = 60_000;
 const base = (import.meta.env.VITE_SERVER as string | undefined) || (location.origin);
 const kept = (): { code: string; key: string } | null => { try { const s = JSON.parse(sessionStorage.getItem(SEAT) ?? 'null'); return typeof s?.code === 'string' && typeof s?.key === 'string' ? s : null; } catch { return null; } };
@@ -25,15 +27,22 @@ export class Online implements Transport {
   onOver: (m: Extract<FromRoom, { t: 'over' }>) => void = () => {};
   onNo: (why: string) => void = () => {};
   onGone: () => void = () => {};
+  /** The server goes down in so many seconds, and comes back. */
+  onRestart: (seconds: number) => void = () => {};
+  /** The server runs another build. The seat is kept, for the page that comes after this one. */
+  onOld: (code: string) => void = () => {};
+  /** Corrections so far in this fight, for the server's totals. */
+  fixes: () => number = () => 0;
+  private fixed = 0;
   private ws: WebSocket | null = null;
   /** Pings since anything was heard: a line can die without a word. */
   private quiet = 0;
-  private code = ''; private key = ''; private name = '';
+  private wanted = ''; private code = ''; private key = ''; private name = '';
   private gen = -1; private since = 0;
   private readonly box: Uint8Array[] = [];
   private readonly out = new Uint8Array(WIRE);
 
-  constructor() { setInterval(() => { if (this.ws?.readyState === 1) { if (++this.quiet > 3) this.broke(this.ws); else this.say({ t: 'ping', at: performance.now() }); } }, 3000); }
+  constructor() { setInterval(() => { if (this.ws?.readyState === 1) { if (++this.quiet > 3) this.broke(this.ws); else { const n = this.fixes(); this.say({ t: 'ping', at: performance.now(), fixes: Math.max(0, n - this.fixed) }); this.fixed = n; } } }, 3000); }
   async look(): Promise<boolean> {
     try { const h = await (await fetch(`${base}/health`, { signal: AbortSignal.timeout(4000) })).json(); this.there = typeof h.rooms === 'number'; } catch { this.there = false; }
     return this.there;
@@ -42,13 +51,14 @@ export class Online implements Transport {
   get old(): string { return kept()?.code ?? ''; }
   get first(): boolean { return this.room?.host === this.seat; }
 
-  make(name: string): void { this.name = name; this.open({ t: 'make', name }); }
-  join(name: string, code: string): void { this.name = name; const k = kept(); this.open({ t: 'join', name, code, key: k?.code === code ? k.key : undefined }); }
+  make(name: string): void { this.name = name; this.open({ t: 'make', name, build }); }
+  join(name: string, code: string): void { this.name = name; const k = kept(); this.open({ t: 'join', name, code, key: k?.code === code ? k.key : undefined, build }); }
   say(m: ToRoom): void { if (this.ws?.readyState === 1) this.ws.send(JSON.stringify(m)); }
   leave(): void { this.say({ t: 'leave' }); this.end(); }
-  private end(): void { const { ws } = this; this.ws = null; ws?.close(); this.room = null; this.seat = -1; this.code = this.key = ''; this.lost = false; this.gen = -1; this.box.length = 0; keep(null); }
+  private end(seat = false): void { const { ws } = this; this.ws = null; ws?.close(); this.room = null; this.seat = -1; this.code = this.key = ''; this.lost = false; this.gen = -1; this.box.length = 0; if (!seat) keep(null); }
 
   private open(hello: ToRoom): void {
+    this.wanted = hello.t === 'join' ? hello.code : '';
     const old = this.ws; this.ws = null; old?.close();
     const ws = this.ws = new WebSocket(`${base.replace(/^http/, 'ws')}/ws`);
     ws.binaryType = 'arraybuffer'; this.quiet = 0;
@@ -63,7 +73,7 @@ export class Online implements Transport {
     if (!this.key || code === 4000) { const had = !!this.key; this.end(); if (had) this.onGone(); else this.onNo('line'); return; }
     if (!this.lost) { this.lost = true; this.since = performance.now(); this.onRoom(); }
     if (performance.now() - this.since > TRY) { this.end(); this.onGone(); return; }
-    setTimeout(() => { if (!this.ws && this.key) this.open({ t: 'join', name: this.name, code: this.code, key: this.key }); }, 1500);
+    setTimeout(() => { if (!this.ws && this.key) this.open({ t: 'join', name: this.name, code: this.code, key: this.key, build }); }, 1500);
   }
   private hear(m: FromRoom): void {
     switch (m.t) {
@@ -72,7 +82,10 @@ export class Online implements Transport {
       case 'start': this.gen = m.start.gen & 255; this.box.length = 0; this.down = this.up = 0; this.bodies = []; this.onStart(m.start); break;
       case 'who': this.bodies = m.bodies; this.onRoom(); break;
       case 'over': this.gen = -1; this.onOver(m); break;
-      case 'no': { const had = this.lost; this.end(); if (had) this.onGone(); else this.onNo(m.why); break; }
+      case 'no': {
+        if (m.why === 'old') { this.end(true); this.onOld(this.wanted); break; }
+        const had = this.lost; this.end(); if (had) this.onGone(); else this.onNo(m.why); break; }
+      case 'restart': this.onRestart(m.seconds); break;
       case 'pong': this.ping = Math.round(performance.now() - m.at); break;
     }
   }

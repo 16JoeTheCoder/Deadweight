@@ -17,12 +17,14 @@ export interface CrewBody {
   limbs: [number, number, number, number];
   /** `body` rides, `head` waits in the bag for a chassis, `lost` is gone for this run. */
   state: 'body' | 'head' | 'lost';
+  /** Paint, face, kit and number, packed by `looks.ts`. */
+  look: number;
 }
 export type NodeKind = 'town' | 'wadi' | 'depot' | 'checkpoint' | 'radio' | 'ambush' | 'finale';
 export interface RouteNode { id: number; column: number; row: number; kind: NodeKind; act: 1 | 2; name: string; next: number[] }
 export interface RunStats { kills: number; limbsLost: number; limbsLent: number; headsCarried: number; spotted: number; legs: number; dronesDown: number; seconds: number }
 export interface RunState {
-  version: 1; seed: number; route: RouteNode[];
+  version: 2; seed: number; route: RouteNode[];
   /** Node just finished (-1 before the first), and those finished so far. */
   node: number; done: number[];
   /** 0 to 100; what is carried into the next leg. */

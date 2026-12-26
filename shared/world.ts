@@ -1,4 +1,5 @@
 // The authoritative game: every player, bullet and loose limb. Only a server runs this.
+import { PathDesk } from './nav.ts';
 import {
   Btn, Ev, FULL_BODY_MASK, Kit, LIMB_COUNT, LimbBit, Move, PARENT_LIMB, PartMode, Rope, Upgrade, upgradeOn, allied, bitIndex, isPlate, machine, originOf, setOrigin, type Cmd, type GameEvent,
 } from './contracts.ts';
@@ -11,7 +12,7 @@ import { lerp, segSeg } from './math.ts';
 import { copyState, isDown, newPlayerState, stepPlayer, type PlayerEnv, type PlayerState, type Rules } from './player.ts';
 import { CAPS, eyeX, eyeZ, newCapsules, poseCapsules } from './poses.ts';
 import { STOCK_LOADOUT, type Loadout } from './gunsmith.ts';
-import { BODY, COMBAT, DT, GEAR, GRAPPLE, MAGNET, MOVE, NET, TICK_HZ, WEAPONS, type WeaponDef } from './tuning.ts';
+import { BODY, COMBAT, DT, GEAR, GRAPPLE, MAGNET, MOVE, NET, TICK_HZ, WEAPONS, type WeaponDef, SENTRY } from './tuning.ts';
 
 export { PartMode };
 
@@ -42,6 +43,8 @@ export interface Part {
   yaw: number; pitch: number; aimYaw: number; aimPitch: number; weapon: number; ammo: number; wait: number; seen: number; seed: number;
 }
 
+/** Places looked at per tick, all searches of a fight together. */
+const WAYS = 480;
 export interface Noise { x: number; y: number; z: number; range: number; who: number; team: number; dx: number; dy: number; dz: number }
 /** Metres at which things other than shots and steps are heard. */
 const HEARD: Record<number, number> = { [Ev.LAND]: 12, [Ev.SLIDE]: 14, [Ev.ROPE_HIT]: 22, [Ev.KICK]: 12, [Ev.RELOAD]: 9, [Ev.TEAR]: 25, [Ev.SEVER]: 14, [Ev.DOWN]: 12 };
@@ -99,7 +102,7 @@ export interface Extra {
   step(): void;
 }
 
-const HF = 12;
+const HF = 15;
 const HN = 16;
 /** Loose parts at once; the client keeps as many. */
 export const PARTS = 96;
@@ -146,6 +149,8 @@ export class World implements PlayerEnv {
   onOp: ((p: Player, op: number, arg: number) => void) | null = null;
   extra: Extra | null = null;
   readonly arsenal = new Arsenal(this);
+  /** Where every fighter's way is looked for. */
+  readonly paths = new PathDesk();
   readonly foes = new Foes(this);
   private actor!: Player;
   private rewind = 0;
@@ -153,7 +158,7 @@ export class World implements PlayerEnv {
   private readonly seen = new Targets();
   private seenFor = -1;
   private readonly caps = newCapsules();
-  private readonly pose = { x: 0, y: 0, z: 0, yaw: 0, pitch: 0, move: 0, height: 0, mask: 0, cover: 0, peek: 0, lean: 0 };
+  private readonly pose = { x: 0, y: 0, z: 0, yaw: 0, pitch: 0, move: 0, height: 0, mask: 0, cover: 0, peek: 0, lean: 0, cnx: 0, cnz: 0, cside: 1 };
   private hitPlayer: Player | null = null;
   private hitBit = 0;
 
@@ -243,7 +248,7 @@ export class World implements PlayerEnv {
   }
 
   /** Strength of a part when new. */
-  full(p: Player, i: number): number { return COMBAT.integrity[i] * (i === 1 ? p.tough : i > 5 ? p.armour : 1); }
+  full(p: Player, i: number): number { return (machine(p.team) ? COMBAT.integrity : COMBAT.human)[i] * (i === 1 ? p.tough : i > 5 ? p.armour : 1); }
   /** Give back every limb, as new. */
   restore(p: Player): void {
     p.s.mask = FULL_BODY_MASK;
@@ -394,12 +399,12 @@ export class World implements PlayerEnv {
     const q = this.pose, h = p.hist;
     if (back <= 0) {
       const s = p.s;
-      q.x = s.x; q.y = s.y; q.z = s.z; q.yaw = s.yaw; q.pitch = s.pitch; q.move = s.move; q.height = s.height; q.mask = s.mask; q.cover = s.cover; q.peek = s.peek; q.lean = s.lean;
+      q.x = s.x; q.y = s.y; q.z = s.z; q.yaw = s.yaw; q.pitch = s.pitch; q.move = s.move; q.height = s.height; q.mask = s.mask; q.cover = s.cover; q.peek = s.peek; q.lean = s.lean; q.cnx = s.cnx; q.cnz = s.cnz; q.cside = s.cside;
       return s.alive === 1;
     }
     const i = (((this.tick - back) % HN) + HN) % HN * HF;
     if (!h[i + 8]) return false;
-    q.x = h[i]; q.y = h[i + 1]; q.z = h[i + 2]; q.yaw = h[i + 3]; q.pitch = h[i + 4]; q.move = h[i + 5]; q.height = h[i + 6]; q.cover = h[i + 9]; q.peek = h[i + 10]; q.lean = h[i + 11];
+    q.x = h[i]; q.y = h[i + 1]; q.z = h[i + 2]; q.yaw = h[i + 3]; q.pitch = h[i + 4]; q.move = h[i + 5]; q.height = h[i + 6]; q.cover = h[i + 9]; q.peek = h[i + 10]; q.lean = h[i + 11]; q.cnx = h[i + 12]; q.cnz = h[i + 13]; q.cside = h[i + 14];
     // Limbs are never rewound: what is gone now cannot be hit.
     q.mask = p.s.mask & h[i + 7];
     return p.s.alive === 1;
@@ -440,8 +445,12 @@ export class World implements PlayerEnv {
   };
 
   damage(p: Player, by: number, bit: number, amount: number, x: number, y: number, z: number, dx: number, dy: number, dz: number, push: number): void {
-    const s = p.s;
+    const s = p.s, human = !machine(p.team);
     if (!s.alive || (!this.rules.hurt && !p.brain && by !== p.id)) return;
+    // A vest without plates in it stops nothing.
+    if (human && p.armour === 1 && isPlate(bit)) bit = PARENT_LIMB[bit] ?? LimbBit.TORSO;
+    // A ruined arm or leg that still hangs on a person stops nothing either.
+    if (human && bit >= LimbBit.ARM_L && bit <= LimbBit.LEG_R && amount <= 60 && p.integrity[bitIndex(bit)] <= 0) bit = LimbBit.TORSO;
     const k = bitIndex(bit);
     if (push > 2) s.stun = COMBAT.stun;
     if (!p.dummy || push > 2) {
@@ -457,7 +466,15 @@ export class World implements PlayerEnv {
     const kills = k < 2 && p.integrity[k] <= 0;
     this.event(Ev.HIT, p.id, by, bit, kills ? 1 : 0, x, y, z, Math.atan2(dx, dz), -Math.asin(Math.max(-1, Math.min(1, dy))));
     if (kills && k === 1 && this.arsenal.pop(p, by, dx * 2, 4, dz * 2)) return;
-    if (p.integrity[k] <= 0 && bit !== LimbBit.TORSO) this.sever(p, bit, dx * 3, 2.5, dz * 3);
+    // Bullets ruin a person's arm or leg; only a blast, a kick or the hook takes it off.
+    const off = !human || isPlate(bit) || (bit === LimbBit.HEAD ? p.integrity[k] < -COMBAT.overkill : amount > 60);
+    if (p.integrity[k] <= 0 && bit !== LimbBit.TORSO && off) this.sever(p, bit, dx * 3, 2.5, dz * 3);
+    // Machines and players take it standing; a person driven by the server jerks away, gun and all.
+    if (human && p.brain && !p.dummy && s.alive && !kills) {
+      const f = COMBAT.flinch, side = dx * Math.cos(s.yaw) - dz * Math.sin(s.yaw);
+      s.vx += dx * f.push; s.vz += dz * f.push;
+      s.recP = Math.min(0.2, s.recP + f.gun); s.recY = Math.max(-0.2, Math.min(0.2, s.recY + f.gun * (side >= 0 ? 1 : -1))); s.fireCd = Math.max(s.fireCd, f.wait);
+    }
     if (kills && s.alive) this.kill(p, by);
   }
 
@@ -543,7 +560,7 @@ export class World implements PlayerEnv {
         if (!q.live || q.origin !== p.id) continue;
         if (q.mode <= PartMode.LOOSE || q.mode === PartMode.SENTRY || q.mode === PartMode.THROWN) {
           // A sentry comes home with the rounds it has left.
-          if (q.mode === PartMode.SENTRY) { const s = p.s; if (q.weapon === 0) s.ammo0 = Math.max(s.ammo0, q.ammo); else if (q.weapon === 1) s.ammo1 = Math.max(s.ammo1, q.ammo); else s.ammo2 = Math.max(s.ammo2, q.ammo); } q.mode = PartMode.RECALL; q.by = p.id; q.t = 0; q.hitLo = q.hitHi = 0; q.changed = this.tick; }
+          if (q.mode === PartMode.SENTRY) { const s = p.s; if (q.weapon === 0) s.ammo0 = Math.max(s.ammo0, q.ammo); else if (q.weapon === 1) s.ammo1 = Math.max(s.ammo1, q.ammo); else s.ammo2 = Math.max(s.ammo2, q.ammo); } q.t = q.mode === PartMode.SENTRY ? -SENTRY.fold : 0; q.mode = PartMode.RECALL; q.by = p.id; q.hitLo = q.hitHi = 0; q.changed = this.tick; }
         pulling ||= q.mode === PartMode.RECALL;
       }
       // Holding with nothing to pull costs nothing.
@@ -565,8 +582,13 @@ export class World implements PlayerEnv {
         if (!p || !p.s.alive || (q.mode === PartMode.RECALL && !p.s.recalling)) { q.mode = PartMode.LOOSE; q.by = -1; continue; }
         const s = p.s, cy = s.y + s.height * 0.65;
         if (q.mode === PartMode.RECALL) {
-          const dx = s.x - q.x, dy = cy - q.y, dz = s.z - q.z;
+          // The stand folds first.
+          if (q.t < 0) { q.vx = q.vy = q.vz = 0; q.changed = this.tick; continue; }
+          let dx = s.x - q.x, dy = cy - q.y, dz = s.z - q.z;
           if (Math.hypot(dx, dy, dz) < MAGNET.arrive && this.dock(p, q)) continue;
+          // Pulled towards a point above and beside the body, which closes in on it as the part does.
+          const way = Math.hypot(dx, dz), up = Math.min(MAGNET.arcMost, way * MAGNET.arcUp), side = Math.min(MAGNET.arcMost, way * MAGNET.arcSide) / (way || 1) * (q.bit & (LimbBit.ARM_L | LimbBit.LEG_L) ? -1 : 1), sx = dz * side, sz = -dx * side;
+          dx += sx; dy += up; dz += sz;
           let ax = dx * MAGNET.stiffness - q.vx * MAGNET.damping, ay = dy * MAGNET.stiffness - q.vy * MAGNET.damping, az = dz * MAGNET.stiffness - q.vz * MAGNET.damping;
           const a = Math.hypot(ax, ay, az), k = a > MAGNET.maxAccel ? MAGNET.maxAccel / a : 1;
           ax *= k; ay *= k; az *= k;
@@ -679,6 +701,7 @@ export class World implements PlayerEnv {
       p.cmd.seq++;
       this.stepPlayer(p, p.cmd, 0);
     }
+    this.paths.run(WAYS);
     for (let k = this.bullets.count - 1; k >= 0; k--) if (!this.bullets.advance(k, this.col, this.strike, null)) this.bullets.remove(k);
     this.stepParts();
     this.arsenal.step();
@@ -693,7 +716,7 @@ export class World implements PlayerEnv {
     const o = (this.tick % HN) * HF;
     for (const p of this.players) {
       const h = p.hist, s = p.s;
-      h[o] = s.x; h[o + 1] = s.y; h[o + 2] = s.z; h[o + 3] = s.yaw; h[o + 4] = s.pitch; h[o + 5] = s.move; h[o + 6] = s.height; h[o + 7] = s.mask; h[o + 8] = s.alive; h[o + 9] = s.cover; h[o + 10] = s.peek; h[o + 11] = s.lean;
+      h[o] = s.x; h[o + 1] = s.y; h[o + 2] = s.z; h[o + 3] = s.yaw; h[o + 4] = s.pitch; h[o + 5] = s.move; h[o + 6] = s.height; h[o + 7] = s.mask; h[o + 8] = s.alive; h[o + 9] = s.cover; h[o + 10] = s.peek; h[o + 11] = s.lean; h[o + 12] = s.cnx; h[o + 13] = s.cnz; h[o + 14] = s.cside;
     }
   }
 }

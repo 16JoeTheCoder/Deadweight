@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mergeBinds } from '../binds.ts';
+import { BINDS, mergeBinds, upgradeBinds } from '../binds.ts';
 
 const defaults = { jump: 'Space', kick: 'KeyV', interact: 'KeyX', ping: 'KeyQ', wheel: 'Tab' };
 
@@ -19,4 +19,11 @@ test('an action is left unbound when nothing is free, and damaged saves are igno
   ['KeyX', 'KeyY', 'KeyU', 'KeyI', 'KeyO', 'KeyP', 'KeyK', 'KeyM', 'Digit4', 'Digit5', 'Digit6', 'Mouse3', 'Mouse4', 'CapsLock'].forEach((k, i) => { many[`a${i}`] = k; saved[`a${i}`] = k; });
   assert.equal(mergeBinds({ ...many, interact: 'KeyX' }, saved).interact, '');
   assert.deepEqual(mergeBinds(defaults, { jump: 5, kick: null, junk: 'KeyA' }), defaults);
+});
+test('keys saved before the new set: moved ones start over, the player\'s own stay, nothing is doubled', () => {
+  const d = { jump: 'Space', reload: 'KeyR', cover: 'KeyT', camera: 'Mouse1', ping: 'KeyQ', kick: 'KeyV' };
+  const old = { jump: 'KeyT', reload: 'KeyZ', camera: 'KeyT', ping: 'KeyP', kick: 'Mouse1', sentry: 'KeyN', reset: 'KeyG' };
+  const b = mergeBinds(d, upgradeBinds(old, 0, d));
+  assert.deepEqual(b, { jump: 'Space', reload: 'KeyZ', cover: 'KeyT', camera: 'Mouse1', ping: 'KeyQ', kick: 'KeyV' });
+  assert.equal(mergeBinds(d, upgradeBinds({ ...b, cover: 'KeyY' }, BINDS, d)).cover, 'KeyY', 'later choices are kept');
 });

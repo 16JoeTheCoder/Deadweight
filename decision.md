@@ -169,3 +169,15 @@ Items 4 (reloads, jams, heat) and 5 (recoil, high-ready run) landed in one commi
 ## Rim of the map
 - A swing over the edge used to end in the void. A level now lists its squares and nobody gets further than the top of the rim. It is part of movement, so prediction agrees.
 
+# Decisions: Slice 7
+
+- **Cover** is one rule for people and machines: the same key, the same walls. Third person while in it, since first person shows only the wall.
+- **The rope** is a pendulum under full gravity. It costs a rest of 4 s, so a swing is a choice and not a way of walking.
+- **People are frail, so there are more of them.** They got better aim, never faster hands. Difficulty per act is one number (`SHARP` in `shared/road.ts`), set by 200 machine legs per act on seeds not used for tuning.
+- **Looks** come from the crew name alone, packed in one number, and are built into the body's own mesh, so they cost no draw call.
+- **The truck screen is 3D, its rules did not change:** everything still goes through `TRUCK` in `shared/run.ts`.
+- **The pickup** is built from a table of sizes in millimetres, with its own pieces for whatever opens, turns or breaks. Slice 8 goes on from it.
+- **Path searches share one queue,** nearest to a person first, with a limit per tick. Shared distance fields were measured and left out: they would have saved 6% of the work.
+- **Far fighters think four times less often.** 200 legs per act each way showed no difference in who wins.
+- **Not drawn is better than drawn cheaply:** what is out of the picture or too far to make out is switched off, sooner on Low.
+- **Rooms are kept on the server's disk now** (this replaces "Nothing is stored on the server" from Slice 6), so a restart does not end a run: code, names, the run and a hash of each seat's key, no addresses.

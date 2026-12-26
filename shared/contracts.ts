@@ -48,6 +48,8 @@ export const Btn = {
   THIRD: 512,
   /** Interact: a tap or a hold. */
   USE: 1024,
+  /** Into cover, or out of it. The last free button. */
+  COVER: 2048,
 } as const;
 
 /** HOOKED: biting an enemy, either about to tear a limb off or waiting to see whether E stays held. */
@@ -96,7 +98,11 @@ export const Op = {
   EMOTE_1: 7, EMOTE_2: 8, EMOTE_3: 9, EMOTE_4: 10, PING: 11, REBUILD: 12, THROW_HEAD: 13, SENTRY: 14, TAKE_OVER: 15, LIGHT: 16, GIVE_UP: 17,
   ORDER_MOVE: 20, ORDER_HOLD: 21, ORDER_FOLLOW: 22, ORDER_COVER: 23, ORDER_SUPPRESS: 24, ORDER_FLANK: 25,
   ORDER_BREACH: 26, ORDER_GRAPPLE: 27, ORDER_REGROUP: 28, ORDER_RECOVER: 29,
+  /** What these mean depends on what you look at: see `command` in squad.ts. */
+  ORDER_ATTACK: 30, ORDER_FETCH: 31,
 } as const;
+
+export const isOrder = (op: number): boolean => op >= Op.ORDER_MOVE && op <= Op.ORDER_FETCH;
 
 /** One tick of player intent. Angles are already quantised by `quantiseCmd`, so client and server agree. */
 export interface Cmd {
@@ -132,6 +138,8 @@ export const Ev = {
   ROCKET: 36, BLAST: 37, HAUL: 38, EMOTE: 39, UPGRADE: 40,
   /** News of the road: `bits` is a `Note`, `value` its number. */
   NOTE: 41,
+  /** Cover: 1 back against it, 2 running for it, 0 off again. */
+  COVER: 42,
 } as const;
 export const Note = {
   GO: 0, STEAL: 1, HOLD: 2, SEEN: 3, BLOWN: 4, DRESSED: 5, REINFORCED: 6, HUNTERS: 7, CHIEF: 8, WAVE: 9, GATE: 10, CELL: 11, SCRAP: 12, PART: 13, UPGRADE: 14, CHASSIS: 15,
@@ -139,7 +147,7 @@ export const Note = {
 } as const;
 /** Event types raised by predicted code: the owning client has already played them. */
 export const PREDICTED = new Uint8Array(256);
-for (const t of [Ev.JUMP, Ev.LAND, Ev.STEP, Ev.SLIDE, Ev.WALL, Ev.MANTLE, Ev.ROPE_FIRE, Ev.ROPE_HIT, Ev.ROPE_END, Ev.FIRE, Ev.DRY, Ev.RELOAD, Ev.RELOADED, Ev.SWITCH, Ev.KICK, Ev.JAM, Ev.OVERHEAT, Ev.CANCEL]) PREDICTED[t] = 1;
+for (const t of [Ev.JUMP, Ev.LAND, Ev.STEP, Ev.SLIDE, Ev.WALL, Ev.MANTLE, Ev.ROPE_FIRE, Ev.ROPE_HIT, Ev.ROPE_END, Ev.FIRE, Ev.DRY, Ev.RELOAD, Ev.RELOADED, Ev.SWITCH, Ev.KICK, Ev.JAM, Ev.OVERHEAT, Ev.CANCEL, Ev.COVER]) PREDICTED[t] = 1;
 
 /** Flat so a pool of them never allocates. Meaning of a/b/n/x.. depends on the type. */
 export interface GameEvent {

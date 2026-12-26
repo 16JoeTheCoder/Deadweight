@@ -60,30 +60,35 @@ export const MANTLE = { reach: 0.55, minHeight: 0.45, maxHeight: 2, baseTime: 0.
 
 export const GRAPPLE = {
   range: 42,
-  hookSpeed: 220,
+  hookSpeed: 90,
   /** Half angle of the aim-assist cone on enemies and anchors. */
   assist: 0.12,
-  reel: 32,
-  reelAccel: 200,
-  /** A/D push sideways around the hook, and how much of the reel speed is kept while doing so. */
-  swing: 75,
-  swingReel: 0.3,
-  /** Lighter on the rope, so swings carry instead of dropping. */
-  gravityScale: 0.6,
-  maxSpeed: 40,
+  /** The winch: metres per second in (W) and out (S), and how hard it pulls. */
+  reel: 12,
+  letOut: 7,
+  reelAccel: 55,
+  /** A/D push sideways, square to the rope. */
+  swing: 6,
+  gravityScale: 1,
+  maxSpeed: 22,
   arrive: 1.7,
   /** Speed kept when you reach the hook, so a ledge catches you instead of launching you. */
-  arriveSpeed: 11,
-  cooldown: 0.1,
+  arriveSpeed: 9,
+  /** Seconds before the next flight, and after a hook that held nothing. */
+  cooldown: 4,
+  miss: 0.4,
+  /** As it bites, the winch takes you off your feet for this long by itself. */
+  tug: 0.45,
   releaseHop: 3,
   /** One extra push in the air per hook. */
-  boost: 9,
+  boost: 5.5,
   /** After reeling in to a ledge you climb onto it by yourself for this long. */
   climbTime: 0.8,
   /** Let go within this many ticks of pressing, on an enemy: spear instead of fly. */
   tapTicks: 12,
-  /** The victim's time to react between the hook biting and the limb coming off. */
-  windup: 0.32,
+  /** The victim's time to react between the hook biting and the limb coming off, and seconds before the next spear. */
+  windup: 0.55,
+  spearCooldown: 1.5,
   hitDamage: 14,
   tearDamage: 30,
   /** Seconds a torn limb takes to reach you. */
@@ -120,6 +125,15 @@ export const COMBAT = {
   respawn: 3,
   /** Hit points of each part, in LimbBit order. The torso never comes off: at nothing left, the body is finished. */
   integrity: [100, 100, 70, 70, 85, 85, 45, 45, 90, 90, 40, 40],
+  /**
+   * People are not machines: any rifle round to the head kills, two or three to the body, and one to an arm or leg cripples
+   * it for good without taking it off. Only the armoured ones have plates that stop anything.
+   */
+  human: [40, 60, 26, 26, 28, 28, 45, 45, 70, 70, 40, 40],
+  /** This far past nothing left, a head does come off. */
+  overkill: 60,
+  /** What a hit does to a person besides: metres per second away from it, how far the gun is thrown (rad), seconds before the next shot. */
+  flinch: { push: 0.9, gun: 0.07, wait: 0.22 },
   /** Mass of each part, in LimbBit order (kg). */
   mass: [7, 40, 12, 12, 18, 18, 3, 3, 5, 5, 2, 2],
   kick: {
@@ -154,8 +168,8 @@ export const BODY = {
 export const HEAD = { height: 0.3, eye: 0.24, strength: 45, roll: 1.5, dash: 2.2, hop: 3.2, thrown: 13, sight: 45, radio: 15 };
 /** The interact key: reach, seconds for the slow things, heads in a bag. */
 export const USE = { reach: 2.2, time: 2, heads: 4 };
-/** An arm left on guard. */
-export const SENTRY = { height: 0.6, range: 38, arc: 0.95, turn: 2.4, wobble: 0.03, spread: 0.012, pause: 0.16, strength: 60 };
+/** An arm left on guard. `unfold`: seconds before it can shoot; `fold`: before it leaves the ground when called back. */
+export const SENTRY = { unfold: 0.6, fold: 0.3, height: 0.6, range: 38, arc: 0.95, turn: 2.4, wobble: 0.03, spread: 0.012, pause: 0.16, strength: 60 };
 /** Upgrades: leaps and sprints with leg actuators, what gets through a forearm shield, kilograms each. */
 export const GEAR = { jump: 1.2, sprint: 1.12, shield: 0.3, mass: 4 };
 /** Special enemies: rocket speed, seconds between two, blast radius and damage; how far a jammer drowns magnets. */
@@ -163,8 +177,21 @@ export const FOES = { rocketSpeed: 26, reload: 8, blast: 4.2, blastDamage: 85, j
 /** Battery used per second: calling parts back, a sentry out, a body on the shoulders, open wounds. */
 export const POWER = { recall: 1.6, sentry: 0.2, carry: 0.35, leak: 25 };
 
-/** Automatic cover: how far beyond the body it is felt, how squarely you face it, heights that must be solid and open. */
-export const COVER = { reach: 0.5, facing: 0.7, top: 1, head: 1.55, width: 0.26, tuck: 0.3, time: 0.18, fire: 0.9, eye: 0.8 };
+export const COVER = {
+  /** Metres to a wall that a press takes at once, and to one you point at and run for. */
+  near: 1.5, far: 8,
+  /** Body middle to wall face; heights that must be solid and, for low cover, open; half the width a body needs upright and ducked. */
+  gap: 0.45, top: 1, head: 1.55, width: 0.26, wide: 0.48,
+  /** How far back from an edge the hidden body keeps (share of a full lean), seconds to come out, how far out one can shoot. */
+  tuck: 0.3, time: 0.18, fire: 0.9,
+  eye: 0.8,
+  /** Speeds along the wall: ducked, upright, towards the edge when asked to aim. */
+  low: 2.6, high: 3.4, seek: 4.2,
+  /** Hidden, the body stands with its back quarter to the wall: this far turned off the line of the wall. */
+  turn: 0.6,
+  /** The shoulder camera rises over low cover and swings out at an edge. */
+  lift: 0.75, swing: 0.5,
+};
 
 export const MAGNET = {
   charge: 100,
@@ -189,6 +216,8 @@ export const MAGNET = {
   /** A returning part ghosts through cover after this long, so it cannot get stuck. */
   ghostAfter: 1.2,
   recallDamagePerMomentum: 0.35,
+  /** A returning part comes in on an arc: up and out to one side, as shares of the way still to go, and at most this many metres. */
+  arcUp: 0.32, arcSide: 0.22, arcMost: 3.5,
 };
 
 /** Shoulder camera offsets (hip and aiming) and how far the crosshair looks for a point. */
@@ -199,7 +228,7 @@ export const AIM = { back: 2.9, backAds: 1.5, side: 0.6, sideAds: 0.45, up: 0.18
 export const ROAD = {
   heavy: 22, scout: -18, plates: [4, 8, 4, 8, 16, 32],
   heat: { human: 3, drone: 6, camera: 4, shot: 2, body: 5, fall: 0.35, low: 5 }, scrap: { body: 1, drone: 4, cell: 20 },
-  gate: 240, cell: 20, cool: 12, most: [8, 10], drones: 8, alone: 12, between: 60,
+  gate: 240, cell: 20, cool: 12, most: [14, 15], drones: 8, alone: 12, between: 60,
 };
 
 export const NET = { snapshotEvery: 2, interpTicks: 4, maxRewindTicks: 12, maxQueuedCmds: 15, resendTicks: 24 };

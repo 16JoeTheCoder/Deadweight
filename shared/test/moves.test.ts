@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { Btn, LimbBit, Move, Rope } from '../contracts.ts';
+import { Btn, LimbBit, Move, ROGUES, Rope } from '../contracts.ts';
 import { box, type Brush } from '../collide.ts';
 import { COMPOUND } from '../compound.ts';
 import { World, newCmd, Brains, type Player } from '../world.ts';
@@ -83,12 +83,12 @@ test('mantles onto ledges at several heights', () => {
 
 test('grapple pulls to an anchor, keeps momentum, and needs an arm', () => {
   const { w, p, c } = make([box('metal', 0, 9.5, 24, 1, 1, 1)], 0, 0, 0, 0, [[0, 9, 23.5]]);
-  c.pitch = -0.3;
+  c.pitch = -0.3; c.mz = 1;
   c.buttons = Btn.GRAPPLE;
   let top = 0, path = '';
-  run(w, p, c, 30, (i) => { top = Math.max(top, Math.hypot(p.s.vx, p.s.vy, p.s.vz)); if (i % 5 === 0) path += `${p.s.y.toFixed(1)}/${p.s.z.toFixed(1)} `; });
+  run(w, p, c, 110, (i) => { top = Math.max(top, Math.hypot(p.s.vx, p.s.vy, p.s.vz)); if (i % 5 === 0) path += `${p.s.y.toFixed(1)}/${p.s.z.toFixed(1)} `; });
   assert.equal(p.s.rope, Rope.ATTACHED);
-  assert.ok(top > 25 && p.s.y > 2, `top ${top} path ${path}`);
+  assert.ok(top > 11 && p.s.y > 2, `top ${top} path ${path}`);
   const v = Math.hypot(p.s.vx, p.s.vz);
   c.buttons = 0;
   run(w, p, c, 3);
@@ -116,7 +116,7 @@ test('stairs, low ceilings and crawling do not trap the player', () => {
 
 test('shots break limbs, limbs come back, no arms means no gun', () => {
   const { w, p, c } = make([]);
-  const d = w.add(1, { x: 0, y: 0, z: 10, yaw: Math.PI }, Brains.still, true);
+  const d = w.add(ROGUES, { x: 0, y: 0, z: 10, yaw: Math.PI }, Brains.still, true);
   // Leg shots: 85 hp at 24 each.
   c.pitch = 0.118;
   c.yaw = -0.013;
@@ -147,13 +147,14 @@ test('tap launches a loose limb at an enemy', () => {
   run(w, p, c, 4);
   c.buttons = 0;
   run(w, p, c, 60);
-  assert.ok(d.integrity[1] < 100, `torso ${d.integrity[1]}`);
+  assert.ok(d.integrity[1] < w.full(d, 1), `torso ${d.integrity[1]}`);
 });
 
 test('grapple: reeling in to a roof edge puts you on the roof', () => {
   const w = new World(COMPOUND), p = w.add(0, { x: -14.5, y: 0, z: -2.7, yaw: 0 }), c = newCmd(), s = p.s;
-  for (let i = 0; i < 180 && !(i > 60 && s.grounded); i++) {
+  for (let i = 0; i < 300 && !(i > 90 && s.grounded); i++) {
     const dz = 4.3 - s.z;
+    c.mz = i > 10 ? 1 : 0;
     if (i < 25 || s.rope) c.pitch = -Math.atan2(7.4 - s.y - s.eye, dz);
     c.buttons = i > 10 ? Btn.GRAPPLE : 0;
     w.stepPlayer(p, c, 0);

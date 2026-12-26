@@ -18,7 +18,7 @@ export function checkpoint(k: Kit): void {
   for (const s of [-1, 1]) for (const z of [-17, -10, -6.5, 0, 4, 16]) k.put('concrete', s * 7.6, 0, z, 0.9, 3.4, 0.5, { tint: -0.2 });
   canopy(k, 0, 0, 14, 9, 5.4, ['metal', 0.05]);
   k.put('concrete', 0, 0, 0, 1.4, 0.2, 9); booth(k.at(0, 1.4));
-  for (const s of [-1, 1]) { k.put('metal', s * 1.1, 0, -4.6, 0.35, 1.15, 0.35); k.put('wood', s * 2.9, 0.95, -4.6, 3.2, 0.14, 0.14, { tint: 0.4 }); }
+  for (const s of [-1, 1]) { const done = k.tag('boom', { x: s * 1.1, z: -4.6, n: s, w: 3.2 }); k.put('metal', s * 1.1, 0, -4.6, 0.35, 1.15, 0.35); k.put('wood', s * 2.9, 0.95, -4.6, 3.2, 0.14, 0.14, { tint: 0.4 }); done(); }
   // Chicane.
   jersey(k, -2.6, -14, 'x', 2); jersey(k, 2.6, -9.5, 'x', 2); jersey(k, 2.4, 9, 'x', 2); jersey(k, -2.6, 13.5, 'x', 2);
   tower(k.at(13.4, 5, 0), 0, 0); if (r.chance(0.6)) tower(k.at(-13.4, -5, 2), 0, 0, 4.2); else container(k, -12.6, -5, 'z');
@@ -34,10 +34,12 @@ export function checkpoint(k: Kit): void {
 }
 /** Guard booth 2.6 m wide with a door on +z. */
 function booth(k: Kit): void {
+  const done = k.tag('booth');
   k.wall('metal', 'x', -1.3, 1.3, 1.5, 0.2, 2.6, 0.14, [{ at: 0.2, w: 1.4, y0: 0, y1: 2.3 }]);
   for (const s of [-1, 1]) { k.put('metal', s * 1.3, 0.2, 0, 0.14, 1.1, 3); k.deco('dark', s * 1.3, 1.3, 0, 0.05, 1, 3, { tint: 0.3 }); }
   k.put('metal', 0, 0.2, -1.5, 2.6, 1.1, 0.14); k.put('metal', 0, 2.8, 0, 3.2, 0.2, 3.6, { tint: -0.2 });
   for (const x of [-1.25, 1.25]) k.put('metal', x, 0.2, -1.45, 0.16, 2.6, 0.16);
+  done();
 }
 
 // ---- elevated highway along x, deck top at 7.2 m

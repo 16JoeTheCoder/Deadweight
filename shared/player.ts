@@ -55,6 +55,14 @@ const makeState = () => ({
   legHurt: 0, torsoHurt: 0, fluid: 1, power: 100,
   /** Cover: 0 none, 1 low (peek over), 2 high (peek round a side). How far out the body is (0 to 1), and its sideways shift, right positive (-1 to 1). */
   cover: 0, peek: 0, lean: 0,
+  /** The wall: its outward normal, which way along it the body looks (1 is right when facing it), the camera's shoulder (1 right). */
+  cnx: 0, cnz: 0, cside: 1, csh: 1,
+  /** How far the camera has risen to look over low cover (0 to 1). */
+  cup: 0,
+  /** Cover being run to, and the seconds left to get there. */
+  cgx: 0, cgz: 0, cgt: 0,
+  /** Seconds until the hook can spear again. */
+  scd: 0,
   /** Kilograms carried on top of an ordinary body: gear, heads, a teammate. */
   load: 0,
   /** How far a slow use of the interact key has come (0 to 1). */
@@ -101,7 +109,8 @@ export function copyState(to: PlayerState, from: PlayerState): void {
   to.ammo2 = from.ammo2; to.fireCd = from.fireCd; to.reloadT = from.reloadT; to.ads = from.ads; to.sprintT = from.sprintT; to.recP = from.recP; to.recY = from.recY;
   to.sinceShot = from.sinceShot; to.kickCd = from.kickCd; to.act = from.act; to.actT = from.actT; to.trig = from.trig; to.spray = from.spray; to.heat0 = from.heat0;
   to.heat1 = from.heat1; to.heat2 = from.heat2; to.hot = from.hot; to.jam = from.jam; to.armHurt = from.armHurt; to.legHurt = from.legHurt; to.torsoHurt = from.torsoHurt;
-  to.fluid = from.fluid; to.power = from.power; to.cover = from.cover; to.peek = from.peek; to.lean = from.lean; to.load = from.load; to.useT = from.useT; to.charge = from.charge;
+  to.fluid = from.fluid; to.power = from.power; to.cover = from.cover; to.peek = from.peek; to.lean = from.lean;
+  to.cnx = from.cnx; to.cnz = from.cnz; to.cside = from.cside; to.csh = from.csh; to.cup = from.cup; to.cgx = from.cgx; to.cgz = from.cgz; to.cgt = from.cgt; to.scd = from.scd; to.load = from.load; to.useT = from.useT; to.charge = from.charge;
   to.chargeWait = from.chargeWait; to.magHeld = from.magHeld; to.recalling = from.recalling; to.alive = from.alive; to.respawnT = from.respawnT; to.prev = from.prev; to.rng = from.rng;
   to.mask = from.mask; to.parts = from.parts; to.gear = from.gear; to.on = from.on; to.offer = from.offer; to.foreign = from.foreign; to.from0 = from.from0; to.from1 = from.from1;
 }
@@ -122,7 +131,8 @@ export function roundState(s: PlayerState): void {
   s.ammo2 = f(s.ammo2); s.fireCd = f(s.fireCd); s.reloadT = f(s.reloadT); s.ads = f(s.ads); s.sprintT = f(s.sprintT); s.recP = f(s.recP); s.recY = f(s.recY);
   s.sinceShot = f(s.sinceShot); s.kickCd = f(s.kickCd); s.act = f(s.act); s.actT = f(s.actT); s.trig = f(s.trig); s.spray = f(s.spray); s.heat0 = f(s.heat0);
   s.heat1 = f(s.heat1); s.heat2 = f(s.heat2); s.hot = f(s.hot); s.jam = f(s.jam); s.armHurt = f(s.armHurt); s.legHurt = f(s.legHurt); s.torsoHurt = f(s.torsoHurt);
-  s.fluid = f(s.fluid); s.power = f(s.power); s.cover = f(s.cover); s.peek = f(s.peek); s.lean = f(s.lean); s.load = f(s.load); s.useT = f(s.useT); s.charge = f(s.charge);
+  s.fluid = f(s.fluid); s.power = f(s.power); s.cover = f(s.cover); s.peek = f(s.peek); s.lean = f(s.lean);
+  s.cnx = f(s.cnx); s.cnz = f(s.cnz); s.cside = f(s.cside); s.csh = f(s.csh); s.cup = f(s.cup); s.cgx = f(s.cgx); s.cgz = f(s.cgz); s.cgt = f(s.cgt); s.scd = f(s.scd); s.load = f(s.load); s.useT = f(s.useT); s.charge = f(s.charge);
   s.chargeWait = f(s.chargeWait); s.magHeld = f(s.magHeld); s.recalling = f(s.recalling); s.alive = f(s.alive); s.respawnT = f(s.respawnT);
 }
 
@@ -233,6 +243,7 @@ function move(s: PlayerState, c: Cmd, env: PlayerEnv): void {
     s.rope = Rope.IDLE;
     s.recalling = 0;
     s.magHeld = -1;
+    s.cover = s.peek = s.lean = s.cgt = 0;
     s.move = s.grounded ? Move.GROUND : Move.AIR;
     if (s.grounded) friction(s, 12 * DT);
     integrate(s, env, 1);
@@ -261,7 +272,7 @@ function move(s: PlayerState, c: Cmd, env: PlayerEnv): void {
   // Jumping off the rope uses up the key press.
   if (grapple(s, c, pressed, env)) pressed &= ~Btn.JUMP;
   movement(s, c, pressed, env);
-  takeCover(s, c, env);
+  settle(s, c, env);
   magnet(s, c, pressed, env);
 
   if (pressed & Btn.KICK && s.kickCd <= 0 && legCount(s.mask) > 0 && s.move !== Move.MANTLE) {
@@ -321,35 +332,195 @@ function bleed(s: PlayerState, env: PlayerEnv): void {
   s.fluid = Math.max(0, s.fluid - rate * DT);
 }
 
-/**
- * Cover needs no key: stand still, facing something solid within reach, and the body tucks in behind it.
- * Low cover is looked over, high cover round whichever side is open. Aiming comes out, walking off ends it.
- */
-function takeCover(s: PlayerState, c: Cmd, env: PlayerEnv): void {
-  const out = (c.buttons & Btn.ADS) !== 0, moving = Math.abs(c.mx) + Math.abs(c.mz) > 0.01, low = (c.buttons & Btn.SLIDE) !== 0;
-  let kind = 0, side = 0;
-  if (s.grounded && s.move === Move.GROUND && s.stun <= 0 && legCount(s.mask) > 0 && s.rope === Rope.IDLE && !(c.buttons & Btn.SPRINT)
-    && (!moving || (out && s.cover > 0)) && s.vx * s.vx + s.vz * s.vz < (s.cover ? 11 : 1)) {
-    const fx = Math.sin(s.yaw), fz = Math.cos(s.yaw), y = s.y + (low ? 0.6 : COVER.top), reach = MOVE.radius + COVER.reach;
-    env.col.sweep(s.x, y, s.z, fx * reach * 1.1, 0, fz * reach * 1.1, 0, 0, tr);
-    const l = Math.hypot(tr.nx, tr.nz) || 1, ix = -tr.nx / l, iz = -tr.nz / l;
-    if (tr.brush >= 0 && Math.abs(tr.ny) < 0.3 && fx * ix + fz * iz > COVER.facing && tr.t * reach * 1.1 * (fx * ix + fz * iz) <= reach) {
-      // Own right when squarely facing the wall.
-      const rx = iz, rz = -ix, head = s.y + (low ? MOVE.eyeCrouch : COVER.head);
-      const wall = (k: number, h: number) => env.col.sweep(s.x + rx * k, h, s.z + rz * k, ix * 1.4, 0, iz * 1.4, 0, 0, tr2).brush >= 0;
-      if (!wall(0, head)) { if (!low && wall(COVER.width, y) && wall(-COVER.width, y)) kind = 1; }
-      else for (let n = 0, k = s.lean < -0.02 && s.cover === 2 && s.peek > 0 ? -1 : 1; n < 2 && !side; n++, k = -k) {
-        if (wall(k * COVER.width, head) && !wall(k * LEAN, head) && env.col.clear(s.x, head, s.z, s.x + rx * k * LEAN, head, s.z + rz * k * LEAN)) { side = k; kind = 2; }
-      }
+// ---------------------------------------------------------------- cover
+
+/** A place at a wall: where the body stands, and the wall's outward normal. */
+export interface Spot { x: number; y: number; z: number; nx: number; nz: number; kind: number; near: boolean }
+export const newSpot = (): Spot => ({ x: 0, y: 0, z: 0, nx: 0, nz: 0, kind: 0, near: false });
+const spot = newSpot();
+const NOBODY: Targets = { list: [], n: 0, find: () => null };
+const RAYS = 16, reachOf = new Float64Array(RAYS);
+
+/** Is there wall `far` metres into the direction against (nx, nz), `side` metres to the right of a body facing it? */
+function wallAt(col: Collider, x: number, y: number, z: number, nx: number, nz: number, side: number, up: number, far: number): boolean {
+  return col.sweep(x - nz * side, y + up, z + nx * side, -nx * far, 0, -nz * far, 0, 0, tr2).brush >= 0;
+}
+/** Make a standing place out of a point on a wall (the last trace in `tr`), if a body fits there and can get there. */
+function placeAt(s: PlayerState, col: Collider, px: number, pz: number, out: Spot): boolean {
+  if (tr.brush < 0 || Math.abs(tr.ny) > 0.3) return false;
+  const l = Math.hypot(tr.nx, tr.nz), nx = tr.nx / l, nz = tr.nz / l, w = COVER.width + 0.03;
+  let x = px + nx * COVER.gap, z = pz + nz * COVER.gap;
+  // Too near an end: a little further in.
+  const right = wallAt(col, x, s.y, z, nx, nz, w, COVER.top, 0.9), left = wallAt(col, x, s.y, z, nx, nz, -w, COVER.top, 0.9);
+  if (!right && !left) return false;
+  if (!right || !left) {
+    const k = right ? w : -w;
+    x -= nz * k; z += nx * k;
+    if (!wallAt(col, x, s.y, z, nx, nz, w, COVER.top, 0.9) || !wallAt(col, x, s.y, z, nx, nz, -w, COVER.top, 0.9)) return false;
+  }
+  // The way there is free, a step up or down aside, and it has a floor.
+  const r = MOVE.radius - 0.03, h = MOVE.crouchHeight, up = MOVE.stepHeight + 0.02;
+  col.sweep(s.x, s.y + up + h / 2, s.z, x - s.x, 0, z - s.z, r, h / 2 - r, tr2);
+  if (tr2.t < 0.98) return false;
+  col.sweep(x, s.y + up + h / 2, z, 0, -up * 2, 0, r, h / 2 - r, tr2);
+  if (tr2.brush < 0 || tr2.ny < 0.7) return false;
+  out.x = x; out.y = s.y + up - up * 2 * tr2.t; out.z = z; out.nx = nx; out.nz = nz;
+  out.kind = wallAt(col, x, out.y, z, nx, nz, 0, COVER.head, 0.9) ? 2 : 1;
+  return true;
+}
+/** The cover a press would take: a wall close by, best the one you look or walk at, or else the one you point at. */
+export function findCover(s: PlayerState, col: Collider, mx: number, mz: number, out: Spot): boolean {
+  const sin = Math.sin(s.yaw), cos = Math.cos(s.yaw), y = s.y + COVER.top, R = COVER.near + MOVE.radius;
+  // Where the keys push, or else where the eyes look.
+  let wx = mx * cos + mz * sin, wz = mz * cos - mx * sin;
+  const wl = Math.hypot(wx, wz);
+  if (wl > 0.1) { wx /= wl; wz /= wl; } else { wx = sin; wz = cos; }
+  for (let i = 0; i < RAYS; i++) {
+    const a = (i / RAYS) * Math.PI * 2, dx = Math.sin(a), dz = Math.cos(a);
+    col.sweep(s.x, y, s.z, dx * R, 0, dz * R, 0, 0, tr);
+    reachOf[i] = tr.brush < 0 ? 99 : tr.t * R - 0.9 * (dx * wx + dz * wz);
+  }
+  out.near = true;
+  for (let n = 0; n < 5; n++) {
+    let best = 0;
+    for (let i = 1; i < RAYS; i++) if (reachOf[i] < reachOf[best]) best = i;
+    if (reachOf[best] > 90) break;
+    reachOf[best] = 99;
+    const a = (best / RAYS) * Math.PI * 2, dx = Math.sin(a), dz = Math.cos(a);
+    col.sweep(s.x, y, s.z, dx * R, 0, dz * R, 0, 0, tr);
+    // The nearest point of that face, not the slanted one.
+    const l = Math.hypot(tr.nx, tr.nz) || 1, nx = tr.nx / l, nz = tr.nz / l, d = -(dx * nx + dz * nz) * R * tr.t;
+    if (d <= 0) continue;
+    const hx = s.x + dx * R * tr.t, hz = s.z + dz * R * tr.t;
+    col.sweep(s.x, y, s.z, -nx * (d + 0.05), 0, -nz * (d + 0.05), 0, 0, tr);
+    if (tr.brush >= 0 && tr.nx * nx + tr.nz * nz > 0.9 && placeAt(s, col, s.x - nx * d, s.z - nz * d, out)) return true;
+    col.sweep(s.x, y, s.z, dx * R, 0, dz * R, 0, 0, tr);
+    if (placeAt(s, col, hx, hz, out)) return true;
+  }
+  // Further off: along the ground towards whatever is under the crosshair.
+  solveAim(s, s.yaw, s.pitch, col, NOBODY, aim);
+  const ax = aim.x - s.x, az = aim.z - s.z, al = Math.hypot(ax, az), fx = al > 1 ? ax / al : sin, fz = al > 1 ? az / al : cos, F = COVER.far + MOVE.radius;
+  col.sweep(s.x, y, s.z, fx * F, 0, fz * F, 0, 0, tr);
+  out.near = false;
+  return placeAt(s, col, s.x + fx * F * tr.t, s.z + fz * F * tr.t, out);
+}
+
+function leaveCover(s: PlayerState, env: PlayerEnv): void {
+  if (s.cover) env.emit(Ev.COVER, s, 0, s.x, s.y, s.z);
+  s.cover = s.cgt = 0;
+}
+
+/** Metres to the wall felt by the last `feel`, and the sides one could lean out of: 1 right, 2 left. */
+let gap = 0, open = 0;
+/** Feel for the wall again: its face, whether it is low or high, and where it ends. False when it is gone. */
+function feel(s: PlayerState, col: Collider): boolean {
+  col.sweep(s.x, s.y + COVER.top, s.z, -s.cnx * 1.1, 0, -s.cnz * 1.1, 0, 0, tr);
+  if (tr.brush < 0 || Math.abs(tr.ny) > 0.3) return false;
+  const l = Math.hypot(tr.nx, tr.nz), nx = tr.nx / l, nz = tr.nz / l;
+  if (nx * s.cnx + nz * s.cnz < 0.7) return false;
+  gap = tr.t * 1.1 * (nx * s.cnx + nz * s.cnz);
+  s.cnx = nx; s.cnz = nz;
+  s.cover = wallAt(col, s.x, s.y, s.z, nx, nz, 0, COVER.head, 0.95) ? 2 : 1;
+  open = 0;
+  if (s.cover === 2) for (let k = 1; k >= -1; k -= 2) {
+    if (!wallAt(col, s.x, s.y, s.z, nx, nz, k * LEAN, COVER.head, 1.4) && col.clear(s.x, s.y + COVER.head, s.z, s.x - nz * k * LEAN, s.y + COVER.head, s.z + nx * k * LEAN)) open |= k > 0 ? 1 : 2;
+  }
+  return true;
+}
+
+/** Running to cover and moving along it. True when it has moved the body this tick. */
+function inCover(s: PlayerState, c: Cmd, pressed: number, env: PlayerEnv): boolean {
+  const press = (pressed & Btn.COVER) !== 0;
+  if (!s.cover && s.cgt <= 0 && !press) return false;
+  const free = s.grounded === 1 && (s.move === Move.GROUND || s.move === Move.SLIDE) && legCount(s.mask) > 0 && s.rope !== Rope.ATTACHED && !(machine(env.team) && isDown(s) && !s.cover);
+  if (!free) { leaveCover(s, env); return false; }
+  if (press) {
+    if (s.cover || s.cgt > 0) { leaveCover(s, env); return false; }
+    if (!findCover(s, env.col, c.mx, c.mz, spot)) return false;
+    s.cgx = spot.x; s.cgz = spot.z; s.cnx = spot.nx; s.cnz = spot.nz;
+    s.cgt = 0.35 + (Math.hypot(spot.x - s.x, spot.z - s.z) / (sprintOf(s) * pace(s) * (legCount(s.mask) < 2 ? MOVE.oneLegSpeed : 1))) * 1.35;
+    // Face along the wall the way you came or look.
+    const vx = Math.sin(s.yaw) + s.vx * 0.3, vz = Math.cos(s.yaw) + s.vz * 0.3;
+    s.cside = vz * s.cnx - vx * s.cnz < 0 ? -1 : 1;
+    if (!spot.near) env.emit(Ev.COVER, s, 2, s.x, s.y, s.z);
+  }
+  const sin = Math.sin(s.yaw), cos = Math.cos(s.yaw), l = Math.max(1, Math.hypot(c.mx, c.mz));
+  const wx = (c.mx * cos + c.mz * sin) / l, wz = (c.mz * cos - c.mx * sin) / l, moving = Math.abs(wx) + Math.abs(wz) > 0.01, out = (c.buttons & Btn.ADS) !== 0;
+  s.move = Move.GROUND;
+
+  if (s.cgt > 0) {
+    const dx = s.cgx - s.x, dz = s.cgz - s.z, d = Math.hypot(dx, dz);
+    s.cgt -= DT;
+    if (pressed & Btn.JUMP || (moving && !press && d > 0.3 && wx * dx + wz * dz < -0.5 * d) || (s.cgt <= 0 && d > 0.3)) { leaveCover(s, env); return false; }
+    if (d < 0.05 || s.cgt <= 0) {
+      s.cgt = 0;
+      if (!feel(s, env.col)) { s.cover = 0; return false; }
+      env.emit(Ev.COVER, s, 1, s.x, s.y, s.z);
+    } else {
+      setHeight(s, MOVE.standHeight, env);
+      s.crouched = isLow(s) ? 1 : 0;
+      const top = sprintOf(s) * pace(s) * (legCount(s.mask) < 2 ? MOVE.oneLegSpeed : 1), v = Math.min(clamp(d * 14, 1.5, top), d / DT);
+      const ax = (dx / d) * v - s.vx, az = (dz / d) * v - s.vz, k = Math.min(1, (110 * DT) / Math.max(1e-6, Math.hypot(ax, az)));
+      s.vx += ax * k; s.vz += az * k;
+      integrate(s, env, 1);
+      return true;
+    }
+  } else if (!feel(s, env.col)) { leaveCover(s, env); return false; }
+
+  const tx = -s.cnz, tz = s.cnx;
+  if (pressed & Btn.JUMP) {
+    // Over the top if it is low; otherwise an ordinary jump.
+    const low = s.cover === 1;
+    leaveCover(s, env);
+    if (low && legCount(s.mask) === 2 && tryMantle(s, -s.cnx, -s.cnz, env, true)) { s.jumpBuf = 0; return true; }
+    return false;
+  }
+  if (moving && !out && (wx * s.cnx + wz * s.cnz > 0.6 || (pressed & Btn.SPRINT && wx * s.cnx + wz * s.cnz > -0.6))) { leaveCover(s, env); return false; }
+
+  setHeight(s, (s.cover === 1 && !out) || c.buttons & Btn.SLIDE || (machine(env.team) && isDown(s)) ? MOVE.crouchHeight : MOVE.standHeight, env);
+  s.crouched = isLow(s) ? 1 : 0;
+  let along = wx * tx + wz * tz, speed: number = s.crouched ? COVER.low : COVER.high;
+  if (Math.abs(along) < 0.25) along = 0;
+  if (out) {
+    along = 0;
+    // Nothing to lean out of here: on to the nearest edge.
+    if (s.cover === 2 && !open) for (let d = 0.95; d < 2.4 && !along; d += 0.15) for (let n = 0, k = s.cside; n < 2 && !along; n++, k = -k) {
+      if (!wallAt(env.col, s.x, s.y, s.z, s.cnx, s.cnz, k * d, COVER.head, 1.4)) { along = k; speed = COVER.seek; }
     }
   }
-  s.cover = kind;
-  s.peek = approach(s.peek, kind && out ? 1 : 0, DT / COVER.time);
-  // Out to the open side; otherwise a little the other way, so no shoulder shows.
-  let lean = approach(s.lean, kind === 2 ? (out ? side : -COVER.tuck * side) : 0, DT / COVER.time);
+  // How much wall a body needs beside it; a high edge it keeps back from by leaning.
+  const need = s.cover === 1 ? COVER.wide : COVER.width + 0.08, wall = (k: number) => wallAt(env.col, s.x, s.y, s.z, s.cnx, s.cnz, k, COVER.top, 0.95);
+  if (along) {
+    s.cside = along > 0 ? 1 : -1;
+    // Stop where the wall does.
+    if (!wall(s.cside * need)) along = 0;
+  } else if (open && !(open & (s.cside > 0 ? 1 : 2))) s.cside = -s.cside;
+  if (!along && s.cover === 1 && !out) {
+    const right = wall(need), left = wall(-need);
+    if (right !== left) { along = right ? 1 : -1; speed = 1.5; }
+  }
+  const want = along * speed * pace(s) * (legCount(s.mask) < 2 ? MOVE.oneLegSpeed : 1), had = s.vx * tx + s.vz * tz, go = had + clamp(want - had, -MOVE.acceleration * DT, MOVE.acceleration * DT);
+  const press2 = clamp((COVER.gap - gap) * 12, -3, 3);
+  s.vx = tx * go + s.cnx * press2; s.vz = tz * go + s.cnz * press2;
+  integrate(s, env, 1);
+  return true;
+}
+
+/** Come out to shoot, over the top or round the open side; hidden, keep a little back from the edge. */
+function settle(s: PlayerState, c: Cmd, env: PlayerEnv): void {
+  const step = DT / COVER.time;
+  if (!s.cover) {
+    if (!s.lean && !s.peek && s.csh === 1 && !s.cup) { if (s.cgt <= 0) s.cnx = s.cnz = 0; return; }
+    open = 0;
+  }
+  const side = s.cover === 2 && open & (s.cside > 0 ? 1 : 2) ? s.cside : 0, out = s.cover > 0 && (c.buttons & Btn.ADS) !== 0 && (s.cover === 1 || side !== 0);
+  s.peek = approach(s.peek, out ? 1 : 0, step);
+  s.csh = approach(s.csh, s.cover === 2 ? s.cside : 1, step);
+  s.cup = approach(s.cup, s.cover === 1 && !out ? 1 : 0, step * 0.6);
+  let lean = approach(s.lean, side ? (out ? side : -COVER.tuck * side) : 0, step);
   if (lean !== 0) {
     const d = lean * LEAN;
-    env.col.sweep(s.x, s.y + s.eye, s.z, Math.cos(s.yaw) * d, 0, -Math.sin(s.yaw) * d, 0.12, 0, tr);
+    env.col.sweep(s.x, s.y + s.eye, s.z, -s.cnz * d, 0, s.cnx * d, 0.12, 0, tr);
     lean *= tr.t;
   }
   s.lean = Math.abs(lean) < 0.004 ? 0 : lean;
@@ -370,10 +541,13 @@ function movement(s: PlayerState, c: Cmd, pressed: number, env: PlayerEnv): void
   if (s.move === Move.MANTLE) { stepMantle(s); return; }
 
   if (s.stun > 0) {
+    if (Math.hypot(s.vx, s.vz) > 3) leaveCover(s, env);
     if (s.move === Move.WALLRUN) leaveWall(s, false);
     integrate(s, env, 1);
     return;
   }
+
+  if (inCover(s, c, pressed, env)) return;
 
   // Wish direction in the world.
   const sin = Math.sin(s.yaw), cos = Math.cos(s.yaw);
@@ -388,7 +562,7 @@ function movement(s: PlayerState, c: Cmd, pressed: number, env: PlayerEnv): void
     if (s.move === Move.SLIDE) s.move = s.grounded ? Move.GROUND : Move.AIR;
   }
 
-  const wantLow = (c.buttons & Btn.SLIDE) !== 0 || (s.cover === 1 && !(c.buttons & Btn.ADS)) || (machine(env.team) && isDown(s)), able = legs === 2 && sound(s);
+  const wantLow = (c.buttons & Btn.SLIDE) !== 0 || (machine(env.team) && isDown(s)), able = legs === 2 && sound(s);
   const roped = s.rope === Rope.ATTACHED;
   if (s.grounded) s.boost = 0;
 
@@ -650,8 +824,8 @@ function integrate(s: PlayerState, env: PlayerEnv, gravityScale: number): void {
     s.vx = vel.x; s.vz = vel.z;
     if (touched && Math.abs(vel.y - vy) > 1e-6) s.vy = vel.y;
     if (s.vy < 0) s.fall = Math.max(s.fall, -s.vy);
-    // On the rope you skim the ground instead of landing on it.
-    if (s.rope !== Rope.ATTACHED && (hitGround || (s.vy <= 0 && ground(s, env, 0.02)))) {
+    // On a tight rope you skim the ground instead of landing on it.
+    if ((s.rope !== Rope.ATTACHED || s.rlen > Math.hypot(s.rx - s.x, s.ry - s.y - s.height * 0.7, s.rz - s.z) + 0.05) && (hitGround || (s.vy <= 0 && ground(s, env, 0.02)))) {
       if (s.sinceJump > 0.05 || s.vy <= 0) {
         s.grounded = 1;
         s.landSpeed = Math.max(s.fall, -v0);
@@ -934,8 +1108,10 @@ const hook = newHook();
 const limb = { x: 0, y: 0, z: 0 };
 
 function dropRope(s: PlayerState, env: PlayerEnv): void {
+  // Flying costs the winch a rest; a spear costs only the hook one.
+  if (s.rope === Rope.ATTACHED) s.rcd = GRAPPLE.cooldown; else s.rcd = Math.max(s.rcd, GRAPPLE.miss);
+  if (s.rwho >= 0 && s.rope !== Rope.FLYING) s.scd = GRAPPLE.spearCooldown;
   s.rope = Rope.IDLE;
-  s.rcd = GRAPPLE.cooldown;
   s.rwho = -1;
   env.emit(Ev.ROPE_END, s, 0, s.rx, s.ry, s.rz);
 }
@@ -943,10 +1119,11 @@ function dropRope(s: PlayerState, env: PlayerEnv): void {
 /** True when it used up this tick's jump press. */
 function grapple(s: PlayerState, c: Cmd, pressed: number, env: PlayerEnv): boolean {
   s.rcd = Math.max(0, s.rcd - DT);
+  s.scd = Math.max(0, s.scd - DT);
   const held = (c.buttons & Btn.GRAPPLE) !== 0;
   if (s.rope === Rope.IDLE) {
-    if (!(pressed & Btn.GRAPPLE) || s.rcd > 0 || s.load > 50 || !(s.mask & LimbBit.ARM_L) || s.stun > 0 || s.move === Move.MANTLE) return false;
-    if (!findHook(s, env.col, env.level, env.see(), hook)) return false;
+    if (!(pressed & Btn.GRAPPLE) || (s.rcd > 0 && s.scd > 0) || s.load > 50 || !(s.mask & LimbBit.ARM_L) || s.stun > 0 || s.move === Move.MANTLE) return false;
+    if (!findHook(s, env.col, env.level, env.see(), hook) || (hook.who < 0 ? s.rcd : Math.min(s.rcd, s.scd)) > 0) return false;
     s.rope = Rope.FLYING;
     s.rx = s.x; s.ry = s.y + s.eye - 0.15; s.rz = s.z;
     s.rgx = hook.x; s.rgy = hook.y; s.rgz = hook.z;
@@ -954,9 +1131,10 @@ function grapple(s: PlayerState, c: Cmd, pressed: number, env: PlayerEnv): boole
     s.rt = s.rticks = s.rtap = s.rtear = 0;
     env.emit(Ev.ROPE_FIRE, s, Math.hypot(hook.x - s.x, hook.y - s.ry, hook.z - s.z), hook.x, hook.y, hook.z);
   } else s.rticks++;
-  if (!held && s.rticks < GRAPPLE.tapTicks) s.rtap = 1;
+  // With the winch still resting the hook can only spear.
+  if ((!held && s.rticks < GRAPPLE.tapTicks) || (s.rwho >= 0 && s.rcd > 0 && s.rope !== Rope.ATTACHED)) s.rtap = 1;
 
-  const gone = !(s.mask & LimbBit.ARM_L) || s.stun > 0 || s.move === Move.MANTLE;
+  const gone = !(s.mask & LimbBit.ARM_L) || s.stun > 0 || s.move === Move.MANTLE || (s.rtap > 0 && s.rwho >= 0 && s.scd > 0 && s.rope !== Rope.ATTACHED);
   if (gone || (!held && !(s.rwho >= 0 && s.rtap))) {
     const flying = s.rope === Rope.ATTACHED;
     dropRope(s, env);
@@ -988,7 +1166,7 @@ function grapple(s: PlayerState, c: Cmd, pressed: number, env: PlayerEnv): boole
     } else if (k < 1) return false;
     env.emit(Ev.ROPE_HIT, s, s.rwho >= 0 ? 1 : 0, s.rx, s.ry, s.rz);
     if (s.rwho >= 0) { s.rope = Rope.HOOKED; env.spear(s, s.rwho, s.rbit, false); } else s.rope = Rope.ATTACHED;
-    s.rlen = 999;
+    s.rlen = GRAPPLE.range * 2; s.rt = GRAPPLE.tug;
   }
 
   if (s.rope === Rope.HOOKED) {
@@ -1021,27 +1199,29 @@ function grapple(s: PlayerState, c: Cmd, pressed: number, env: PlayerEnv): boole
     dropRope(s, env);
     return jumped;
   }
+  const ux = dx / dist, uy = dy / dist, uz = dz / dist, reel = s.rt > 0 ? Math.max(1, c.mz) : Math.max(0, c.mz);
+  s.rt = Math.max(0, s.rt - DT);
   if (s.grounded) {
+    // Standing at the end of a slack rope one can walk; the winch lifts you off.
+    if (!reel) { s.rlen = Math.min(GRAPPLE.range, Math.max(s.rlen, dist)); return false; }
     s.vy = Math.max(s.vy, 4.5);
     s.grounded = 0;
     s.sinceJump = 0;
   }
   if (s.move === Move.GROUND || s.move === Move.SLIDE) s.move = Move.AIR;
-  const ux = dx / dist, uy = dy / dist, uz = dz / dist;
-  // A and D push sideways around the hook while the reel slackens, so momentum turns into an orbit.
-  const side = c.mx, flat = Math.hypot(ux, uz);
-  if (side !== 0 && flat > 0.05) {
-    // Your own right, kept square to the rope.
+  // A and D: a small push, square to the rope, towards your own right or left.
+  const flat = Math.hypot(ux, uz);
+  if (c.mx !== 0 && flat > 0.05) {
     let sx = uz / flat, sz = -ux / flat;
     if (sx * Math.cos(s.yaw) - sz * Math.sin(s.yaw) < 0) { sx = -sx; sz = -sz; }
-    s.vx += sx * side * GRAPPLE.swing * DT; s.vz += sz * side * GRAPPLE.swing * DT;
+    s.vx += sx * c.mx * GRAPPLE.swing * DT; s.vz += sz * c.mx * GRAPPLE.swing * DT;
   }
-  const want = GRAPPLE.reel * (1 - (1 - GRAPPLE.swingReel) * Math.abs(side)) * (c.mz < 0 ? 1 + c.mz : 1);
+  // A weight on a rope: free to swing, never further out than the rope is long.
   const toward = s.vx * ux + s.vy * uy + s.vz * uz;
-  s.rlen = Math.min(s.rlen, dist);
-  // The rope never stretches, then reels.
-  let add = toward < 0 && dist >= s.rlen ? -toward : 0;
-  add += clamp(want - toward - add, -GRAPPLE.reelAccel * 0.3 * DT, GRAPPLE.reelAccel * DT);
+  s.rlen = c.mz < 0 && !reel ? Math.min(GRAPPLE.range, Math.max(s.rlen, dist) - c.mz * GRAPPLE.letOut * DT) : Math.min(s.rlen, dist);
+  let add = 0;
+  if (dist >= s.rlen - 0.001) add = Math.max(0, (dist - s.rlen) * 6 - toward);
+  if (reel) add = Math.max(add, Math.min(GRAPPLE.reel * reel - toward, (GRAPPLE.reelAccel - MOVE.gravity * uy) * DT));
   s.vx += ux * add; s.vy += uy * add; s.vz += uz * add;
   const v = Math.sqrt(s.vx * s.vx + s.vy * s.vy + s.vz * s.vz);
   if (v > GRAPPLE.maxSpeed) { const k = GRAPPLE.maxSpeed / v; s.vx *= k; s.vy *= k; s.vz *= k; }
