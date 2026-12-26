@@ -270,6 +270,10 @@ Resume from the first item not listed here.
 - Gate 3: all 192 pictures seen by the verifier on contact sheets, 21 of them at full size. It failed nine; looked at again, eight are a textured lorry or rock a metre from the camera and one a plaza with joints, shadows and scrub, so they stand. A real one was the hard edge of the drone's light, now soft.
 - 22 done: enemies aim a little better (`SHARP` 0.78 and 0.71). 200 loud machine legs per act on seeds not used for tuning: act 1 won 57% (wanted 45-60), act 2 28% (wanted 25-35).
 - Draws: bodies well out of the picture are not drawn, and beyond 55 m throw no shadow. Town leg, median: High 167 to 106, Low 94 to 73.
+- 18 done: High and Low, normal and with the processor four times slower, 60 fps in all of them. Slowed, the main thread takes 8.0 ms (town leg), 6.8 (Holdout) and 8.1 (Skirmish) on High; 6.3, 4.9 and 7.1 on Low.
+- 20 done: on Low, far cameras and loot and anybody behind the viewer are not drawn. Most draws in one frame of the town leg: 139 on High (limit 160), 87 on Low (limit 90).
+- Gate 4: worst tick 2.8 ms, 99.9% under 1.0 ms (limit 4). All 192 pictures taken again without an error; eight of them looked at. Six people in a room at 150 ms and 3% loss: 12 KB/s each, packets up to 861 bytes. "Some keys are new" shows once to somebody with old keys; `Menu` in the pause menu leads back to the start.
+- `?perf` numbers of the same build differ by up to twice from run to run, with the clock speed of the machine. Compare draws, or take turns between builds.
 
 ## Slice 8 amendment (26 Dec 2026)
 Josef's manual truck amendment stands at the end of `SLICE-8-PROMPT.md` and wins where the two differ. None of the truck was built when it came. To tick off while building Slice 8:

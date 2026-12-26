@@ -132,9 +132,9 @@ export class RoadHud {
       if (d.state === DroneState.CHASE) this.sign(`drone${i}`, at, { x: o.x, y: o.y + 0.7, z: o.z }, 'drone', 'bad', '');
       else this.drop(`drone${i}`);
     });
-    r.cameras.forEach((c, i) => { const m = this.cams[i]; if (!m) return; Quaternion.RotationYawPitchRollToRef(c.yaw, c.state ? 0.3 : 0.9, 0, m.rotationQuaternion!); if (c.state === 2) this.sign(`cam${i}`, at, { x: m.position.x, y: m.position.y + 0.4, z: m.position.z }, 'camera', 'bad', ''); else this.drop(`cam${i}`); });
+    r.cameras.forEach((c, i) => { const m = this.cams[i]; if (!m) return; const near = Math.hypot(m.position.x - cam.x, m.position.z - cam.z) < (low ? 60 : 130); if (m.isEnabled() !== near) m.setEnabled(near); Quaternion.RotationYawPitchRollToRef(c.yaw, c.state ? 0.3 : 0.9, 0, m.rotationQuaternion!); if (c.state === 2) this.sign(`cam${i}`, at, { x: m.position.x, y: m.position.y + 0.4, z: m.position.z }, 'camera', 'bad', ''); else this.drop(`cam${i}`); });
     leg.loot.forEach((l, i) => {
-      const there = (r.loot & (1 << i)) !== 0, d = Math.hypot(l.x - me.x, l.z - me.z), m = this.loot[i], kind = lootKind(leg.hash, i), show = there && Math.hypot(l.x - cam.x, l.z - cam.z) < (low ? 70 : 140);
+      const there = (r.loot & (1 << i)) !== 0, d = Math.hypot(l.x - me.x, l.z - me.z), m = this.loot[i], kind = lootKind(leg.hash, i), show = there && Math.hypot(l.x - cam.x, l.z - cam.z) < (low ? 50 : 140);
       if (m && m.isEnabled() !== show) m.setEnabled(show);
       if (there && d < SEEN_FROM[kind]) this.sign(`loot${i}`, at, { x: l.x, y: l.y + 0.9, z: l.z }, LOOT_ICON[kind], `loot k${kind}`, d > 8 ? `${Math.round(d)}` : ''); else this.drop(`loot${i}`);
     });

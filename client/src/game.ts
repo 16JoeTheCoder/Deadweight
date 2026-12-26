@@ -442,7 +442,7 @@ export class Game {
   private readonly shadeless = new Set<Soldier>();
   /** Not drawn at all when well out of the picture, and no shadow from where nobody could make it out. */
   private offstage(q: Soldier, v: View, every: number): void {
-    const c = this.cam, d = Math.hypot(v.x - c.x, v.z - c.z), show = every > 0 || d < 24, dark = d > 55;
+    const c = this.cam, d = Math.hypot(v.x - c.x, v.z - c.z), show = every > 0 || (d < 24 && this.stage.scene.shadowsEnabled), dark = d > 55;
     if (q.skin.root.isEnabled() !== show) q.skin.root.setEnabled(show);
     if (dark === this.shadeless.has(q)) return;
     if (dark) { this.shadeless.add(q); this.stopCasting(q); } else { this.shadeless.delete(q); for (const m of q.meshes) this.stage.shadows.addShadowCaster(m); }

@@ -45,7 +45,7 @@ Needed: SSH access as a user with sudo, ports 80 and 443 open **in the Lighthous
 # on the server
 sudo apt-get update && sudo apt-get install -y git curl
 curl -fsSL https://deb.nodesource.com/setup_22.x | sudo -E bash - && sudo apt-get install -y nodejs
-sudo git clone -b slice-6 https://github.com/16JoeTheCoder/Deadweight.git /opt/deadweight   # leave out -b slice-6 once it is merged into main; a private repository needs a read-only deploy key
+sudo git clone -b slice-7 https://github.com/16JoeTheCoder/Deadweight.git /opt/deadweight   # leave out -b slice-7 once it is merged into main; a private repository needs a read-only deploy key
 cd /opt/deadweight && sudo npm ci && sudo npm run build
 
 sudo tee /etc/systemd/system/deadweight.service >/dev/null <<'UNIT'
