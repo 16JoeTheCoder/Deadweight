@@ -245,7 +245,7 @@ export class LongHaul implements Boss {
       if (this.distanceM > this.bestDistanceM) this.bestDistanceM = this.distanceM;
 
       // Overclock raises the pressure and brings dead from ahead: nobody simply outruns everything.
-      if (lead.s[T.OC] > 0 && Math.abs(speedOf(lead.s)) > 34) {
+      if (lead.s[T.OC] > 0 && Math.abs(speedOf(lead.s)) > 28) {
         this.horde.intensity = Math.min(1, this.horde.intensity + DT * 0.25);
         if (w.tick % 90 === 0) {
           const z = wz + 85, x = this.road.x(z) + (w.tick & 1 ? 4 : -4);

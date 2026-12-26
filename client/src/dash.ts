@@ -33,9 +33,11 @@ function readDials(r: Reading): { fuel: number; heat: number; hull: number } {
   return primary;
 }
 interface Dial { name: keyof typeof SHOWN; dx: number; y: number; r: number; at: [number, number, number] }
+/** Ends of the two big scales: the limit plus a thousand, and what a burst can reach plus a little. */
+const REVS = TRUCK.limit + 1000, KMH = 140;
 const SHOWN = {
-  revs: (r: Reading) => r.rpm / 7000,
-  speed: (r: Reading) => r.kmh / 260,
+  revs: (r: Reading) => r.rpm / REVS,
+  speed: (r: Reading) => r.kmh / KMH,
   fuel: () => primary.fuel,
   heat: () => primary.heat,
   hull: () => primary.hull,
@@ -60,8 +62,8 @@ function faces(g: CanvasRenderingContext2D): void {
     }
     g.fillStyle = '#b9b3a2'; g.font = `500 ${r * (s > 300 ? 0.1 : 0.2)}px sans-serif`; g.fillText(name, X, Y + r * (s > 300 ? 0.36 : 0.62));
   };
-  face(DIALS[0], 28, 4, [TRUCK.limit / 7000, 1], (i) => String(i), 'rpm x1000');
-  face(DIALS[1], 26, 2, [220 / 260, 1], (i) => String(i * 20), 'km/h');
+  face(DIALS[0], REVS / 200, 5, [TRUCK.limit / REVS, 1], (i) => String(i), 'rpm x1000');
+  face(DIALS[1], 14, 2, [(KMH - 20) / KMH, 1], (i) => String(i * 20), 'km/h');
   face(DIALS[2], 8, 4, [0, 0.13], (i) => ['E', '½', 'F'][i], ''); face(DIALS[3], 8, 4, [0.78, 1], (i) => ['C', '', 'H'][i], ''); face(DIALS[4], 8, 4, [0, 0.28], (i) => ['0', '', '1'][i], '');
   // What the three primary small dials stand for: fuel pump, thermometer, hull shield.
   g.strokeStyle = g.fillStyle = INK; g.lineWidth = 6; g.lineJoin = 'round';

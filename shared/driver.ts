@@ -160,7 +160,7 @@ export class Pilot {
     if (g < Gear.FIRST || g === Gear.BACK) this.wantGear = Gear.FIRST;
     else if (s[T.SHIFT] <= 0) this.wantGear = gearFor(s, eager);
     const diff = wantSpeed - fwd;
-    if (diff > 1.2) c.mz = clamp(diff / 5, 0.25, 1);
+    if (diff > 1.2) c.mz = clamp(diff / 3, 0.35, 1);
     else if (diff < -2.2) c.mz = -clamp((-diff - 1.5) / 8, 0.2, 1);
     else c.mz = diff > 0 ? 0.15 : 0;
     // Don't lug in high gear at near-zero speed.

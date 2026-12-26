@@ -14,8 +14,8 @@ import type { Vehicle } from './fleet.ts';
 import type { Part, Player, World } from './world.ts';
 
 export const ZOMBIE_MIN = 64, ZOMBIE_SLOTS = 80, ZOMBIE_CAP = 60, MAX_PILES = 3, MAX_PILE_HEIGHT = 6, MAX_CLING = 8;
-/** Share of a radiator that one body hit at speed costs. */
-const BODY_COST = 0.019;
+/** Share of a radiator that one body costs when hit at the truck's top speed (27 m/s); less when slower, by the energy of the blow. */
+const BODY_COST = 0.024, BODY_AT = 27;
 const ZMASK_FULL = 0x3f; // HEAD | TORSO | ARM_L | ARM_R | LEG_L | LEG_R
 const HN = 16, HF = 6; // 16 ticks of rewind history: x, y, z, yaw, state, animT
 
@@ -800,8 +800,8 @@ export class Horde {
             this.blow(Math.atan2(ts[T.VX], ts[T.VZ]), Math.min(14, sp * 0.7));
             this.hurtZombie(z, 200, LimbBit.TORSO, -1, false);
             // Every body at speed costs the front of the truck something: driving round a pack is cheaper than through it.
-            if (sp > 13) {
-              w.fleet.setPart(targetTruck, Broke.RADIATOR, Math.min(1, w.fleet.state(targetTruck, Broke.RADIATOR) + BODY_COST));
+            if (sp > 10) {
+              w.fleet.setPart(targetTruck, Broke.RADIATOR, Math.min(1, w.fleet.state(targetTruck, Broke.RADIATOR) + BODY_COST * Math.min(1.5, (sp / BODY_AT) ** 2)));
               ts[T.VX] *= 0.985; ts[T.VZ] *= 0.985;
               if (this.rnd() < 0.08) this.crack(targetTruck, 2);
             }

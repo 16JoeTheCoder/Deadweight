@@ -253,7 +253,7 @@ export class Trucks {
     this.sound.loop('engine_load', on * gas * (0.1 + 0.16 * (rpm / 4000)) * k, clamp(rpm / 1500, 0.4, 3.4));
     let slip = 0; for (let i = 0; i < 4; i++) if (n[P.SPRING + i] > 0.02) slip = Math.max(slip, Math.abs(n[P.SLIP + i]));
     const side = Math.abs(n[P.VX] * v.axes[0] + n[P.VX + 1] * v.axes[1] + n[P.VX + 2] * v.axes[2]), hard = 1 - this.soft(n[0], n[2]);
-    this.sound.loop('tyres', clamp(sp / 32, 0, 1) * lerp(0.42, 0.24, hard) * k, 0.55 + sp * 0.02);
+    this.sound.loop('tyres', clamp(sp / 30.5, 0, 1) * lerp(0.42, 0.24, hard) * k, 0.55 + sp * 0.02);
     this.sound.loop('skid', clamp((Math.max(side, slip * 0.7) - 1.6) / 5, 0, 1) * (0.08 + 0.3 * hard) * k, 0.85 + clamp(sp / 60, 0, 0.4));
   }
   /** The axes of the truck somebody rides, as drawn. */

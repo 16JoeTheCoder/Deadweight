@@ -24,7 +24,7 @@ import { Broke, Ev, LimbBit, Move } from './contracts.ts';
 import { DT, dayCycle } from './tuning.ts';
 import type { Player, World } from './world.ts';
 import type { Vehicle } from './fleet.ts';
-import { T, speedOf } from './truck.ts';
+import { T, TRUCK, rpmOf, speedOf } from './truck.ts';
 
 /** One road, how many trucks start on it, trip length, and optional Dead Road / Long Haul / checkpoint flags. */
 export interface OpenSpec {
@@ -233,11 +233,11 @@ export class Open {
       if (purse && (reg.rule === 'heat' || heatwave) && sp > 12 && v.s[T.TEMP] < (heatwave ? 0.92 : 0.78)) {
         v.s[T.TEMP] = Math.min(heatwave ? 0.92 : 0.78, v.s[T.TEMP] + (heatwave ? 0.012 : 0.008) * DT);
       }
-      // Realistic roadside & midnight breakdowns: builds faster at night and above 145 km/h.
+      // Realistic roadside & midnight breakdowns: build with revs and heat, faster at night.
       if (purse) {
         const cyc = dayCycle(w.tick * DT);
         const isNight = this.conditions.includes('night') || cyc.isNight;
-        const rate = (isNight ? 1.5 : 1.0) * (sp > 40 ? 1.65 : sp > 10 ? 1.1 : 0.15);
+        const rate = (isNight ? 1.5 : 1.0) * (sp < 3 ? 0.15 : 0.45 + 0.7 * Math.min(1.2, rpmOf(v.s) / TRUCK.limit) + 0.5 * Math.max(0, Math.min(1, (v.s[T.TEMP] - 95) / 20)));
         this.breakdownT[id] += DT * rate;
         if (this.breakdownT[id] >= 115) {
           this.breakdownT[id] = 0;

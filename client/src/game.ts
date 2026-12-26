@@ -785,7 +785,7 @@ export class Game {
     c.y += (bob - this.dip) * own + (this.ultFx.size(this.session.id) - 1) * v.height * (own + (1 - own) * 0.6); if (ride) c.y += Math.sin(this.now * 47) * this.shake * 0.006;
     cam.position.set(c.x, c.y, c.z);
     cam.rotation.set(c.pitch, c.yaw, c.roll);
-    const zoom = lerp(1, this.session.guns[v.weapon].zoom, smooth(v.ads)), going = Math.hypot(v.vx, v.vy, v.vz), rush = ride ? clamp((going - 14) / 52, 0, 1) * 0.15 : clamp((going - 7) / 9, 0, 1) * 0.1 + clamp((going - 16) / 20, 0, 1) * 0.16 + this.pop;
+    const zoom = lerp(1, this.session.guns[v.weapon].zoom, smooth(v.ads)), going = Math.hypot(v.vx, v.vy, v.vz), rush = ride ? clamp((going - 10) / 20.5, 0, 1) * 0.15 : clamp((going - 7) / 9, 0, 1) * 0.1 + clamp((going - 16) / 20, 0, 1) * 0.16 + this.pop;
     this.pop *= Math.exp(-7 * dt);
     this.fov += ((settings.fov * Math.PI) / 180 * zoom + rush * (1 - v.ads) - this.fov) * ease(18, dt);
     cam.fov = this.fov;

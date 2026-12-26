@@ -655,6 +655,7 @@ export class OpenTrip {
       if (hasFriend && !hasFoe) {
         this.enemyTrucks.delete(id);
         if (!this.friendlyIds.includes(id)) this.friendlyIds.push(id);
+        this.w.fleet.list[id].s[T.TUNE] = 0;
         continue;
       }
       if (v.s[T.DEAD] || Math.abs(wz - refZ) > 320 || (empty && Math.abs(wz - refZ) > 120)) {
@@ -719,6 +720,8 @@ export class OpenTrip {
     const v = this.w.fleet.add(lx, ly, lz, yaw, kind);
     // Light raider bikes/buggies (kind 6..7) are fragile; technicals (4..5) take more punishment.
     v.hull = kind >= 6 ? 0.55 : 0.85;
+    // Tuned a little past ours: about 110 and 115 km/h, so only a burst of overclock gets away from them.
+    v.s[T.TUNE] = Math.fround(kind >= 6 ? 0.18 : 0.12);
     this.enemyTrucks.add(v.id);
 
     const lead = this.leadFriendlyTruck();

@@ -112,7 +112,7 @@ test('Stage 2: bot convoy driver follows lead truck and seated gunner shoots vis
   });
   w.fleet.enter(d1, lead, Seat.DRIVER); w.fleet.enter(d2, wing, Seat.DRIVER); w.fleet.enter(gunner, lead, Seat.GUNNER);
   const foeHp0 = foe.integrity[1];
-  for (let t = 0; t < 60 * 10; t++) { open.tick(); w.step(); }
+  for (let t = 0; t < 60 * 12; t++) { open.tick(); w.step(); }
   assert.ok(lead.s[T.Z] > 140 && wing.s[T.Z] > 100 && Math.abs(lead.s[T.Z] - wing.s[T.Z]) < 45, `convoy z: ${lead.s[T.Z].toFixed(0)} vs ${wing.s[T.Z].toFixed(0)}`);
   assert.ok(!foe.s.alive || foe.integrity[1] < foeHp0 || gunner.s.ammo0 < 100, `gunner fired: ammo ${gunner.s.ammo0}, foe hp ${foe.integrity[1]}`);
 });
