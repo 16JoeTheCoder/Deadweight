@@ -91,6 +91,15 @@ Desktop baseline (quiet 12 × i5-10400F, 65 MB bare RSS, ~62 MB RSS per added ro
 | 3 | 1.81 | 4.01 | 4.67 | 7.5 | 4 | 275 | 36 | 1 | 14.2 | 790 B |
 | 4 | 1.92 | 3.96 | 4.95 | 7.6 | 5 | 338 | 31 | 1 | 14.3 | 757 B |
 
+Final Slice 15 full-feature baseline (all slices 11–15 active, quiet 12 × i5-10400F, 65 MB bare RSS, 0 rooms broke; `keys.json` & `weekly.json` stored in `$STATE_DIRECTORY` / `state/`):
+
+| Rooms | tick p50 ms | p99 mean | p99 worst 10 s | worst tick | CPU % | rss MB | heap MB/room | buffers MB | KB/s/player | max packet |
+|---|---|---|---|---|---|---|---|---|---|---|
+| 1 | 2.64 | 4.17 | 4.17 | 5.7 | 2 | 157 | 28 | 1 | 14.4 | 804 B |
+| 2 | 2.04 | 4.10 | 4.71 | 9.4 | 3 | 218 | 34 | 1 | 14.5 | 791 B |
+| 3 | 1.94 | 4.28 | 6.06 | 8.7 | 4 | 284 | 35 | 1 | 14.9 | 853 B |
+| 4 | 1.89 | 4.10 | 4.76 | 8.7 | 5 | 348 | 35 | 1 | 14.9 | 810 B |
+
 **With a domain (do this):** Caddy fetches and renews the certificate by itself and passes the sockets through.
 
 ```bash
