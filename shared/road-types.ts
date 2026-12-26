@@ -23,8 +23,29 @@ export interface CrewBody {
 export type NodeKind = 'town' | 'wadi' | 'depot' | 'checkpoint' | 'radio' | 'ambush' | 'finale';
 export interface RouteNode { id: number; column: number; row: number; kind: NodeKind; act: 1 | 2; name: string; next: number[] }
 export interface RunStats { kills: number; limbsLost: number; limbsLent: number; headsCarried: number; spotted: number; legs: number; dronesDown: number; seconds: number }
+/** One truck saved at an Open Road checkpoint (fuel, wear, glass, dents, mounted belt). */
+export interface SavedTruck {
+  live: boolean; kind: number; fuel: number; hull: number; belt: number; armOwner: number;
+  /** Engine, radiator, oil, clutch, tank, 4 tyres (9 values, 0..1). */
+  wear: number[];
+  /** 6 panes (0 whole .. 3 gone). */
+  glass: number[];
+  /** Up to 32 dents as [x, y, z, nx, ny, nz, e]. */
+  dents: number[][];
+}
+/** Persisted Open Road trip checkpoint (Save version 3). */
+export interface OpenCheckpoint {
+  length: 'short' | 'long';
+  distance: number;
+  chunk: number;
+  stop: number;
+  scrap: number;
+  heat: number;
+  seconds: number;
+  trucks: SavedTruck[];
+}
 export interface RunState {
-  version: 2; seed: number; route: RouteNode[];
+  version: 3; seed: number; route: RouteNode[];
   /** Node just finished (-1 before the first), and those finished so far. */
   node: number; done: number[];
   /** 0 to 100; what is carried into the next leg. */
@@ -37,6 +58,8 @@ export interface RunState {
   upgrades: number[]; chassis: ChassisKind[];
   crew: CrewBody[]; contract: string | null; stats: RunStats; nicknames: Record<number, string>;
   phase: 'truck' | 'leg' | 'over'; won: boolean;
+  /** Present when an Open Road trip has reached a checkpoint. */
+  open?: OpenCheckpoint;
 }
 
 // ---------------------------------------------------------------- one leg on the server (shared/road.ts runs it)

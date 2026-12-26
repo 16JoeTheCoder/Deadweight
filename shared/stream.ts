@@ -1,6 +1,7 @@
 // Keeps the chunks around somebody ready. Server and client each run their own: both build from the seed, so nothing about the
 // land is ever sent, and whoever stands somewhere always has the ground they stand on.
 import { Highway, Mason, type Chunk } from './gen/highway.ts';
+import type { TripLength } from './gen/network.ts';
 import { CHUNK } from './frame.ts';
 import { Land } from './land.ts';
 
@@ -13,7 +14,7 @@ export class Stream {
   /** Told about every chunk that comes and goes. */
   onChunk: (c: Chunk, here: boolean) => void = () => {};
   private readonly ahead: number; private readonly behind: number;
-  constructor(seed: number, land: Land, ahead = 2, behind = 2) { this.road = new Highway(seed); this.land = land; this.ahead = ahead; this.behind = behind; }
+  constructor(seed: number, land: Land, ahead = 2, behind = 2, length: TripLength = 'short') { this.road = new Highway(seed, length); this.land = land; this.ahead = ahead; this.behind = behind; }
   /** Once per tick, with the nearest and farthest place anybody is at, in the frame's own metres. */
   step(from: number, to: number, pace = PACE): void {
     const { land } = this, a = Math.floor(from / CHUNK) + land.originZ, b = Math.floor(to / CHUNK) + land.originZ, lo = a - this.behind, hi = b + this.ahead;

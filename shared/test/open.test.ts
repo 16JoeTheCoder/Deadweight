@@ -11,7 +11,10 @@ import { Land } from '../land.ts';
 import { Stream } from '../stream.ts';
 import { DT } from '../tuning.ts';
 import { Gear, Seat, T, TRUCK, newDrive, newTruck, speedOf, stepTruck } from '../truck.ts';
-import { Open } from '../open.ts';
+import { Open, trucksFor } from '../open.ts';
+import { networkOf } from '../gen/network.ts';
+import { RoadPhase } from '../road-types.ts';
+import { newRun, load, save } from '../run.ts';
 
 test('driving four kilometres down the road at 100 ms and 5% loss, over several moves of the world', () => {
   const open = { seed: 5, trucks: 1 }, m = new Match({ mode: 'open', rttMs: 100, lossPct: 5, bots: 0, open, rules: {}, tuning: {} });
@@ -41,7 +44,7 @@ test('driving four kilometres down the road at 100 ms and 5% loss, over several 
 
 test('Gate 1: 30 km by vehicle with Pilot AI, two clients stream identical chunks, 6 vehicles < 0.6 ms/tick, packets < 1200 B', () => {
   // 1. 30 km autonomous drive via Pilot across ~29 frame rebases with no drift or sinking.
-  const spec = { seed: 19, trucks: 1 }, land = new Land(), w = new World(levelOf('open', undefined, spec), land);
+  const spec = { seed: 19, trucks: 1, length: 'long' as const }, land = new Land(), w = new World(levelOf('open', undefined, spec), land);
   const open = new Open(w, land, spec), v = w.fleet.list[0], pilot = new Pilot();
   pilot.road = open.stream.road; pilot.speed = 32;
   const drv = w.add(0, { x: 0, y: 0, z: 40, yaw: 0 }, (p, world) => pilot.step(p, v, world, p.cmd));
@@ -111,4 +114,90 @@ test('Stage 2: bot convoy driver follows lead truck and seated gunner shoots vis
   for (let t = 0; t < 60 * 10; t++) { open.tick(); w.step(); }
   assert.ok(lead.s[T.Z] > 140 && wing.s[T.Z] > 100 && Math.abs(lead.s[T.Z] - wing.s[T.Z]) < 45, `convoy z: ${lead.s[T.Z].toFixed(0)} vs ${wing.s[T.Z].toFixed(0)}`);
   assert.ok(!foe.s.alive || foe.integrity[1] < foeHp0 || gunner.s.ammo0 < 100, `gunner fired: ammo ${gunner.s.ammo0}, foe hp ${foe.integrity[1]}`);
+});
+
+test('Stage 4: road network stops & out-of-date forks, trucks per squad, checkpoints with dents, truck-loss resume', () => {
+  // Trucks per squad rule: 1–4 -> 1 truck, 5–6 -> 2 trucks; force option overrides.
+  assert.equal(trucksFor(1), 1); assert.equal(trucksFor(4), 1); assert.equal(trucksFor(5), 2); assert.equal(trucksFor(6), 2);
+  assert.equal(trucksFor(2, 2), 2);
+
+  // Seeded network has towns, fuel, trader, wrecks, checkpoints, camps, home gate, and out-of-date blocked forks.
+  const spec = { seed: 42, trucks: 1, length: 'short' as const, trip: true };
+  const land = new Land(), w = new World(levelOf('open', undefined, spec), land);
+  const open = new Open(w, land, spec), trip = open.trip!;
+  const net = networkOf(open.stream.road, 'short');
+  for (const kind of ['fuel', 'trader', 'town', 'wreck', 'checkpoint', 'camp', 'home'] as const) {
+    assert.ok(net.stops.some((s) => s.kind === kind), `missing stop kind ${kind}`);
+  }
+  assert.ok(net.forks.some((f) => f.blocked !== 'none'), 'has out-of-date blocked fork');
+  assert.ok(net.totalM > 14_000 && net.totalM < 17_000, `short trip ${net.totalM} m`);
+
+  // Drive to the first fuel station, take a dent along the way, save checkpoint, then wreck the only truck and verify resume!
+  const v = w.fleet.list[0], fuelStop = net.stops.find((s) => s.kind === 'fuel')!;
+  const pilot = new Pilot(); pilot.road = open.stream.road; pilot.speed = 28;
+  const drv = w.add(0, { x: 0, y: 0, z: 40, yaw: 0 }, (p, world) => pilot.step(p, v, world, p.cmd));
+  w.fleet.enter(drv, v, Seat.DRIVER);
+  w.fleet.dent(v, 0.7, 0.2, 2.0, -1, 0, 0, 28_000);
+  v.s[T.FUEL] = 0.25;
+  for (let t = 0; t < 60 * 180 && trip.checkpoints < 1; t++) { open.tick(); w.step(); }
+  assert.ok(trip.checkpoints >= 1, `reached checkpoint at fuel stop z=${fuelStop.z}`);
+  assert.ok(v.s[T.FUEL] > 0.9, `refueled at fuel station: ${v.s[T.FUEL]}`);
+  assert.ok(trip.checkpoint.trucks[0].dents.length >= 1, 'checkpoint preserved truck dents');
+
+  // Persist checkpoint in Save v3, reload, and verify exact restoration on restart!
+  const r = newRun(spec.seed, []); r.open = trip.checkpoint;
+  const reloaded = load(save(r))!;
+  assert.equal(reloaded.version, 3);
+  assert.deepEqual(reloaded.open, trip.checkpoint);
+
+  // Wreck the only friendly truck: trip must resume automatically at the last checkpoint with saved dents!
+  w.fleet.wreck(v, -1);
+  assert.equal(v.s[T.DEAD], 1);
+  for (let t = 0; t < 60 * 4; t++) { open.tick(); w.step(); }
+  assert.equal(trip.resumes, 1, 'resumed at checkpoint after losing only truck');
+  assert.equal(v.s[T.DEAD], 0, 'truck restored live at checkpoint');
+  assert.ok(v.dents.length >= 1, 'dents survive checkpoint resume');
+
+  // Fresh Open instance restored from saved checkpoint starts at checkpoint distance with identical dents!
+  const land2 = new Land(), specR = { ...spec, checkpoint: reloaded.open };
+  const w2 = new World(levelOf('open', undefined, specR), land2);
+  const open2 = new Open(w2, land2, specR);
+  const v2 = w2.fleet.list[0];
+  assert.ok(Math.abs(v2.s[T.Z] + w2.originZ * CHUNK - reloaded.open!.distance) < 30, 'restarted at checkpoint distance');
+  assert.equal(v2.dents.length, reloaded.open!.trucks[0].dents.length, 'dents restored on server restart');
+});
+
+test('Stage 5: enemy vehicles, pursuit by heat, Home Gate Holdout finale, and 6-vehicle + 24-body server budget (< 4 ms/tick)', () => {
+  const spec = { seed: 31, trucks: 2, length: 'short' as const, trip: true };
+  const land = new Land(), w = new World(levelOf('open', undefined, spec), land);
+  const open = new Open(w, land, spec), trip = open.trip!;
+  const lead = w.fleet.list[0];
+  const pilot = new Pilot(); pilot.road = open.stream.road; pilot.speed = 26;
+  const drv = w.add(0, { x: 0, y: 0, z: 40, yaw: 0 }, (p, world) => pilot.step(p, lead, world, p.cmd));
+  w.fleet.enter(drv, lead, Seat.DRIVER);
+
+  // Raise heat and drive past 400 m: pursuit spawns raider technical / bike.
+  trip.heat = 65;
+  let sawEnemyVeh = false;
+  for (let t = 0; t < 60 * 28; t++) {
+    open.tick(); w.step();
+    if (w.fleet.list.some((v) => v.live && v.kind >= 4)) sawEnemyVeh = true;
+  }
+  assert.ok(sawEnemyVeh, 'high heat spawned pursuing enemy vehicle');
+
+  // Spawn 4 enemy vehicles total + benchmark whole server tick (< 4 ms budget with 2 friendly + 4 enemy vehicles + raiders).
+  const leadZ = lead.s[T.Z] + w.originZ * CHUNK;
+  for (let i = 0; i < 4; i++) trip.spawnEnemyVehicle(leadZ - 40 - i * 18, (i & 1 ? 4 : -4), i < 2 ? 4 : 6, i % 2 ? 'flank' : 'chase', true);
+  const t0 = performance.now();
+  for (let t = 0; t < 180; t++) { open.tick(); w.step(); }
+  const tickMs = (performance.now() - t0) / 180;
+  assert.ok(tickMs < 4, `whole tick with 6 vehicles + combat: ${tickMs.toFixed(2)} ms (budget < 4 ms)`);
+
+  // Jump convoy to Home Gate to verify Holdout finale runs and wins!
+  const home = trip.network.stops[trip.network.stops.length - 1];
+  trip.applyCheckpoint({ ...trip.checkpoint, distance: home.z - 65, chunk: home.chunk - 1 });
+  open.stream.step(lead.s[T.Z] - 40, lead.s[T.Z] + 40);
+  w.fleet.enter(drv, lead, Seat.DRIVER);
+  for (let t = 0; t < 60 * 75 && trip.view.phase !== RoadPhase.WON; t++) { open.tick(); w.step(); }
+  assert.equal(trip.view.phase, RoadPhase.WON, `Home Gate Holdout won (phase=${trip.view.phase}, progress=${trip.view.progress.toFixed(2)})`);
 });

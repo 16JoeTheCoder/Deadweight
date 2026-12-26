@@ -1,16 +1,28 @@
-// The open road as a running place: ground that comes and goes around the crew, their trucks, and the frame that follows them.
+// The open road as a running place: ground that comes and goes around the crew, their trucks, the trip director, and the frame that follows them.
 import type { Level } from './collide.ts';
 import { CHUNK, REBASE } from './frame.ts';
+import type { TripLength } from './gen/network.ts';
 import { Land } from './land.ts';
+import { OpenTrip, trucksFor } from './open-trip.ts';
+import type { OpenCheckpoint } from './road-types.ts';
 import { Stream } from './stream.ts';
 import type { Player, World } from './world.ts';
 import type { Vehicle } from './fleet.ts';
 import { T } from './truck.ts';
 
-/** One road, and how many trucks start on it. */
-export interface OpenSpec { seed: number; trucks: number }
+/** One road, how many trucks start on it, trip length, and optional checkpoint/test flags. */
+export interface OpenSpec {
+  seed: number;
+  trucks: number;
+  length?: TripLength;
+  /** Spawn crew bots & road threats (defaults to true in matches; tests can set false for pure physics). */
+  trip?: boolean;
+  /** Optional saved checkpoint to resume from (Save v3). */
+  checkpoint?: OpenCheckpoint;
+}
 /** Where the first truck stands, metres down the road; the next ones stand behind it. */
 export const START = 40, APART = 12;
+export { trucksFor };
 /** A level with nothing in it: the ground is streamed. */
 export function openLevel(spec: OpenSpec): Level {
   return { brushes: [], anchors: [], dummies: [], spawn: { x: -2.6, y: 0.3, z: START, yaw: 0 }, open: spec };
@@ -19,13 +31,28 @@ export function openLevel(spec: OpenSpec): Level {
 export class Open {
   readonly land: Land;
   readonly stream: Stream;
+  readonly trip: OpenTrip | null;
   private readonly w: World;
   constructor(w: World, land: Land, spec: OpenSpec) {
     this.w = w; this.land = land;
-    this.stream = new Stream(spec.seed, land);
-    this.stream.step(0, START);
+    const length: TripLength = spec.length ?? 'short';
+    this.stream = new Stream(spec.seed, land, 2, 2, length);
+    const startZ = spec.checkpoint ? Math.max(START, spec.checkpoint.distance) : START;
+    if (spec.checkpoint) {
+      const cx = Math.round(this.stream.road.x(startZ) / CHUNK), cz = Math.floor(startZ / CHUNK);
+      w.originX = cx; w.originZ = cz; land.origin(cx, cz);
+    }
+    this.stream.step(startZ - w.originZ * CHUNK - 40, startZ - w.originZ * CHUNK + 40);
     w.edge = 1e9; w.depth = -400; w.freeGuns = false;
-    for (let i = 0; i < spec.trucks; i++) { const z = START - i * APART, x = this.stream.road.x(z); w.fleet.add(x, land.height(x, z) + 0.05, z, Math.atan2(this.stream.road.slope(z), 1)); }
+    const count = Math.max(1, Math.min(2, spec.trucks || 1));
+    const friendlyIds: number[] = [];
+    for (let i = 0; i < count; i++) {
+      const z = startZ - i * APART, x = this.stream.road.x(z);
+      const lx = x - w.originX * CHUNK, lz = z - w.originZ * CHUNK;
+      const v = w.fleet.add(lx, land.height(lx, lz) + 0.05, lz, Math.atan2(this.stream.road.slope(z), 1), i);
+      friendlyIds.push(v.id);
+    }
+    this.trip = spec.trip ? new OpenTrip(w, land, this.stream.road, length, friendlyIds, { checkpoint: spec.checkpoint }) : null;
   }
   /** Before the world's own tick. */
   tick(): void {
@@ -34,9 +61,14 @@ export class Open {
     const at = (pz: number): void => { lo = Math.min(lo, pz); hi = Math.max(hi, pz); };
     for (const p of w.players) if (p.s.alive) { at(p.s.z); if (p.team === 0) { x += p.s.x; z += p.s.z; n++; } }
     for (const v of w.fleet.list) if (v.live && this.near(v)) at(v.s[T.Z]);
-    if (lo > hi) return;
-    this.stream.step(lo, hi);
-    if (n && (Math.abs(z / n) > REBASE || Math.abs(x / n) > REBASE)) { w.shift(w.originX + Math.round(x / n / CHUNK), w.originZ + Math.round(z / n / CHUNK)); land.origin(w.originX, w.originZ); }
+    if (lo <= hi) {
+      this.stream.step(lo, hi);
+      if (n && (Math.abs(z / n) > REBASE || Math.abs(x / n) > REBASE)) {
+        w.shift(w.originX + Math.round(x / n / CHUNK), w.originZ + Math.round(z / n / CHUNK));
+        land.origin(w.originX, w.originZ);
+      }
+    }
+    this.trip?.tick();
   }
   /** Trucks left far behind are not waited for. */
   private near(v: Vehicle): boolean { return this.w.players.some((p: Player) => p.s.alive === 1 && Math.abs(p.s.z - v.s[T.Z]) < CHUNK * 2); }

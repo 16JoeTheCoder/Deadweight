@@ -3,6 +3,7 @@
 import { CHUNK } from '../frame.ts';
 import type { Brush } from '../collide.ts';
 import { furnish } from './roadside.ts';
+import { networkOf, type TripLength } from './network.ts';
 
 /** Metres between ground points, points along a chunk, and half its width in metres. */
 export const CELL = 4, ROWS = CHUNK / CELL, HALF = 448, COLS = (2 * HALF) / CELL;
@@ -30,7 +31,14 @@ function sheet(seed: number, x: number, z: number): number {
 /** Everything about one road that follows from its seed. Places are absolute here, in metres from the start. */
 export class Highway {
   readonly seed: number;
-  constructor(seed: number) { this.seed = seed >>> 0; }
+  readonly length: TripLength;
+  constructor(seed: number, length: TripLength = 'short') { this.seed = seed >>> 0; this.length = length; }
+  /** Distance to secondary fork spur centreline, or Infinity if none at z. */
+  forkOff(x: number, z: number): number {
+    const f = networkOf(this, this.length).forkAt(z);
+    if (!f) return Infinity;
+    return Math.abs(x - (this.x(z) + f.offset));
+  }
   /** The middle of the road. Straight for the first stretch, so everybody starts on it. */
   x(z: number): number {
     const s = this.seed, k = ramp(z, 40, 400);
@@ -45,13 +53,17 @@ export class Highway {
   height(x: number, z: number): number { return this.lie(x, z, this.off(x, z), this.y(z)); }
   surface(x: number, z: number, off: number): number {
     if (off < 12) return off < LANE + 1 ? Surface.ROAD : Surface.GRAVEL;
+    if (this.forkOff(x, z) < 5.5) return Surface.GRAVEL;
     const wild = this.wild(x, z);
     return wild > 0.45 ? Surface.GRAVEL : wild < -0.62 ? Surface.ROCK : Surface.SAND;
   }
   /** Patches of the land: gravel at the top, bare rock at the bottom, sand between. -1 to 1. */
   wild(x: number, z: number): number { return sheet(this.seed ^ 8, x / 38, z / 38); }
   lie(x: number, z: number, off: number, road: number): number {
-    const s = this.seed, k = ramp(off, SHOULDER, 90);
+    const s = this.seed, fo = this.forkOff(x, z);
+    // Flatten slightly along secondary fork spurs so detours are driveable until any out-of-date block.
+    const eff = fo < 22 ? Math.min(off, Math.max(SHOULDER, fo * 1.4)) : off;
+    const k = ramp(eff, SHOULDER, 90);
     // The tarmac lies a hand above the shoulder and drains to a shallow ditch.
     let h = road - 0.12 * ramp(off, LANE, SHOULDER) - 0.5 * ramp(off, SHOULDER, 12) * (1 - ramp(off, 14, 26));
     if (off > SHOULDER) h += 0.05 * ramp(off, SHOULDER, 11) * at2(s ^ 9, Math.round(x / CELL), Math.round(z / CELL));

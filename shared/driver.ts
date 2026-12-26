@@ -11,7 +11,8 @@ import { Gear, PLACES, Seat, T, axesOf, fires, newAxes, onTruck, rpmOf, speedOf 
 import { DT } from './tuning.ts';
 import type { Player, World } from './world.ts';
 
-export type DriveRole = 'road' | 'convoy' | 'chase' | 'flank' | 'ram' | 'block' | 'stop';
+export type PilotRole = 'road' | 'convoy' | 'chase' | 'flank' | 'ram' | 'block' | 'stop';
+export type DriveRole = PilotRole;
 
 const AX = newAxes();
 const SPOT = { x: 0, y: 0, z: 0 };

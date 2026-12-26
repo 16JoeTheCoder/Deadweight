@@ -45,19 +45,32 @@ test('the run ends when no body is left and no head can have one', () => {
   const lose = (state: 'head' | 'lost', chassis: 'standard'[]) => { const r = run.newRun(3, []); r.chassis = [...chassis]; const n = run.choices(r)[0].id; run.depart(r); for (const c of r.crew) c.state = state; run.finishLeg(r, n, result(r)); return r.phase; };
   assert.equal(lose('head', ['standard']), 'truck'); assert.equal(lose('head', []), 'over'); assert.equal(lose('lost', ['standard']), 'over');
 });
-test('every robot has a look of its own; a version 1 save gets them and goes on', () => {
+test('every robot has a look of its own; version 1 and 2 saves migrate cleanly to version 3 with Open Road checkpoints', () => {
   const r = run.newRun(5, [], 6), looks = r.crew.map((c) => unpack(c.look));
   assert.equal(new Set(looks.map((l) => l.paint)).size, 6); assert.equal(new Set(looks.map((l) => l.number)).size, 6);
   assert.deepEqual(run.newRun(99, [], 6).crew.map((c) => c.look), r.crew.map((c) => c.look));
   for (const l of looks) assert.deepEqual(unpack(pack(l)), l);
   r.scrap = 44; r.crew[2].mask = 0x3f;
-  const old = JSON.parse(run.save(r)); old.version = 1; for (const c of old.crew) delete c.look;
-  const now = run.load(JSON.stringify(old))!;
-  assert.equal(now.version, 2); assert.equal(now.scrap, 44); assert.equal(now.crew[2].mask, 0x3f); assert.deepEqual(now.crew.map((c) => c.look), r.crew.map((c) => c.look));
-  now.crew[1].look = r.crew[0].look; assert.equal(run.load(run.save(now))!.crew[1].look, r.crew[0].look, 'a changed look stays');
-  old.version = 2; assert.equal(run.load(JSON.stringify(old)), null);
+  // Version 1 -> Version 3 migration
+  const old1 = JSON.parse(run.save(r)); old1.version = 1; for (const c of old1.crew) delete c.look;
+  const now1 = run.load(JSON.stringify(old1))!;
+  assert.equal(now1.version, 3); assert.equal(now1.scrap, 44); assert.equal(now1.crew[2].mask, 0x3f); assert.deepEqual(now1.crew.map((c) => c.look), r.crew.map((c) => c.look));
+  // Version 2 -> Version 3 migration
+  const old2 = JSON.parse(run.save(r)); old2.version = 2;
+  const now2 = run.load(JSON.stringify(old2))!;
+  assert.equal(now2.version, 3); assert.equal(now2.scrap, 44);
+  now2.crew[1].look = r.crew[0].look; assert.equal(run.load(run.save(now2))!.crew[1].look, r.crew[0].look, 'a changed look stays');
+  // Open Road checkpoint & dents survive Save v3 round-trip
+  now2.open = {
+    length: 'short', distance: 4280, chunk: 33, stop: 3, scrap: 52, heat: 34, seconds: 420,
+    trucks: [{ live: true, kind: 0, fuel: 44.5, hull: 0.82, belt: 110, armOwner: -1, wear: [0.2, 0.1, 0, 0.05, 0, 0.4, 0, 0, 0.15], glass: [1, 2, 0, 0, 0, 3], dents: [[0.8, 0.2, 2.1, -1, 0, 0, 42.5]] }],
+  };
+  const back = run.load(run.save(now2))!;
+  assert.deepEqual(back.open, now2.open);
+  // Broken v2 (missing look) is still refused
+  old1.version = 2; assert.equal(run.load(JSON.stringify(old1)), null);
 });
 test('damaged, foreign and broken saves are refused without throwing', () => {
   const good = JSON.parse(run.save(run.newRun(5, [])));
-  for (const bad of ['', '{', 'null', '[]', '{}', JSON.stringify({ ...good, version: 3 }), JSON.stringify({ ...good, crew: [] }), JSON.stringify({ ...good, heat: 'x' }), JSON.stringify({ ...good, parts: [99999] }), JSON.stringify({ ...good, node: 1.5 }), JSON.stringify({ ...good, done: null })]) assert.equal(run.load(bad), null, bad.slice(0, 40));
+  for (const bad of ['', '{', 'null', '[]', '{}', JSON.stringify({ ...good, version: 4 }), JSON.stringify({ ...good, crew: [] }), JSON.stringify({ ...good, heat: 'x' }), JSON.stringify({ ...good, parts: [99999] }), JSON.stringify({ ...good, node: 1.5 }), JSON.stringify({ ...good, done: null }), JSON.stringify({ ...good, open: { length: 'bad' } })]) assert.equal(run.load(bad), null, bad.slice(0, 40));
 });

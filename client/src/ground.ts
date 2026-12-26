@@ -112,7 +112,11 @@ export class Ground {
     add(s, 'land');
     yield;
     const main = new Shape(), little = new Shape(), p: Place = { act: 1, main, small: little, lamps: [], sparks: [], poles: [], stain: () => {} }, things = new Map<Art, ReturnType<typeof furnish>>();
-    for (const b of furnish(road, index, cx)) if (b.art) { const l = things.get(b.art); if (l) l.push(b); else things.set(b.art, [b]); }
+    const matStyle: Record<string, [RGB, number]> = { plaster: [[0.76, 0.67, 0.54], L.plaster], concrete: [[0.58, 0.56, 0.52], L.concrete], metal: [[0.38, 0.36, 0.34], L.rusty], wood: [[0.48, 0.36, 0.25], L.dirt], sand: [[0.64, 0.54, 0.38], L.sand] };
+    for (const b of furnish(road, index, cx)) {
+      if (b.art) { const l = things.get(b.art); if (l) l.push(b); else things.set(b.art, [b]); }
+      else { const [c, lay] = matStyle[b.mat] ?? matStyle.concrete; main.paint(c, lay).box(b.x, b.y, b.z, b.hx * 2, b.hy * 2, b.hz * 2); }
+    }
     for (const [a, l] of things) { if (fine || a.kind === 'pole' || a.kind === 'boulder' || a.kind === 'truck') drawThing(p, a, l); if (fine) yield; }
     // Wires run on into the next chunk, whose first pole follows from the seed as well.
     if (fine) {

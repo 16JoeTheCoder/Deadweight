@@ -221,7 +221,7 @@ export class Menu {
   private begin(s: Start): void {
     this.truck.hide(); if (this.bench.open) this.bench.hide(); this.end.hide(); this.ended = null; this.leg = -1; this.aboard = false;
     this.scene(false);
-    this.game.start(s.mode, { leg: s.leg, road: s.road, online: this.online });
+    this.game.start(s.mode, { leg: s.leg, road: s.road, open: s.open, online: this.online });
     this.play();
   }
   /** The fight is over for everybody. */
@@ -247,7 +247,7 @@ export class Menu {
     where.append(this.code(pick), pick('', 'leave', 'Leave', '', () => { o.leave(); this.home2(); }));
     modes.append(where);
     const four = el('div', 'modes four');
-    for (const [id, i, name] of [['road', 'road', 'Road'], ['extract', 'extract', 'Extract'], ['holdout', 'holdout', 'Holdout'], ['skirmish', 'skirmish', 'Skirmish']] as [RoomMode, Icon, string][]) {
+    for (const [id, i, name] of [['open', 'road', 'Open 30m'], ['open-long', 'road', 'Open 60m'], ['road', 'road', 'Road'], ['extract', 'extract', 'Extract'], ['holdout', 'holdout', 'Holdout'], ['skirmish', 'skirmish', 'Skirmish']] as [RoomMode, Icon, string][]) {
       const b = pick(`mode${room.mode === id ? ' on' : ''}`, i, name, '', () => o.say({ t: 'mode', mode: id }));
       b.disabled = !o.first || room.phase !== 'lobby'; b.setAttribute('aria-pressed', String(room.mode === id)); four.append(b);
     }
@@ -347,7 +347,10 @@ export class Menu {
       if (next) main.append(el('em', '', next));
       modes.append(main);
       if (r) { const b = pick('fresh', 'fresh', 'New run', '', () => { if (b.classList.contains('sure')) { runs.begin(); this.road(); } else { b.classList.add('sure'); b.querySelector('b')!.textContent = 'Drop this run?'; } }); modes.append(b); }
-      modes.append(pick('open', 'road', 'Open road', 'Drive the highway', () => this.play('open')));
+      modes.append(
+        pick('open', 'road', 'Open road (30m)', 'Short trip — 15 km', () => { this.scene(false); this.leg = -1; this.game.start('open', { open: { seed: 1 + Math.floor(Math.random() * 1e6), trucks: 1, length: 'short', trip: true } }); this.play(); }),
+        pick('open', 'road', 'Open road (60m)', 'Long trip — 30 km', () => { this.scene(false); this.leg = -1; this.game.start('open', { open: { seed: 1 + Math.floor(Math.random() * 1e6), trucks: 1, length: 'long', trip: true } }); this.play(); }),
+      );
       modes.append(pick('mode', 'extract', 'Extraction', 'Grab it, get out', () => this.single('extract')), pick('mode', 'holdout', 'Holdout', 'Last stand', () => this.single('holdout')), pick('mode', 'skirmish', 'Skirmish', 'Five waves', () => this.play('skirmish')));
       if (this.online.there) {
         const with_ = el('div', 'friends'), code = el('div', 'code'), box2 = Object.assign(document.createElement('input'), { maxLength: 7, placeholder: 'Room code', spellcheck: false, autocomplete: 'off' });

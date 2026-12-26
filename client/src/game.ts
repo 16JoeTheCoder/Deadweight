@@ -4,6 +4,7 @@ import { wearCrew } from './looks';
 import { lookFor } from '@shared/looks';
 import { SquadHud, lookOfBody, nameCrew, nameFriends, nameOf } from './squad';
 import { RoadHud } from './roadview';
+import { RoadMap } from './roadmap';
 import { Lineup } from './lineup';
 import type { Online } from './online';
 import { icon, safe, type Icon } from './icons';
@@ -56,7 +57,7 @@ import { LevelView, useDrawList, type Stage, type Time, type Weather } from './s
 
 export interface NetOptions { rttMs: number; lossPct: number; bots: number; wave?: number; leg?: LegSpec; open?: OpenSpec }
 /** A leg to play and what drives onto it. */
-export interface Trip { leg?: LegSpec; road?: RoadSetup; online?: Online }
+export interface Trip { leg?: LegSpec; road?: RoadSetup; open?: OpenSpec; online?: Online }
 export type { DummyKind, Mode };
 interface Loose { id: number; owner: number; bit: number; mesh: Mesh; rot: Quaternion; axis: Vector3; spin: number; x: number; y: number; z: number; dock: number; bled: boolean; gun?: GunRig; stand?: Tripod; /** How far the stand is open, 0 to 1. */ open: number; /** An arm: its hand and shoulder, as seen from its middle. */ hand?: Vector3; root?: Vector3; /** Which way it was built. */ yaw: number }
 
@@ -136,6 +137,7 @@ export class Game {
   readonly marks: Marks;
   readonly rockets: RocketsView;
   readonly road: RoadHud;
+  readonly roadmap: RoadMap;
   readonly lineup = new Lineup(this);
   /** A leg is over; said a moment after it ends. */
   onLeg: (r: LegResult) => void = () => {};
@@ -160,6 +162,7 @@ export class Game {
     this.rockets = new RocketsView(this.fx, this.sound);
     this.trucks = new Trucks(stage, this.fx, this.sound);
     this.road = new RoadHud(document.querySelector('#hud')!, this.models, this.fx);
+    this.roadmap = new RoadMap(document.querySelector('#hud')!);
     this.link.onResult = (q) => { const { gen } = this; setTimeout(() => { if (gen === this.gen) this.onLeg(q); }, 2600); };
     for (let i = 0; i < 8; i++) { const m = this.models.copy(this.models.hook, `hook${i}`, null); m.rotationQuaternion = Quaternion.Identity(); m.setEnabled(false); this.hooks.push(m); }
     this.arms = new Arms(this.models, 0);
@@ -173,7 +176,7 @@ export class Game {
       else if (this.squad.open && a.startsWith('weapon')) this.squad.choose(a === 'weapon1' ? 1 : a === 'weapon2' ? 2 : 0);
       else if (a === 'command' && this.squad.on && this.bare) input.op(Op.TAKE_OVER);
       else if (a === 'command') { if (this.squad.on && this.session.self.alive) { this.closeWheels(); this.squad.show(this.now); ring(this.squad.wheel); } }
-      else if (a === 'map') this.road.showMap();
+      else if (a === 'map') { if (this.mode === 'open') this.roadmap.toggle(this.stream?.road ?? null, this.stream?.road.length ?? 'short'); else this.road.showMap(); }
       else if (a === 'interact') { if (this.squad.on && !this.session.self.alive) input.op(Op.TAKE_OVER); }
       else if (a === 'ping' && this.session.self.alive && !this.squad.open) this.askAt = performance.now();
     };
@@ -244,8 +247,8 @@ export class Game {
     this.tails.clear();
     this.acc = 0;
     this.message = '';
-    const { net } = this, leg = mode === 'road' ? trip?.leg ?? net.leg ?? { seed: 1, node: 0, kind: 'town' as const, act: 1 as const } : undefined, open = mode === 'open' ? net.open ?? { seed: 1 + Math.floor(Math.random() * 1e6), trucks: 1 } : undefined, level = levelOf(mode, leg, open);
-    this.trucks.clear(); this.ground?.dispose(); this.ground = null; this.land = null; this.stream = null; this.input.drive(null);
+    const { net } = this, leg = mode === 'road' ? trip?.leg ?? net.leg ?? { seed: 1, node: 0, kind: 'town' as const, act: 1 as const } : undefined, open = mode === 'open' ? trip?.open ?? net.open ?? { seed: 1 + Math.floor(Math.random() * 1e6), trucks: 1, length: 'short', trip: true } : undefined, level = levelOf(mode, leg, open);
+    this.trucks.clear(); this.ground?.dispose(); this.ground = null; this.land = null; this.stream = null; this.input.drive(null); this.roadmap.hide();
     if (level !== this.level) {
       this.view?.dispose();
       this.view = open ? null : new LevelView(this.stage, [...level.brushes, ...propsOf(level)]);
@@ -260,7 +263,7 @@ export class Game {
     this.closeWheels();
     this.level = level;
     if (open) {
-      this.land = new Land(); this.stream = new Stream(open.seed, this.land, 3, 2); this.stream.step(0, START);
+      this.land = new Land(); this.stream = new Stream(open.seed, this.land, 3, 2, open.length ?? 'short'); this.stream.step(0, START);
       this.ground = new Ground(this.stage, this.stream.road, this.land); this.ground.update(0, 2, START, settings.graphics === 'low', true);
     }
     this.col = this.gore.col = Ragdoll.col = this.land ?? new Collider(level.brushes);
