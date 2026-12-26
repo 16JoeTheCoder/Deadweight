@@ -31,6 +31,8 @@ const defaults = () => ({
   heat: true,
   graphics: 'high' as 'high' | 'low',
   grapple: {} as Record<string, number>,
+  /** The physics those numbers were made for. */
+  grappleV: ROPE,
   /** What is carried, and builds saved at the bench: part numbers, see shared/gunsmith.ts. */
   loadout: STOCK_LOADOUT.codes.map((c) => [...c]),
   builds: [] as { name: string; code: number[] }[],
@@ -39,6 +41,8 @@ export type Settings = ReturnType<typeof defaults>;
 
 /** The longest name. */
 export const NAME = 14;
+/** 1: a real pendulum with a slow winch. Numbers saved for an older rope are dropped. */
+const ROPE = 1;
 const KEY = 'deadweight.settings';
 /** The shipped grapple numbers, for the reset button. */
 export const GRAPPLE_STOCK: Record<string, number> = { ...GRAPPLE };
@@ -58,12 +62,18 @@ function load(): Settings {
     }
   } catch { /* private window or damaged data: use the defaults */ }
   d.bindsV = BINDS;
+  try { if (JSON.parse(localStorage.getItem(KEY) ?? '{}').grappleV !== ROPE) d.grapple = {}; } catch { /* as above */ }
+  d.grappleV = ROPE;
   d.name = d.name.slice(0, NAME);
   if (d.graphics !== 'low') d.graphics = 'high';
-  for (const [k, v] of Object.entries(d.grapple)) if (k in GRAPPLE && Number.isFinite(v)) (GRAPPLE as Record<string, number>)[k] = v;
   return d;
 }
 export const settings = load();
+/** The player's own rope, in the yard and alone; the shipped one everywhere else, since a server knows no other. */
+export function ropeFor(own: boolean): void {
+  Object.assign(GRAPPLE, GRAPPLE_STOCK);
+  if (own) for (const [k, v] of Object.entries(settings.grapple)) if (k in GRAPPLE && Number.isFinite(v)) (GRAPPLE as Record<string, number>)[k] = v;
+}
 export function save(): void { try { localStorage.setItem(KEY, JSON.stringify(settings)); } catch { /* nothing to do */ } }
 export function resetBinds(): void { settings.binds = defaults().binds; save(); }
 

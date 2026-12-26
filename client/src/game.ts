@@ -35,7 +35,7 @@ import { Gore } from './gore';
 import type { Hud } from './hud';
 import { cues } from './takes';
 import type { Input } from './input';
-import { keyName, settings } from './settings';
+import { keyName, ropeFor, settings } from './settings';
 import { Arms, GunRig, Models, Soldier } from './soldier';
 import { CreateLineSystem } from '@babylonjs/core/Meshes/Builders/linesBuilder';
 import type { LinesMesh } from '@babylonjs/core/Meshes/linesMesh';
@@ -247,6 +247,7 @@ export class Game {
     nameCrew(leg ? [...crew.filter((c, i) => !i || c.state !== 'lost').map((c) => trip?.road?.nicknames[c.slot] ?? c.name)] : []);
     this.road.reset(made ?? null, trip?.road?.mode ?? 'road', this.col);
     nameFriends(new Map());
+    ropeFor(!trip?.online && mode === 'yard');
     if (!trip?.online) this.link.start({ mode, rttMs: net.rttMs, lossPct: net.lossPct, bots: net.bots, wave: net.wave, leg, road: trip?.road, seed: Math.floor(Math.random() * 1e9), rules: this.rules, tuning: { GRAPPLE: { ...GRAPPLE } } });
     this.session = new ClientSession(level, this.col, trip?.online ?? this.link);
     this.hold();
@@ -360,7 +361,7 @@ export class Game {
     const mine = s.loadoutOf(s.id);
     this.me.equip(mine); this.arms.equip(mine);
     this.arms.setVisible(first && !this.bare && v.move < Move.HEAD && !(v.ads > 0.86 && s.guns[v.weapon].zoom < 0.6));
-    if (first && v.move < Move.HEAD) this.arms.update(v, this.cam, dt);
+    if (first && v.move < Move.HEAD) this.arms.update(v, this.cam, dt, 1 - Math.min(1, s.s.rcd / GRAPPLE.cooldown), 1 - Math.min(1, s.s.scd / GRAPPLE.spearCooldown));
     for (const h of this.husks) if (h.t > 0) { if ((h.t -= dt) <= 0) h.body.skin.root.setEnabled(false); else if (h.t > HUSK - 4) h.body.update(h.view, dt); }
 
     for (const [id, r] of s.remotes) {

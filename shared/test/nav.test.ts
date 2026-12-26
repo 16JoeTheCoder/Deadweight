@@ -64,7 +64,8 @@ function walker(level: Level, nav: Nav) {
   const w = new World({ ...level, dummies: [], resupply: undefined }), p = w.add(0, { x: 0, y: 0, z: 0, yaw: 0 }), c = newCmd();
   return {
     put(a: number) { w.respawn(p); Object.assign(p.s, { x: nav.x[a], y: nav.y[a], z: nav.z[a] }); c.buttons = 0; },
-    follow(a: number, b: number, kind: number, ticks = 180) {
+    /** A flight may first have to wait for the winch. */
+    follow(a: number, b: number, kind: number, ticks = kind === LinkKind.GRAPPLE ? 540 : 180) {
       for (let i = 0; i < ticks; i++) {
         steer(nav, a, b, kind, p.s, c);
         w.stepPlayer(p, c, 0);

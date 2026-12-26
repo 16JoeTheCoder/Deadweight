@@ -5,6 +5,7 @@ import { Matrix, Quaternion } from '@babylonjs/core/Maths/math.vector';
 import { Mesh } from '@babylonjs/core/Meshes/mesh';
 import { SubMesh } from '@babylonjs/core/Meshes/subMesh';
 import { TransformNode } from '@babylonjs/core/Meshes/transformNode';
+import { StandardMaterial } from '@babylonjs/core/Materials/standardMaterial';
 import { VertexData } from '@babylonjs/core/Meshes/mesh.vertexData';
 import { originOf, Act, FULL_BODY_MASK, LimbBit, isPlate, Move, Rope, bitIndex } from '@shared/contracts';
 import { LEAN, bodyYaw } from '@shared/poses';
@@ -30,6 +31,7 @@ export class Models {
   readonly brass: Mesh;
   /** Unit-long tube along +Z, a hair wider than a barrel. */
   readonly barrel: Mesh;
+  readonly light: Mesh;
   readonly assets: Assets;
   readonly stage: Stage;
   constructor(stage: Stage, assets: Assets) {
@@ -55,6 +57,7 @@ export class Models {
     };
     this.brass = tube('brass', 0.0055, 0.042, [0.85, 0.62, 0.22, 1]);
     this.barrel = tube('barrel', 0.0125, 1, [1, 0.32, 0.06, 1]);
+    this.light = tube('light', 0.0026, 1, [1, 1, 1, 1]);
     this.armoury = new Armoury(stage.scene, assets.parts);
     // Compile the variants first needed mid-fight now, so nothing hitches or blinks later.
     this.hook.receiveShadows = true;
@@ -746,6 +749,8 @@ export class Arms {
   readonly skin: Skin;
   readonly gun: GunRig;
   readonly launcher: Launcher;
+  /** On the launcher: how far the winch has rested, and the spear. */
+  private readonly gauges: { bar: Mesh; tint: StandardMaterial; full: number }[];
   private readonly aimClip: Clip;
   private swayX = 0; private swayY = 0; private bob = 0; private low = 0; private one = 0; private lastYaw = 0; private lastPitch = 0; private fall = 0;
   private kickZ = 0; private kickP = 0; private kickR = 0;
@@ -754,6 +759,13 @@ export class Arms {
     this.skin = new Skin(models, 'arms', kind, 1);
     this.gun = new GunRig(models, 'fpgun', this.skin.root, 1, true);
     this.launcher = new Launcher(models, 'fplauncher', this.skin.root, 1);
+    this.gauges = [0, 1].map((i) => {
+      const bar = models.copy(models.light, `gauge${i}`, this.launcher.mesh), tint = models.stage.ember.clone(`gauge${i}`);
+      const box = this.launcher.mesh.getBoundingInfo().boundingBox;
+      bar.material = tint; bar.renderingGroupId = 1; bar.receiveShadows = false;
+      bar.position.set(i ? -0.012 : 0.004, box.maximum.y + 0.002, box.minimum.z + 0.02);
+      return { bar, tint, full: (box.maximum.z - box.minimum.z) * (i ? 0.22 : 0.44) };
+    });
     this.aimClip = models.assets.rig.clips.aim;
   }
   get meshes(): Mesh[] { return [this.skin.mesh, ...this.gun.all, ...this.gun.glass, this.launcher.mesh]; }
@@ -766,7 +778,12 @@ export class Arms {
   equip(l: Loadout): void { this.gun.equip(l); }
 
   /** Follow the camera transform (position plus yaw, pitch, roll) and pose the hands. */
-  update(v: View, cam: { x: number; y: number; z: number; yaw: number; pitch: number; roll: number }, dt: number): void {
+  update(v: View, cam: { x: number; y: number; z: number; yaw: number; pitch: number; roll: number }, dt: number, winch = 1, spear = 1): void {
+    for (let i = 0; i < 2; i++) {
+      const k = i ? spear : winch, g = this.gauges[i], busy = k < 1;
+      g.bar.scaling.z = Math.max(0.02, k) * g.full;
+      g.tint.emissiveColor.copyFromFloats(busy ? 1 : 0.25, busy ? 0.45 : 0.75, busy ? 0.06 : 0.35);
+    }
     const { pose } = this.skin, { J } = pose, f = FP[this.gun.load!.guns[v.weapon].key], root = this.skin.root;
     const aim = smooth(v.ads), loose = 1 - aim * 0.9;
     // The gun lags the view a little, bobs with steps, and drops when falling.

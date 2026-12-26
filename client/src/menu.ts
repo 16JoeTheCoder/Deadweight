@@ -24,9 +24,9 @@ const button = (text: string, on: () => void, cls = ''): HTMLButtonElement => { 
 
 /** Grapple values worth tuning by hand: label, lowest, highest. */
 const TUNE: Record<string, [string, number, number]> = {
-  hookSpeed: ['Hook speed, m/s', 40, 400], reel: ['Reel speed, m/s', 5, 45], reelAccel: ['Reel pull, m/s²', 20, 400], maxSpeed: ['Top speed, m/s', 10, 45],
-  swing: ['A/D swing, m/s²', 0, 160], swingReel: ['Reel while swinging', 0, 1], gravityScale: ['Gravity on the rope', 0, 1], boost: ['Air boost, m/s', 0, 25],
-  releaseHop: ['Hop on release, m/s', 0, 10], cooldown: ['Cooldown, s', 0, 1], range: ['Range, m', 10, 80], assist: ['Aim assist, rad', 0, 0.4], windup: ['Spear windup, s', 0, 1],
+  hookSpeed: ['Hook speed, m/s', 40, 400], reel: ['Reel in, m/s', 4, 45], letOut: ['Let out, m/s', 1, 20], reelAccel: ['Reel pull, m/s²', 20, 400], maxSpeed: ['Top speed, m/s', 10, 45],
+  swing: ['A/D push, m/s²', 0, 60], gravityScale: ['Gravity on the rope', 0, 1], boost: ['Air boost, m/s', 0, 25],
+  releaseHop: ['Hop on release, m/s', 0, 10], cooldown: ['Cooldown, s', 0, 8], spearCooldown: ['Spear cooldown, s', 0, 5], range: ['Range, m', 10, 80], assist: ['Aim assist, rad', 0, 0.4], windup: ['Spear windup, s', 0, 1],
 };
 
 /** Over plain http the browser has no clipboard, so fall back to the old way. */
@@ -369,7 +369,7 @@ export class Menu {
 
   private tuning(): HTMLElement {
     const p = el('div', 'panel'), g = GRAPPLE as Record<string, number>;
-    p.append(el('h2', '', 'Grapple tuning'), el('p', '', 'Save keeps them for every mode.'));
+    p.append(el('h2', '', 'Grapple tuning'), el('p', '', 'Save keeps them for this yard. The fights use the shipped ones.'));
     for (const [k, [label, lo, hi]] of Object.entries(TUNE)) if (k in g) p.append(slider(label, g[k], lo, hi, (hi - lo) / 200, (v) => { this.game.tune('GRAPPLE', k, v); }, (v) => +v.toFixed(2) + ''));
     const row = el('div', 'row');
     const saveB = button('Save', () => {

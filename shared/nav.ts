@@ -131,7 +131,7 @@ export class Nav {
 
     this.walkLinks(open);
     this.patch = this.components(false);
-    this.ledges(open);
+    this.ledges(open, tryout(level, col));
     this.jumps(open);
     this.region = this.components(true);
     this.ropes(level);
@@ -425,7 +425,8 @@ export class Nav {
   }
 
   /** Drops off ledges and climbs onto them, thinned to about one per 2.5 m of edge. */
-  private ledges(open: Uint8Array): void {
+  private ledges(open: Uint8Array, env: PlayerEnv): void {
+    const body = newPlayerState();
     const { gw, tw } = this, ups = new Set<number>(), downs = new Set<number>(), exits = new Uint8Array(this.n), deep: number[] = [];
     const near: number[] = [];
     for (let a = 0; a < this.n; a++) { const p = this.nodeCol[a], i = p % gw, k = (p - i) / gw; if (!open[(k >> 1) * tw + (i >> 1)]) near.push(a); }
@@ -445,7 +446,7 @@ export class Nav {
           if (wantDown) {
             if (h <= MAX_DROP) { downs.add(down); exits[this.patch[b]] = 1; this.link(b, a, LinkKind.DROP, 0.25 + Math.sqrt((2 * h) / G)); } else { downs.add(down); deep.push(b, a); }
           }
-          if (wantUp && this.climbs(a, b, h)) { ups.add(up); this.link(a, b, LinkKind.MANTLE, 0.6 + 0.35 * h); }
+          if (wantUp && this.climbs(a, b, h) && (h < 1.2 || this.fly(a, b, LinkKind.MANTLE, body, env) > 0)) { ups.add(up); this.link(a, b, LinkKind.MANTLE, 0.6 + 0.35 * h); }
           break;
         }
       }
@@ -596,7 +597,7 @@ export class Nav {
           tries++; flights++;
           this.hooks.set(a * this.n + b, [hx, hy, hz]);
           const time = this.fly(a, b, LinkKind.GRAPPLE, s, env);
-          if (time > 0) { this.link(a, b, LinkKind.GRAPPLE, time + 0.3); used.push(b); made++; } else this.hooks.delete(a * this.n + b);
+          if (time > 0) { this.link(a, b, LinkKind.GRAPPLE, time + 0.3 + GRAPPLE.cooldown); used.push(b); made++; } else this.hooks.delete(a * this.n + b);
           break;
         }
       }
@@ -605,7 +606,7 @@ export class Nav {
   /** Seconds the real physics needs for a link, or 0 if it does not get there. */
   private fly(a: number, b: number, kind: number, s: PlayerState, env: PlayerEnv): number {
     Object.assign(s, FRESH, { x: this.x[a], y: this.y[a], z: this.z[a] });
-    for (let t = 1; t < 150; t++) {
+    for (let t = 1; t < (kind === LinkKind.GRAPPLE ? 300 : 150); t++) {
       steer(this, a, b, kind, s, cmd);
       stepPlayer(s, cmd, env);
       if (arrived(this, b, s)) return t / 60;
@@ -782,8 +783,8 @@ export function steer(nav: Nav, from: number, to: number, kind: number, s: Playe
     if (h && (s.rope !== Rope.IDLE || (s.grounded && below))) {
       c.yaw = Math.atan2(h[0] - s.x, h[2] - s.z);
       c.pitch = -Math.atan2(h[1] - s.y - s.eye, Math.hypot(h[0] - s.x, h[2] - s.z));
-      c.mz = 0;
-      if (s.rope !== Rope.IDLE || !(s.prev & Btn.GRAPPLE)) c.buttons |= Btn.GRAPPLE;
+      c.mz = s.rope !== Rope.IDLE ? 1 : 0;
+      if (s.rope !== Rope.IDLE || (!(s.prev & Btn.GRAPPLE) && s.rcd <= 0)) c.buttons |= Btn.GRAPPLE;
       return;
     }
     if (below) { c.yaw = Math.atan2(dx, dz); c.mz = 1; return; }
@@ -814,7 +815,11 @@ export function steer(nav: Nav, from: number, to: number, kind: number, s: Playe
     }
     const cap = c.buttons & Btn.SPRINT ? MOVE.sprintSpeed : MOVE.walkSpeed;
     vx = d > 0.02 ? ((dx / d) * v) / cap : 0; vz = d > 0.02 ? ((dz / d) * v) / cap : 0;
-  } else if (kind === LinkKind.MANTLE && below) { vx = sin; vz = cos; } else {
+  } else if (kind === LinkKind.MANTLE && below) {
+    // Straight at the wall, but never so fast along it that the climb turns into a wall-run.
+    const go = s.move === Move.WALLRUN || Math.hypot(s.vx, s.vz) > 4.4 ? 0 : 1;
+    vx = sin * go; vz = cos * go;
+  } else {
     // Steer the fall so that it ends on the goal.
     const t = Math.max(0.12, airTime(s.vy, ty - s.y));
     vx = dx / t - s.vx; vz = dz / t - s.vz;
@@ -899,7 +904,8 @@ export class PathQuery {
       if (a === goal) { this.trace(); return (this.state = 2); }
       for (let l = start[a], end = start[a + 1]; l < end; l++) {
         const b = to[l];
-        if (mark[b] === open + 1 || kind[l] > most) continue;
+        // The winch needs its rest: never one flight straight after another.
+        if (mark[b] === open + 1 || kind[l] > most || (kind[l] === LinkKind.GRAPPLE && via[a] === LinkKind.GRAPPLE)) continue;
         const v = g[a] + cost[l] + (danger ? danger[b] : 0), fresh = mark[b] !== open;
         if (!fresh && v >= g[b]) continue;
         g[b] = v; prev[b] = a; via[b] = kind[l];

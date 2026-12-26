@@ -239,10 +239,12 @@ export class Effects {
   /** A grapple line with a little slack. `taut` 0..1. Call each frame, before update(). */
   line(x0: number, y0: number, z0: number, x1: number, y1: number, z1: number, taut: number): void {
     if (this.ropes >= 8) return;
-    const s = this.ropeSegs, v = this.ropeV, base = this.ropes++ * (s + 1) * 9, len = Math.hypot(x1 - x0, y1 - y0, z1 - z0), t = performance.now() / 1000;
+    const s = this.ropeSegs, v = this.ropeV, base = this.ropes++ * (s + 1) * 9, len = Math.hypot(x1 - x0, y1 - y0, z1 - z0), t = performance.now() / 1000, eye = this.stage.camera.position;
     for (let i = 0; i <= s; i++) {
       const u = i / s, e = Math.sin(u * Math.PI), sag = e * len * 0.05 * (1 - taut), w = e * (1 - taut) * 0.12 * Math.sin(u * 22 - t * 40);
-      const x = x0 + (x1 - x0) * u + w, y = y0 + (y1 - y0) * u - sag, z = z0 + (z1 - z0) * u + w * 0.6, r = 0.013;
+      const x = x0 + (x1 - x0) * u + w, y = y0 + (y1 - y0) * u - sag, z = z0 + (z1 - z0) * u + w * 0.6;
+      // Thin at the hand, and still a line far away.
+      const r = Math.min(0.02, 0.003 + Math.hypot(x - eye.x, y - eye.y, z - eye.z) * 0.0011);
       const o = base + i * 9;
       v[o] = x + r; v[o + 1] = y; v[o + 2] = z; v[o + 3] = x - r * 0.5; v[o + 4] = y + r; v[o + 5] = z + r * 0.5; v[o + 6] = x - r * 0.5; v[o + 7] = y - r * 0.6; v[o + 8] = z - r;
     }

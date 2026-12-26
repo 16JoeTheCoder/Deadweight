@@ -1,6 +1,6 @@
 // One fighter's senses, memory and decisions. A mind knows only what it saw, heard or was told,
 // and it acts only by filling in the same command a player sends.
-import { Act, Btn, Ev, Kit, LimbBit, Move, Op, allied, bitIndex, machine, type Cmd } from './contracts.ts';
+import { Act, Btn, Ev, Kit, LimbBit, Move, Op, allied, bitIndex, machine, type Cmd, Rope } from './contracts.ts';
 import { newTrace } from './collide.ts';
 import { clamp, nextSeed, rand, wrapAngle } from './math.ts';
 import { LinkKind, PathQuery, arrived, steer, type CoverPoint, type Nav } from './nav.ts';
@@ -590,7 +590,7 @@ export class Mind {
       this.wasX = s.x; this.wasY = s.y; this.wasZ = s.z;
     }
     const at = path.nodes[this.step], kind = this.step > 0 ? path.kinds[this.step] : LinkKind.WALK;
-    if (kind !== LinkKind.WALK && kind !== LinkKind.STEP) { if (arrived(nav, at, s)) { this.step++; this.tries = 0; } else if (++this.tries > 240) {
+    if (kind !== LinkKind.WALK && kind !== LinkKind.STEP) { if (arrived(nav, at, s)) { this.step++; this.tries = 0; } else if (s.rcd > 0 && kind === LinkKind.GRAPPLE && s.rope === Rope.IDLE ? false : ++this.tries > 300) {
       // This jump or climb does not work out for us: everyone goes another way for a while.
       this.tries = 0; this.stuckTicks += 60;
       (this.side.danger ??= new Float32Array(nav.n))[at] = 60;

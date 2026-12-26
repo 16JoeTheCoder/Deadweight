@@ -824,8 +824,8 @@ function integrate(s: PlayerState, env: PlayerEnv, gravityScale: number): void {
     s.vx = vel.x; s.vz = vel.z;
     if (touched && Math.abs(vel.y - vy) > 1e-6) s.vy = vel.y;
     if (s.vy < 0) s.fall = Math.max(s.fall, -s.vy);
-    // On the rope you skim the ground instead of landing on it.
-    if (s.rope !== Rope.ATTACHED && (hitGround || (s.vy <= 0 && ground(s, env, 0.02)))) {
+    // On a tight rope you skim the ground instead of landing on it.
+    if ((s.rope !== Rope.ATTACHED || s.rlen > Math.hypot(s.rx - s.x, s.ry - s.y - s.height * 0.7, s.rz - s.z) + 0.05) && (hitGround || (s.vy <= 0 && ground(s, env, 0.02)))) {
       if (s.sinceJump > 0.05 || s.vy <= 0) {
         s.grounded = 1;
         s.landSpeed = Math.max(s.fall, -v0);
@@ -1108,8 +1108,10 @@ const hook = newHook();
 const limb = { x: 0, y: 0, z: 0 };
 
 function dropRope(s: PlayerState, env: PlayerEnv): void {
+  // Flying costs the winch a rest; a spear costs only the hook one.
+  if (s.rope === Rope.ATTACHED) s.rcd = GRAPPLE.cooldown; else s.rcd = Math.max(s.rcd, GRAPPLE.miss);
+  if (s.rwho >= 0 && s.rope !== Rope.FLYING) s.scd = GRAPPLE.spearCooldown;
   s.rope = Rope.IDLE;
-  s.rcd = GRAPPLE.cooldown;
   s.rwho = -1;
   env.emit(Ev.ROPE_END, s, 0, s.rx, s.ry, s.rz);
 }
@@ -1117,10 +1119,11 @@ function dropRope(s: PlayerState, env: PlayerEnv): void {
 /** True when it used up this tick's jump press. */
 function grapple(s: PlayerState, c: Cmd, pressed: number, env: PlayerEnv): boolean {
   s.rcd = Math.max(0, s.rcd - DT);
+  s.scd = Math.max(0, s.scd - DT);
   const held = (c.buttons & Btn.GRAPPLE) !== 0;
   if (s.rope === Rope.IDLE) {
-    if (!(pressed & Btn.GRAPPLE) || s.rcd > 0 || s.load > 50 || !(s.mask & LimbBit.ARM_L) || s.stun > 0 || s.move === Move.MANTLE) return false;
-    if (!findHook(s, env.col, env.level, env.see(), hook)) return false;
+    if (!(pressed & Btn.GRAPPLE) || (s.rcd > 0 && s.scd > 0) || s.load > 50 || !(s.mask & LimbBit.ARM_L) || s.stun > 0 || s.move === Move.MANTLE) return false;
+    if (!findHook(s, env.col, env.level, env.see(), hook) || (hook.who < 0 ? s.rcd : Math.min(s.rcd, s.scd)) > 0) return false;
     s.rope = Rope.FLYING;
     s.rx = s.x; s.ry = s.y + s.eye - 0.15; s.rz = s.z;
     s.rgx = hook.x; s.rgy = hook.y; s.rgz = hook.z;
@@ -1128,9 +1131,10 @@ function grapple(s: PlayerState, c: Cmd, pressed: number, env: PlayerEnv): boole
     s.rt = s.rticks = s.rtap = s.rtear = 0;
     env.emit(Ev.ROPE_FIRE, s, Math.hypot(hook.x - s.x, hook.y - s.ry, hook.z - s.z), hook.x, hook.y, hook.z);
   } else s.rticks++;
-  if (!held && s.rticks < GRAPPLE.tapTicks) s.rtap = 1;
+  // With the winch still resting the hook can only spear.
+  if ((!held && s.rticks < GRAPPLE.tapTicks) || (s.rwho >= 0 && s.rcd > 0 && s.rope !== Rope.ATTACHED)) s.rtap = 1;
 
-  const gone = !(s.mask & LimbBit.ARM_L) || s.stun > 0 || s.move === Move.MANTLE;
+  const gone = !(s.mask & LimbBit.ARM_L) || s.stun > 0 || s.move === Move.MANTLE || (s.rtap > 0 && s.rwho >= 0 && s.scd > 0 && s.rope !== Rope.ATTACHED);
   if (gone || (!held && !(s.rwho >= 0 && s.rtap))) {
     const flying = s.rope === Rope.ATTACHED;
     dropRope(s, env);
@@ -1162,7 +1166,7 @@ function grapple(s: PlayerState, c: Cmd, pressed: number, env: PlayerEnv): boole
     } else if (k < 1) return false;
     env.emit(Ev.ROPE_HIT, s, s.rwho >= 0 ? 1 : 0, s.rx, s.ry, s.rz);
     if (s.rwho >= 0) { s.rope = Rope.HOOKED; env.spear(s, s.rwho, s.rbit, false); } else s.rope = Rope.ATTACHED;
-    s.rlen = 999;
+    s.rlen = GRAPPLE.range * 2; s.rt = GRAPPLE.tug;
   }
 
   if (s.rope === Rope.HOOKED) {
@@ -1195,27 +1199,29 @@ function grapple(s: PlayerState, c: Cmd, pressed: number, env: PlayerEnv): boole
     dropRope(s, env);
     return jumped;
   }
+  const ux = dx / dist, uy = dy / dist, uz = dz / dist, reel = s.rt > 0 ? Math.max(1, c.mz) : Math.max(0, c.mz);
+  s.rt = Math.max(0, s.rt - DT);
   if (s.grounded) {
+    // Standing at the end of a slack rope one can walk; the winch lifts you off.
+    if (!reel) { s.rlen = Math.min(GRAPPLE.range, Math.max(s.rlen, dist)); return false; }
     s.vy = Math.max(s.vy, 4.5);
     s.grounded = 0;
     s.sinceJump = 0;
   }
   if (s.move === Move.GROUND || s.move === Move.SLIDE) s.move = Move.AIR;
-  const ux = dx / dist, uy = dy / dist, uz = dz / dist;
-  // A and D push sideways around the hook while the reel slackens, so momentum turns into an orbit.
-  const side = c.mx, flat = Math.hypot(ux, uz);
-  if (side !== 0 && flat > 0.05) {
-    // Your own right, kept square to the rope.
+  // A and D: a small push, square to the rope, towards your own right or left.
+  const flat = Math.hypot(ux, uz);
+  if (c.mx !== 0 && flat > 0.05) {
     let sx = uz / flat, sz = -ux / flat;
     if (sx * Math.cos(s.yaw) - sz * Math.sin(s.yaw) < 0) { sx = -sx; sz = -sz; }
-    s.vx += sx * side * GRAPPLE.swing * DT; s.vz += sz * side * GRAPPLE.swing * DT;
+    s.vx += sx * c.mx * GRAPPLE.swing * DT; s.vz += sz * c.mx * GRAPPLE.swing * DT;
   }
-  const want = GRAPPLE.reel * (1 - (1 - GRAPPLE.swingReel) * Math.abs(side)) * (c.mz < 0 ? 1 + c.mz : 1);
+  // A weight on a rope: free to swing, never further out than the rope is long.
   const toward = s.vx * ux + s.vy * uy + s.vz * uz;
-  s.rlen = Math.min(s.rlen, dist);
-  // The rope never stretches, then reels.
-  let add = toward < 0 && dist >= s.rlen ? -toward : 0;
-  add += clamp(want - toward - add, -GRAPPLE.reelAccel * 0.3 * DT, GRAPPLE.reelAccel * DT);
+  s.rlen = c.mz < 0 && !reel ? Math.min(GRAPPLE.range, Math.max(s.rlen, dist) - c.mz * GRAPPLE.letOut * DT) : Math.min(s.rlen, dist);
+  let add = 0;
+  if (dist >= s.rlen - 0.001) add = Math.max(0, (dist - s.rlen) * 6 - toward);
+  if (reel) add = Math.max(add, Math.min(GRAPPLE.reel * reel - toward, (GRAPPLE.reelAccel - MOVE.gravity * uy) * DT));
   s.vx += ux * add; s.vy += uy * add; s.vz += uz * add;
   const v = Math.sqrt(s.vx * s.vx + s.vy * s.vy + s.vz * s.vz);
   if (v > GRAPPLE.maxSpeed) { const k = GRAPPLE.maxSpeed / v; s.vx *= k; s.vy *= k; s.vz *= k; }

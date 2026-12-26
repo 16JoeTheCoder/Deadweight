@@ -248,3 +248,8 @@ Resume from the first item not listed here.
 - 4 done: `H` shows round trip, share of lost pictures and corrections; `/health` adds `playing`, `roundTripMs` (worst line) and `correctionsPerMin` (the last full minute, all rooms together).
 - 5 done: `?perf=1` flies one leg on High and Low for 20 s each and shows one line to copy (`?perf=8`: 8 s each).
 - 6 done: `?shot=town,dusk,clear,8`; `node tools/shots.mjs <address> <folder>` saves the whole set.
+- 7 done: cover on `T`: onto a wall within 1.5 m or run to one within 8 m, along it, a lean at its edges, up over low cover; third person while in it. AI uses the same key. A mark shows where a press would take you.
+- 8 done: keys as in the table; `Q` held is the body wheel; back to start and dummies in the pause menu; the skirmish ends on a card; saved keys are brought over once (`BINDS` in `shared/binds.ts`).
+- 9 done: the rope is a pendulum, `W` reels in, `S` lets out, `A`/`D` push a little. Hook 90 m/s, reel 12, top 22, winch rests 4 s, spear 1.5 s with 0.55 s of warning; two lights on the launcher show both. Grapple Yard towers from the ground: 1.3 s, 1.5 s, 1.9 s and 3.3 s for the four heights. Rope routes now cost the rest too, and never come twice in a row.
+- On the way: climbs in the walking map are now proven with the real physics like ropes (no slower to build), and a climb no longer turns into a wall-run. Whole routes walked in the box field: 112 of 120, 108 before.
+- `/health` counts only rooms with somebody in them as playing, and `?shot` no longer catches the menu line-up in its first picture.

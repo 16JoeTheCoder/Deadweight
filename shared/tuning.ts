@@ -60,30 +60,35 @@ export const MANTLE = { reach: 0.55, minHeight: 0.45, maxHeight: 2, baseTime: 0.
 
 export const GRAPPLE = {
   range: 42,
-  hookSpeed: 220,
+  hookSpeed: 90,
   /** Half angle of the aim-assist cone on enemies and anchors. */
   assist: 0.12,
-  reel: 32,
-  reelAccel: 200,
-  /** A/D push sideways around the hook, and how much of the reel speed is kept while doing so. */
-  swing: 75,
-  swingReel: 0.3,
-  /** Lighter on the rope, so swings carry instead of dropping. */
-  gravityScale: 0.6,
-  maxSpeed: 40,
+  /** The winch: metres per second in (W) and out (S), and how hard it pulls. */
+  reel: 12,
+  letOut: 7,
+  reelAccel: 55,
+  /** A/D push sideways, square to the rope. */
+  swing: 6,
+  gravityScale: 1,
+  maxSpeed: 22,
   arrive: 1.7,
   /** Speed kept when you reach the hook, so a ledge catches you instead of launching you. */
-  arriveSpeed: 11,
-  cooldown: 0.1,
+  arriveSpeed: 9,
+  /** Seconds before the next flight, and after a hook that held nothing. */
+  cooldown: 4,
+  miss: 0.4,
+  /** As it bites, the winch takes you off your feet for this long by itself. */
+  tug: 0.45,
   releaseHop: 3,
   /** One extra push in the air per hook. */
-  boost: 9,
+  boost: 5.5,
   /** After reeling in to a ledge you climb onto it by yourself for this long. */
   climbTime: 0.8,
   /** Let go within this many ticks of pressing, on an enemy: spear instead of fly. */
   tapTicks: 12,
-  /** The victim's time to react between the hook biting and the limb coming off. */
-  windup: 0.32,
+  /** The victim's time to react between the hook biting and the limb coming off, and seconds before the next spear. */
+  windup: 0.55,
+  spearCooldown: 1.5,
   hitDamage: 14,
   tearDamage: 30,
   /** Seconds a torn limb takes to reach you. */
