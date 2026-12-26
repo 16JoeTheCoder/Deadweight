@@ -79,7 +79,7 @@ export type Control =
   | { k: 'teleport'; x: number; y: number; z: number; /** Bring the crew. */ all?: boolean }
   | { k: 'net'; rttMs: number; lossPct: number }
   /** For tests: an ultimate in hand, a core at our feet, a broken part (0 to 8) on the nearest truck, some of the dead `far` metres ahead (or in a ring of `spread`), no more of them by themselves. */
-  | { k: 'give'; /** Trouble for the nearest truck (fault-kinds.ts), after `soon` seconds. */ fault?: number; soon?: number; /** To the first stop of that kind on the road, a little before it. */ stop?: 'power' | 'fuel'; /** To this landmark of the road, `far` metres before it. */ hero?: number; ult?: number; core?: number; part?: number; dead?: number; kind?: number; far?: number; spread?: number; calm?: boolean; power?: number; glass?: number; go?: number; giant?: number; /** Junk to wear (junk.ts), who goes down (-1: oneself), scrap. */ junk?: number; all?: boolean; end?: boolean; down?: number[]; scrap?: number }
+  | { k: 'give'; /** Trouble for the nearest truck (fault-kinds.ts), after `soon` seconds. */ fault?: number; soon?: number; /** To the first stop of that kind on the road, a little before it. */ stop?: 'power' | 'fuel'; /** To this landmark of the road, `far` metres before it. */ hero?: number; /** To this many metres down the road. */ along?: number; ult?: number; core?: number; part?: number; dead?: number; kind?: number; far?: number; spread?: number; calm?: boolean; power?: number; glass?: number; go?: number; giant?: number; /** Junk to wear (junk.ts), who goes down (-1: oneself), scrap. */ junk?: number; all?: boolean; end?: boolean; down?: number[]; scrap?: number }
   | { k: 'tune'; group: string; key: string; value: number };
 
 const round = (n: number) => +n.toFixed(3);
@@ -236,6 +236,7 @@ export class Match {
         if (m.scrap !== undefined && purse) purse.scrap = m.scrap;
         const trip = this.open?.dead ?? this.open?.trip;
         if (m.stop && trip) { const to = trip.network.stops.find((q) => (m.stop === 'power' ? q.power : q.kind === 'fuel')); if (to) trip.applyCheckpoint({ ...trip.checkpoint, distance: to.z + (m.stop === 'power' ? 144 : -25) }); }
+        if (m.along !== undefined && trip) trip.applyCheckpoint({ ...trip.checkpoint, distance: m.along });
         if (m.hero !== undefined && trip) { const h = heroesOf(this.open!.stream.road)[m.hero]; if (h) trip.applyCheckpoint({ ...trip.checkpoint, distance: h.chunk * CHUNK + HERO_Z - (m.far ?? 90) }); }
         if (m.end && purse) purse.view.phase = RoadPhase.WON;
         for (const id of m.down ?? []) { const p = id < 0 ? me : w.byId(id); if (p) w.kill(p, p.id); }
