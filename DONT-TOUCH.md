@@ -2,13 +2,14 @@
 
 **AI agents: read this, do not edit or delete it.** Only Josef changes it (or asks a planning chat to). Day-to-day state goes in `log.md`, build choices in `decision.md`.
 
-Last updated: 26 Dec 2026 (Slices 7 and 8 rewritten after the first playtest; Slice 8 manual truck, Slices 9 and 10 added).
+Last updated: 26 Dec 2026 (Slices 7 and 8 rewritten after the first playtest; Slice 8 manual truck; Slices 9 to 15 added; tone line rewritten).
 
 **Reading order for agents:** where sections disagree, the later section wins. "Plan from 26 Dec" at the bottom overrides everything above it, including "Plan from 25 Dec evening". Do not read `HANDOFF.md`, `PLAN.md`, the Slice 2 to 6 prompts or `SLICE-7-8-IDEAS.md`: they are history.
 
 ## 1. What the game is
 - A grounded modern military shooter in the browser. The players are slim combat robots in grounded SEAL kit in a fictional desert country (later also a ruined, fictional European-style country), against generic human militia. Usually outnumbered.
-- No real groups, flags, religious symbols, scripture or caricature. Grounded military robotics only: no neon, lasers as weapons, flight or magic.
+- No real groups, flags, insignia, religious symbols or buildings, scripture, readable real scripts or caricature, in either fictional country.
+- Tone (agreed 26 Dec 2026, replaces "grounded military robotics only"): loud, funny co-op action. Robots, the dead, fused abominations, wild machines and a few big powers (ultimates, head pods) are in. Keep them physical, weighty and readable: no neon fantasy look and no magic spells.
 - Signature mechanic, keep it: limbs and armour come apart and pull back magnetically. Core rule: your body is your arsenal; every part you deploy is one your body no longer has.
 - Gore: humans bleed and are dismembered; robots spark and leak dark fluid. Gore toggle stays. Combat only: no civilians, no torture.
 - Fast parkour movement, a grapple with real swing physics and a cooldown, real gunfeel.
@@ -197,10 +198,15 @@ Two-tab play (the worker host arrives in Slice 4); lobby and join by code; WebRT
 - **Slice 8 amendment: the manual truck** (end of `SLICE-8-PROMPT.md`): gears R, N, 1 to 5 on Q and E from the driver's seat, automatic clutch, stalls, clutch wear, engine parts, cockpit, breakable glass; one truck for 1 to 4 players, two for 5 or 6.
 - **Slice 9: Dead Road** (`SLICE-9-PROMPT.md`): the dead in place of raiders, World War Z style (loud chaotic action, not horror; jumpscares belong to Josef's horror game). Fast runners, pins and struggling, dismemberment both ways, climbing horde piles on walls and the truck, set pieces (bridge collapse and others), roles, stops, and abominations that fuse over the run (Yoke, Trawler, Landslide). Source art in `art/zombies/`.
 - **Slice 10: ultimates, mechanics, the Long Haul** (`SLICE-10-PROMPT.md`): key 4 power slot with 12 random ultimates (Orbital Strike and Arc Blast built and perfected first), two-mechanic quick-question repairs, battery overclock, and a distance mode with random encounters. Agreed 26 Dec: the question pack is about 5th-grade level, every subject, one definite answer each; questions can also earn overclock; many kinds of towns and cities; the giant seen on the horizon for ten minutes is the signature encounter; the bar is that the game is never boring.
+- **Slice 11: stress test, nobody sits out** (`SLICE-11-PROMPT.md`): a stress and performance checkpoint on the 2-core server and a weak PC first; head pods, dashboard heads, junk rebuilds, the new robots, awards, talking robots.
+- **Slice 12: the truck is home** (`SLICE-12-PROMPT.md`): mounts and upgrades, three dials, the radio, habits; progress that travels (your robot and blueprints go with you, the truck stays with the save, nobody starts overpowered); run lengths with a cap at 100 km; three save slots any group can host.
+- **Slice 13: two tracks** (`SLICE-13-PROMPT.md`): the Desert track and the Europe track, region kits, streaming with a memory budget, a far layer, the buildings and props for every place, new enemies.
+- **Slice 14: every run different** (`SLICE-14-PROMPT.md`): the five-act director, road conditions, the weekly road, crew progress, clips, host mode.
+- **Slice 15: optimisation and polish** (`SLICE-15-PROMPT.md`): no new features; measured against Slice 11's tables.
 - **Later:** more abomination fusions, built from the same kit and rigs so they stay cheap to run and high in quality.
 - Later, not agreed: the old Slice 7 and 8 ideas (crew history, road of the day, human hunters, controller, look back, traders) stay in `SLICE-7-8-IDEAS.md` until Josef picks one.
 
 ## 9. Starting a new chat
 Planning chat, paste: "Read DONT-TOUCH.md, log.md and decision.md in my Deadweight folder. Here is what I think of the last slice: ... Plan the next pass. Don't build until I say."
 
-Build session (Opus 5.6 or Sonnet 5.6, Medium), paste: "Read DONT-TOUCH.md, then SLICE-7-PROMPT.md (or the next unbuilt slice) in my Deadweight folder and build it."
+Build session (Opus 5.6 or Sonnet 5.6, Medium), paste: "Read DONT-TOUCH.md, then the next unbuilt SLICE-n-PROMPT.md in my Deadweight folder (check log.md for what is built) and build it."
