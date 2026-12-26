@@ -23,6 +23,8 @@ const LINES = 12, WRONG = 12, WORDS = 25, PACKETS = 150;
 const BEHIND = 24_000;
 
 const load = { ms: 0, worst: 0 };
+/** Corrections on all screens in this minute and the last, and the round trip of every open line. Sums only: nothing says whose. */
+const fixes = [0, 0], trips = new Map<WebSocket, number>();
 const begin: StartFight = (options, gen, seats, on) => {
   const w = new Worker(new URL('./game.ts', import.meta.url), { workerData: { options, gen, seats } satisfies GameData, resourceLimits: { maxOldGenerationSizeMb: 320 } });
   let done = false;
@@ -51,7 +53,7 @@ const PACK = new Set(['.html', '.js', '.css', '.json', '.svg', '.bin', '.glb']);
 const http = createServer((q, a) => {
   let path = '/';
   try { path = decodeURIComponent(new URL(q.url ?? '/', 'http://x').pathname); } catch { a.writeHead(400).end(); return; }
-  if (path === '/health') { a.writeHead(200, { 'content-type': 'application/json', 'access-control-allow-origin': '*' }).end(JSON.stringify({ rooms: rooms.list.size, playing: [...rooms.list.values()].filter((r) => r.playing).length, people: [...rooms.list.values()].reduce((n, r) => n + r.people, 0), tickMs: +load.ms.toFixed(2), worstMs: +load.worst.toFixed(1), memoryMb: Math.round(process.memoryUsage().rss / 1e6) })); return; }
+  if (path === '/health') { a.writeHead(200, { 'content-type': 'application/json', 'access-control-allow-origin': '*' }).end(JSON.stringify({ rooms: rooms.list.size, playing: [...rooms.list.values()].filter((r) => r.playing).length, people: [...rooms.list.values()].reduce((n, r) => n + r.people, 0), tickMs: +load.ms.toFixed(2), worstMs: +load.worst.toFixed(1), roundTripMs: Math.round(Math.max(0, ...trips.values())), correctionsPerMin: fixes[1], memoryMb: Math.round(process.memoryUsage().rss / 1e6) })); return; }
   if (q.method !== 'GET' && q.method !== 'HEAD') { a.writeHead(405).end(); return; }
   const file = normalize(join(SITE, path.endsWith('/') ? `${path}index.html` : path));
   if (path.includes('\0') || !file.startsWith(SITE + sep) || !existsSync(file) || !statSync(file).isFile()) { a.writeHead(404, { 'content-type': 'text/plain' }).end('Not here'); return; }
@@ -78,7 +80,7 @@ http.on('upgrade', (q, socket, head) => {
 
 function greet(ws: WebSocket, from: string): void {
   open.set(from, (open.get(from) ?? 0) + 1);
-  let room: Room | null = null, seat = -1, words = 0, packets = 0, alive = true;
+  let room: Room | null = null, seat = -1, words = 0, packets = 0, alive = true, sent = 0;
   const say = (m: FromRoom): void => { if (ws.readyState === ws.OPEN) ws.send(JSON.stringify(m)); };
   const line: Line = {
     say,
@@ -86,11 +88,11 @@ function greet(ws: WebSocket, from: string): void {
     game: (d) => { if (ws.readyState === ws.OPEN && ws.bufferedAmount < BEHIND) ws.send(d); },
     drop: () => { room = null; ws.close(4000, 'replaced'); },
   };
-  const tick = setInterval(() => { words = packets = 0; }, 1000), pulse = setInterval(() => { if (!alive) { ws.terminate(); return; } alive = false; ws.ping(); }, 10_000);
+  const tick = setInterval(() => { words = packets = 0; }, 1000), pulse = setInterval(() => { if (!alive) { ws.terminate(); return; } alive = false; sent = performance.now(); ws.ping(); }, 10_000);
   const part = (kept: boolean): void => { room?.leave(seat, line, kept); room = null; seat = -1; };
-  ws.on('pong', () => { alive = true; });
+  ws.on('pong', () => { alive = true; trips.set(ws, performance.now() - sent); });
   ws.on('error', () => ws.terminate());
-  ws.on('close', () => { clearInterval(tick); clearInterval(pulse); part(true); const n = (open.get(from) ?? 1) - 1; if (n > 0) open.set(from, n); else open.delete(from); });
+  ws.on('close', () => { clearInterval(tick); clearInterval(pulse); trips.delete(ws); part(true); const n = (open.get(from) ?? 1) - 1; if (n > 0) open.set(from, n); else open.delete(from); });
   ws.on('message', (raw, binary) => { try { heard(raw, binary); } catch (e) { console.error('a message was dropped', e); } });
   const heard = (raw: unknown, binary: boolean): void => {
     const data = raw as Buffer;
@@ -99,7 +101,7 @@ function greet(ws: WebSocket, from: string): void {
     let m: ToRoom;
     try { m = JSON.parse(data.toString()) as ToRoom; } catch { return; }
     if (typeof m !== 'object' || m === null) return;
-    if (m.t === 'ping') { say({ t: 'pong', at: Number(m.at) || 0 }); return; }
+    if (m.t === 'ping') { if (Number.isInteger(m.fixes) && m.fixes! > 0) fixes[0] += Math.min(m.fixes!, 200); say({ t: 'pong', at: Number(m.at) || 0 }); return; }
     if (m.t === 'leave') { part(false); return; }
     if (m.t === 'make' || m.t === 'join') {
       part(false);
@@ -116,7 +118,7 @@ function greet(ws: WebSocket, from: string): void {
     room?.hear(seat, m);
   };
 }
-setInterval(() => wrong.clear(), 60_000).unref();
+setInterval(() => { wrong.clear(); fixes[1] = fixes[0]; fixes[0] = 0; }, 60_000).unref();
 setInterval(() => rooms.sweep(), 15_000).unref();
 http.listen({ port: PORT, host: env.HOST }, () => console.log(`Deadweight on port ${PORT}, ${rooms.most} rooms at most`));
 let going = false;

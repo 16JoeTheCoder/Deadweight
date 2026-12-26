@@ -167,6 +167,7 @@ export class Menu {
       this.root.replaceChildren(); this.loading = true; this.sign();
       setTimeout(() => location.reload(), 1800);
     };
+    o.fixes = () => (this.game.online ? this.game.session.corrections : 0);
     o.onStart = (s) => this.begin(s);
     o.onOver = (m) => { this.ended = { m, image: this.game.postcard() }; };
     o.onRoom = () => {

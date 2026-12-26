@@ -40,7 +40,7 @@ import { CreateLineSystem } from '@babylonjs/core/Meshes/Builders/linesBuilder';
 import type { LinesMesh } from '@babylonjs/core/Meshes/linesMesh';
 import { propsOf } from './props';
 import { RocketsView } from './rockets';
-import { LevelView, useDrawList, type Stage } from './stage';
+import { LevelView, useDrawList, type Stage, type Time, type Weather } from './stage';
 
 export interface NetOptions { rttMs: number; lossPct: number; bots: number; wave?: number; leg?: LegSpec }
 /** A leg to play and what drives onto it. */
@@ -75,6 +75,10 @@ export class Game {
   /** Test camera circling the player: [yaw, pitch, distance]. */
   orbit: [number, number, number] | null = null;
   beside = 0;
+  /** A camera on no shoulders: the benchmark and the pictures. */
+  fly: { x: number; y: number; z: number; yaw: number; pitch: number } | null = null;
+  /** Another hour or weather than the leg has. */
+  look: { time: Time; weather: Weather } | null = null;
   /** Set by tests to step frames by hand. */
   paused = false;
   private menuUp = true;
@@ -198,8 +202,9 @@ export class Game {
       this.view = new LevelView(this.stage, [...level.brushes, ...propsOf(level)]);
     }
     const made = leg && legOf(leg);
-    this.stage.mood(made?.time ?? 'day', made?.weather ?? 'clear', trip?.leg?.kind ?? this.net.leg?.kind); this.sound.air(made?.weather ?? 'clear');
-    this.gore.wet = made?.weather === 'rain';
+    const { time, weather } = this.look ?? made ?? { time: 'day' as const, weather: 'clear' as const };
+    this.stage.mood(time, weather, trip?.leg?.kind ?? this.net.leg?.kind); this.sound.air(weather);
+    this.gore.wet = weather === 'rain';
     this.mode = mode;
     this.trip = trip;
     this.squad.reset(mode === 'skirmish' || mode === 'road');
@@ -307,9 +312,10 @@ export class Game {
     v.yaw = away ? s.s.faceYaw : this.input.yaw;
     v.pitch = away ? 0 : this.input.pitch;
     this.moveCamera(v, alpha, dt);
-    if (!this.orbit) this.elsewhere(away);
+    if (this.fly) { const c = this.cam, { camera } = this.stage; Object.assign(c, this.fly); c.roll = 0; camera.position.set(c.x, c.y, c.z); camera.rotation.set(c.pitch, c.yaw, 0); camera.computeWorldMatrix(); }
+    else if (!this.orbit) this.elsewhere(away);
 
-    const first = this.boom < 0.35 && v.alive === 1 && !this.orbit && !away && s.s.on < 256;
+    const first = this.boom < 0.35 && v.alive === 1 && !this.orbit && !this.fly && !away && s.s.on < 256;
     if (s.id !== this.bodyId) {
       // Another body is ours now: it stops being somebody else.
       const q = this.soldiers.get(s.id);
@@ -836,7 +842,7 @@ export class Game {
       parts: v.parts, body: this.condition(v), worn: v.alive ? Math.min(1, Math.max(faint(s), s.torsoHurt * 0.7, partState(v.parts, 0) / 3)) : 0, charge: s.charge, mask: v.mask, ammo: ammoOf(s), gun: w, scope: first && w.zoom < 0.6 && v.ads > 0.86, dot: first && w.zoom >= 0.6 && v.ads > 0.8 && this.arms.gun.glass.some((m) => m.isEnabled()), busy: v.act ? (v.act >= Act.CLEAR ? 'Clearing jam' : 'Reloading') : v.jam ? 'Jammed' : s.hot & (1 << v.weapon) ? 'Overheated' : v.heat > 0.7 ? 'Barrel hot' : '', gap: clamp(spread * px * 0.75, 3, 80),
       aiming: (v.ads > 0.6 && !this.third) || !v.alive, message: this.messageT > 0 ? this.message : '',
       note: c.waiting ? 'Guns at the locker' : '', ask: v.alive ? this.offer() : '',
-      info: this.hud.showInfo ? `${Math.round(e.getFps())} fps  cpu ${this.frameMs.toFixed(1)} ms  gpu ${this.stage.gpuMs().toFixed(1)} ms  sim ${this.link.tickMs.toFixed(2)} ms (${this.link.tickWorst.toFixed(1)})${this.online ? `  ping ${this.online.ping} ms` : ''}  draws ${this.draws()}\n${MOVE_NAMES[v.move]}  ${Math.hypot(v.vx, v.vz).toFixed(1)} m/s\ncorrections ${c.corrections}` : '',
+      info: this.hud.showInfo ? `${Math.round(e.getFps())} fps  cpu ${this.frameMs.toFixed(1)} ms  gpu ${this.stage.gpuMs().toFixed(1)} ms  sim ${this.link.tickMs.toFixed(2)} ms (${this.link.tickWorst.toFixed(1)})${this.online ? `  round trip ${this.online.ping} ms` : ''}  draws ${this.draws()}\n${MOVE_NAMES[v.move]}  ${Math.hypot(v.vx, v.vz).toFixed(1)} m/s\nlost ${(c.loss * 100).toFixed(1)}%  corrections ${c.corrections} (worst ${c.worst.toFixed(2)} m)` : '',
     });
   }
   private *views(): Iterable<View> { for (const r of this.session.remotes.values()) if (r.view.present) yield r.view; }

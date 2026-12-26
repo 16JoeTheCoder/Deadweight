@@ -7,9 +7,10 @@ import { Hud } from './hud';
 import { logo } from './icons';
 import { Menu } from './menu';
 import { Input } from './input';
+import { benchmark, photograph } from './perf';
 import { createStage } from './stage';
 
-/** URL options: ?mode=range|yard|sandbox skips the menu, ?net=100,5 (round trip ms, loss %) ?bots=8 (load test, replaces the range dummies), and ?mode=road&leg=7&kind=town&act=1 for one generated leg. */
+/** URL options: ?mode=range|yard|sandbox skips the menu, ?net=100,5 (round trip ms, loss %) ?bots=8 (load test, replaces the range dummies), ?perf=1 (measures this machine), ?shot=town,dusk,clear,8 (the same pictures every time), and ?mode=road&leg=7&kind=town&act=1 for one generated leg. */
 async function main(): Promise<void> {
   const q = new URLSearchParams(location.search), [rttMs, lossPct] = (q.get('net') ?? '0,0').split(',').map(Number);
   const canvas = document.getElementById('view') as HTMLCanvasElement;
@@ -21,7 +22,8 @@ async function main(): Promise<void> {
   installDebug(game);
   const menu = new Menu(game), mode = q.get('mode');
   // Tests and links can skip the menu with ?mode=range, yard or sandbox.
-  if (MODES.includes(mode as Mode)) menu.play(mode as Mode); else menu.show('start');
+  const perf = q.has('perf'), shot = q.get('shot');
+  if (perf || shot !== null) { /* nobody plays */ } else if (MODES.includes(mode as Mode)) menu.play(mode as Mode); else menu.show('start');
   window.addEventListener('resize', () => stage.engine.resize());
   bar(0.9);
   // Compile shaders first, so play does not start on a blank screen. Start anyway if one never gets ready.
@@ -32,6 +34,7 @@ async function main(): Promise<void> {
     if (menu.truck.open) return; // Nothing of the world shows behind it.
     if (menu.bench.open) menu.bench.frame(dt); else if (!game.paused) game.frame(dt);
   });
+  if (perf) await benchmark(game, Number(q.get('perf')) > 1 ? Number(q.get('perf')) : 20); else if (shot !== null) await photograph(game, shot);
 }
 
 main().catch((error) => {

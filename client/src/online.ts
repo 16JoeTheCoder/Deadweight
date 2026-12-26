@@ -31,6 +31,9 @@ export class Online implements Transport {
   onRestart: (seconds: number) => void = () => {};
   /** The server runs another build. The seat is kept, for the page that comes after this one. */
   onOld: (code: string) => void = () => {};
+  /** Corrections so far in this fight, for the server's totals. */
+  fixes: () => number = () => 0;
+  private fixed = 0;
   private ws: WebSocket | null = null;
   /** Pings since anything was heard: a line can die without a word. */
   private quiet = 0;
@@ -39,7 +42,7 @@ export class Online implements Transport {
   private readonly box: Uint8Array[] = [];
   private readonly out = new Uint8Array(WIRE);
 
-  constructor() { setInterval(() => { if (this.ws?.readyState === 1) { if (++this.quiet > 3) this.broke(this.ws); else this.say({ t: 'ping', at: performance.now() }); } }, 3000); }
+  constructor() { setInterval(() => { if (this.ws?.readyState === 1) { if (++this.quiet > 3) this.broke(this.ws); else { const n = this.fixes(); this.say({ t: 'ping', at: performance.now(), fixes: Math.max(0, n - this.fixed) }); this.fixed = n; } } }, 3000); }
   async look(): Promise<boolean> {
     try { const h = await (await fetch(`${base}/health`, { signal: AbortSignal.timeout(4000) })).json(); this.there = typeof h.rooms === 'number'; } catch { this.there = false; }
     return this.there;

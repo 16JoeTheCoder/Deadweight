@@ -589,6 +589,8 @@ export class ClientSession implements PlayerEnv {
   ex = 0; ey = 0; ez = 0;
   corrections = 0;
   worst = 0;
+  /** Share of the server's pictures that never came, over the last few seconds. */
+  loss = 0;
   serverTick = 0;
   /** Server time being drawn, in ticks. */
   renderTick = 0;
@@ -744,6 +746,7 @@ export class ClientSession implements PlayerEnv {
     if (tick <= this.serverTickAck && !this.firstSnapshot) return;
     const newer = (tick - this.serverTickAck) / NET.snapshotEvery;
     this.ackBits = this.firstSnapshot || newer > 32 ? 0 : (((newer < 32 ? this.ackBits << newer : 0) | (1 << (newer - 1))) >>> 0);
+    if (!this.firstSnapshot) for (let i = Math.min(newer, 60); i > 0; i--) this.loss += ((i > 1 ? 1 : 0) - this.loss) * 0.01;
     this.serverTickAck = tick;
     this.id = b.ru8();
     this.self.id = this.id;

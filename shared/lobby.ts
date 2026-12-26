@@ -16,7 +16,8 @@ export type ToRoom =
   | { t: 'make'; name: string; build?: string } | { t: 'join'; name: string; code: string; key?: string; build?: string }
   | { t: 'name'; name: string } | { t: 'ready'; on: boolean } | { t: 'mode'; mode: RoomMode } | { t: 'start'; save?: string }
   | { t: 'truck'; op: string; args: unknown[] } | { t: 'drive'; node: number } | { t: 'answer'; node: number; choice: number }
-  | { t: 'lobby' } | { t: 'leave' } | { t: 'ping'; at: number };
+  | { t: 'lobby' } | { t: 'leave' } | /** `fixes`: times this screen had to be put right since the last one. */
+  { t: 'ping'; at: number; fixes?: number };
 export type FromRoom =
   | { t: 'seat'; seat: number; key: string; code: string } | { t: 'room'; room: RoomState } | { t: 'start'; start: Start }
   /** Which body each seat drives, by number; -1 for none. */
