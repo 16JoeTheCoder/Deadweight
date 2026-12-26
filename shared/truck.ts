@@ -416,7 +416,7 @@ const place = (x: number, y: number, z: number, arc: number, half: number, down:
 export const PLACES: readonly Place[] = [
   place(-0.38, 1.5, -0.15, 0, 0, 0, -1.35, -0.1),
   place(0.38, 1.5, -0.15, 1.3, 1.25, 0.5, 1.35, -0.1),
-  place(0, 2.42, -1.2, 0, 9, 0.34, 0, -3.1, true),
+  place(0, 2.42, -1.55, 0, 9, 0.34, 0, -3.1, true),
   place(-0.52, 1.8, -1.65, -Math.PI / 2, 1.4, 0.7, -1.35, -1.8),
   place(0.52, 1.8, -1.65, Math.PI / 2, 1.4, 0.7, 1.35, -1.8),
   place(0, 1.8, -2.15, Math.PI, 1.3, 0.7, 0, -3.1),

@@ -43,6 +43,7 @@ test('the road can be driven: no slope over 13%, no bend tighter than 60 m', () 
 test('rays and bodies meet the ground exactly where it is', () => {
   const land = new Land(), s = new Stream(5, land), tr = newTrace();
   for (let i = 0; i < 200; i++) s.step(300, 300);
+  for (const t of land.tiles) t.col = null; // What stands on the ground is not asked about here.
   let r = 1;
   const rnd = (): number => (r = (r * 48271) % 2147483647) / 2147483647;
   for (let i = 0; i < 4000; i++) {

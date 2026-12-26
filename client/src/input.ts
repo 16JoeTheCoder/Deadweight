@@ -1,6 +1,8 @@
 // Keyboard and mouse to one command per tick, through the player's own key binds.
 // Scripts write to the same command through `script`.
 import { Btn, type Cmd } from '@shared/contracts';
+import { DRIVE_LIST, Hands } from '@shared/driving';
+import type { TruckState } from '@shared/truck';
 import { clamp } from '@shared/math';
 import { MOVE, WEAPONS } from '@shared/tuning';
 import { ACTION_LIST, settings, type Action } from './settings';
@@ -35,6 +37,11 @@ export class Input {
   /** Buttons tapped since the last tick, so quick presses are never lost. */
   private tapped = 0;
   private dragging = false;
+  /** The truck in these hands, while they are on a wheel. */
+  private truck: TruckState | null = null;
+  readonly hands = new Hands();
+  /** Once per tick, before `fill`. */
+  drive(s: TruckState | null): void { if (s && !this.truck) { this.hands.take(s); for (const a of this.down) for (const k of DRIVE_LIST) if (settings.drive[k] === settings.binds[a]) this.hands.down.add(k); } this.truck = s; }
 
   constructor(canvas: HTMLCanvasElement) {
     this.canvas = canvas;
@@ -74,9 +81,10 @@ export class Input {
   holding(a: Action): boolean { return this.down.has(a); }
   /** Everything let go at once, without doing what letting go would do. */
   onClear = (): void => {};
-  clear(): void { this.onClear(); this.down.clear(); this.tapped = 0; this.ops.length = 0; }
+  clear(): void { this.onClear(); this.down.clear(); this.hands.down.clear(); this.tapped = 0; this.ops.length = 0; }
 
   private press(code: string): void {
+    if (this.truck) for (const k of DRIVE_LIST) if (settings.drive[k] === code) { this.hands.press(k); return; }
     for (const a of ACTION_LIST) {
       if (settings.binds[a] !== code) continue;
       this.down.add(a);
@@ -85,7 +93,7 @@ export class Input {
       else if (!HOLD[a] || a === 'interact') this.onAction(a);
     }
   }
-  private release(code: string): void { for (const a of this.down) if (settings.binds[a] === code) { this.down.delete(a); this.onLetGo(a); } }
+  private release(code: string): void { for (const k of DRIVE_LIST) if (settings.drive[k] === code) this.hands.down.delete(k); for (const a of this.down) if (settings.binds[a] === code) { this.down.delete(a); this.onLetGo(a); } }
 
   private readonly ops: number[] = [];
   /** Ask for something once: sent with the next command. */
@@ -99,7 +107,8 @@ export class Input {
     c.buttons = this.tapped;
     for (const a of this.down) c.buttons |= HOLD[a] ?? 0;
     this.tapped = 0;
-    c.slot = this.slot;
+    c.slot = this.slot; c.drive = 0;
+    if (this.truck) this.hands.step(this.truck, settings.autoGears, c);
     if (this.script) {
       if (this.script.op) { c.op = this.script.op; c.opArg = this.script.opArg ?? 0; this.script = { ...this.script, op: 0 }; }
       const { yaw, pitch, slot } = this.script;

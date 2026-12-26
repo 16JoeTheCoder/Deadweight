@@ -1,0 +1,161 @@
+// Trucks as seen and heard: stands each model where the session says, turns what turns, and gives riders the pose of their seat.
+import { Quaternion } from '@babylonjs/core/Maths/math.vector';
+import { TransformNode } from '@babylonjs/core/Meshes/transformNode';
+import { Move, placeOf, truckOf } from '@shared/contracts';
+import { clamp, lerp, wrapAngle } from '@shared/math';
+import { TRUCK_POSE as P, type ClientSession, type TruckView, type View } from '@shared/net';
+import { Gear, HANG, MODEL_Y, MODEL_Z, PLACES, Pane, Seat, TRUCK, newAxes, onTruck } from '@shared/truck';
+import type { Sound } from './audio';
+import { Dash, type Reading } from './dash';
+import { Cell, type Effects } from './fx';
+import { buildPickup, type Pickup } from './pickup';
+import { air } from './scenery-material';
+import type { Stage } from './stage';
+
+/** How somebody sits: the truck's axes, which way the seat faces, and what the driver's limbs hold on to. */
+export interface Riding {
+  axes: Float64Array; q: Quaternion; yaw: number; place: number;
+  /** The wheel in the hands (radians), pedals (0 to 1), and seconds since the lever was last moved. */
+  wheel: number; gas: number; brake: number; lever: number;
+}
+/** What the wheel in the cab turns for one radian at the road. */
+const RATIO = 4.6;
+/** Where the gate of the lever is for each gear: sideways and ahead, radians. */
+const GATE: Record<number, [number, number]> = { [Gear.R]: [-0.3, 0.24], [Gear.N]: [0, 0], 2: [-0.1, 0.24], 3: [-0.1, -0.24], 4: [0.1, 0.24], 5: [0.1, -0.24], 6: [0.28, 0.24], [Gear.BACK]: [-0.3, 0.24] };
+const TINTS: [number, number, number][] = [[0.29, 0.41, 0.4], [0.52, 0.42, 0.27], [0.4, 0.33, 0.27], [0.34, 0.36, 0.33]];
+
+class Shown {
+  readonly look: Pickup; readonly dash: Dash;
+  private readonly hubs: TransformNode[] = [];
+  private readonly spin = [0, 0, 0, 0];
+  private stick: [number, number] = [0, 0]; private gear = -1; lever = 9; private hand = 0;
+  readonly riding: Riding = { axes: newAxes(), q: new Quaternion(), yaw: 0, place: 0, wheel: 0, gas: 0, brake: 0, lever: 9 };
+  /** Metres driven, for the counter on the screen. */
+  km = 0; private dustAt = 0; private smokeAt = 0;
+  kind: number;
+  constructor(stage: Stage, kind: number) {
+    this.kind = kind; this.look = buildPickup(stage, TINTS[kind % TINTS.length]);
+    const { root, wheels } = this.look;
+    this.dash = new Dash(stage, root, -0.38);
+    for (let i = 0; i < 4; i++) { const h = new TransformNode(`hub${i}`, stage.scene); h.parent = root; h.position.copyFrom(wheels[i].position); h.rotationQuaternion = Quaternion.Identity(); wheels[i].parent = h; wheels[i].position.setAll(0); this.hubs.push(h); }
+  }
+  update(v: TruckView, dt: number, near: number, hand: boolean): void {
+    const { root, parts, wheels } = this.look, n = v.now, a = v.axes, q = root.rotationQuaternion!;
+    onTruck(n, a, 0, MODEL_Y, MODEL_Z, root.position); q.set(n[P.QX], n[P.QX + 1], n[P.QX + 2], n[P.QX + 3]);
+    const ahead = n[P.VX] * a[6] + n[P.VX + 1] * a[7] + n[P.VX + 2] * a[8];
+    for (let i = 0; i < 4; i++) {
+      const front = i < 2, h = this.hubs[i], steer = (front ? n[P.STEER] : 0) + v.bent[i], left = !(i & 1);
+      this.spin[i] = (this.spin[i] + ((n[P.SLIP + i] + ahead) / TRUCK.radius) * dt) % (Math.PI * 2);
+      h.position.y = HANG + n[P.SPRING + i] - MODEL_Y;
+      Quaternion.RotationYawPitchRollToRef(steer, 0, v.bent[i] * 1.5 * (left ? 1 : -1), h.rotationQuaternion!);
+      h.scaling.y = 1 - 0.13 * v.flat[i];
+      // The left wheels are the same shape turned round, so they roll the other way about their own axle.
+      Quaternion.RotationYawPitchRollToRef(left ? Math.PI : 0, left ? -this.spin[i] : this.spin[i], 0, wheels[i].rotationQuaternion!);
+    }
+    parts.glassL.setEnabled(v.glass[Pane.LEFT] < 3); parts.glassR.setEnabled(v.glass[Pane.RIGHT] < 3); parts.screen.setEnabled(v.glass[Pane.WIND] < 3); parts.rear.setEnabled(v.glass[Pane.BACK] < 3);
+    if (v.gear !== this.gear) { if (this.gear >= 0) this.lever = 0; this.gear = v.gear; }
+    this.lever += dt;
+    this.km += (Math.abs(ahead) * dt) / 1000;
+    const r = this.riding;
+    r.axes = a; r.q.copyFrom(q); r.yaw = Math.atan2(a[6], a[8]); r.wheel = n[P.STEER] * RATIO; r.gas = n[P.GAS]; r.brake = Number(v.braking); r.lever = this.lever;
+    if (near > 16) { this.dash.visible = false; return; }
+    this.dash.visible = true;
+    Quaternion.RotationYawPitchRollToRef(0, 0.38, -r.wheel, parts.steering.rotationQuaternion!);
+    const gate = GATE[v.gear] ?? [0, 0], k = 1 - Math.exp(-dt * 13); this.stick[0] += (gate[0] - this.stick[0]) * k; this.stick[1] += (gate[1] - this.stick[1]) * k;
+    Quaternion.RotationYawPitchRollToRef(0, this.stick[1], -this.stick[0], parts.stick.rotationQuaternion!);
+    this.hand += (Number(hand) - this.hand) * k; Quaternion.RotationYawPitchRollToRef(0, -0.5 * this.hand, 0, parts.handbrake.rotationQuaternion!);
+    const press = (m: string, u: number): void => { Quaternion.RotationYawPitchRollToRef(0, -0.24 * u, 0, parts[m].rotationQuaternion!); };
+    press('gas', r.gas); press('brake', r.brake); press('clutch', clamp(1 - this.lever / 0.35, 0, 1));
+    const g = reading; g.rpm = n[P.REV]; g.kmh = Math.abs(ahead) * 3.6; g.fuel = v.fuel; g.temp = v.temp; g.oil = v.oil; g.gear = v.gear; g.wear = v.wear; g.engine = v.engine; g.radiator = v.radiator; g.sump = v.sump; g.tank = v.tank; g.flat = v.flat; g.bent = v.bent; g.stall = v.stall; g.hand = hand; g.hull = v.hull; g.km = this.km;
+    this.dash.update(g, dt, air.night);
+  }
+  /** The gun on the back looks where its gunner looks, or rests. */
+  gun(gunner: View | null, dt: number): void {
+    const m = this.look.parts.gun.rotationQuaternion!;
+    if (gunner) { Quaternion.RotationYawPitchRollToRef(gunner.yaw, gunner.pitch, 0, aim); Quaternion.InverseToRef(this.riding.q, back); back.multiplyToRef(aim, m); }
+    else { Quaternion.RotationYawPitchRollToRef(0, -0.16, 0, aim); Quaternion.SlerpToRef(m, aim, 1 - Math.exp(-dt * 3), m); }
+  }
+  /** Dust off the wheels, exhaust, steam and smoke. */
+  effects(v: TruckView, fx: Effects, dt: number, near: number, soft: (x: number, z: number) => number): void {
+    if (near > 130) return;
+    const n = v.now, a = v.axes, sp = Math.hypot(n[P.VX], n[P.VX + 2]), rnd = Math.random;
+    this.dustAt += dt * Math.min(30, sp * 1.6);
+    while (this.dustAt > 1) {
+      this.dustAt--;
+      const i = 2 + Math.floor(rnd() * 2) - (rnd() < 0.3 ? 2 : 0), slip = Math.abs(n[P.SLIP + i]);
+      onTruck(n, a, (i & 1 ? 1 : -1) * TRUCK.track, HANG + n[P.SPRING + i] - TRUCK.radius, i < 2 ? TRUCK.front : TRUCK.rear, at);
+      const k = soft(at.x, at.z) * clamp(sp / 16 + slip * 0.12, 0, 1);
+      if (n[P.SPRING + i] < 0.01 || rnd() > k * 1.6) continue;
+      fx.spawn(Cell.SMOKE + (rnd() < 0.5 ? 1 : 0), false, at.x, at.y + 0.1, at.z, n[P.VX] * 0.25 + (rnd() - 0.5) * 1.6, 0.4 + rnd() * 0.9, n[P.VX + 2] * 0.25 + (rnd() - 0.5) * 1.6, 0.35 + 0.35 * k, 2.2 + sp * 0.09, 0.9 + rnd() * 1.1, air.dust[0], air.dust[1], air.dust[2], 0.24 * k + 0.05, 0.12, 1.1);
+    }
+    this.smokeAt += dt * (14 + 40 * Number(v.fire));
+    while (this.smokeAt > 1) {
+      this.smokeAt--;
+      if (!v.stall && !v.dead && rnd() < 0.25 + n[P.GAS] * 0.6) { onTruck(n, a, 0.68, 0.36 + MODEL_Y, -2.6 + MODEL_Z, at); const load = n[P.GAS]; fx.spawn(Cell.SMOKE, false, at.x, at.y, at.z, n[P.VX] * 0.6 - a[6] * 1.2, 0.3, n[P.VX + 2] * 0.6 - a[8] * 1.2, 0.07, 0.5, 0.5 + rnd() * 0.4, 0.32, 0.31, 0.3, 0.07 + 0.12 * load, -0.2, 1.5); }
+      const hot = clamp((v.temp - 104) / 14, 0, 1), sick = Math.max(v.engine > 0.33 ? v.engine : 0, v.hull < 0.45 ? 1 - v.hull : 0);
+      if (rnd() < Math.max(hot, sick) || v.fire || (v.dead && rnd() < 0.5)) {
+        onTruck(n, a, (rnd() - 0.5) * 0.8, 1.08 + MODEL_Y, 1.9 + rnd() * 0.3 + MODEL_Z, at); const c = v.fire || v.dead ? 0.08 : sick > hot ? 0.24 : 0.85;
+        fx.spawn(Cell.SMOKE + (rnd() < 0.5 ? 1 : 0), false, at.x, at.y, at.z, n[P.VX] * 0.5, 1.2 + rnd(), n[P.VX + 2] * 0.5, 0.25, 1.4, 1.2 + rnd(), c, c, c, 0.32, -0.6, 0.8);
+        if (v.fire) fx.spawn(Cell.GLOW, true, at.x, at.y - 0.05, at.z, n[P.VX], 1.4 + rnd() * 1.5, n[P.VX + 2], 0.28 + rnd() * 0.2, -0.3, 0.3 + rnd() * 0.25, 1, 0.45, 0.12, 0.9, -1, 0.5);
+      }
+    }
+  }
+  dispose(): void { this.dash.dispose(); this.look.dispose(); for (const h of this.hubs) h.dispose(); }
+}
+const reading: Reading = { rpm: 0, kmh: 0, fuel: 1, temp: 70, oil: 1, gear: 1, wear: 0, engine: 0, radiator: 0, sump: 0, tank: 0, flat: [0, 0, 0, 0], bent: [0, 0, 0, 0], stall: false, hand: false, hull: 1, km: 0 };
+const aim = new Quaternion(), back = new Quaternion(), at = { x: 0, y: 0, z: 0 };
+
+export class Trucks {
+  private readonly stage: Stage; private readonly fx: Effects; private readonly sound: Sound;
+  private readonly shown = new Map<number, Shown>();
+  /** 0 on hard ground to 1 on loose sand: how much dust comes up. */
+  soft: (x: number, z: number) => number = () => 0.4;
+  constructor(stage: Stage, fx: Effects, sound: Sound) { this.stage = stage; this.fx = fx; this.sound = sound; }
+  clear(): void { for (const s of this.shown.values()) s.dispose(); this.shown.clear(); this.hush(); }
+  private hush(): void { for (const k of ['engine', 'engine_load', 'tyres', 'skid']) this.sound.loop(k, 0); }
+  /** Before anybody is drawn. `me` is whose eyes these are. */
+  update(s: ClientSession, cam: { x: number; y: number; z: number }, me: View, hand: boolean, dt: number, held: boolean): void {
+    let best: TruckView | null = null, nearest = 90;
+    for (const v of s.trucks) {
+      let t = this.shown.get(v.id);
+      if (!v.present) { if (t) { t.dispose(); this.shown.delete(v.id); } continue; }
+      if (t && t.kind !== v.kind) { t.dispose(); t = undefined; }
+      if (!t) this.shown.set(v.id, (t = new Shown(this.stage, v.kind)));
+      const d = Math.hypot(v.now[0] - cam.x, v.now[1] - cam.y, v.now[2] - cam.z), mine = me.move === Move.SEAT && truckOf(me.seat) === v.id;
+      t.update(v, held ? 0 : dt, d, v.own && hand);
+      let gunner: View | null = null;
+      for (const q of [me, ...[...s.remotes.values()].map((r) => r.view)]) if ((q === me || q.present) && q.alive && q.move === Move.SEAT && q.seat && truckOf(q.seat) === v.id && placeOf(q.seat) === Seat.GUNNER) gunner = q;
+      t.gun(gunner, dt);
+      if (!held) t.effects(v, this.fx, dt, d, this.soft);
+      if (mine || d < nearest) { best = v; nearest = mine ? -1 : d; }
+    }
+    this.hear(best, Math.max(0, nearest));
+  }
+  private hear(v: TruckView | null, d: number): void {
+    if (!v) { this.hush(); return; }
+    const n = v.now, k = 1 / (1 + (d / 9) ** 1.6), rpm = n[P.REV], sp = Math.hypot(n[P.VX], n[P.VX + 2]), on = Number(!v.stall && !v.dead && rpm > 200), gas = n[P.GAS];
+    const crank = v.cranking ? 0.35 + 0.1 * Math.sin(performance.now() * 0.02) : 0;
+    this.sound.loop('engine', (on * (0.2 + 0.12 * (rpm / 4000)) + crank) * k, clamp((crank ? 420 : rpm) / 1500, 0.3, 3.4));
+    this.sound.loop('engine_load', on * gas * (0.1 + 0.16 * (rpm / 4000)) * k, clamp(rpm / 1500, 0.4, 3.4));
+    let slip = 0; for (let i = 0; i < 4; i++) if (n[P.SPRING + i] > 0.02) slip = Math.max(slip, Math.abs(n[P.SLIP + i]));
+    const side = Math.abs(n[P.VX] * v.axes[0] + n[P.VX + 1] * v.axes[1] + n[P.VX + 2] * v.axes[2]), hard = 1 - this.soft(n[0], n[2]);
+    this.sound.loop('tyres', clamp(sp / 32, 0, 1) * lerp(0.42, 0.24, hard) * k, 0.55 + sp * 0.02);
+    this.sound.loop('skid', clamp((Math.max(side, slip * 0.7) - 1.6) / 5, 0, 1) * (0.08 + 0.3 * hard) * k, 0.85 + clamp(sp / 60, 0, 0.4));
+  }
+  /** How this body sits, or null. */
+  riding(v: View): Riding | null {
+    if (v.move !== Move.SEAT || !v.seat) return null;
+    const t = this.shown.get(truckOf(v.seat)); if (!t) return null;
+    const p = placeOf(v.seat); t.riding.place = p;
+    return Object.assign(poses[v.id & 31], t.riding, { yaw: wrapAngle(t.riding.yaw + (p === Seat.PASSENGER || p === Seat.GUNNER ? 0 : PLACES[p]?.arc ?? 0)) });
+  }
+  /** Where the end of a truck's gun is. */
+  muzzle(seat: number, to: { x: number; y: number; z: number }): boolean {
+    const t = this.shown.get(truckOf(seat)); if (!t) return false;
+    const m = t.look.parts.gun.computeWorldMatrix(true).m;
+    to.x = 0.115 * m[4] + 1.22 * m[8] + m[12]; to.y = 0.115 * m[5] + 1.22 * m[9] + m[13]; to.z = 0.115 * m[6] + 1.22 * m[10] + m[14];
+    return true;
+  }
+  get triangles(): number { return [...this.shown.values()][0]?.look.triangles ?? 0; }
+}
+const poses: Riding[] = Array.from({ length: 32 }, () => ({ axes: newAxes(), q: new Quaternion(), yaw: 0, place: 0, wheel: 0, gas: 0, brake: 0, lever: 9 }));

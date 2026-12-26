@@ -303,4 +303,6 @@ export interface Level {
   /** Bodies without a head, waiting for one, and cameras a head can look through. */
   chassis?: { x: number; y: number; z: number; yaw: number }[];
   cameras?: { x: number; y: number; z: number; yaw: number }[];
+  /** The open road: its seed and its trucks. The ground is streamed (see open.ts). */
+  open?: { seed: number; trucks: number };
 }

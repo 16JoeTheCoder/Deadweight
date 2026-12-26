@@ -14,11 +14,13 @@ import { YARD } from './yard.ts';
 import { makeLeg, type Leg, type LegKind } from './gen/leg.ts';
 import { Loopback, ServerHost, type Client, type Transport } from './net.ts';
 import type { Rules } from './player.ts';
+import { Land } from './land.ts';
+import { Open, openLevel, type OpenSpec } from './open.ts';
 import { DT, TICK_HZ, TUNING } from './tuning.ts';
 import { Brains, World, type Player } from './world.ts';
 
-export type Mode = 'range' | 'yard' | 'sandbox' | 'skirmish' | 'road';
-export const MODES: readonly Mode[] = ['range', 'yard', 'sandbox', 'skirmish', 'road'];
+export type Mode = 'range' | 'yard' | 'sandbox' | 'skirmish' | 'road' | 'open';
+export const MODES: readonly Mode[] = ['range', 'yard', 'sandbox', 'skirmish', 'road', 'open'];
 /** Names a generated leg: both sides build it from this. */
 export interface LegSpec { seed: number; node: number; kind: LegKind; act: 1 | 2 }
 export type DummyKind = 'still' | 'walking' | 'armoured' | 'friend';
@@ -35,7 +37,7 @@ export function legOf(s: LegSpec): Leg {
   }
   return made.leg;
 }
-export const levelOf = (mode: Mode, leg?: LegSpec): Level => (leg ? legOf(leg).level : mode === 'yard' ? YARD : COMPOUND);
+export const levelOf = (mode: Mode, leg?: LegSpec, open?: OpenSpec): Level => (open ? openLevel(open) : leg ? legOf(leg).level : mode === 'yard' ? YARD : COMPOUND);
 
 export interface MatchOptions {
   mode: Mode; rttMs: number; lossPct: number;
@@ -46,6 +48,8 @@ export interface MatchOptions {
   wave?: number;
   /** The generated leg to play on, instead of a fixed level. */
   leg?: LegSpec;
+  /** The open road: which one, and how many trucks. */
+  open?: OpenSpec;
   /** What drives onto that leg; a fresh crew when left out. */
   road?: RoadSetup;
   /** Played on a server: nobody sits at the controls until `attach`. */
@@ -84,14 +88,16 @@ export class Match {
   now = 0;
   readonly skirmish: Skirmish | null = null;
   readonly road: Road | null = null;
+  readonly open: Open | null = null;
 
   constructor(o: MatchOptions) {
     this.mode = o.mode;
     for (const [g, values] of Object.entries(o.tuning)) for (const [k, v] of Object.entries(values)) tune(g, k, v);
-    const level = levelOf(o.mode, o.leg), w = this.world = new World(level);
+    const level = levelOf(o.mode, o.leg, o.open), land = o.open ? new Land() : undefined, w = this.world = new World(level, land);
     Object.assign(w.rules, o.rules);
     const leg = o.leg && legOf(o.leg);
     this.sight = Mind.sight = leg ? SIGHT[leg.time] * SIGHT[leg.weather] : 1;
+    if (land) this.open = new Open(w, land, o.open!);
     this.host = new ServerHost(w);
     this.link = new Loopback(o.rttMs / 2000, o.lossPct / 100);
     const me = o.online ? w.add(0, level.spawn) : this.host.join(this.link.server, 0, level.spawn);
@@ -165,6 +171,7 @@ export class Match {
     Mind.sight = this.sight;
     this.skirmish?.tick();
     this.road?.tick();
+    this.open?.tick();
     this.host.tick(this.now);
     this.now += DT;
   }

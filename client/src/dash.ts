@@ -1,0 +1,130 @@
+// The instruments of the truck: five dials with needles, a row of shift lights, warning lamps, and a small screen with the gear and
+// a plan of the machine. What never changes is drawn once; the rest only when it changes.
+import { DynamicTexture } from '@babylonjs/core/Materials/Textures/dynamicTexture';
+import { StandardMaterial } from '@babylonjs/core/Materials/standardMaterial';
+import { Color3 } from '@babylonjs/core/Maths/math.color';
+import { Quaternion } from '@babylonjs/core/Maths/math.vector';
+import type { Mesh } from '@babylonjs/core/Meshes/mesh';
+import type { TransformNode } from '@babylonjs/core/Meshes/transformNode';
+import { TRUCK, gearName } from '@shared/truck';
+import { DARK, Forge } from './forge';
+import { toMesh, type Stage } from './stage';
+
+/** What the instruments show: revolutions a minute, km/h, degrees, shares from 0 to 1, damage from 0 (whole) to 1. */
+export interface Reading {
+  rpm: number; kmh: number; fuel: number; temp: number; oil: number; gear: number; wear: number;
+  engine: number; radiator: number; sump: number; tank: number; flat: ArrayLike<number>; bent: ArrayLike<number>; stall: boolean; hand: boolean; hull: number; km: number;
+}
+const LEAN = 0.26, A = 2.3, { sin, cos, PI, max, min } = Math;
+interface Dial { name: keyof typeof SHOWN; dx: number; y: number; r: number; at: [number, number, number] }
+const SHOWN = {
+  revs: (r: Reading) => r.rpm / 6000, speed: (r: Reading) => r.kmh / 160, fuel: (r: Reading) => r.fuel, heat: (r: Reading) => (r.temp - 50) / 80, oil: (r: Reading) => (r.rpm < 300 ? 0 : r.oil * (0.35 + 0.4 * min(1, r.rpm / 3000))),
+};
+/** Place in the cab (sideways from the driver's middle, height), size, and where the face lies in the picture. */
+const DIALS: Dial[] = [
+  { name: 'revs', dx: -0.127, y: 1.062, r: 0.069, at: [0, 0, 512] }, { name: 'speed', dx: 0.127, y: 1.062, r: 0.069, at: [512, 0, 512] },
+  { name: 'fuel', dx: 0, y: 1.1, r: 0.031, at: [0, 512, 256] }, { name: 'heat', dx: -0.033, y: 1.033, r: 0.028, at: [256, 512, 256] }, { name: 'oil', dx: 0.033, y: 1.033, r: 0.028, at: [512, 512, 256] },
+];
+const INK = '#f0ead8', RED = '#e0402c', AMBER = '#ff9d2e', GREEN = '#6fdc6a';
+
+function faces(g: CanvasRenderingContext2D): void {
+  g.fillStyle = '#0b0b0d'; g.fillRect(0, 0, 1024, 768); g.textAlign = 'center'; g.textBaseline = 'middle';
+  const face = (d: Dial, marks: number, big: number, red: [number, number], label: (i: number) => string, name: string): void => {
+    const [x, y, s] = d.at, r = s / 2, X = x + r, Y = y + r, dir = (k: number): [number, number] => { const a = -A + 2 * A * k; return [sin(a), -cos(a)]; };
+    const f = g.createRadialGradient(X, Y, 0, X, Y, r); f.addColorStop(0, '#1d1d20'); f.addColorStop(0.85, '#121214'); f.addColorStop(1, '#060607'); g.fillStyle = f; g.beginPath(); g.arc(X, Y, r, 0, 7); g.fill();
+    if (red[1] > red[0]) { g.strokeStyle = RED; g.lineWidth = r * 0.05; g.beginPath(); g.arc(X, Y, r * 0.9, -A + 2 * A * red[0] - PI / 2, -A + 2 * A * red[1] - PI / 2); g.stroke(); }
+    for (let i = 0; i <= marks; i++) {
+      const k = i / marks, [c, e] = dir(k), main = i % big === 0; g.strokeStyle = k >= red[0] - 1e-6 && k <= red[1] ? RED : INK; g.lineWidth = r * (main ? 0.03 : 0.014);
+      g.beginPath(); g.moveTo(X + c * r * 0.93, Y + e * r * 0.93); g.lineTo(X + c * r * (main ? 0.79 : 0.85), Y + e * r * (main ? 0.79 : 0.85)); g.stroke();
+      if (main) { g.fillStyle = INK; g.font = `600 ${r * (s > 300 ? 0.17 : 0.3)}px sans-serif`; g.fillText(label(i / big), X + c * r * 0.61, Y + e * r * 0.61); }
+    }
+    g.fillStyle = '#b9b3a2'; g.font = `500 ${r * (s > 300 ? 0.1 : 0.2)}px sans-serif`; g.fillText(name, X, Y + r * (s > 300 ? 0.36 : 0.62));
+  };
+  face(DIALS[0], 24, 4, [TRUCK.limit / 6000, 1], (i) => String(i), 'rpm x1000');
+  face(DIALS[1], 32, 4, [2, 2], (i) => String(i * 20), 'km/h');
+  face(DIALS[2], 8, 4, [0, 0.13], (i) => ['E', '½', 'F'][i], ''); face(DIALS[3], 8, 4, [0.78, 1], (i) => ['C', '', 'H'][i], ''); face(DIALS[4], 8, 4, [0, 0.16], (i) => ['0', '', '5'][i], '');
+  // What the three small ones stand for: a pump, a thermometer, an oil can.
+  g.strokeStyle = g.fillStyle = INK; g.lineWidth = 6; g.lineJoin = 'round';
+  const at = (d: Dial): [number, number] => [d.at[0] + 128, d.at[1] + 196];
+  { const [x, y] = at(DIALS[2]); g.strokeRect(x - 15, y - 20, 22, 38); g.fillRect(x - 10, y - 14, 12, 10); g.beginPath(); g.moveTo(x + 8, y - 4); g.lineTo(x + 18, y - 4); g.lineTo(x + 18, y + 14); g.stroke(); }
+  { const [x, y] = at(DIALS[3]); g.beginPath(); g.moveTo(x, y - 24); g.lineTo(x, y + 6); g.stroke(); g.beginPath(); g.arc(x, y + 10, 9, 0, 7); g.fill(); for (const q of [-18, -8]) { g.beginPath(); g.moveTo(x + 3, y + q); g.lineTo(x + 13, y + q); g.stroke(); } }
+  { const [x, y] = at(DIALS[4]); g.strokeRect(x - 18, y - 6, 26, 18); g.beginPath(); g.moveTo(x + 8, y - 2); g.lineTo(x + 26, y - 14); g.moveTo(x - 5, y - 7); g.lineTo(x - 5, y - 16); g.moveTo(x - 13, y - 16); g.lineTo(x + 3, y - 16); g.stroke(); }
+}
+
+const state = (d: number): number => (d > 0.66 ? 3 : d > 0.33 ? 2 : d > 0.05 ? 1 : 0), PAINT = ['#cfe6da', '#ffd36a', '#ff9a3a', '#ff4a36'];
+/** Shift lights, lamps, and the screen, on one small picture. */
+function live(g: CanvasRenderingContext2D, r: Reading, leds: number, lamps: boolean[]): void {
+  g.fillStyle = '#08080a'; g.fillRect(0, 0, 512, 256);
+  for (let i = 0; i < 9; i++) { const on = i < leds; g.fillStyle = !on ? '#1b1b1e' : leds > 9 ? '#ff3a2a' : i < 4 ? GREEN : i < 7 ? AMBER : '#ff3a2a'; g.beginPath(); g.arc(34 + i * 55.5, 24, 17, 0, 7); g.fill(); if (on) { g.fillStyle = '#fff8'; g.beginPath(); g.arc(34 + i * 55.5, 21, 7, 0, 7); g.fill(); } }
+  // Lamps: battery and stall, oil, heat, clutch, handbrake.
+  g.lineWidth = 4; g.lineJoin = g.lineCap = 'round';
+  lamps.forEach((on, i) => {
+    const x = 51 + i * 102, y = 76; g.strokeStyle = g.fillStyle = on ? (i === 3 ? AMBER : i === 4 ? '#ff5a48' : RED) : '#26262a';
+    g.beginPath();
+    if (i === 0) { g.rect(x - 18, y - 9, 36, 22); g.moveTo(x - 11, y - 9); g.lineTo(x - 11, y - 14); g.moveTo(x + 11, y - 9); g.lineTo(x + 11, y - 14); g.moveTo(x - 12, y + 2); g.lineTo(x - 5, y + 2); g.moveTo(x + 5, y + 2); g.lineTo(x + 12, y + 2); g.moveTo(x + 8.5, y - 2); g.lineTo(x + 8.5, y + 6); }
+    else if (i === 1) { g.rect(x - 17, y - 3, 22, 14); g.moveTo(x + 5, y); g.lineTo(x + 20, y - 10); g.moveTo(x - 6, y - 4); g.lineTo(x - 6, y - 12); g.moveTo(x - 12, y - 12); g.lineTo(x, y - 12); }
+    else if (i === 2) { g.moveTo(x, y - 16); g.lineTo(x, y + 4); g.moveTo(x + 5, y - 12); g.lineTo(x + 12, y - 12); g.moveTo(x + 5, y - 4); g.lineTo(x + 12, y - 4); g.moveTo(x + 6, y + 8); g.arc(x, y + 8, 6, 0, 7); }
+    else if (i === 3) { g.moveTo(x + 16, y); g.arc(x, y, 16, 0, 7); g.moveTo(x + 5, y); g.arc(x, y, 5, 0, 7); for (let k = 0; k < 4; k++) { const a = k * PI / 2 + 0.78; g.moveTo(x + cos(a) * 8, y + sin(a) * 8); g.lineTo(x + cos(a) * 13, y + sin(a) * 13); } }
+    else { g.moveTo(x + 14, y); g.arc(x, y, 14, 0, 7); g.moveTo(x, y - 6); g.lineTo(x, y + 2); g.moveTo(x, y + 7); g.lineTo(x, y + 7.5); g.moveTo(x - 16, y - 12); g.arc(x, y, 20, 3.8, 2.5, true); }
+    g.stroke();
+  });
+  // The screen: gear, and the machine from above with what is hurt.
+  const X = 0, Y = 104; g.fillStyle = '#0d1614'; g.fillRect(X, Y, 256, 152); g.strokeStyle = '#2f4a44'; g.lineWidth = 2; g.strokeRect(X + 4, Y + 4, 248, 144);
+  g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillStyle = r.stall ? '#ff4a36' : '#d9fff0'; g.font = '700 92px sans-serif'; g.fillText(gearName(r.gear), X + 58, Y + 66);
+  g.font = '600 20px monospace'; g.fillStyle = '#7fae9f'; g.fillText(`${r.km.toFixed(1)}`, X + 58, Y + 128);
+  const cx = X + 180, c = (d: number): void => { g.fillStyle = g.strokeStyle = PAINT[state(d)]; };
+  g.strokeStyle = '#5d8478'; g.lineWidth = 3; g.beginPath(); g.moveTo(cx - 22, Y + 16); g.quadraticCurveTo(cx, Y + 8, cx + 22, Y + 16); g.lineTo(cx + 26, Y + 60); g.lineTo(cx + 26, Y + 138); g.lineTo(cx - 26, Y + 138); g.lineTo(cx - 26, Y + 60); g.closePath(); g.stroke(); g.beginPath(); g.moveTo(cx - 24, Y + 62); g.lineTo(cx + 24, Y + 62); g.moveTo(cx - 24, Y + 92); g.lineTo(cx + 24, Y + 92); g.stroke();
+  for (let i = 0; i < 4; i++) { c(max(r.flat[i], min(1, Math.abs(r.bent[i]) * 6) * 0.7)); g.fillRect(cx + (i & 1 ? 32 : -46), Y + (i < 2 ? 26 : 106), 14, 28); }
+  c(r.radiator); g.fillRect(cx - 17, Y + 19, 34, 6); c(max(r.engine, 1 - r.hull)); g.fillRect(cx - 12, Y + 29, 24, 19); c(max(r.sump, r.oil < 0.35 ? 0.8 : 0)); g.beginPath(); g.arc(cx, Y + 56, 4.5, 0, 7); g.fill();
+  c(r.wear); g.beginPath(); g.arc(cx, Y + 74, 8, 0, 7); g.lineWidth = 4; g.stroke(); c(max(r.tank, r.fuel < 0.13 ? 0.5 : 0)); g.fillRect(cx - 20, Y + 98, 17, 26);
+}
+
+export class Dash {
+  readonly meshes: Mesh[] = [];
+  private readonly needles: { mesh: Mesh; show: (r: Reading) => number; at: number }[] = [];
+  private readonly tex: DynamicTexture; private readonly still: DynamicTexture; private readonly mats: StandardMaterial[];
+  private key = ''; private blink = 0;
+  /** `x` is the driver's middle; the faces lean back like the binnacle they sit in. */
+  constructor(stage: Stage, root: TransformNode, x: number) {
+    const { scene } = stage, glow = (t: DynamicTexture, name: string): StandardMaterial => { const m = new StandardMaterial(name, scene); m.disableLighting = true; m.emissiveTexture = t; m.diffuseColor = Color3.Black(); m.specularColor = Color3.Black(); m.fogEnabled = false; return m; };
+    this.still = new DynamicTexture('dials', { width: 1024, height: 768 }, scene, true); this.tex = new DynamicTexture('dash', { width: 512, height: 256 }, scene, true);
+    faces(this.still.getContext() as unknown as CanvasRenderingContext2D); this.still.update(true); this.still.anisotropicFilteringLevel = this.tex.anisotropicFilteringLevel = 8;
+    this.mats = [glow(this.still, 'dials'), glow(this.tex, 'dash')];
+    const sheet = (name: string, mat: StandardMaterial, W: number, H: number, quads: { x: number; y: number; z: number; w: number; h: number; lean: number; yaw?: number; at: [number, number, number, number]; round?: boolean }[]): void => {
+      const P: number[] = [], U: number[] = [], I: number[] = [], N: number[] = [];
+      for (const q of quads) {
+        const put = (a: number, b: number): number => { const s = sin(q.yaw ?? 0), c = cos(q.yaw ?? 0), u = a * q.w, v = b * q.h, z = v * sin(q.lean); P.push(q.x + u * c + z * s, q.y + v * cos(q.lean), q.z - u * s + z * c); N.push(0, 0, -1); U.push((q.at[0] + (a + 0.5) * q.at[2]) / W, 1 - (q.at[1] + (0.5 - b) * q.at[3]) / H); return P.length / 3 - 1; };
+        if (q.round) { const m = put(0, 0), ring = Array.from({ length: 33 }, (_, i) => put(sin((i / 32) * 2 * PI) / 2, cos((i / 32) * 2 * PI) / 2)); for (let i = 0; i < 32; i++) I.push(m, ring[i], ring[i + 1]); }
+        else { const a = put(-0.5, -0.5), b = put(-0.5, 0.5), c = put(0.5, 0.5), d = put(0.5, -0.5); I.push(a, b, c, a, c, d); }
+      }
+      const m = toMesh(name, scene, P, N, null, I, U); m.material = mat; m.parent = root; m.applyFog = false; this.meshes.push(m);
+    };
+    const Z = 0.594;
+    sheet('dials', this.mats[0], 1024, 768, DIALS.map((d) => ({ x: x + d.dx, y: d.y, z: Z, w: d.r * 2, h: d.r * 2, lean: LEAN, at: [d.at[0], d.at[1], d.at[2], d.at[2]] as [number, number, number, number], round: true })));
+    sheet('dash', this.mats[1], 512, 256, [
+      { x: x - 0.127, y: 1.1425, z: 0.612, w: 0.13, h: 0.0125, lean: LEAN, at: [0, 0, 512, 48] }, { x, y: 0.988, z: 0.575, w: 0.13, h: 0.0145, lean: LEAN, at: [0, 48, 512, 56] },
+      { x: x + 0.345, y: 1.205, z: 0.62, w: 0.168, h: 0.1, lean: 0.2, yaw: -0.42, at: [0, 104, 256, 152] },
+    ]);
+    // Rims, needles, and the case of the screen.
+    const c = new Forge();
+    for (const d of DIALS) for (let i = 0; i < 32; i++) { const a = (i / 32) * 2 * PI, b = ((i + 1) / 32) * 2 * PI, p = (t: number, r: number, o: number): [number, number, number] => [x + d.dx + sin(t) * r, d.y + cos(t) * r * cos(LEAN) + o * sin(LEAN), Z + cos(t) * r * sin(LEAN) - o * cos(LEAN)]; c.quad(p(a, d.r, 0.0005), p(b, d.r, 0.0005), p(b, d.r + 0.003, 0.007), p(a, d.r + 0.003, 0.007), [0.5, 0.5, 0.5], 0, [-sin(a), -cos(a), -1]); c.quad(p(a, d.r + 0.003, 0.007), p(b, d.r + 0.003, 0.007), p(b, d.r + 0.007, 0), p(a, d.r + 0.007, 0), [0.3, 0.3, 0.31], 0, [sin(a), cos(a), -1]); }
+    const s2 = new Forge(); s2.box([0, 0, 0.0145], [0.19, 0.12, 0.026], DARK, 0, 0.2, 0.3); for (const e of [-1, 1]) for (const f of [-1, 1]) s2.tube([e * 0.089, f * 0.054, 0.004 + f * 0.011], [e * 0.089, f * 0.054, -0.0005 + f * 0.011], 0.0035, 0.0035, 6, [0.5, 0.5, 0.5]); s2.tube([0, -0.05, 0.03], [0, -0.1, 0.07], 0.012, 0.016, 8, DARK);
+    const rim = c.mesh(stage, 'rims', root), box = s2.mesh(stage, 'screen-case', root); box.position.set(x + 0.345, 1.205, 0.62); box.rotationQuaternion = Quaternion.RotationYawPitchRoll(-0.42, 0, 0); this.meshes.push(rim, box);
+    for (const d of DIALS) {
+      const n = new Forge(), r = d.r; n.tri([-r * 0.035, -r * 0.18, 0], [r * 0.035, -r * 0.18, 0], [r * 0.012, r * 0.82, 0], [1, 0.45, 0.1], 0, [0, 0, -1]); n.tri([-r * 0.035, -r * 0.18, 0], [r * 0.012, r * 0.82, 0], [-r * 0.012, r * 0.82, 0], [1, 0.45, 0.1], 0, [0, 0, -1]); n.tube([0, 0, 0.002], [0, 0, -0.003], r * 0.13, r * 0.1, 12, DARK);
+      const k = n.mesh(stage, `needle-${d.name}`, root); k.position.set(x + d.dx, d.y + 0.003 * sin(LEAN), Z - 0.004); this.needles.push({ mesh: k, show: SHOWN[d.name], at: 0 }); this.meshes.push(k);
+    }
+    for (const k of this.meshes) { stage.shadows.removeShadowCaster(k); k.receiveShadows = k === rim || k === box; }
+  }
+  set visible(on: boolean) { for (const m of this.meshes) if (m.isEnabled() !== on) m.setEnabled(on); }
+  update(r: Reading, dt: number, night: number): void {
+    this.blink = (this.blink + dt) % 0.24;
+    for (const n of this.needles) { n.at += (max(-0.02, min(1.03, n.show(r))) - n.at) * min(1, dt * 14); n.mesh.rotationQuaternion = Quaternion.RotationYawPitchRollToRef(0, LEAN, -(-A + 2 * A * n.at), n.mesh.rotationQuaternion!); }
+    const past = (r.rpm - (TRUCK.light - 900)) / 900, leds = r.rpm > TRUCK.light ? (this.blink < 0.12 ? 10 : 0) : max(0, min(9, Math.ceil(past * 9))), lamps = [r.stall, r.oil < 0.3 || r.sump > 0.66, r.temp > 108, r.wear > 0.5, r.hand];
+    const key = `${leds}${lamps}${r.gear}${r.km.toFixed(1)}${[r.engine, 1 - r.hull, r.radiator, r.sump, r.wear, r.tank, r.flat[0], r.flat[1], r.flat[2], r.flat[3], r.bent[0] * 4, r.bent[1] * 4].map(state)}${r.fuel < 0.13}`;
+    this.mats[0].emissiveColor.setAll(0.82 - 0.2 * night); this.mats[1].emissiveColor.setAll(1 - 0.15 * night);
+    if (key === this.key) return;
+    this.key = key; live(this.tex.getContext() as unknown as CanvasRenderingContext2D, r, leds, lamps); this.tex.update(true);
+  }
+  dispose(): void { this.tex.dispose(); this.still.dispose(); for (const m of this.mats) m.dispose(); }
+}

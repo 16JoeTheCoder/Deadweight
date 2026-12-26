@@ -318,6 +318,8 @@ function drain(s: PlayerState, env: PlayerEnv): void {
 function sit(s: PlayerState, c: Cmd, pressed: number, env: PlayerEnv): void {
   bleed(s, env); drain(s, env);
   const r = env.ride(s), off = machine(env.team) && (isDown(s) || !(s.mask & LimbBit.HEAD));
+  // Seen from outside or not, a rider shoots from the seat.
+  s.cam = 0;
   s.rope = Rope.IDLE; s.recalling = 0; s.magHeld = -1; s.cover = s.peek = s.lean = s.cgt = s.cup = s.crouched = 0; s.grounded = 1; s.faceYaw = s.yaw;
   if (r) {
     const p = PLACES[r.place];

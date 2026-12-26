@@ -2,6 +2,7 @@
 // The road always leads towards +Z, so chunks lie in a row and never overlap. No engine trigonometry: every browser gets the same numbers.
 import { CHUNK } from '../frame.ts';
 import type { Brush } from '../collide.ts';
+import { furnish } from './roadside.ts';
 
 /** Metres between ground points, points along a chunk, and half its width in metres. */
 export const CELL = 4, ROWS = CHUNK / CELL, HALF = 448, COLS = (2 * HALF) / CELL;
@@ -44,9 +45,11 @@ export class Highway {
   height(x: number, z: number): number { return this.lie(x, z, this.off(x, z), this.y(z)); }
   surface(x: number, z: number, off: number): number {
     if (off < 12) return off < LANE + 1 ? Surface.ROAD : Surface.GRAVEL;
-    const wild = sheet(this.seed ^ 8, x / 38, z / 38);
+    const wild = this.wild(x, z);
     return wild > 0.45 ? Surface.GRAVEL : wild < -0.62 ? Surface.ROCK : Surface.SAND;
   }
+  /** Patches of the land: gravel at the top, bare rock at the bottom, sand between. -1 to 1. */
+  wild(x: number, z: number): number { return sheet(this.seed ^ 8, x / 38, z / 38); }
   lie(x: number, z: number, off: number, road: number): number {
     const s = this.seed, k = ramp(off, SHOULDER, 90);
     // The tarmac lies a hand above the shoulder and drains to a shallow ditch.
@@ -79,7 +82,9 @@ export class Mason {
         if (j < ROWS && i < COLS) c.kind[j * COLS + i] = road.surface(x + CELL / 2, zz, Math.abs(x + CELL / 2 - mid2) * k2);
       }
     }
-    return this.row > ROWS;
+    if (this.row <= ROWS) return false;
+    c.brushes = furnish(road, c.index, c.cx);
+    return true;
   }
 }
 /** One piece of the road. Its coordinates run from the middle of its band (x) and its near edge (z). */
