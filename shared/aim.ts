@@ -2,7 +2,7 @@
 import { LIMB_COUNT, LimbBit } from './contracts.ts';
 import { newTrace, type Collider } from './collide.ts';
 import { lerp, segSeg } from './math.ts';
-import { CAPS, newCapsules, poseCapsules } from './poses.ts';
+import { CAPS, eyeX, eyeZ, newCapsules, poseCapsules } from './poses.ts';
 import type { PlayerState } from './player.ts';
 import { AIM } from './tuning.ts';
 
@@ -11,10 +11,11 @@ export interface Target {
   id: number; foe: boolean; mass: number;
   x: number; y: number; z: number; vx: number; vy: number; vz: number;
   yaw: number; pitch: number; move: number; height: number; mask: number;
+  cover: number; peek: number; lean: number;
 }
 /** Reused list: only the first `n` entries count. */
 export class Targets {
-  readonly list: Target[] = Array.from({ length: 64 }, () => ({ id: 0, foe: false, mass: 90, x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, yaw: 0, pitch: 0, move: 0, height: 1.9, mask: 0 }));
+  readonly list: Target[] = Array.from({ length: 64 }, () => ({ id: 0, foe: false, mass: 90, x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, yaw: 0, pitch: 0, move: 0, height: 1.9, mask: 0, cover: 0, peek: 0, lean: 0 }));
   n = 0;
   find(id: number): Target | null {
     for (let i = 0; i < this.n; i++) if (this.list[i].id === id) return this.list[i];
@@ -65,7 +66,7 @@ const cam: CamPose = { x: 0, y: 0, z: 0 };
 
 export function solveAim(s: PlayerState, yaw: number, pitch: number, col: Collider, seen: Targets, out: Aim): Aim {
   const cp = Math.cos(pitch), fx = Math.sin(yaw) * cp, fy = -Math.sin(pitch), fz = Math.cos(yaw) * cp;
-  const ex = s.x, ey = s.y + s.eye, ez = s.z;
+  const ex = eyeX(s), ey = s.y + s.eye, ez = eyeZ(s);
   let ox = ex, oy = ey, oz = ez;
   if (s.cam > 0) {
     shoulder(col, ex, ey, ez, yaw, pitch, s.cam, s.ads, cam);
@@ -92,7 +93,7 @@ export function solveAim(s: PlayerState, yaw: number, pitch: number, col: Collid
 
 /** What a round from the eye really meets on its way to `aim`: 1 when the line is free. Writes the point to `out`. */
 export function lineOfFire(s: PlayerState, aim: Aim, col: Collider, seen: Targets, out: CamPose): number {
-  const ex = s.x, ey = s.y + s.eye, ez = s.z, dx = aim.x - ex, dy = aim.y - ey, dz = aim.z - ez;
+  const ex = eyeX(s), ey = s.y + s.eye, ez = eyeZ(s), dx = aim.x - ex, dy = aim.y - ey, dz = aim.z - ez;
   let t = col.sweep(ex, ey, ez, dx, dy, dz, 0, 0, tr).t;
   for (let i = 0; i < seen.n; i++) t = castBody(seen.list[i], ex, ey, ez, dx, dy, dz, t);
   out.x = ex + dx * t; out.y = ey + dy * t; out.z = ez + dz * t;

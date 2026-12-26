@@ -32,20 +32,69 @@ export const PARENT_LIMB: Record<number, number> = {
   [LimbBit.PLATE_ARM_R]: LimbBit.ARM_R,
 };
 
-export const Move = { GROUND: 0, AIR: 1, SLIDE: 2, WALLRUN: 3, MANTLE: 4 } as const;
-export const MOVE_NAMES = ['GROUND', 'AIR', 'SLIDE', 'WALLRUN', 'MANTLE'] as const;
+/** Teams: 0 the robots, 4 the people who fight beside them, everyone else for themselves. */
+export const FIRETEAM = 4;
+/** A second crew of machines, hostile to the first. */
+export const ROGUES = 5;
+export const machine = (team: number): boolean => team === 0 || team === ROGUES;
+export const allied = (a: number, b: number): boolean => a === b || (a === 0 && b === FIRETEAM) || (a === FIRETEAM && b === 0);
+
+export const Move = { GROUND: 0, AIR: 1, SLIDE: 2, WALLRUN: 3, MANTLE: 4, /** A live head rolling on its own. */ HEAD: 5, /** On someone's back or in their bag; the server places it. */ CARRIED: 6 } as const;
+export const MOVE_NAMES = ['GROUND', 'AIR', 'SLIDE', 'WALLRUN', 'MANTLE', 'HEAD', 'CARRIED'] as const;
 
 export const Btn = {
   JUMP: 1, SPRINT: 2, SLIDE: 4, FIRE: 8, ADS: 16, RELOAD: 32, GRAPPLE: 64, MAGNET: 128, KICK: 256,
   /** View state, not a key: the player is looking through the shoulder camera. */
   THIRD: 512,
+  /** Interact: a tap or a hold. */
+  USE: 1024,
 } as const;
 
 /** HOOKED: biting an enemy, either about to tear a limb off or waiting to see whether E stays held. */
 export const Rope = { IDLE: 0, FLYING: 1, ATTACHED: 2, HOOKED: 3 } as const;
 
+/** Part upgrades. Each sits on one part and is lost with it. */
+export const Upgrade = { SHIELD: 1, OPTICS: 2, ACTUATORS: 4 } as const;
+/** The same number also says that the gun's laser and light are switched off. */
+export const DARK = 8;
+/** And that the gun arm stands guard somewhere. */
+export const SENTRY_OUT = 16;
+/** What sets a special enemy apart, in the same number. */
+export const Kit = { HUNTER: 32, JAMMER: 64, ROCKET: 128 } as const;
+/** The upgrade that sits on a part. */
+export const upgradeOn = (bit: number): number => (bit === LimbBit.ARM_L ? Upgrade.SHIELD : bit === LimbBit.HEAD ? Upgrade.OPTICS : bit === LimbBit.LEG_R ? Upgrade.ACTUATORS : 0);
+
+/** What interact would do, as the server sees it: kind, then a body (or camera) at bit 4, then a limb's index at bit 10. */
+export const Use = { NONE: 0, HEAD: 1, BODY: 2, WAKE: 3, PLUG: 4, LEND: 5, CAMERA: 6, LEAVE: 7, DROP: 8 } as const;
+export const useOf = (kind: number, id: number, limb = 0): number => kind | (id << 4) | (limb << 10);
+
+export const PartMode = {
+  REST: 0, LOOSE: 1, RECALL: 2, GRAB: 3, FLIGHT: 4,
+  /** A gun arm standing guard; a head bowled out to scout. */
+  SENTRY: 5, THROWN: 6,
+  /** On a scrap hunter's back. */
+  HAULED: 7,
+} as const;
+
+/** Whose limb a body wears at LimbBit index `i` (0 to 5). */
+export interface Worn { foreign: number; from0: number; from1: number }
+export const originOf = (w: Worn, i: number, self: number): number => (w.foreign & (1 << i) ? ((i < 3 ? w.from0 : w.from1) >>> ((i % 3) * 8)) & 255 : self);
+export function setOrigin(w: Worn, i: number, id: number, self: number): void {
+  const at = (i % 3) * 8, v = id === self ? 0 : id;
+  if (i < 3) w.from0 = ((w.from0 & ~(255 << at)) | (v << at)) >>> 0; else w.from1 = ((w.from1 & ~(255 << at)) | (v << at)) >>> 0;
+  w.foreign = id === self ? w.foreign & ~(1 << i) : w.foreign | (1 << i);
+}
+
 /** What the hands are doing while `reloadT` runs. Each kind has small seeded variations, added to these. */
 export const Act = { NONE: 0, TACTICAL: 1, EMPTY: 4, CLEAR: 7 } as const;
+
+/** Discrete requests, applied exactly once. `opArg` picks the unit group for orders. Not `Act`: that is the reload kind. */
+export const Op = {
+  NONE: 0, INTERACT: 1, DROP: 2, LEND_ARM_L: 3, LEND_ARM_R: 4, LEND_LEG_L: 5, LEND_LEG_R: 6,
+  EMOTE_1: 7, EMOTE_2: 8, EMOTE_3: 9, EMOTE_4: 10, PING: 11, REBUILD: 12, THROW_HEAD: 13, SENTRY: 14, TAKE_OVER: 15, LIGHT: 16, GIVE_UP: 17,
+  ORDER_MOVE: 20, ORDER_HOLD: 21, ORDER_FOLLOW: 22, ORDER_COVER: 23, ORDER_SUPPRESS: 24, ORDER_FLANK: 25,
+  ORDER_BREACH: 26, ORDER_GRAPPLE: 27, ORDER_REGROUP: 28, ORDER_RECOVER: 29,
+} as const;
 
 /** One tick of player intent. Angles are already quantised by `quantiseCmd`, so client and server agree. */
 export interface Cmd {
@@ -57,6 +106,9 @@ export interface Cmd {
   buttons: number;
   /** Wanted weapon slot 0..2. */
   slot: number;
+  /** One of `Op`, and its argument (0 to 255). Brains must clear it after each step. */
+  op: number;
+  opArg: number;
   /** Server tick the client was looking at (remote players are drawn in the past). */
   viewTick: number;
 }
@@ -68,9 +120,18 @@ export const Ev = {
   /** A round stuck, the barrel cooked itself shut, a reload or clearing was broken off. */
   JAM: 16, OVERHEAT: 17, CANCEL: 18,
   HIT: 19, SEVER: 20, DOCK: 21, DEATH: 22, SPAWN: 23, TAP: 24, TEAR: 25,
+  /** Made whole at a locker; a machine ran dry and stopped. */
+  REPAIR: 26, DOWN: 27,
+  /** Someone calls out (`bits` is a `Bark`); the state of the mode changed (see shared/skirmish.ts). */
+  BARK: 28, MODE: 29,
+  /** A head left its ruined body; somebody or some place was pointed out; picked up or put down; a limb changed hands; started again; a sentry fired (as FIRE). */
+  POP: 30, MARK: 31, CARRY: 32, LEND: 33, WAKE: 34, SHOT: 35,
+  /** A rocket leaves (`other` is its number) and bursts; a limb is stolen (`value` 1) or gone for good (0); a gesture; new gear. */
+  ROCKET: 36, BLAST: 37, HAUL: 38, EMOTE: 39, UPGRADE: 40,
 } as const;
-/** Events up to this one come from predicted code, so the owning client already played them. */
-export const LAST_PREDICTED_EVENT = Ev.CANCEL;
+/** Event types raised by predicted code: the owning client has already played them. */
+export const PREDICTED = new Uint8Array(256);
+for (const t of [Ev.JUMP, Ev.LAND, Ev.STEP, Ev.SLIDE, Ev.WALL, Ev.MANTLE, Ev.ROPE_FIRE, Ev.ROPE_HIT, Ev.ROPE_END, Ev.FIRE, Ev.DRY, Ev.RELOAD, Ev.RELOADED, Ev.SWITCH, Ev.KICK, Ev.JAM, Ev.OVERHEAT, Ev.CANCEL]) PREDICTED[t] = 1;
 
 /** Flat so a pool of them never allocates. Meaning of a/b/n/x.. depends on the type. */
 export interface GameEvent {

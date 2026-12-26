@@ -1,0 +1,202 @@
+// One running game on the server side: level, world, host and the control messages a menu or a test may send.
+// The browser runs it in a worker (client/src/host.worker.ts); Node tests run it directly.
+import { standing } from './arsenal.ts';
+import { Skirmish } from './skirmish.ts';
+import { LIMB_NAMES, LimbBit, Move, Op } from './contracts.ts';
+import type { Level } from './collide.ts';
+import { COMPOUND } from './compound.ts';
+import { YARD } from './yard.ts';
+import { Loopback, ServerHost } from './net.ts';
+import type { Rules } from './player.ts';
+import { DT, TICK_HZ, TUNING } from './tuning.ts';
+import { Brains, World, type Player } from './world.ts';
+
+export type Mode = 'range' | 'yard' | 'sandbox' | 'skirmish';
+export const MODES: readonly Mode[] = ['range', 'yard', 'sandbox', 'skirmish'];
+export type DummyKind = 'still' | 'walking' | 'armoured' | 'friend';
+export const levelOf = (mode: Mode): Level => (mode === 'yard' ? YARD : COMPOUND);
+
+export interface MatchOptions {
+  mode: Mode; rttMs: number; lossPct: number;
+  /** Load-test bodies, instead of the mode's own. */
+  bots: number;
+  seed?: number;
+  /** Skirmish: begin at this wave. */
+  wave?: number;
+  rules: Partial<Rules>;
+  /** Numbers of `TUNING` that differ from the shipped ones. */
+  tuning: Record<string, Record<string, number>>;
+}
+/** What the page may ask of a running match, besides sending commands. */
+export type Control =
+  | { k: 'rules'; rules: Partial<Rules> }
+  | { k: 'respawn' } | { k: 'reset' } | { k: 'clear' }
+  | { k: 'dummy'; kind: DummyKind; x: number; y: number; z: number; yaw: number }
+  | { k: 'sever'; id: number; bit: number } | { k: 'hurt'; bit: number; amount: number }
+  | { k: 'teleport'; x: number; y: number; z: number }
+  | { k: 'net'; rttMs: number; lossPct: number }
+  | { k: 'tune'; group: string; key: string; value: number };
+
+const round = (n: number) => +n.toFixed(3);
+/** Load-test bodies never run dry or die. */
+const endless = (p: Player, w: World): void => { p.s.ammo0 = 30; w.restore(p); Brains.busy(p, w); };
+
+export class Match {
+  readonly world: World;
+  readonly host: ServerHost;
+  /** Fakes delay and loss; with none it is the direct connection. */
+  readonly link: Loopback;
+  readonly mode: Mode;
+  now = 0;
+  readonly skirmish: Skirmish | null = null;
+
+  constructor(o: MatchOptions) {
+    this.mode = o.mode;
+    for (const [g, values] of Object.entries(o.tuning)) for (const [k, v] of Object.entries(values)) tune(g, k, v);
+    const level = levelOf(o.mode), w = this.world = new World(level);
+    Object.assign(w.rules, o.rules);
+    this.host = new ServerHost(w);
+    this.link = new Loopback(o.rttMs / 2000, o.lossPct / 100);
+    this.host.join(this.link.server, 0, level.spawn);
+    if (o.bots) for (let i = 0; i < o.bots; i++) w.add(i % 2 ? 1 : 2, { x: -8 + (i % 8) * 2.6, y: 0, z: -7 + (i % 3) * 3 + (i >> 3) * 5, yaw: 0 }, endless);
+    else if (o.mode === 'skirmish') { this.skirmish = new Skirmish(w, this.host.clients[0].player, o.seed ?? 1); this.skirmish.wave = Math.max(0, Math.min(4, (o.wave ?? 1) - 1)); w.onOp = this.orders(w.onOp!); }
+    else if (o.mode !== 'sandbox') level.dummies.forEach((d, i) => w.add(1, d, Brains.dummy(i === 2), true));
+  }
+
+  /** Orders go to the squads; taking over another body goes through the host. */
+  private orders(next: NonNullable<World['onOp']>): NonNullable<World['onOp']> {
+    return (p, op, arg) => { if (op === Op.TAKE_OVER) this.takeOver(p); else next(p, op, arg); };
+  }
+  /** The next living machine becomes the player's; the old body gets its mind when it returns. */
+  private takeOver(p: Player): void {
+    const c = this.host.clients.find((q) => q.player === p), sk = this.skirmish;
+    if (!c || !sk || (p.s.alive && p.s.move !== Move.HEAD)) return;
+    const q = sk.squads[0], m = q.minds.find((n) => standing(n.p));
+    if (!m) return;
+    q.drop(m.p.id);
+    this.host.possess(c, m.p);
+    q.add(p, sk.nav, 0.85).leash = 9;
+    q.followed = sk.squads[1].followed = m.p;
+  }
+
+  tick(): void {
+    this.skirmish?.tick();
+    this.host.tick(this.now);
+    this.now += DT;
+  }
+
+  control(m: Control): void {
+    const w = this.world, me = this.host.clients[0].player;
+    switch (m.k) {
+      case 'rules': Object.assign(w.rules, m.rules); break;
+      case 'respawn': if (w.autoRespawn) w.respawn(me); break;
+      case 'reset': for (const p of w.players) w.respawn(p); break;
+      case 'clear': for (const p of [...w.players]) if (p !== me) w.remove(p.id); break;
+      case 'dummy': {
+        if (w.players.length > 24) break;
+        // A friend: a machine that stands there, to lend to, carry and start again.
+        const p = m.kind === 'friend' ? w.add(0, { x: m.x, y: m.y, z: m.z, yaw: m.yaw }, Brains.still) : w.add(1, { x: m.x, y: m.y, z: m.z, yaw: m.yaw }, Brains.dummy(m.kind === 'walking'), true);
+        if (m.kind === 'armoured') { p.tough = 2; p.armour = 5; p.mass = 150; w.respawn(p); }
+        break;
+      }
+      case 'sever': { const p = w.byId(m.id < 0 ? me.id : m.id); if (p) w.sever(p, m.bit); break; }
+      case 'hurt': w.damage(me, me.id, m.bit, m.amount, me.s.x, me.s.y + 1.3, me.s.z, 0, 0, -1, 0); break;
+      case 'teleport': Object.assign(me.s, { x: m.x, y: m.y, z: m.z, vx: 0, vy: 0, vz: 0, move: me.s.move >= Move.HEAD ? me.s.move : Move.GROUND, grounded: 0, rope: 0 }); break;
+      case 'net': this.link.latency = m.rttMs / 2000; this.link.loss = m.lossPct / 100; break;
+      case 'tune': tune(m.group, m.key, m.value); break;
+    }
+  }
+
+  /** The truth about everyone, for tests. */
+  report() {
+    return {
+      minds: this.skirmish?.squads.flatMap((q) => q.minds.map((m) => m.plan())) ?? [],
+      tick: this.world.tick, seconds: round(this.world.tick / TICK_HZ),
+      bodies: this.world.players.map((p) => ({
+        id: p.id, team: p.team, pos: [p.s.x, p.s.y, p.s.z].map(round), move: p.s.move, fluid: round(p.s.fluid), parts: p.s.parts, integrity: Array.from(p.integrity, (n) => Math.round(n)), cover: p.s.cover, peek: round(p.s.peek), alive: !!p.s.alive,
+        missing: LIMB_NAMES.filter((n) => !(p.s.mask & LimbBit[n])),
+      })),
+    };
+  }
+}
+export type Report = ReturnType<Match['report']>;
+
+export function tune(group: string, key: string, value: number): void {
+  const g = (TUNING as unknown as Record<string, Record<string, number>>)[group];
+  if (g && typeof g[key] === 'number' && Number.isFinite(value)) g[key] = value;
+}
+
+// ---------------------------------------------------------------- the clock and the wire between page and worker
+
+/** Page to worker. `gen` numbers the matches, so nothing from an old one is mixed into the next. */
+export type ToHost =
+  | { t: 'start'; gen: number; options: MatchOptions }
+  | { t: 'cmd'; gen: number; data: ArrayBuffer; n: number; back: ArrayBuffer[] }
+  | { t: 'control'; m: Control }
+  | { t: 'pause'; on: boolean }
+  | { t: 'step'; id: number }
+  | { t: 'report'; id: number };
+export type FromHost =
+  | { t: 'snap'; gen: number; data: ArrayBuffer; n: number; back: ArrayBuffer[] }
+  | { t: 'reply'; id: number; report: Report }
+  | { t: 'perf'; ms: number; worst: number };
+
+export const WIRE = 2048;
+/** Drives a match at a fixed 60 Hz from any clock, and carries packets through `post`. Needs no browser. */
+export class HostLoop {
+  match: Match | null = null;
+  paused = true;
+  private gen = 0;
+  private last = -1;
+  private owed = 0;
+  private readonly spare: ArrayBuffer[] = [];
+  private readonly post: (m: FromHost, transfer: ArrayBuffer[]) => void;
+  private readonly clock: () => number;
+  private readonly times = new Float64Array(120);
+  private timed = 0;
+  /** `clock` in milliseconds. */
+  constructor(post: (m: FromHost, transfer: ArrayBuffer[]) => void, clock: () => number) { this.post = post; this.clock = clock; }
+
+  receive(m: ToHost): void {
+    switch (m.t) {
+      case 'start':
+        this.match = new Match(m.options);
+        this.gen = m.gen;
+        this.owed = 0;
+        // So there is something to draw behind a menu.
+        for (let i = 0; i < 4; i++) this.tick();
+        break;
+      case 'cmd':
+        if (m.gen === this.gen) this.match?.link.client.send(new Uint8Array(m.data, 0, m.n));
+        this.spare.push(m.data, ...m.back);
+        break;
+      case 'control': this.match?.control(m.m); break;
+      case 'pause': this.paused = m.on; this.last = -1; break;
+      case 'step': this.tick(); this.post({ t: 'reply', id: m.id, report: this.match!.report() }, []); break;
+      case 'report': if (this.match) this.post({ t: 'reply', id: m.id, report: this.match.report() }, []); break;
+    }
+  }
+
+  /** Call often. Runs however many ticks are due, at most five at once. */
+  wake(): void {
+    const now = this.clock();
+    if (this.paused || !this.match || this.last < 0) { this.last = now; return; }
+    this.owed = Math.min(this.owed + (now - this.last) / 1000, DT * 5);
+    this.last = now;
+    while (this.owed >= DT) { this.owed -= DT; this.tick(); }
+  }
+
+  private tick(): void {
+    const m = this.match!, t0 = this.clock();
+    m.tick();
+    this.times[this.timed++ % 120] = this.clock() - t0;
+    for (let d = m.link.client.receive(m.now); d; d = m.link.client.receive(m.now)) {
+      const data = this.spare.pop() ?? new ArrayBuffer(WIRE);
+      new Uint8Array(data).set(d);
+      // The page sends twice as often as it hears back, so its buffers go home in pairs.
+      const back = this.spare.length > 4 ? this.spare.splice(0, 2) : [];
+      this.post({ t: 'snap', gen: this.gen, data, n: d.length, back }, [data, ...back]);
+    }
+    if (this.timed % 60 === 0) { const s = Array.from(this.times).sort((a, b) => a - b); this.post({ t: 'perf', ms: s[60], worst: s[118] }, []); }
+  }
+}

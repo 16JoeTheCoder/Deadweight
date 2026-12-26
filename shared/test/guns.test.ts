@@ -2,7 +2,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { box, type Level } from '../collide.ts';
-import { Act, Btn, LimbBit } from '../contracts.ts';
+import { Act, Btn, Ev, LimbBit } from '../contracts.ts';
+import { STOCK_LOADOUT, loadout } from '../gunsmith.ts';
 import { ammoOf, heatOf } from '../player.ts';
 import { DT, GUN, WEAPONS } from '../tuning.ts';
 import { World, newCmd } from '../world.ts';
@@ -99,4 +100,42 @@ test('the run holds the gun up; firing waits a moment for it to come down', () =
   assert.ok(n * DT > 0.12 && n * DT < 0.3, `${n * DT}`);
   const g = rig(); g.c.mz = 1; g.c.slot = 2; g.run(60); g.run(60, Btn.SPRINT); g.run(1, Btn.FIRE | Btn.SPRINT); g.run(20, Btn.SPRINT);
   assert.equal(g.s.ammo2, 14, 'a single click still fires once the gun is down');
+});
+
+test('a click made while loading an empty gun fires once when the reload is done', () => {
+  for (const slot of [0, 2]) {
+    const w = new World({ brushes: [box('sand', 0, -0.5, 0, 200, 1, 200)], anchors: [], spawn: { x: 0, y: 0, z: 0, yaw: 0 }, dummies: [] });
+    const p = w.add(0, w.level.spawn), c = newCmd(), s = p.s;
+    const run = (n: number) => { for (let i = 0; i < n; i++) { w.stepPlayer(p, c, 0); w.step(); } };
+    c.slot = slot;
+    run(60);
+    if (slot) s.ammo2 = 0; else s.ammo0 = 0;
+    run(20);
+    assert.ok(s.reloadT > 0);
+    c.buttons = Btn.FIRE; run(2); c.buttons = 0;
+    const mag = p.guns[slot].mag, shots = () => { let n = 0; for (let i = 0; i < w.eventCount; i++) n += Number(w.events[i % 512].type === Ev.FIRE); return n; };
+    assert.equal(shots(), 0);
+    run(400);
+    assert.equal(shots(), 1);
+    assert.equal(slot ? s.ammo2 : s.ammo0, mag - 1);
+  }
+});
+
+test('with enemies about, other guns wait for a locker or the next spawn', () => {
+  const lv: Level = { ...FLAT, resupply: [{ x: 10, y: 0, z: 0 }] };
+  const other = loadout([STOCK_LOADOUT.codes[1], STOCK_LOADOUT.codes[0], STOCK_LOADOUT.codes[2]])!;
+  const w = new World(lv), p = w.add(0, lv.spawn), before = p.loadout.key;
+  w.freeGuns = false;
+  w.ask(p, other); w.step();
+  assert.equal(p.loadout.key, before);
+  p.s.x = 9; w.step();
+  assert.equal(p.loadout.key, other.key);
+  // And at a spawn.
+  p.s.x = 0; w.ask(p, STOCK_LOADOUT); w.step();
+  assert.equal(p.loadout.key, other.key);
+  w.respawn(p);
+  assert.equal(p.loadout.key, STOCK_LOADOUT.key);
+  // Where nobody fights it is immediate.
+  w.freeGuns = true; w.ask(p, other);
+  assert.equal(p.loadout.key, other.key);
 });

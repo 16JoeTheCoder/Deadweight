@@ -6,7 +6,7 @@ import { MOVE, WEAPONS } from '@shared/tuning';
 import { ACTION_LIST, settings, type Action } from './settings';
 
 const HOLD: Partial<Record<Action, number>> = {
-  jump: Btn.JUMP, sprint: Btn.SPRINT, slide: Btn.SLIDE, grapple: Btn.GRAPPLE, magnet: Btn.MAGNET, kick: Btn.KICK, reload: Btn.RELOAD, fire: Btn.FIRE, aim: Btn.ADS,
+  jump: Btn.JUMP, sprint: Btn.SPRINT, slide: Btn.SLIDE, grapple: Btn.GRAPPLE, magnet: Btn.MAGNET, kick: Btn.KICK, reload: Btn.RELOAD, fire: Btn.FIRE, aim: Btn.ADS, interact: Btn.USE,
 };
 const LOOK = 0.0022;
 
@@ -26,6 +26,9 @@ export class Input {
   /** The browser released the mouse (Esc). */
   onRelease = (): void => {};
   readonly canvas: HTMLCanvasElement;
+  /** While set, the mouse moves this instead of the view (the command wheel). */
+  onMove: ((dx: number, dy: number) => void) | null = null;
+  onLetGo: (a: Action) => void = () => {};
   private readonly down = new Set<Action>();
   /** Buttons tapped since the last tick, so quick presses are never lost. */
   private tapped = 0;
@@ -45,7 +48,9 @@ export class Input {
     });
     window.addEventListener('mouseup', (e) => { this.release(`Mouse${e.button}`); this.dragging = false; });
     window.addEventListener('mousemove', (e) => {
-      if (!this.active || (document.pointerLockElement !== canvas && !this.dragging)) return;
+      if (!this.active) return;
+      if (this.onMove) { this.onMove(e.movementX, e.movementY); return; }
+      if (document.pointerLockElement !== canvas && !this.dragging) return;
       const k = LOOK * settings.sensitivity * this.zoom;
       this.yaw += e.movementX * k;
       this.pitch = clamp(this.pitch + e.movementY * k, -MOVE.pitchLimit, MOVE.pitchLimit);
@@ -64,20 +69,25 @@ export class Input {
   }
   /** Some embedded pages refuse the lock; dragging still turns the view there. */
   lock(): void { try { void Promise.resolve(this.canvas.requestPointerLock()).catch(() => undefined); } catch { /* not supported */ } }
-  clear(): void { this.down.clear(); this.tapped = 0; }
+  clear(): void { if (this.down.has('command')) this.onLetGo('command'); this.down.clear(); this.tapped = 0; this.ops.length = 0; }
 
   private press(code: string): void {
     for (const a of ACTION_LIST) {
       if (settings.binds[a] !== code) continue;
       this.down.add(a);
       this.tapped |= HOLD[a] ?? 0;
-      if (a === 'weapon1' || a === 'weapon2' || a === 'weapon3') this.slot = Number(a[6]) - 1;
-      else if (!HOLD[a]) this.onAction(a);
+      if (a === 'weapon1' || a === 'weapon2' || a === 'weapon3') { if (this.onMove) this.onAction(a); else this.slot = Number(a[6]) - 1; }
+      else if (!HOLD[a] || a === 'interact') this.onAction(a);
     }
   }
-  private release(code: string): void { for (const a of this.down) if (settings.binds[a] === code) this.down.delete(a); }
+  private release(code: string): void { for (const a of this.down) if (settings.binds[a] === code) { this.down.delete(a); this.onLetGo(a); } }
+
+  private readonly ops: number[] = [];
+  /** Ask for something once: sent with the next command. */
+  op(op: number, arg = 0): void { this.ops.push(op, arg); }
 
   fill(c: Cmd): void {
+    c.op = this.ops.shift() ?? 0; c.opArg = this.ops.shift() ?? 0;
     const k = (a: Action) => Number(this.down.has(a));
     c.mx = k('right') - k('left');
     c.mz = k('forward') - k('back');
@@ -86,6 +96,7 @@ export class Input {
     this.tapped = 0;
     c.slot = this.slot;
     if (this.script) {
+      if (this.script.op) { c.op = this.script.op; c.opArg = this.script.opArg ?? 0; this.script = { ...this.script, op: 0 }; }
       const { yaw, pitch, slot } = this.script;
       if (yaw !== undefined) this.yaw = yaw;
       if (pitch !== undefined) this.pitch = pitch;

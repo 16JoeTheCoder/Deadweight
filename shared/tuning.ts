@@ -114,15 +114,12 @@ export const GUN = {
 };
 
 export const COMBAT = {
-  health: 100,
   /** Kilograms of an ordinary fighter, robot or human. */
   bodyMass: 90,
-  /** Fraction of limb damage that also hurts health. */
-  limbHealth: 0.35,
   headMultiplier: 3,
   respawn: 3,
-  /** Hit points of each part, in LimbBit order. The torso never comes off. */
-  integrity: [80, 1e9, 70, 70, 85, 85, 45, 45, 90, 90, 40, 40],
+  /** Hit points of each part, in LimbBit order. The torso never comes off: at nothing left, the body is finished. */
+  integrity: [100, 100, 70, 70, 85, 85, 45, 45, 90, 90, 40, 40],
   /** Mass of each part, in LimbBit order (kg). */
   mass: [7, 40, 12, 12, 18, 18, 3, 3, 5, 5, 2, 2],
   kick: {
@@ -137,6 +134,37 @@ export const COMBAT = {
   stun: 0.35,
   detachSpeed: 3,
 };
+
+/** Wounds. Shares of fluid lost per second: from a lost part, a leaking arm, leg or head, a leaking torso. */
+export const BODY = {
+  robot: { gone: 0.006, limb: 0.004, torso: 0.012 },
+  human: { gone: 0.09, limb: 0.018, torso: 0.03 },
+  /** Below these shares of its strength a part is damaged, then leaks. */
+  damaged: 0.67, leaking: 0.34,
+  /** Fluid below this makes the body weak. */
+  low: 0.4,
+  limp: 0.45, sway: 0.09,
+  /** A part shot off goes back on with this share of its strength. */
+  mended: 0.4,
+  /** Seconds a shut-down machine can wait for help, and seconds at a locker to be made whole. */
+  down: 20, repair: 1.5,
+};
+
+/** A head on its own: size, strength, speeds, how far it sees and how far its radio reaches a camera. */
+export const HEAD = { height: 0.3, eye: 0.24, strength: 45, roll: 1.5, dash: 2.2, hop: 3.2, thrown: 13, sight: 45, radio: 15 };
+/** The interact key: reach, seconds for the slow things, heads in a bag. */
+export const USE = { reach: 2.2, time: 2, heads: 4 };
+/** An arm left on guard. */
+export const SENTRY = { height: 0.6, range: 38, arc: 0.95, turn: 2.4, wobble: 0.03, spread: 0.012, pause: 0.16, strength: 60 };
+/** Upgrades: leaps and sprints with leg actuators, what gets through a forearm shield, kilograms each. */
+export const GEAR = { jump: 1.2, sprint: 1.12, shield: 0.3, mass: 4 };
+/** Special enemies: rocket speed, seconds between two, blast radius and damage; how far a jammer drowns magnets. */
+export const FOES = { rocketSpeed: 26, reload: 8, blast: 4.2, blastDamage: 85, jam: 12 };
+/** Battery used per second: calling parts back, a sentry out, a body on the shoulders, open wounds. */
+export const POWER = { recall: 1.6, sentry: 0.2, carry: 0.35, leak: 25 };
+
+/** Automatic cover: how far beyond the body it is felt, how squarely you face it, heights that must be solid and open. */
+export const COVER = { reach: 0.5, facing: 0.7, top: 1, head: 1.55, width: 0.26, tuck: 0.3, time: 0.18, fire: 0.9, eye: 0.8 };
 
 export const MAGNET = {
   charge: 100,

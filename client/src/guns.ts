@@ -9,8 +9,8 @@ import type { Part } from '@shared/parts';
 import type { MeshData } from './assets';
 import { toMesh } from './stage';
 
-/** Moving groups. Glass only exists on sights you look through. */
-export const GROUPS = ['body', 'mag', 'bolt', 'charge', 'glass'] as const;
+/** Moving groups. Glass only exists on sights you look through; `one` is a whole far gun in a single mesh, shown while nothing on it moves. */
+export const GROUPS = ['body', 'mag', 'bolt', 'charge', 'glass', 'one'] as const;
 export type Group = (typeof GROUPS)[number];
 export interface GunShape { at: GunPoints; full: Partial<Record<Group, Mesh>>; far: Partial<Record<Group, Mesh>> }
 interface Soup { P: number[]; N: number[]; C: number[]; I: number[] }
@@ -70,7 +70,7 @@ export class Armoury {
     walk(b, (p, x, y, z, over) => {
       const g = groupOf(p), model = modelOf(p, b), X = -y / 1000, Y = (z - pz) / 1000, Z = (x - px) / 1000;
       if (seeThrough(p)) { this.add(put(full, g), p.model, X, Y, Z, over, false); this.add(put(full, 'glass'), p.model, X, Y, Z, over, true); } else this.add(put(full, g), model, X, Y, Z, over);
-      if (!FAR_SKIPS.has(p.kind)) this.add(put(far, g === 'mag' ? 'mag' : 'body'), `${model}.far`, X, Y, Z, over);
+      if (!FAR_SKIPS.has(p.kind)) for (const into of [g === 'mag' ? 'mag' : 'body', 'one'] as const) this.add(put(far, into), `${model}.far`, X, Y, Z, over);
     });
     if (bolt) this.add(put(full, 'bolt'), bolt, 0, -pz / 1000, -px / 1000, false);
     const meshes = (s: Partial<Record<Group, Soup>>) => Object.fromEntries(GROUPS.flatMap((g) => { const m = s[g] && this.mesh(`gun-${g}`, s[g]); return m ? [[g, m]] : []; }));

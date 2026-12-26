@@ -1,5 +1,6 @@
 // Player preferences, kept in this browser only.
 import { STOCK_LOADOUT } from '@shared/gunsmith';
+import { mergeBinds } from '@shared/binds';
 import { GRAPPLE } from '@shared/tuning';
 
 export const ACTIONS = {
@@ -8,6 +9,8 @@ export const ACTIONS = {
   fire: ['Fire', 'Mouse0'], aim: ['Aim', 'Mouse2'], reload: ['Reload', 'KeyR'],
   weapon1: ['First gun', 'Digit1'], weapon2: ['Second gun', 'Digit2'], weapon3: ['Sidearm', 'Digit3'],
   grapple: ['Grapple: hold to fly, tap an enemy to spear', 'KeyE'], kick: ['Kick (harder at speed)', 'KeyV'], magnet: ['Limbs: tap to throw, hold to recall', 'KeyF'],
+  interact: ['Interact: pick up, lend, carry, plug in', 'KeyX'], sentry: ['Plant your gun arm, take it back', 'KeyN'], head: ['Throw your head to scout', 'KeyJ'],
+  ping: ['Ping', 'KeyQ'], emote: ['Gesture: high five, salute, wave, shrug', 'KeyZ'], command: ['Command wheel (hold)', 'Tab'], light: ['Laser and light', 'KeyL'],
   camera: ['Switch camera', 'KeyT'], reset: ['Back to start', 'KeyG'], spawn: ['Sandbox: add a dummy', 'KeyB'], help: ['Show controls', 'KeyH'],
 } as const;
 export type Action = keyof typeof ACTIONS;
@@ -22,6 +25,7 @@ const defaults = () => ({
   hurt: true,
   jams: true,
   heat: true,
+  graphics: 'high' as 'high' | 'low',
   grapple: {} as Record<string, number>,
   /** What is carried, and builds saved at the bench: part numbers, see shared/gunsmith.ts. */
   loadout: STOCK_LOADOUT.codes.map((c) => [...c]),
@@ -39,9 +43,10 @@ function load(): Settings {
     const saved = JSON.parse(localStorage.getItem(KEY) ?? '{}');
     for (const k of Object.keys(d) as (keyof Settings)[]) {
       if (typeof saved[k] !== typeof d[k] || saved[k] === null) continue;
-      if (k === 'binds') { for (const a of ACTION_LIST) if (typeof saved.binds[a] === 'string') d.binds[a] = saved.binds[a]; } else (d as Record<string, unknown>)[k] = saved[k];
+      if (k === 'binds') d.binds = mergeBinds(d.binds, saved.binds); else (d as Record<string, unknown>)[k] = saved[k];
     }
   } catch { /* private window or damaged data: use the defaults */ }
+  if (d.graphics !== 'low') d.graphics = 'high';
   for (const [k, v] of Object.entries(d.grapple)) if (k in GRAPPLE && Number.isFinite(v)) (GRAPPLE as Record<string, number>)[k] = v;
   return d;
 }
@@ -61,4 +66,4 @@ export function bind(action: Action, code: string): boolean {
   return true;
 }
 const NAMES: Record<string, string> = { Mouse0: 'Left mouse', Mouse1: 'Middle mouse', Mouse2: 'Right mouse', ShiftLeft: 'Shift', ShiftRight: 'Right Shift', AltLeft: 'Alt', Space: 'Space' };
-export const keyName = (code: string): string => NAMES[code] ?? code.replace(/^(Key|Digit)/, '').replace(/^Arrow/, 'Arrow ').replace(/^Mouse/, 'Mouse ');
+export const keyName = (code: string): string => NAMES[code] ?? (code || 'No key').replace(/^(Key|Digit)/, '').replace(/^Arrow/, 'Arrow ').replace(/^Mouse/, 'Mouse ');

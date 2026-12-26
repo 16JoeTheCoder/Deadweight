@@ -45,7 +45,7 @@ export function qHand(o: Q, side: number, palm: number[], fingers: number[]): vo
   qBasis(o, px, py, pz, fx, fy, fz);
 }
 
-const tq = [0, 0, 0, 1], tv = [0, 0, 0];
+const inv = [0, 0, 0, 1], tq = [0, 0, 0, 1], tv = [0, 0, 0];
 
 export class Pose {
   readonly rig: Rig;
@@ -84,6 +84,12 @@ export class Pose {
     const p = this.J.pelvis * 3;
     for (let k = 0; k < 3; k++) this.pelvis[k] = this.rig.restT[p + k];
     this.hasExtra.fill(0);
+  }
+  /** How far a joint has turned from the rest pose, in model space. */
+  bone(j: number, o: Q): void {
+    const b = this.bindQ, k = j * 4;
+    inv[0] = -b[k]; inv[1] = -b[k + 1]; inv[2] = -b[k + 2]; inv[3] = b[k + 3];
+    qMul(o, 0, this.wq, k, inv, 0);
   }
   begin(): void { this.total = 0; this.hasExtra.fill(0); }
 

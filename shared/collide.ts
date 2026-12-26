@@ -74,6 +74,8 @@ const TOUCH = 0.0005;
 export class Collider {
   readonly brushes: Brush[];
   private readonly cells: Int32Array[] = [];
+  /** Bounds of every brush, six numbers each: read far more often than the brushes themselves. */
+  private readonly box: Float64Array;
   private readonly x0: number;
   private readonly z0: number;
   private readonly nx: number;
@@ -84,6 +86,8 @@ export class Collider {
   constructor(brushes: Brush[]) {
     this.brushes = brushes;
     this.stamp = new Int32Array(brushes.length);
+    this.box = new Float64Array(brushes.length * 6);
+    brushes.forEach((b, i) => this.box.set([...b.min, ...b.max], i * 6));
     let x0 = Infinity, z0 = Infinity, x1 = -Infinity, z1 = -Infinity;
     for (const b of brushes) {
       if (!b.solid) continue;
@@ -123,16 +127,31 @@ export class Collider {
     const back = len > 0 ? SKIN / len : 0;
     const pass = ++this.pass;
     let best = Infinity;
+    const { box } = this, wide = 2 * r + 0.05, many = cx1 > cx0 && cz1 > cz0;
     for (let cz = cz0; cz <= cz1; cz++) {
-      for (let cx = cx0; cx <= cx1; cx++) {
+      let a = cx0, z = cx1;
+      if (many) {
+        // Only the cells of this row that the path really crosses.
+        const near = this.z0 + cz * CELL - wide, far = near + CELL + 2 * wide;
+        let t0 = 0, t1 = 1;
+        if (dz > 1e-9 || dz < -1e-9) {
+          const u = (near - pz) / dz, v = (far - pz) / dz;
+          // The outermost rows also hold whatever lies beyond the grid.
+          if (cz > 0 && cz < this.nz - 1) { t0 = Math.max(0, Math.min(u, v)); t1 = Math.min(1, Math.max(u, v)); }
+        }
+        if (t0 > t1) continue;
+        const xa = px + dx * t0, xb = px + dx * t1;
+        a = Math.max(cx0, this.cx(Math.min(xa, xb) - wide)); z = Math.min(cx1, this.cx(Math.max(xa, xb) + wide));
+      }
+      for (let cx = a; cx <= z; cx++) {
         const cell = this.cells[cz * this.nx + cx];
         for (let k = 0; k < cell.length; k++) {
           const i = cell[k];
           if (this.stamp[i] === pass) continue;
           this.stamp[i] = pass;
-          const b = this.brushes[i];
-          if (b.min[0] > hx || b.max[0] < lx || b.min[1] > hy || b.max[1] < ly || b.min[2] > hz || b.max[2] < lz) continue;
-          const pl = b.planes;
+          const o = i * 6;
+          if (box[o] > hx || box[o + 3] < lx || box[o + 1] > hy || box[o + 4] < ly || box[o + 2] > hz || box[o + 5] < lz) continue;
+          const pl = this.brushes[i].planes;
           let enter = -Infinity, leave = Infinity, hit = -1, outside = false;
           for (let q = 0; q < pl.length; q += 4) {
             const ny = pl[q + 1];
@@ -179,10 +198,49 @@ export class Collider {
 
   /** True when nothing solid lies on the segment. */
   clear(ax: number, ay: number, az: number, bx: number, by: number, bz: number): boolean {
-    return this.sweep(ax, ay, az, bx - ax, by - ay, bz - az, 0, 0, clearTrace).brush < 0;
+    const dx = bx - ax, dy = by - ay, dz = bz - az, { box, cells, stamp, nx, nz } = this, pass = ++this.pass;
+    // Walk the grid cell by cell along the line, and stop at the first thing in the way.
+    const ix = dx > 1e-9 ? 1 : dx < -1e-9 ? -1 : 0, iz = dz > 1e-9 ? 1 : dz < -1e-9 ? -1 : 0;
+    let gx = Math.floor((ax - this.x0) / CELL), gz = Math.floor((az - this.z0) / CELL);
+    let tx = ix ? (this.x0 + (gx + (ix > 0 ? 1 : 0)) * CELL - ax) / dx : Infinity, tz = iz ? (this.z0 + (gz + (iz > 0 ? 1 : 0)) * CELL - az) / dz : Infinity;
+    const sx = ix ? CELL / Math.abs(dx) : 0, sz = iz ? CELL / Math.abs(dz) : 0, rx = 1 / (dx || 1e-30), ry = 1 / (dy || 1e-30), rz = 1 / (dz || 1e-30);
+    for (;;) {
+      if (gx >= 0 && gz >= 0 && gx < nx && gz < nz) {
+        const cell = cells[gz * nx + gx];
+        for (let k = 0; k < cell.length; k++) {
+          const i = cell[k];
+          if (stamp[i] === pass) continue;
+          stamp[i] = pass;
+          // Against the bounds first; most things fail here.
+          const o = i * 6;
+          let u = (box[o] - ax) * rx, v = (box[o + 3] - ax) * rx, lo = u < v ? u : v, hi = u < v ? v : u;
+          u = (box[o + 1] - ay) * ry; v = (box[o + 4] - ay) * ry;
+          if (u > v) { const w = u; u = v; v = w; }
+          if (u > lo) lo = u; if (v < hi) hi = v;
+          u = (box[o + 2] - az) * rz; v = (box[o + 5] - az) * rz;
+          if (u > v) { const w = u; u = v; v = w; }
+          if (u > lo) lo = u; if (v < hi) hi = v;
+          if (lo > hi + 1e-6 || hi < -1e-6 || lo > 1 + 1e-6) continue;
+          if (this.cuts(i, ax, ay, az, dx, dy, dz)) return false;
+        }
+      }
+      if (tx < tz) { if (tx > 1) return true; gx += ix; tx += sx; } else { if (tz > 1) return true; gz += iz; tz += sz; }
+    }
+  }
+  /** The segment runs into this brush from outside: the same rule as `sweep`. */
+  private cuts(i: number, px: number, py: number, pz: number, dx: number, dy: number, dz: number): boolean {
+    const pl = this.brushes[i].planes, len = Math.sqrt(dx * dx + dy * dy + dz * dz);
+    let enter = -Infinity, leave = Infinity, hit = false, outside = false;
+    for (let q = 0; q < pl.length; q += 4) {
+      const dist = pl[q] * px + pl[q + 1] * py + pl[q + 2] * pz - pl[q + 3], v = pl[q] * dx + pl[q + 1] * dy + pl[q + 2] * dz;
+      if (dist > -TOUCH) outside = true;
+      if (v < -1e-12) { const t = dist / -v; if (t > enter) { enter = t; hit = true; } }
+      else if (v > 1e-12) { const t = dist / -v; if (t < leave) leave = t; }
+      else if (dist > -TOUCH) return false;
+    }
+    return outside && hit && enter <= leave && enter * len >= -TOUCH * 4 && enter - (len > 0 ? SKIN / len : 0) <= 1;
   }
 }
-const clearTrace = newTrace();
 
 export interface Level {
   brushes: Brush[];
@@ -190,4 +248,9 @@ export interface Level {
   anchors: [number, number, number][];
   spawn: { x: number; y: number; z: number; yaw: number };
   dummies: { x: number; y: number; z: number; yaw: number }[];
+  /** Lockers that repair, reload and hand out other guns. */
+  resupply?: { x: number; y: number; z: number }[];
+  /** Bodies without a head, waiting for one, and cameras a head can look through. */
+  chassis?: { x: number; y: number; z: number; yaw: number }[];
+  cameras?: { x: number; y: number; z: number; yaw: number }[];
 }

@@ -1,6 +1,9 @@
 // Engine, sun, sky, haze and the level mesh.
 import { ShaderStore } from '@babylonjs/core/Engines/shaderStore';
 import { shadowsFragmentFunctions } from '@babylonjs/core/Shaders/ShadersInclude/shadowsFragmentFunctions';
+import '@babylonjs/core/Engines/AbstractEngine/abstractEngine.timeQuery';
+import '@babylonjs/core/Engines/Extensions/engine.query';
+import { EngineInstrumentation } from '@babylonjs/core/Instrumentation/engineInstrumentation';
 import { Engine } from '@babylonjs/core/Engines/engine';
 import { Scene } from '@babylonjs/core/scene';
 import { FreeCamera } from '@babylonjs/core/Cameras/freeCamera';
@@ -37,6 +40,10 @@ export interface Stage {
   gun: StandardMaterial;
   glass: StandardMaterial;
   tile: Texture;
+  /** Milliseconds the graphics card spends per frame, 0 when the browser will not say. */
+  gpuMs(): number;
+  /** High is everything; low drops shadows and renders at three quarters of the size. */
+  preset(low: boolean): void;
 }
 
 // Babylon always ships its contact-hardening (PCSS) shadow functions with the shadow code. We never use them, and
@@ -112,7 +119,12 @@ export function createStage(canvas: HTMLCanvasElement): Stage {
   const tile = new Texture(`${import.meta.env.BASE_URL}assets/fx/tile.png`, scene);
   tile.anisotropicFilteringLevel = 8;
   buildSky(scene);
-  return { engine, scene, camera, shadows, flash, ember, solid, bloody, oily, gun: gunMaterial(scene), glass: glassMaterial(scene), tile };
+  let timer: EngineInstrumentation | null = null;
+  if (engine.getCaps().timerQuery) { timer = new EngineInstrumentation(engine); timer.captureGPUFrameTime = true; }
+  return { engine, scene, camera, shadows, flash, ember, solid, bloody, oily, gun: gunMaterial(scene), glass: glassMaterial(scene), tile,
+    gpuMs: () => (timer && timer.gpuFrameTimeCounter.count > 0 ? Math.max(0, timer.gpuFrameTimeCounter.lastSecAverage * 1e-6) : 0),
+    preset: (low) => { scene.shadowsEnabled = !low; engine.setHardwareScalingLevel(low ? 1 / 0.75 : 1); },
+  };
 }
 
 function buildSky(scene: Scene): void {

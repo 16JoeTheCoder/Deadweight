@@ -12,14 +12,18 @@ npm run dev      # starts Vite at http://localhost:5173 (needs WebGL2)
 Other root scripts:
 
 ```bash
-npm test            # simulation tests in Node, under 2 s (Node 22.18 or newer)
+npm test            # simulation tests in Node, about 15 s (Node 22.18 or newer)
 npm run typecheck   # shared/ and client/
 npm run build       # builds client/dist/
 ```
 
-Address options: `?mode=range`, `?mode=yard` or `?mode=sandbox` skips the menu; `?net=100,5` fakes 100 ms round trip and 5% loss; `?bots=8` is the load test. `window.__DW__` holds the test hooks (`client/src/debug.ts`).
+Address options: `?mode=range`, `?mode=yard`, `?mode=sandbox` or `?mode=skirmish` skips the menu; `&wave=5` starts a skirmish at a later wave; `?net=100,5` fakes 100 ms round trip and 5% loss; `?bots=8` is the load test. `window.__DW__` holds the test hooks (`client/src/debug.ts`).
 
 `tools/sculta/` rebuilds the grapple and gun models with `sculta-3d` (build-time only, GPL). Normal builds do not need it: `node tools/sculta/grapple.mjs`, `node tools/sculta/guns/build.mjs` (about 3 s).
+
+`shared/train/` holds the offline training for squad tactics. It never runs in the game and is not needed for a build: `node shared/train/neat.ts human 45 4 out.json` (kind, generations, worker threads, result file; about an hour).
+
+The simulation runs in a web worker. If a page policy (CSP) is ever added, it must allow `worker-src 'self'`.
 
 ---
 
@@ -55,7 +59,7 @@ Verify after deploy:
 2. `curl -sfI "<deployed-url>"` returns HTTP `200` with `content-type: text/html`.
 3. `curl -sfI "<deployed-url>/assets/<hashed-js-from-client/dist/assets>"` returns `200`.
 4. `curl -sfI "<deployed-url>/assets/body/soldiers.glb"`, `/assets/grapple/grapple.glb`, `/assets/guns/parts.glb` and `/assets/sfx/sfx.json` return `200`.
-5. Open `<deployed-url>` in headless browser and verify zero console errors and canvas renders.
+5. Open `<deployed-url>/?mode=skirmish` in a headless browser with WebGL2 and verify zero console errors, that the canvas renders, and that `window.__DW__.game.session.ready` becomes true (this proves the worker file loaded).
 
 ### Firebase (Hosting)
 
@@ -103,4 +107,4 @@ Verify after deploy:
 2. `curl -sfI "https://<project-id>.web.app"` returns HTTP `200` with `content-type: text/html`.
 3. `curl -sfI "https://<project-id>.web.app/assets/<hashed-js-from-client/dist/assets>"` returns `200`.
 4. The same four asset files as in the Cloudflare list return `200`.
-5. Open `https://<project-id>.web.app` in headless browser and verify zero console errors and canvas renders.
+5. Open `https://<project-id>.web.app/?mode=skirmish` in a headless browser and make the same checks as step 5 of the Cloudflare list.

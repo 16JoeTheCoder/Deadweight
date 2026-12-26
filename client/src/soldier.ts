@@ -6,13 +6,15 @@ import { Mesh } from '@babylonjs/core/Meshes/mesh';
 import { SubMesh } from '@babylonjs/core/Meshes/subMesh';
 import { TransformNode } from '@babylonjs/core/Meshes/transformNode';
 import { VertexData } from '@babylonjs/core/Meshes/mesh.vertexData';
-import { Act, FULL_BODY_MASK, LimbBit, isPlate, Move, Rope, bitIndex } from '@shared/contracts';
+import { originOf, Act, FULL_BODY_MASK, LimbBit, isPlate, Move, Rope, bitIndex } from '@shared/contracts';
+import { LEAN } from '@shared/poses';
 import { clamp, smooth, wrapAngle } from '@shared/math';
 import { legCount } from '@shared/player';
 import { GUN, type WeaponDef } from '@shared/tuning';
 import { STOCK_LOADOUT, type GunPoints, type Loadout } from '@shared/gunsmith';
 import { Armoury, GROUPS, type Group } from './guns';
 import type { View } from '@shared/net';
+import { GearRig } from './gear';
 import { newBeat, playTake } from './takes';
 import { CreateCylinderVertexData } from '@babylonjs/core/Meshes/Builders/cylinderBuilder';
 import type { Assets, Clip, MeshData } from './assets';
@@ -82,7 +84,7 @@ const mixHold = (o: Hold, b: Hold, t: number): void => {
 /** The gun plus both hands: used by first and third person alike. */
 const LYING = Quaternion.RotationYawPitchRoll(0.7, 0, Math.PI / 2);
 interface Carried { def: WeaponDef; at: GunPoints; meshes: Partial<Record<Group, Mesh>> }
-class GunRig {
+export class GunRig {
   readonly node: TransformNode;
   private readonly slots: Carried[] = [];
   private readonly models: Models;
@@ -133,9 +135,12 @@ class GunRig {
   get glass(): Mesh[] { return this.slots.flatMap((c) => c.meshes.glass ?? []); }
 
   show(weapon: number, visible: boolean): void {
-    this.weapon = weapon;
-    this.slots.forEach((c, i) => { const on = visible && i === weapon; for (const m of Object.values(c.meshes)) m.setEnabled(on); });
+    this.weapon = weapon; this.visible = visible;
+    this.slots.forEach((c, i) => { const on = visible && i === weapon, whole = !!c.meshes.one && !this.split; for (const g of GROUPS) c.meshes[g]?.setEnabled(on && (g === 'one' ? whole : !whole)); });
   }
+  private visible = false;
+  /** A far gun is one mesh until its magazine or pump moves. */
+  private split = false;
 
   private fallT = -1;
   private readonly from = [0, 0, 0];
@@ -184,7 +189,7 @@ class GunRig {
   private glow: Mesh | null = null;
   /** A stuck case standing in the port, and the glow of a hot barrel; made only when first needed. */
   private dress(v: View): void {
-    const { at } = this, m = this.now3.meshes.body!, on = m.isEnabled(), hot = on ? clamp((v.heat - 0.5) / 0.5, 0, 1) : 0;
+    const { at } = this, m = this.now3.meshes.body!, on = this.visible, hot = on ? clamp((v.heat - 0.5) / 0.5, 0, 1) : 0;
     const stuck = on && v.jam === 1 && !(v.act >= Act.CLEAR && v.actU > 0.6);
     if (stuck && !this.brass) { this.brass = this.models.copy(this.models.brass, 'brass', this.node); this.brass.renderingGroupId = m.renderingGroupId; this.brass.rotationQuaternion = Quaternion.RotationYawPitchRoll(0.5, -1.05, 0); }
     this.brass?.setEnabled(stuck);
@@ -208,8 +213,10 @@ class GunRig {
     this.node.position.set(this.p[0], this.p[1], this.p[2]);
     this.node.rotationQuaternion!.set(this.q[0], this.q[1], this.q[2], this.q[3]);
 
-    const { at, def } = this, pump = at.pump, { body, mag, bolt, charge } = this.now3.meshes, { now, work } = this, L = this.left, F = at.foregrip;
-    mag!.setEnabled(body!.isEnabled() && !now.magOut);
+    const { at, def } = this, pump = at.pump, { mag, bolt, charge, one } = this.now3.meshes, { now, work } = this, L = this.left, F = at.foregrip;
+    const split = v.act > 0 || work > 0.02 || (pump && this.shot < 0.62);
+    if (split !== this.split) { this.split = split; this.show(this.weapon, this.visible); }
+    if (split || !one) mag!.setEnabled(this.visible && !now.magOut);
     for (let k = 0; k < 3; k++) { L[k] = F[k]; L[k] += (now.hand[k] - L[k]) * work; }
     if (pump) {
       // Rack the fore-end after each shot, or as the reload says.
@@ -250,8 +257,8 @@ class GunRig {
     pose.reach(up, low, end, last, c3[0], c3[1], c3[2], side * 0.55, -1, -0.25, tmpQ);
   }
   /** A point on the gun in world space. */
-  world(name: 'muzzle' | 'foregrip' | 'eject', out: { x: number; y: number; z: number }): void {
-    const p = this.at[name], m = this.node.computeWorldMatrix(true).m;
+  world(name: 'muzzle' | 'foregrip' | 'eject' | 'side', out: { x: number; y: number; z: number }): void {
+    const p = this.at[name] ?? this.at.muzzle, m = this.node.computeWorldMatrix(true).m;
     out.x = p[0] * m[0] + p[1] * m[4] + p[2] * m[8] + m[12];
     out.y = p[0] * m[1] + p[1] * m[5] + p[2] * m[9] + m[13];
     out.z = p[0] * m[2] + p[1] * m[6] + p[2] * m[10] + m[14];
@@ -313,8 +320,25 @@ class Skin {
     }
     this.mesh.setEnabled(mask !== 0);
   }
+  private worn = '';
+  /** Borrowed limbs keep their owner's paint. */
+  paint(v: View): void {
+    const key = v.foreign ? `${v.foreign}/${v.from0}/${v.from1}` : '';
+    if (key === this.worn) return;
+    this.worn = key;
+    // Until now the vertices were shared with everybody.
+    this.mesh.makeGeometryUnique();
+    const c = Float32Array.from(this.data.colors);
+    for (let i = 0; i < 6; i++) {
+      if (!(v.foreign & (1 << i))) continue;
+      const tint = PAINT[originOf(v, i, 0) % PAINT.length], [start, count] = this.data.ranges[i];
+      for (let k = start; k < start + count; k++) { const o = this.data.indices[k] * 4; for (let a = 0; a < 3; a++) c[o + a] = this.data.colors[o + a] * tint[a]; }
+    }
+    this.mesh.setVerticesData('color', c, true);
+  }
   dispose(): void { this.skeleton.dispose(); this.mesh.dispose(); this.root.dispose(); }
 }
+const PAINT = [[1.5, 0.75, 0.55], [0.6, 1, 1.5], [1.4, 1.25, 0.5], [0.7, 1.35, 0.7], [1.35, 0.7, 1.3], [1.6, 1.6, 1.6]];
 
 /** The grapple launcher strapped to a left forearm. */
 class Launcher {
@@ -349,6 +373,7 @@ export class Soldier {
   readonly skin: Skin;
   readonly gun: GunRig;
   readonly launcher: Launcher | null;
+  readonly gear: GearRig;
   readonly human: boolean;
   /** Reload being heard, and how far. */
   readonly take = { act: 0, u: 0 };
@@ -366,6 +391,7 @@ export class Soldier {
   private warp = 0;
   private roll = 0;
   private landDip = 0;
+  private tuck = 0;
   private kickT = 9;
   private hx = 0; private hz = 0; private hvx = 0; private hvz = 0;
   private readonly stage: Stage;
@@ -382,12 +408,13 @@ export class Soldier {
     this.human = kind !== 0;
     this.stage = models.stage;
     this.launcher = this.human ? null : new Launcher(models, `launcher${id}`, this.skin.root, 0);
+    this.gear = new GearRig(models, `gear${id}`, this.skin.root);
     this.clips = models.assets.rig.clips;
     this.w[S.ground] = 1;
     this.skin.mesh.receiveShadows = true;
     for (const m of [this.skin.mesh, ...this.gun.all]) models.stage.shadows.addShadowCaster(m, false);
   }
-  get meshes(): Mesh[] { return [this.skin.mesh, ...this.gun.all, ...this.gun.glass, ...(this.launcher ? [this.launcher.mesh] : [])]; }
+  get meshes(): Mesh[] { return [this.skin.mesh, ...this.gun.all, ...this.gun.glass, ...(this.launcher ? [this.launcher.mesh] : []), ...this.gear.all]; }
   equip(l: Loadout): void {
     if (l === this.gun.load) return;
     const { shadows } = this.stage;
@@ -406,6 +433,8 @@ export class Soldier {
     dir.x = x / l; dir.y = y / l; dir.z = z / l;
   }
   dispose(): void { this.gun.node.dispose(); this.skin.dispose(); }
+  /** Start upright, as the body it takes over from stood. */
+  stand(from?: Soldier): void { this.w.fill(0); this.time.fill(0); this.w[from ? from.state : S.ground] = 1; this.state = -1; this.hadGun = false; this.shownMask = FULL_BODY_MASK; this.gun.held(); }
 
   kick(): void { this.kickT = 0; }
   /** Flinch away from a hit. The direction is in world space, `yaw` is the body's. */
@@ -473,7 +502,7 @@ export class Soldier {
     this.hvx += (-this.hx * 190 - this.hvx * 17) * dt; this.hvz += (-this.hz * 190 - this.hvz * 17) * dt;
     this.hx += this.hvx * dt; this.hz += this.hvz * dt;
 
-    const armed = v.alive === 1 && state !== S.climb && state !== S.crawl && (v.mask & (LimbBit.ARM_L | LimbBit.ARM_R)) !== 0;
+    const armed = v.alive === 1 && v.move < Move.HEAD && state !== S.climb && state !== S.crawl && (v.mask & (LimbBit.ARM_L | LimbBit.ARM_R)) !== 0;
     const long = v.weapon !== 2, blade = armed ? (long ? 0.42 : 0.12) * (1 - v.sprintT * 0.6) : 0;
     const crawl = shareW[S.crawl], up = armed ? 1 : 0.3;
     const move = g * (1 - idleW) + cr;
@@ -488,6 +517,10 @@ export class Soldier {
     pose.turn(J.spine_02, pitch * 0.25 + this.hz * 0.5, twist * 0.33, -this.hx * 0.5);
     pose.turn(J.spine_03, pitch * 0.3 + this.hz * 0.4, twist * 0.33, -this.hx * 0.4);
     pose.turn(J.neck_01, pitch * 0.2, -blade, 0);
+    // Out of cover the spine bends over the stepping leg; ducked, everything folds under a metre.
+    if (v.lean) { const b = -v.lean * 0.2; pose.turn(J.spine_01, 0, 0, b); pose.turn(J.spine_02, 0, 0, b); pose.turn(J.spine_03, 0, 0, b * 0.6); pose.turn(J.neck_01, 0, 0, -b * 1.4); }
+    this.tuck += ((v.cover === 1 && v.crouched && !v.peek ? 1 : 0) - this.tuck) * ease(14, dt);
+    if (this.tuck > 0.01) { pose.pelvis[1] -= 0.12 * this.tuck; pose.turn(J.spine_01, 0.25 * this.tuck, 0, 0); pose.turn(J.neck_01, -0.2 * this.tuck, 0, 0); }
     if (armed && long && v.ads > 0.01) pose.turn(J.Head, 0.06 * v.ads, 0, -0.16 * v.ads);
     if (crawl > 0.01) pose.pelvis[1] += (0.2 - pose.pelvis[1]) * crawl;
     if (legs === 1 && state === S.ground) pose.pelvis[1] += Math.abs(Math.sin(this.phase * Math.PI * 2)) * 0.07 * clamp(raw, 0, 1) - 0.03;
@@ -504,7 +537,8 @@ export class Soldier {
     else if (state === S.ground) roll = -clamp(lx * 0.012, -0.08, 0.08);
     this.roll += (roll - this.roll) * ease(9, dt);
     const root = this.skin.root;
-    root.position.set(v.x, v.y, v.z);
+    const step = v.lean * LEAN * 0.45;
+    root.position.set(v.x + cos * step, v.y, v.z - sin * step);
     qEuler(tmpQ, state === S.hang ? clamp(lz * 0.03, -0.35, 0.35) : 0, v.yaw, this.roll);
     root.rotationQuaternion!.set(tmpQ[0], tmpQ[1], tmpQ[2], tmpQ[3]);
 
@@ -519,9 +553,47 @@ export class Soldier {
       if (v.alive) this.hadGun = armed;
     }
     if (useLeft && v.alive) this.reachRope(v, sin, cos);
+    this.act(v, dt);
+    if (v.move === Move.HEAD || v.move === Move.CARRIED) this.loosely(v, raw, dt);
+    this.skin.paint(v);
     this.launcher?.update(pose, (v.mask & this.shownMask & LimbBit.ARM_L) !== 0);
+    this.gear.update(v, pose, v.mask & this.shownMask);
     this.skin.setMask(v.mask & this.shownMask);
     this.skin.upload();
+  }
+
+  /** 1 high five, 2 salute, 3 wave, 4 shrug; and how long it has run. */
+  private sign = 0; private signT = 9;
+  gesture(n: number): void { this.sign = n; this.signT = 0; }
+  /** A gesture borrows the arms for a moment. */
+  private act(v: View, dt: number): void {
+    this.signT += dt;
+    if (this.signT > 1.7 || !v.alive) return;
+    const { pose } = this.skin, { J, wp } = pose, u = smooth(this.signT / 0.25) * (1 - smooth((this.signT - 1.35) / 0.35)), h = J.Head * 3, w = Math.sin(this.signT * 11) * 0.09;
+    const arm = (side: number, x: number, y: number, z: number, palm: number[], fingers: number[]) => {
+      if (!(v.mask & (side > 0 ? LimbBit.ARM_R : LimbBit.ARM_L))) return;
+      const up = side > 0 ? J.upperarm_r : J.upperarm_l, low = side > 0 ? J.lowerarm_r : J.lowerarm_l, end = side > 0 ? J.hand_r : J.hand_l, e = end * 3;
+      qHand(tmpQ, side, palm, fingers);
+      pose.reach(up, low, end, side > 0 ? J.thigh_l : J.clavicle_r, wp[e] + (x - wp[e]) * u, wp[e + 1] + (y - wp[e + 1]) * u, wp[e + 2] + (z - wp[e + 2]) * u, side, -0.6, -0.2, tmpQ);
+    };
+    if (this.sign === 1) arm(1, wp[h] + 0.22, wp[h + 1] + 0.16, wp[h + 2] + 0.34, [0, 0, 1], [0, 1, 0]);
+    else if (this.sign === 2) arm(1, wp[h] + 0.13, wp[h + 1] + 0.12, wp[h + 2] + 0.07, [0, -1, 0.3], [-1, 0.35, 0.2]);
+    else if (this.sign === 3) arm(-1, wp[h] - 0.36 + w, wp[h + 1] + 0.2, wp[h + 2] + 0.08, [0, 0, 1], [w * 3, 1, 0]);
+    else { arm(1, wp[h] + 0.5, wp[h + 1] - 0.4, wp[h + 2] + 0.22, [0, 1, 0], [0.9, 0.1, 0.4]); arm(-1, wp[h] - 0.5, wp[h + 1] - 0.4, wp[h + 2] + 0.22, [0, 1, 0], [-0.9, 0.1, 0.4]); }
+  }
+
+  private tumble = 0;
+  /** A head rolls about its own middle; a body on somebody's shoulders hangs across them. */
+  private loosely(v: View, raw: number, dt: number): void {
+    const { pose, root } = this.skin, head = v.mask === LimbBit.HEAD, j = pose.J[head ? 'Head' : 'pelvis'] * 3, q = root.rotationQuaternion!;
+    if (head) {
+      // Rolling shows; standing still, it rights itself to look where its owner looks.
+      this.tumble = raw > 0.3 && v.move === Move.HEAD ? this.tumble + (raw * dt) / 0.13 : wrapAngle(this.tumble) * (1 - ease(6, dt));
+      qEuler(tmpQ, this.tumble, raw > 0.3 && v.move === Move.HEAD ? Math.atan2(v.vx, v.vz) : v.yaw, 0);
+    } else qEuler(tmpQ, 0.25, v.yaw, 1.5);
+    q.set(tmpQ[0], tmpQ[1], tmpQ[2], tmpQ[3]);
+    qRot(c3, 0, tmpQ, 0, pose.wp[j], pose.wp[j + 1] + (head ? 0.09 : 0), pose.wp[j + 2]);
+    root.position.set(v.x - c3[0], v.y + (head ? 0.14 : 0.16) - c3[1], v.z - c3[2]);
   }
 
   private legs(v: View, dip: number, kicking: boolean): void {

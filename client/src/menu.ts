@@ -5,6 +5,7 @@ import type { Game, Mode, DummyKind } from './game';
 import { ACTIONS, ACTION_LIST, GRAPPLE_STOCK, bind, canBind, keyName, resetBinds, save, settings, type Action } from './settings';
 
 const MODES: [Mode, string, string][] = [
+  ['skirmish', 'Skirmish', 'Your machines and a fireteam against five waves.'],
   ['range', 'Range', 'The desert compound with still targets. Nobody shoots.'],
   ['yard', 'Grapple Yard', 'Towers, gaps, overhangs and swing bars, with live tuning.'],
   ['sandbox', 'Sandbox', 'An empty compound. Add dummies one at a time.'],
@@ -99,14 +100,14 @@ export class Menu {
   private tuning(): HTMLElement {
     const p = el('div', 'panel'), g = GRAPPLE as Record<string, number>;
     p.append(el('h2', '', 'Grapple tuning'), el('p', '', 'Changes apply at once. Save keeps them for every mode on this computer.'));
-    for (const [k, [label, lo, hi]] of Object.entries(TUNE)) if (k in g) p.append(slider(label, g[k], lo, hi, (hi - lo) / 200, (v) => { g[k] = v; }, (v) => +v.toFixed(2) + ''));
+    for (const [k, [label, lo, hi]] of Object.entries(TUNE)) if (k in g) p.append(slider(label, g[k], lo, hi, (hi - lo) / 200, (v) => { this.game.tune('GRAPPLE', k, v); }, (v) => +v.toFixed(2) + ''));
     const row = el('div', 'row');
     const saveB = button('Save', () => {
       settings.grapple = Object.fromEntries(Object.keys(TUNE).filter((k) => g[k] !== GRAPPLE_STOCK[k]).map((k) => [k, g[k]]));
       save();
       saveB.textContent = 'Saved';
     });
-    row.append(saveB, button('Back to the shipped values', () => { Object.assign(GRAPPLE, GRAPPLE_STOCK); settings.grapple = {}; save(); this.render(); }));
+    row.append(saveB, button('Back to the shipped values', () => { for (const [k, v] of Object.entries(GRAPPLE_STOCK)) this.game.tune('GRAPPLE', k, v); settings.grapple = {}; save(); this.render(); }));
     p.append(row);
     return p;
   }
@@ -114,15 +115,17 @@ export class Menu {
   private sandbox(): HTMLElement {
     const p = el('div', 'panel'), g = this.game;
     p.append(el('h2', '', 'Sandbox'), el('p', '', `Dummies appear where you are looking. ${keyName(settings.binds.spawn)} adds one of the chosen kind while playing.`));
-    const kinds: [DummyKind, string][] = [['still', 'Still'], ['walking', 'Walking'], ['armoured', 'Armoured']];
+    // The world stands still behind the menu, so let it take one step to show the change.
+    const later = () => void g.link.step().then(() => { g.session.poll(); if (this.open) this.render(); });
+    const kinds: [DummyKind, string][] = [['still', 'Still'], ['walking', 'Walking'], ['armoured', 'Armoured'], ['friend', 'Friendly machine']];
     for (const [k, name] of kinds) {
       const row = el('div', 'row');
-      row.append(button(`Add ${name.toLowerCase()}`, () => { g.dummyKind = k; g.addDummy(); this.render(); }), el('span', '', g.dummyKind === k ? `chosen for ${keyName(settings.binds.spawn)}` : ''));
+      row.append(button(`Add ${name.toLowerCase()}`, () => { g.dummyKind = k; g.addDummy(); later(); }), el('span', '', g.dummyKind === k ? `chosen for ${keyName(settings.binds.spawn)}` : ''));
       p.append(row);
     }
-    p.append(toggle('Dummies shoot', g.world.rules.shoot, (v) => { g.world.rules.shoot = v; }));
+    p.append(toggle('Dummies shoot', g.session.rules.shoot, (v) => { g.session.rules.shoot = v; g.link.control({ k: 'rules', rules: { shoot: v } }); }));
     const row = el('div', 'row');
-    row.append(el('span', '', `${g.world.players.length - 1} in play`), button('Remove all', () => { g.clearDummies(); this.render(); }));
+    row.append(el('span', '', `${g.others} in play`), button('Remove all', () => { g.clearDummies(); later(); }));
     p.append(row);
     return p;
   }
@@ -134,6 +137,7 @@ export class Menu {
     col.append(
       slider('Field of view', settings.fov, 45, 85, 1, (v) => { settings.fov = v; save(); }, wide),
       slider('Mouse sensitivity', settings.sensitivity, 0.1, 4, 0.05, (v) => { settings.sensitivity = v; save(); }, (v) => v.toFixed(2)),
+      toggle('High graphics (off: faster, no shadows)', settings.graphics === 'high', (v) => { settings.graphics = v ? 'high' : 'low'; save(); this.game.applySettings(); }),
       toggle('Gore', settings.gore, (v) => { settings.gore = v; save(); this.game.applySettings(); }),
       toggle('Damage to you', settings.hurt, (v) => { settings.hurt = v; save(); this.game.applySettings(); }),
       toggle('Gun jams', settings.jams, (v) => { settings.jams = v; save(); this.game.applySettings(); }),
@@ -141,6 +145,8 @@ export class Menu {
       button('Back', () => this.back(), 'big'),
     );
     keys.append(el('h2', '', 'Controls'), el('p', '', 'Click a key, then press the new one. Ctrl and Esc cannot be used.'));
+    const lost = ACTION_LIST.filter((a) => !settings.binds[a]);
+    if (lost.length) keys.append(el('p', 'note', `No key yet: ${lost.map((a) => ACTIONS[a][0]).join('; ')}.`));
     for (const a of ACTION_LIST) {
       const row = el('div', 'row');
       const b = button(this.catching === a ? 'Press a key' : keyName(settings.binds[a]), () => { this.catching = a; this.note = ''; this.render(); }, this.catching === a ? 'key wait' : 'key');

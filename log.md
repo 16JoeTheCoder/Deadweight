@@ -123,3 +123,53 @@ CPU time and draw calls are close to their limits, so part B has little room the
 
 ## Planning, 25 Dec 2026 (evening, docs only)
 A planning chat restructured the plan with Josef: Slice 3 part B and the A leftovers fold into Slice 4, the road trip mode and Extraction and Holdout are Slice 5, friends and shipping are Slice 6. Specs: `SLICE-4-PROMPT.md`, `SLICE-5-PROMPT.md`, `SLICE-6-PROMPT.md`; agreements in `DONT-TOUCH.md`. No code changed. A second agent checked the specs against the code; its fixes are in. Each slice writes a "Slice N progress" section here after every item so a later session can resume.
+
+## Slice 4 progress
+Resume from the first item not listed here.
+- Item 1 done: contract changes, with `shared/test/contract.test.ts`.
+- Item 1c done with it: far bodies every second snapshot, packets under 1,200 bytes.
+- Item 1b done: the host runs in a web worker (`shared/match.ts`, `client/src/link.ts`); it kept 3,604 ticks in 60 s behind another tab. In headless Chromium that tab still reported itself visible, so the check covers a covered tab, not a throttled one.
+- Item 2 done: lasers and lights, key L. New keys never take one already in use (`shared/binds.ts`).
+- Item 3 done: guns change at a locker or a spawn once a mode has enemies.
+- Item 4 done: a click during an empty reload fires when it ends.
+- Item 5 done: graphics time in the H readout, High and Low graphics.
+- Item 6 done: a far gun is one mesh while nothing on it moves.
+- Item 7 done: automatic cover (`takeCover` in `shared/player.ts`, `shared/test/body.test.ts`). A tucked body behind a 1.1 m wall or a corner cannot be hit from in front.
+- Item 10 done (before 8 and 9): part damage replaces health. Lost limbs bleed people out; a machine that runs dry shuts down for 20 s before it is lost.
+- Item 8 done: `shared/nav.ts` builds walking, climbing and grapple links and cover points from the brushes; `F9` shows them. No wall-run links.
+- Item 9 done: sight, hearing, memory and being pinned down (`shared/ai.ts`). Sight checks are 2 to 3 times faster (`Collider.clear`), and state rounding is written out; the AI went from 0.46 to 0.06 ms a tick in a 4 against 4 fight.
+- Items 11 and 12 done: one mind per fighter, `Squad` runs the plays. `shared/tactics.ts` lets a small evolved network nudge tactics within limits, never aim. `shared/train/neat.ts` trains it offline on generated maps and judges it on maps it has never seen.
+- Items 13 and 14 done: command wheel on `Tab`, squad list, callouts, taking over a machine with interact, and Skirmish with five waves.
+- Items 15 to 20 and most of 22 done together, because they share one file (`shared/arsenal.ts`) and one key (interact, tap or hold): heads outlive the body, roll, hop, mark enemies and use cameras; heads and shut-down or legless friends can be carried; heads can be thrown to scout; the gun arm can stand guard; limbs can be lent and show their owner's paint; a held key starts a dead battery. Squad robots fetch heads by themselves. Sandbox has a friendly machine to practise on.
+- Found while testing: a wave could wait for ever when every entrance was watched. It now comes in at the far end after a few seconds.
+- Items 21 and 22 done: a grapple tap fetches a friend whole, a jump off one flings them, and two spears on one enemy tear both ways. A machine that shuts down beeps.
+- Item 23 done: leg actuators, head optics and a forearm shield, fitted at the locker, one per wave beaten; each stays with its part when the part is lost.
+- Item 24 done (`shared/foes.ts`): scrap hunter, jammer, rockets and a marksman whose scope glints. They come with waves 2 to 5. `?mode=skirmish&wave=5` starts at a later wave.
+- Item 25 done: four gestures on `Z`, three tempers for squad callouts, and friendly fire that costs a limb at worst.
+- Item 26 skipped: standing on each other needs moving floors in the prediction code, which is not cheap.
+- The level generator for Slice 5 came in early (`shared/gen`), because training on one map taught habits for one map.
+
+### Slice 4, checked
+- 125 tests. The new ones cover a planted arm, a lent leg, a carried friend at 100 ms and 5% loss, stolen limbs, rockets and whole skirmishes. The two timing tests pass alone but can fail when the machine is busy with other work.
+- In the browser: cover tucked and peeking, seen from outside; the F9 view of paths, cover points and where each fighter is going; lending with the owner's paint; a friend fetched 11 m by the grapple in one piece; a dry friend carried, put down and started again; a planted arm; a thrown head; a camera; the locker; every special enemy; an order that moved the squad 24 m in 5 s; winning and starting again. No console errors.
+- Squads left alone, with no orders, won 5 of 10 skirmishes on the compound. That stands in for "a competent player wins about half"; no person has played it yet.
+
+### Budgets (1280x720, High, RTX 3060)
+| | |
+|---|---|
+| Skirmish wave 5 | 60 fps, main thread 5.3 ms, graphics 3.9 ms, 165 draws |
+| Skirmish tick with all minds (22 bodies) | median 0.2 ms, 99 of 100 under 1.7 ms, one start-up tick of 28 ms on a busy machine |
+| Network, 24 bodies fighting | 17.9 KB/s down, 5.0 KB/s up |
+| Download | 9.7 MB |
+
+### Known
+- The minds beat "stand and shoot" in 61 to 71% of compound fights, not the 75% asked for. On unseen maps humans won 65 and lost 59 of 160, the rest undecided. Training is still running.
+- The longest a fighter was stuck, added up over a fight, was 6 s against a limit of 5.
+- Enemies do not aim at planted arms or thrown heads on purpose.
+- The rebuild frame for a head can be used more than once.
+- The laser beam is faint in daylight.
+- With 5% loss, an active minute gave 26 small corrections; none were seen in the two pictures taken.
+
+### Not checked
+- Any slower graphics card or a laptop, and any browser but Chromium.
+- Losing a skirmish on screen (the rule is tested without a screen).

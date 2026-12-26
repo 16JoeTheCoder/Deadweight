@@ -6,7 +6,7 @@ import { Constants } from '@babylonjs/core/Engines/constants';
 import { VertexBuffer } from '@babylonjs/core/Buffers/buffer';
 import { VertexData } from '@babylonjs/core/Meshes/mesh.vertexData';
 import { Mesh } from '@babylonjs/core/Meshes/mesh';
-import type { Mat } from '@shared/collide';
+import { newTrace, type Collider, type Mat } from '@shared/collide';
 import type { Stage } from './stage';
 
 /** Cells of atlas.png. */
@@ -95,6 +95,8 @@ export class Effects {
   private readonly ropeSegs = 14;
   private readonly stage: Stage;
   private flashT = 0;
+  /** Low graphics: fewer particles. */
+  low = false;
 
   constructor(stage: Stage) {
     this.stage = stage;
@@ -138,7 +140,7 @@ export class Effects {
 
   spawn(cell: number, additive: boolean, x: number, y: number, z: number, vx: number, vy: number, vz: number, size: number, grow: number, life: number,
     r: number, g: number, b: number, a: number, grav = 0, drag = 0, streak = 0): void {
-    if (this.n >= N) return;
+    if (this.n >= (this.low ? N / 2 : N)) return;
     const i = this.n++;
     this.cell[i] = cell; this.add[i] = additive ? 1 : 0;
     this.x[i] = x; this.y[i] = y; this.z[i] = z; this.vx[i] = vx; this.vy[i] = vy; this.vz[i] = vz;
@@ -201,6 +203,25 @@ export class Effects {
     let sx = dy * (cam.z - mz) - dz * (cam.y - my), sy = dz * (cam.x - mx) - dx * (cam.z - mz), sz = dx * (cam.y - my) - dy * (cam.x - mx);
     const l = Math.hypot(sx, sy, sz) || 1; sx *= width / l; sy *= width / l; sz *= width / l;
     q.put(q.used++, mx, my, mz, sx, sy, sz, dx * length * 0.5, dy * length * 0.5, dz * length * 0.5, cell, r, g, b, alpha);
+  }
+
+  private readonly beamAt = newTrace();
+  /** A laser's thin beam and dot, or a light's cone and pool, from (x,y,z) along a direction. Part of the glow batch, so it costs no draw call. */
+  beam(col: Collider, x: number, y: number, z: number, dx: number, dy: number, dz: number, laser: boolean, near: boolean): void {
+    const tr = this.beamAt, R = laser ? 60 : 22, q = this.glow, cam = this.stage.camera.position;
+    col.sweep(x, y, z, dx * R, dy * R, dz * R, 0, 0, tr);
+    const d = R * tr.t;
+    if (laser) this.streakQuad(q, x + dx * d, y + dy * d, z + dz * d, dx, dy, dz, d, near ? 0.0016 : 0.004, Cell.GLOW, 1, 0.12, 0.05, near ? 0.35 : 0.5);
+    else for (let k = 1; k <= 3; k++) { const l = Math.min(d, k * 1.5); this.streakQuad(q, x + dx * l, y + dy * l, z + dz * l, dx, dy, dz, l, 0.05 + l * 0.11, Cell.GLOW, 1, 0.93, 0.75, near ? 0.03 : 0.09); }
+    if (tr.brush < 0 || q.used >= q.cap) return;
+    // The mark lies in the surface it falls on; dots keep a readable size far away.
+    const { nx, ny, nz } = tr, px = x + dx * d + nx * 0.02, py = y + dy * d + ny * 0.02, pz = z + dz * d + nz * 0.02, far = Math.hypot(px - cam.x, py - cam.y, pz - cam.z);
+    let ax = Math.abs(ny) > 0.9 ? 1 : nz, az = Math.abs(ny) > 0.9 ? 0 : -nx;
+    const l = Math.hypot(ax, az) || 1, s = laser ? 0.02 + far * 0.0022 : 0.25 + d * 0.16;
+    ax /= l; az /= l;
+    const a = laser ? 1 : 0.42 * (1 - d / R) + 0.06;
+    q.put(q.used++, px, py, pz, ax * s, 0, az * s, ny * az * s, (nz * ax - nx * az) * s, -ny * ax * s, Cell.GLOW, 1, laser ? 0.15 : 0.9, laser ? 0.08 : 0.7, a);
+    if (laser && q.used < q.cap) q.put(q.used++, px, py, pz, ax * s * 0.4, 0, az * s * 0.4, ny * az * s * 0.4, (nz * ax - nx * az) * s * 0.4, -ny * ax * s * 0.4, Cell.GLOW, 1, 0.7, 0.6, 1);
   }
 
   /** Air rushing past at speed: thin pale streaks around the view, along the direction of travel. */

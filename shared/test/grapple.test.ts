@@ -6,7 +6,7 @@ import { ClientSession, Loopback, ServerHost, TICK_SECONDS } from '../net.ts';
 import { COMPOUND } from '../compound.ts';
 import { YARD } from '../yard.ts';
 import { GRAPPLE } from '../tuning.ts';
-import { Brains, World, newCmd, type Player } from '../world.ts';
+import { Brains, World, newCmd, type Player, type Player } from '../world.ts';
 
 const E = Btn.GRAPPLE;
 const make = (brushes: Brush[] = [], anchors: [number, number, number][] = []) => {
@@ -17,6 +17,8 @@ const make = (brushes: Brush[] = [], anchors: [number, number, number][] = []) =
   return { w, p, c, run, count, speed: () => Math.hypot(p.s.vx, p.s.vy, p.s.vz) };
 };
 const foe = (w: World, z: number, x = 0) => w.add(1, { x, y: 0, z, yaw: Math.PI }, Brains.still, true);
+/** Damage taken over the whole body. */
+const hurtOf = (w: World, d: Player): number => d.integrity.reduce((n, v, i) => n + w.full(d, i) - v, 0);
 const LIMBS = LimbBit.ARM_L | LimbBit.ARM_R | LimbBit.LEG_L | LimbBit.LEG_R;
 
 test('tap on an enemy tears a limb off after a windup and brings it in', () => {
@@ -28,11 +30,11 @@ test('tap on an enemy tears a limb off after a windup and brings it in', () => {
   r.run(8);
   assert.equal(r.p.s.rope, Rope.HOOKED);
   assert.equal(d.s.mask & LIMBS, LIMBS, 'the victim has time to react');
-  assert.ok(d.s.health < 100, 'the hook itself hurts');
-  const before = d.s.health;
+  assert.ok(hurtOf(r.w, d) > 0, 'the hook itself hurts');
+  const before = hurtOf(r.w, d);
   r.run(20);
   assert.notEqual(d.s.mask & LIMBS, LIMBS);
-  assert.ok(d.s.health < before && d.s.alive, 'tearing hurts but does not kill a healthy man');
+  assert.ok(hurtOf(r.w, d) > before && d.s.alive, 'tearing hurts but does not kill a healthy man');
   assert.equal(r.p.s.rope, Rope.IDLE);
   const limb = r.w.parts.find((q) => q.live && !(q.bit & ~LIMBS))!;
   r.run(40);
@@ -126,7 +128,7 @@ test('grapple kick: damage and shove grow with speed, fast ones sever, heavy tar
     Object.assign(r.p.s, { z: 2.1, y: 0.1, vz: speed, grounded: 0, move: 1 });
     r.c.buttons = Btn.KICK;
     r.run(1);
-    return { hurt: 100 - d.s.health, push: d.s.vz, lost: (d.s.mask & LIMBS) !== LIMBS, back: r.p.s.vz, sever: r.count(Ev.SEVER) };
+    return { hurt: hurtOf(r.w, d), push: d.s.vz, lost: (d.s.mask & LIMBS) !== LIMBS, back: r.p.s.vz, sever: r.count(Ev.SEVER) };
   };
   const slow = kickAt(6), mid = kickAt(16), fast = kickAt(30), mech = kickAt(30, 900);
   assert.ok(slow.hurt >= 25 && mid.hurt > slow.hurt + 10 && fast.hurt > mid.hurt, `${slow.hurt} ${mid.hurt} ${fast.hurt}`);

@@ -1,11 +1,11 @@
 // The predicted half of the game: one player's movement, grapple, weapon handling and magnet charge.
 // Everything it needs to continue lives in PlayerState, so a client can copy it, rewind and replay.
-import { Act, Btn, Ev, FULL_BODY_MASK, LimbBit, Move, PARENT_LIMB, Rope, type Cmd } from './contracts.ts';
+import { machine, Act, Btn, DARK, Ev, SENTRY_OUT, FULL_BODY_MASK, LimbBit, Move, Op, PARENT_LIMB, Rope, Upgrade, type Cmd } from './contracts.ts';
 import { newTrace, type Collider, type Level, type Trace } from './collide.ts';
 import { approach, clamp, lerp, nextSeed, rand, smooth, wrapAngle } from './math.ts';
 import { newAim, solveAim, type Target, type Targets } from './aim.ts';
-import { isLow, legCount, limbPoint, nearLimb } from './poses.ts';
-import { AIM, COMBAT, DT, GRAPPLE, GUN, MAGNET, MANTLE, MOVE, SLIDE, WALL, WEAPONS, type WeaponDef } from './tuning.ts';
+import { LEAN, eyeX, eyeZ, isLow, legCount, limbPoint, nearLimb } from './poses.ts';
+import { AIM, BODY, COMBAT, COVER, DT, GEAR, GRAPPLE, GUN, HEAD, MAGNET, MANTLE, MOVE, POWER, SLIDE, WALL, WEAPONS, type WeaponDef } from './tuning.ts';
 
 const makeState = () => ({
   /** Feet position. */
@@ -20,6 +20,8 @@ const makeState = () => ({
   crouched: 0,
   /** Shoulder camera: 0 first person, 1 third. */
   cam: 0,
+  /** Which way the body stands while its head is elsewhere. */
+  faceYaw: 0,
   stun: 0,
   coyote: 0,
   jumpBuf: 0,
@@ -49,27 +51,79 @@ const makeState = () => ({
   heat0: 0, heat1: 0, heat2: 0, hot: 0, jam: 0,
   /** Damage to the arms, 0 to 1; decided by the server. */
   armHurt: 0,
+  /** The same for the legs and torso, the fluid left (0 to 1), and the battery (0 to 100). */
+  legHurt: 0, torsoHurt: 0, fluid: 1, power: 100,
+  /** Cover: 0 none, 1 low (peek over), 2 high (peek round a side). How far out the body is (0 to 1), and its sideways shift, right positive (-1 to 1). */
+  cover: 0, peek: 0, lean: 0,
+  /** Kilograms carried on top of an ordinary body: gear, heads, a teammate. */
+  load: 0,
+  /** How far a slow use of the interact key has come (0 to 1). */
+  useT: 0,
   // Magnet.
   charge: MAGNET.charge, chargeWait: 0, magHeld: -1, recalling: 0,
   // Decided by the server only.
-  health: COMBAT.health, alive: 1, respawnT: 0,
+  alive: 1, respawnT: 0,
   // Unsigned integers, kept last (see STATE_U32).
   prev: 0, rng: 1, mask: FULL_BODY_MASK,
+  /** Two bits per part in LimbBit order: 0 fine, 1 damaged, 2 leaking, 3 destroyed. */
+  parts: 0,
+  /** `Upgrade` bits, and who carries this body (id + 1, 0 for nobody). */
+  gear: 0, on: 0,
+  /** What interact would do now (see `Use`); decided by the server. */
+  offer: 0,
+  /** Limbs worn from another body, and whose they are: a byte each, head first, three to a number. */
+  foreign: 0, from0: 0, from1: 0,
 });
 export type PlayerState = ReturnType<typeof makeState>;
-export const newPlayerState = makeState;
 
 const KEYS = Object.keys(makeState()) as (keyof PlayerState)[];
 /** Fields sent as uint32; everything before them is sent as float32. */
-export const STATE_U32 = 3;
+export const STATE_U32 = 10;
 export const STATE_KEYS: readonly (keyof PlayerState)[] = KEYS;
+/** Every float field holds a fraction once, so the engine settles on one layout now and not in the middle of a fight. */
+export function newPlayerState(): PlayerState {
+  const s = makeState();
+  for (let i = 0; i < KEYS.length - STATE_U32; i++) { const v = s[KEYS[i]]; s[KEYS[i]] = 0.5; s[KEYS[i]] = v; }
+  return s;
+}
 
 export function copyState(to: PlayerState, from: PlayerState): void {
-  for (let i = 0; i < KEYS.length; i++) to[KEYS[i]] = from[KEYS[i]];
+  to.x = from.x; to.y = from.y; to.z = from.z; to.vx = from.vx; to.vy = from.vy; to.vz = from.vz; to.yaw = from.yaw;
+  to.pitch = from.pitch; to.move = from.move; to.height = from.height; to.eye = from.eye; to.grounded = from.grounded; to.gnx = from.gnx; to.gny = from.gny;
+  to.gnz = from.gnz; to.crouched = from.crouched; to.cam = from.cam; to.faceYaw = from.faceYaw; to.stun = from.stun; to.coyote = from.coyote; to.jumpBuf = from.jumpBuf; to.slideCd = from.slideCd;
+  to.fall = from.fall; to.landSpeed = from.landSpeed; to.sinceLand = from.sinceLand; to.sinceJump = from.sinceJump; to.stride = from.stride; to.wnx = from.wnx; to.wnz = from.wnz;
+  to.wtx = from.wtx; to.wtz = from.wtz; to.wsgn = from.wsgn; to.wspd = from.wspd; to.wtime = from.wtime; to.wturn = from.wturn; to.wlock = from.wlock;
+  to.lnx = from.lnx; to.lnz = from.lnz; to.wcoyote = from.wcoyote; to.mt = from.mt; to.mdur = from.mdur; to.m0x = from.m0x; to.m0y = from.m0y;
+  to.m0z = from.m0z; to.m1x = from.m1x; to.m1y = from.m1y; to.m1z = from.m1z; to.mvx = from.mvx; to.mvz = from.mvz; to.rope = from.rope;
+  to.rx = from.rx; to.ry = from.ry; to.rz = from.rz; to.rgx = from.rgx; to.rgy = from.rgy; to.rgz = from.rgz; to.rt = from.rt;
+  to.rlen = from.rlen; to.rcd = from.rcd; to.rwho = from.rwho; to.rbit = from.rbit; to.rticks = from.rticks; to.rtap = from.rtap; to.rtear = from.rtear;
+  to.boost = from.boost; to.rwait = from.rwait; to.weapon = from.weapon; to.nextWeapon = from.nextWeapon; to.switchT = from.switchT; to.ammo0 = from.ammo0; to.ammo1 = from.ammo1;
+  to.ammo2 = from.ammo2; to.fireCd = from.fireCd; to.reloadT = from.reloadT; to.ads = from.ads; to.sprintT = from.sprintT; to.recP = from.recP; to.recY = from.recY;
+  to.sinceShot = from.sinceShot; to.kickCd = from.kickCd; to.act = from.act; to.actT = from.actT; to.trig = from.trig; to.spray = from.spray; to.heat0 = from.heat0;
+  to.heat1 = from.heat1; to.heat2 = from.heat2; to.hot = from.hot; to.jam = from.jam; to.armHurt = from.armHurt; to.legHurt = from.legHurt; to.torsoHurt = from.torsoHurt;
+  to.fluid = from.fluid; to.power = from.power; to.cover = from.cover; to.peek = from.peek; to.lean = from.lean; to.load = from.load; to.useT = from.useT; to.charge = from.charge;
+  to.chargeWait = from.chargeWait; to.magHeld = from.magHeld; to.recalling = from.recalling; to.alive = from.alive; to.respawnT = from.respawnT; to.prev = from.prev; to.rng = from.rng;
+  to.mask = from.mask; to.parts = from.parts; to.gear = from.gear; to.on = from.on; to.offer = from.offer; to.foreign = from.foreign; to.from0 = from.from0; to.from1 = from.from1;
 }
 /** Round to what the wire carries, so a replay from a received state matches the server bit for bit. */
-function roundState(s: PlayerState): void {
-  for (let i = 0; i < KEYS.length - STATE_U32; i++) s[KEYS[i]] = Math.fround(s[KEYS[i]]);
+export function roundState(s: PlayerState): void {
+  // Written out because looking fields up by name was a sixth of all server time. body.test.ts checks that none is missing.
+  const f = Math.fround;
+  s.x = f(s.x); s.y = f(s.y); s.z = f(s.z); s.vx = f(s.vx); s.vy = f(s.vy); s.vz = f(s.vz); s.yaw = f(s.yaw);
+  s.pitch = f(s.pitch); s.move = f(s.move); s.height = f(s.height); s.eye = f(s.eye); s.grounded = f(s.grounded); s.gnx = f(s.gnx); s.gny = f(s.gny);
+  s.gnz = f(s.gnz); s.crouched = f(s.crouched); s.cam = f(s.cam); s.faceYaw = f(s.faceYaw); s.stun = f(s.stun); s.coyote = f(s.coyote); s.jumpBuf = f(s.jumpBuf); s.slideCd = f(s.slideCd);
+  s.fall = f(s.fall); s.landSpeed = f(s.landSpeed); s.sinceLand = f(s.sinceLand); s.sinceJump = f(s.sinceJump); s.stride = f(s.stride); s.wnx = f(s.wnx); s.wnz = f(s.wnz);
+  s.wtx = f(s.wtx); s.wtz = f(s.wtz); s.wsgn = f(s.wsgn); s.wspd = f(s.wspd); s.wtime = f(s.wtime); s.wturn = f(s.wturn); s.wlock = f(s.wlock);
+  s.lnx = f(s.lnx); s.lnz = f(s.lnz); s.wcoyote = f(s.wcoyote); s.mt = f(s.mt); s.mdur = f(s.mdur); s.m0x = f(s.m0x); s.m0y = f(s.m0y);
+  s.m0z = f(s.m0z); s.m1x = f(s.m1x); s.m1y = f(s.m1y); s.m1z = f(s.m1z); s.mvx = f(s.mvx); s.mvz = f(s.mvz); s.rope = f(s.rope);
+  s.rx = f(s.rx); s.ry = f(s.ry); s.rz = f(s.rz); s.rgx = f(s.rgx); s.rgy = f(s.rgy); s.rgz = f(s.rgz); s.rt = f(s.rt);
+  s.rlen = f(s.rlen); s.rcd = f(s.rcd); s.rwho = f(s.rwho); s.rbit = f(s.rbit); s.rticks = f(s.rticks); s.rtap = f(s.rtap); s.rtear = f(s.rtear);
+  s.boost = f(s.boost); s.rwait = f(s.rwait); s.weapon = f(s.weapon); s.nextWeapon = f(s.nextWeapon); s.switchT = f(s.switchT); s.ammo0 = f(s.ammo0); s.ammo1 = f(s.ammo1);
+  s.ammo2 = f(s.ammo2); s.fireCd = f(s.fireCd); s.reloadT = f(s.reloadT); s.ads = f(s.ads); s.sprintT = f(s.sprintT); s.recP = f(s.recP); s.recY = f(s.recY);
+  s.sinceShot = f(s.sinceShot); s.kickCd = f(s.kickCd); s.act = f(s.act); s.actT = f(s.actT); s.trig = f(s.trig); s.spray = f(s.spray); s.heat0 = f(s.heat0);
+  s.heat1 = f(s.heat1); s.heat2 = f(s.heat2); s.hot = f(s.hot); s.jam = f(s.jam); s.armHurt = f(s.armHurt); s.legHurt = f(s.legHurt); s.torsoHurt = f(s.torsoHurt);
+  s.fluid = f(s.fluid); s.power = f(s.power); s.cover = f(s.cover); s.peek = f(s.peek); s.lean = f(s.lean); s.load = f(s.load); s.useT = f(s.useT); s.charge = f(s.charge);
+  s.chargeWait = f(s.chargeWait); s.magHeld = f(s.magHeld); s.recalling = f(s.recalling); s.alive = f(s.alive); s.respawnT = f(s.respawnT);
 }
 
 export interface Rules { shoot: boolean; hurt: boolean; jams: boolean; heat: boolean }
@@ -81,6 +135,7 @@ export interface PlayerEnv {
   /** A shot left the barrel. `seed` reproduces every pellet with `pelletDir`. */
   fire(s: PlayerState, seed: number, yaw: number, pitch: number, spread: number): void;
   /** The kick landed on a limb: `speed` is how fast it came in, `heavy` that the target does not budge. */
+  sling(s: PlayerState, who: number): void;
   kick(s: PlayerState, who: number, bit: number, speed: number, heavy: boolean): void;
   /** The hook bit an enemy, or (tear) pulled the limb off. */
   spear(s: PlayerState, who: number, bit: number, tear: boolean): void;
@@ -171,10 +226,23 @@ export function stepPlayer(s: PlayerState, c: Cmd, env: PlayerEnv): void {
   s.cam += (third - s.cam) * (1 - Math.exp(-AIM.rate * DT));
   if (Math.abs(third - s.cam) < 0.004) s.cam = third;
 
+  if (s.move === Move.CARRIED) { roundState(s); return; }
+  if (s.move === Move.HEAD) { rollHead(s, c, pressed, env); return; }
+  bleed(s, env);
+  drain(s, env);
+  // The head is off scouting: the body stands and waits, and can only call it back.
+  if (machine(env.team) && !(s.mask & LimbBit.HEAD)) {
+    const magnet = c.buttons & Btn.MAGNET;
+    c = idle(c); c.buttons = magnet; c.yaw = s.yaw = s.faceYaw; c.pitch = s.pitch = 0; pressed &= Btn.MAGNET;
+  } else s.faceYaw = s.yaw;
+  // Shut down: the machine sits there until somebody helps.
+  if (machine(env.team) && isDown(s)) { c = idle(c); pressed = 0; s.recalling = 0; s.magHeld = -1; }
+  if (c.op === Op.LIGHT) s.gear ^= DARK;
   weapons(s, c, pressed, env);
   // Jumping off the rope uses up the key press.
   if (grapple(s, c, pressed, env)) pressed &= ~Btn.JUMP;
   movement(s, c, pressed, env);
+  takeCover(s, c, env);
   magnet(s, c, pressed, env);
 
   if (pressed & Btn.KICK && s.kickCd <= 0 && legCount(s.mask) > 0 && s.move !== Move.MANTLE) {
@@ -185,9 +253,87 @@ export function stepPlayer(s: PlayerState, c: Cmd, env: PlayerEnv): void {
   s.kickCd = Math.max(0, s.kickCd - DT);
 
   const legs = legCount(s.mask);
-  const eye = legs === 0 ? MOVE.eyeProne : isLow(s) ? MOVE.eyeCrouch : MOVE.eyeStand;
+  const eye = legs === 0 ? MOVE.eyeProne : isLow(s) ? (s.cover === 1 ? COVER.eye : MOVE.eyeCrouch) : MOVE.eyeStand;
   s.eye += (eye - s.eye) * Math.min(1, MOVE.eyeRate * DT);
   roundState(s);
+}
+
+const still: Cmd = { seq: 0, mx: 0, mz: 0, yaw: 0, pitch: 0, buttons: 0, slot: 0, op: 0, opArg: 0, viewTick: -1 };
+function idle(c: Cmd): Cmd { still.buttons = 0; still.seq = c.seq; still.yaw = c.yaw; still.pitch = c.pitch; still.slot = c.slot; return still; }
+/** Out of fluid or power. Only machines come back from it. */
+export const isDown = (s: PlayerState): boolean => s.fluid <= 0 || s.power <= 0;
+export const partState = (parts: number, i: number): number => (parts >>> (i * 2)) & 3;
+/** 0 with plenty of fluid, 1 when nearly dry. */
+export const faint = (s: PlayerState): number => clamp(1 - s.fluid / BODY.low, 0, 1);
+/** How much slower wounds and weight make this body. */
+const pace = (s: PlayerState): number => (1 - BODY.limp * s.legHurt) * (1 - 0.2 * s.torsoHurt) * (1 - 0.35 * faint(s)) / (1 + s.load / 150);
+const sprintOf = (s: PlayerState): number => MOVE.sprintSpeed * (s.gear & Upgrade.ACTUATORS ? GEAR.sprint : 1);
+const sound = (s: PlayerState): boolean => s.legHurt < 0.67;
+
+/** The battery runs down only through what costs effort, never through moving about. */
+function drain(s: PlayerState, env: PlayerEnv): void {
+  if (!machine(env.team) || !env.rules.hurt) return;
+  let use = (s.recalling ? POWER.recall : 0) + (s.gear & SENTRY_OUT ? POWER.sentry : 0) + (s.load > 50 ? POWER.carry : 0);
+  for (let i = 0; i < 6; i++) if (s.mask & (1 << i) && partState(s.parts, i) >= 2) use += BODY.robot.limb * POWER.leak;
+  if (use) s.power = Math.max(0, s.power - use * DT);
+}
+
+/** A head on its own rolls slowly, hops a little, and looks about. */
+function rollHead(s: PlayerState, c: Cmd, pressed: number, env: PlayerEnv): void {
+  s.height = HEAD.height; s.eye = HEAD.eye;
+  // Looking through a camera, it lies still.
+  if (s.on) { s.vx = s.vz = 0; roundState(s); return; }
+  const sin = Math.sin(s.yaw), cos = Math.cos(s.yaw), l = Math.max(1, Math.hypot(c.mx, c.mz)), top = c.buttons & Btn.SPRINT ? HEAD.dash : HEAD.roll;
+  const wx = ((c.mx * cos + c.mz * sin) / l) * top, wz = ((c.mz * cos - c.mx * sin) / l) * top, k = 1 - Math.exp(-(s.grounded ? 5 : 0.6) * DT);
+  s.vx += (wx - s.vx) * k; s.vz += (wz - s.vz) * k;
+  if (pressed & Btn.JUMP && s.grounded) { s.vy = HEAD.hop; s.grounded = 0; s.sinceJump = 0; }
+  integrate(s, env, 1);
+  s.move = Move.HEAD;
+  roundState(s);
+}
+
+/** Open wounds and torn hoses drain the body. People run dry far sooner. */
+function bleed(s: PlayerState, env: PlayerEnv): void {
+  if ((s.parts === 0 && (s.mask & 63) === 63) || (!env.rules.hurt && machine(env.team))) return;
+  const k = machine(env.team) ? BODY.robot : BODY.human;
+  let rate = 0;
+  // A head sent out is not a wound.
+  for (let i = machine(env.team) ? 1 : 0; i < 6; i++) rate += !(s.mask & (1 << i)) ? k.gone : partState(s.parts, i) >= 2 ? (i === 1 ? k.torso : k.limb) : 0;
+  s.fluid = Math.max(0, s.fluid - rate * DT);
+}
+
+/**
+ * Cover needs no key: stand still, facing something solid within reach, and the body tucks in behind it.
+ * Low cover is looked over, high cover round whichever side is open. Aiming comes out, walking off ends it.
+ */
+function takeCover(s: PlayerState, c: Cmd, env: PlayerEnv): void {
+  const out = (c.buttons & Btn.ADS) !== 0, moving = Math.abs(c.mx) + Math.abs(c.mz) > 0.01, low = (c.buttons & Btn.SLIDE) !== 0;
+  let kind = 0, side = 0;
+  if (s.grounded && s.move === Move.GROUND && s.stun <= 0 && legCount(s.mask) > 0 && s.rope === Rope.IDLE && !(c.buttons & Btn.SPRINT)
+    && (!moving || (out && s.cover > 0)) && s.vx * s.vx + s.vz * s.vz < (s.cover ? 11 : 1)) {
+    const fx = Math.sin(s.yaw), fz = Math.cos(s.yaw), y = s.y + (low ? 0.6 : COVER.top), reach = MOVE.radius + COVER.reach;
+    env.col.sweep(s.x, y, s.z, fx * reach * 1.1, 0, fz * reach * 1.1, 0, 0, tr);
+    const l = Math.hypot(tr.nx, tr.nz) || 1, ix = -tr.nx / l, iz = -tr.nz / l;
+    if (tr.brush >= 0 && Math.abs(tr.ny) < 0.3 && fx * ix + fz * iz > COVER.facing && tr.t * reach * 1.1 * (fx * ix + fz * iz) <= reach) {
+      // Own right when squarely facing the wall.
+      const rx = iz, rz = -ix, head = s.y + (low ? MOVE.eyeCrouch : COVER.head);
+      const wall = (k: number, h: number) => env.col.sweep(s.x + rx * k, h, s.z + rz * k, ix * 1.4, 0, iz * 1.4, 0, 0, tr2).brush >= 0;
+      if (!wall(0, head)) { if (!low && wall(COVER.width, y) && wall(-COVER.width, y)) kind = 1; }
+      else for (let n = 0, k = s.lean < -0.02 && s.cover === 2 && s.peek > 0 ? -1 : 1; n < 2 && !side; n++, k = -k) {
+        if (wall(k * COVER.width, head) && !wall(k * LEAN, head) && env.col.clear(s.x, head, s.z, s.x + rx * k * LEAN, head, s.z + rz * k * LEAN)) { side = k; kind = 2; }
+      }
+    }
+  }
+  s.cover = kind;
+  s.peek = approach(s.peek, kind && out ? 1 : 0, DT / COVER.time);
+  // Out to the open side; otherwise a little the other way, so no shoulder shows.
+  let lean = approach(s.lean, kind === 2 ? (out ? side : -COVER.tuck * side) : 0, DT / COVER.time);
+  if (lean !== 0) {
+    const d = lean * LEAN;
+    env.col.sweep(s.x, s.y + s.eye, s.z, Math.cos(s.yaw) * d, 0, -Math.sin(s.yaw) * d, 0.12, 0, tr);
+    lean *= tr.t;
+  }
+  s.lean = Math.abs(lean) < 0.004 ? 0 : lean;
 }
 
 // ---------------------------------------------------------------- movement
@@ -223,7 +369,7 @@ function movement(s: PlayerState, c: Cmd, pressed: number, env: PlayerEnv): void
     if (s.move === Move.SLIDE) s.move = s.grounded ? Move.GROUND : Move.AIR;
   }
 
-  const wantLow = (c.buttons & Btn.SLIDE) !== 0;
+  const wantLow = (c.buttons & Btn.SLIDE) !== 0 || (s.cover === 1 && !(c.buttons & Btn.ADS)) || (machine(env.team) && isDown(s)), able = legs === 2 && sound(s);
   const roped = s.rope === Rope.ATTACHED;
   if (s.grounded) s.boost = 0;
 
@@ -249,7 +395,7 @@ function movement(s: PlayerState, c: Cmd, pressed: number, env: PlayerEnv): void
   if (s.jumpBuf > 0 && s.coyote > 0 && legs === 2 && !roped) {
     if (s.move === Move.SLIDE) s.slideCd = SLIDE.cooldown;
     setHeight(s, MOVE.standHeight, env);
-    s.vy = MOVE.jumpSpeed;
+    s.vy = MOVE.jumpSpeed * (s.gear & Upgrade.ACTUATORS && legs === 2 ? GEAR.jump : 1);
     beginJump(s);
     env.emit(Ev.JUMP, s, 0, s.x, s.y, s.z);
     integrate(s, env, 1);
@@ -280,15 +426,18 @@ function movement(s: PlayerState, c: Cmd, pressed: number, env: PlayerEnv): void
     // Stay low while asked to, or while there is no headroom.
     if (legs > 0) setHeight(s, wantLow ? MOVE.crouchHeight : MOVE.standHeight, env);
     s.crouched = isLow(s) ? 1 : 0;
-    const sprint = (c.buttons & Btn.SPRINT) !== 0 && legs === 2 && !s.crouched && s.ads < 0.05;
-    let cap = legs === 0 ? MOVE.crawlSpeed : s.crouched ? MOVE.crouchSpeed : sprint ? MOVE.sprintSpeed : lerp(MOVE.walkSpeed, MOVE.adsSpeed, s.ads);
+    const sprint = (c.buttons & Btn.SPRINT) !== 0 && able && !s.crouched && s.ads < 0.05;
+    let cap = legs === 0 ? MOVE.crawlSpeed : s.crouched ? MOVE.crouchSpeed : sprint ? sprintOf(s) : lerp(MOVE.walkSpeed, MOVE.adsSpeed, s.ads);
     if (legs === 1) cap *= MOVE.oneLegSpeed;
+    cap *= pace(s);
     if (moving) {
       const dx = wx * cap - s.vx, dz = wz * cap - s.vz, d = Math.hypot(dx, dz);
       const k = Math.min(1, (MOVE.acceleration * DT) / Math.max(d, 1e-6));
       s.vx += dx * k;
       s.vz += dz * k;
     } else friction(s, MOVE.groundFriction * DT);
+    // On solid ground: a climb left over from the rope is done.
+    if (s.rope === Rope.IDLE) s.rt = 0;
     integrate(s, env, 1);
     return;
   }
@@ -319,10 +468,10 @@ function movement(s: PlayerState, c: Cmd, pressed: number, env: PlayerEnv): void
   }
   if (legs === 2 && !roped && moving) {
     if (tryMantle(s, wx / wl, wz / wl, env)) return;
-    if (grabWall(s, wx, wz, env)) return;
+    if (able && grabWall(s, wx, wz, env)) return;
   }
   if (moving && !roped) {
-    const cap = ((c.buttons & Btn.SPRINT) !== 0 ? MOVE.sprintSpeed : MOVE.walkSpeed) * (legs < 2 ? MOVE.oneLegSpeed : 1);
+    const cap = ((c.buttons & Btn.SPRINT) !== 0 && able ? sprintOf(s) : MOVE.walkSpeed) * pace(s) * (legs < 2 ? MOVE.oneLegSpeed : 1);
     const ux = wx / wl, uz = wz / wl;
     const along = s.vx * ux + s.vz * uz;
     if (along < cap) {
@@ -716,13 +865,14 @@ const REST_LIMBS = LimbBit.ARM_L | LimbBit.ARM_R | LimbBit.LEG_L | LimbBit.LEG_R
  * A plate counts as the limb it covers; head and torso as the nearest arm or leg.
  */
 export function findHook(s: PlayerState, col: Collider, level: Level, seen: Targets, out: Hook): boolean {
-  const ex = s.x, ey = s.y + s.eye, ez = s.z, R = GRAPPLE.range;
+  const ex = eyeX(s), ey = s.y + s.eye, ez = eyeZ(s), R = GRAPPLE.range;
   solveAim(s, s.yaw, s.pitch, col, seen, aimed);
   const cp = Math.cos(aimed.pitch), fx = Math.sin(aimed.yaw) * cp, fy = -Math.sin(aimed.pitch), fz = Math.cos(aimed.yaw) * cp;
   out.anchor = false;
   out.who = -1;
   const t = aimed.who >= 0 ? seen.find(aimed.who) : null;
-  if (t?.foe && Math.hypot(aimed.x - ex, aimed.y - ey, aimed.z - ez) < R && grab(t, aimed.bit, aimed.x, aimed.y, aimed.z, ex, ey, ez, col, out)) return true;
+  // Friends only when you point right at them.
+  if (t && Math.hypot(aimed.x - ex, aimed.y - ey, aimed.z - ez) < R && grab(t, aimed.bit, aimed.x, aimed.y, aimed.z, ex, ey, ez, col, out)) return true;
   let best = Math.cos(GRAPPLE.assist), who: Target | null = null;
   for (let i = 0; i < seen.n; i++) {
     const q = seen.list[i];
@@ -754,7 +904,8 @@ export function findHook(s: PlayerState, col: Collider, level: Level, seen: Targ
 }
 function grab(t: Target, bit: number, x: number, y: number, z: number, ex: number, ey: number, ez: number, col: Collider, out: Hook): boolean {
   bit = PARENT_LIMB[bit] ?? bit;
-  if (!(bit & REST_LIMBS & t.mask)) bit = nearLimb(t, x, y, z);
+  if (t.move === Move.HEAD) bit = LimbBit.HEAD;
+  else if (!(bit & REST_LIMBS & t.mask)) bit = nearLimb(t, x, y, z);
   limbPoint(t, bit, out);
   if (!col.clear(ex, ey, ez, out.x, out.y, out.z)) return false;
   out.who = t.id; out.bit = bit;
@@ -775,7 +926,7 @@ function grapple(s: PlayerState, c: Cmd, pressed: number, env: PlayerEnv): boole
   s.rcd = Math.max(0, s.rcd - DT);
   const held = (c.buttons & Btn.GRAPPLE) !== 0;
   if (s.rope === Rope.IDLE) {
-    if (!(pressed & Btn.GRAPPLE) || s.rcd > 0 || !(s.mask & LimbBit.ARM_L) || s.stun > 0 || s.move === Move.MANTLE) return false;
+    if (!(pressed & Btn.GRAPPLE) || s.rcd > 0 || s.load > 50 || !(s.mask & LimbBit.ARM_L) || s.stun > 0 || s.move === Move.MANTLE) return false;
     if (!findHook(s, env.col, env.level, env.see(), hook)) return false;
     s.rope = Rope.FLYING;
     s.rx = s.x; s.ry = s.y + s.eye - 0.15; s.rz = s.z;
@@ -843,6 +994,8 @@ function grapple(s: PlayerState, c: Cmd, pressed: number, env: PlayerEnv): boole
       s.vx *= k; s.vy *= k; s.vz *= k;
       if (s.rwho < 0) s.rt = GRAPPLE.climbTime;
     }
+    // Jumping off a friend flings them after you.
+    if (jumped && s.rwho >= 0) env.sling(s, s.rwho);
     if (jumped || s.rwho < 0) s.vy += GRAPPLE.releaseHop;
     s.jumpBuf = 0;
     s.boost = 1;
@@ -935,7 +1088,9 @@ function weapons(s: PlayerState, c: Cmd, pressed: number, env: PlayerEnv): void 
   if (s.sinceShot > 0.16) s.spray = Math.max(0, s.spray - GUN.settle * DT);
   // Leftover cooldown carries over so automatic fire keeps its true rate.
   s.fireCd = s.fireCd > 0 ? s.fireCd - DT : 0;
-  s.trig = pressed & Btn.FIRE ? GUN.buffer + (s.sprintT > GUN.ready ? GUN.lower : 0) : Math.max(0, s.trig - DT);
+  // A click while loading an empty gun waits for the reload to finish.
+  const loading = s.reloadT > 0 && s.act >= Act.EMPTY && s.act < Act.CLEAR;
+  s.trig = pressed & Btn.FIRE ? GUN.buffer + (s.sprintT > GUN.ready ? GUN.lower : 0) : loading ? s.trig : Math.max(0, s.trig - DT);
 
   s.heat0 = cooled(s.heat0, guns[0].cool); s.heat1 = cooled(s.heat1, guns[1].cool); s.heat2 = cooled(s.heat2, guns[2].cool);
   if (s.hot) s.hot &= (s.heat0 > GUN.unlock ? 1 : 0) | (s.heat1 > GUN.unlock ? 2 : 0) | (s.heat2 > GUN.unlock ? 4 : 0);
@@ -954,7 +1109,7 @@ function weapons(s: PlayerState, c: Cmd, pressed: number, env: PlayerEnv): void 
   }
 
   let ammo = ammoOf(s);
-  const firing = (c.buttons & Btn.FIRE) !== 0, slow = arms === 1 ? GUN.oneArmReload : 1;
+  const firing = (c.buttons & Btn.FIRE) !== 0, slow = (arms === 1 ? GUN.oneArmReload : 1) * (1 + 0.5 * s.armHurt + 0.25 * s.torsoHurt);
   if (s.reloadT > 0 && !roped) {
     const before = s.reloadT, was = before / s.actT, left = Math.max(0, before - DT), now = left / s.actT;
     s.reloadT = left;
@@ -993,10 +1148,14 @@ function weapons(s: PlayerState, c: Cmd, pressed: number, env: PlayerEnv): void 
   const run = sprinting && !firing && s.trig === 0 && !aiming && s.reloadT === 0 && s.switchT === 0;
   s.sprintT = approach(s.sprintT, run ? 1 : 0, DT / (run ? GUN.raise : GUN.lower));
   // The sights only come up once the gun is down from the run.
-  s.ads = approach(s.ads, aiming && s.sprintT < 0.5 ? 1 : 0, DT / w.adsTime);
+  s.ads = approach(s.ads, aiming && s.sprintT < 0.5 ? 1 : 0, DT / (w.adsTime * (1 + 0.5 * s.torsoHurt)));
+  // A ruined arm or a dry body cannot hold the sights still.
+  const shaky = Math.max(s.armHurt, faint(s));
+  if (shaky > 0 && s.ads > 0.5) { s.recY += Math.cos(c.seq * 0.045) * BODY.sway * shaky * DT; s.recP += Math.sin(c.seq * 0.072) * BODY.sway * 0.6 * shaky * DT; }
 
-  const trigger = w.auto ? firing : s.trig > 0;
-  if (!trigger || arms === 0 || (roped && !(s.mask & LimbBit.ARM_R)) || s.switchT > 0 || s.reloadT > 0 || s.move === Move.MANTLE || s.fireCd > 0 || s.sprintT > GUN.ready) return;
+  const trigger = s.trig > 0 || (w.auto && firing);
+  // Behind cover the gun has nothing to shoot at but the cover.
+  if (!trigger || (s.cover > 0 && s.peek < COVER.fire) || arms === 0 || (roped && !(s.mask & LimbBit.ARM_R)) || s.switchT > 0 || s.reloadT > 0 || s.move === Move.MANTLE || s.fireCd > 0 || s.sprintT > GUN.ready) return;
   if (ammo === 0 || jammed || s.hot & bit) {
     if (pressed & Btn.FIRE) env.emit(Ev.DRY, s, jammed ? 1 : s.hot & bit ? 2 : 0, s.x, s.y, s.z);
     s.trig = 0;
@@ -1011,10 +1170,11 @@ function weapons(s: PlayerState, c: Cmd, pressed: number, env: PlayerEnv): void 
   const loose = 1 - s.ads * 0.6;
   if (!s.grounded) spread += GUN.airSpread * loose;
   spread += GUN.moveSpread * loose * clamp(Math.hypot(s.vx, s.vz) / 8, 0, 1);
+  spread += 0.008 * faint(s);
   if (lone) spread *= GUN.oneArmSpread;
   solveAim(s, aimYaw(s), aimPitch(s), env.col, env.see(), aim);
   env.fire(s, seed, aim.yaw, aim.pitch, spread);
-  recoil(s, w, (lone ? 1.6 : 1) * (s.crouched ? 0.8 : 1) * (env.team === 0 ? GUN.robotSteady : GUN.humanSteady) * (1 + s.armHurt * GUN.hurtArm));
+  recoil(s, w, (lone ? 1.6 : 1) * (s.crouched ? 0.8 : 1) * (machine(env.team) ? GUN.robotSteady : GUN.humanSteady) * (1 + s.armHurt * GUN.hurtArm));
   s.sinceShot = 0;
   if (rules.heat) {
     setHeat(s, Math.min(1.1, heat + w.heat));
