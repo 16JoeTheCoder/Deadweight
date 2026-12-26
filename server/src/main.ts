@@ -31,7 +31,7 @@ const begin: StartFight = (options, gen, seats, on) => {
   const say = (m: ToGame): void => { if (!done) w.postMessage(m); }, broke = (e?: unknown): void => { if (done) return; done = true; console.error('a game broke', e ?? ''); on.crash(); };
   w.on('message', (m: FromGame) => {
     if (done) return;
-    if (m.t === 'out') on.out(m.seat, m.data); else if (m.t === 'who') on.who(m.bodies); else if (m.t === 'over') on.over(m.result, m.won, m.wave, m.progress);
+    if (m.t === 'out') on.out(m.seat, m.data); else if (m.t === 'who') on.who(m.bodies); else if (m.t === 'checkpoint') on.checkpoint?.(m.cp); else if (m.t === 'over') on.over(m.result, m.won, m.wave, m.progress);
     else if (m.t === 'load') { load.ms = m.ms; load.worst = m.worst; }
   });
   w.on('error', broke); w.on('exit', () => broke());
@@ -126,11 +126,12 @@ let going = false;
 const quit = (): never => { store?.flush(); process.exit(0); };
 process.on('SIGINT', quit);
 process.on('SIGTERM', () => {
-  const people = (): number => [...rooms.list.values()].reduce((n, r) => n + r.people, 0), seconds = Number(env.NOTICE ?? 60);
-  if (going || !people()) quit();
+  const active = (): boolean => [...rooms.list.values()].some((r) => r.people > 0 && !r.atCheckpoint);
+  const seconds = Number(env.NOTICE ?? 600);
+  if (going || !active()) quit();
   going = true;
   const end = Date.now() + seconds * 1000, tell = (): void => { for (const r of rooms.list.values()) r.all({ t: 'restart', seconds: Math.max(0, Math.round((end - Date.now()) / 1000)) }); };
   tell();
-  // Again now and then, for whoever has just come in; no need to wait for an empty house.
-  setInterval(() => { if (!people() || Date.now() >= end) quit(); }, 250); setInterval(tell, 5000);
+  // Wait until every occupied room is at a truck, lobby or checkpoint, or up to 10 minutes (env.NOTICE).
+  setInterval(() => { if (!active() || Date.now() >= end) quit(); }, 250); setInterval(tell, 5000);
 });

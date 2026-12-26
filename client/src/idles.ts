@@ -66,7 +66,7 @@ const cup = (g: Game): Mesh => { const f = new Forge(); f.tube([0, -0.045, 0], [
 export const IDLES: Act[] = [
   { name: 'gun', armed: true, needs: ARMS, before: (p, a) => { const u = span(a.t % 9, 1, 7.5, 0.8); spine(p, a, 0.08, wander(a.t, a.own) * 0.08); head(p, a, 0.32 * u, -0.25 * u + wander(a.t, a.own) * 0.15 * (1 - u), -0.12 * u); } },
   { name: 'lean', at: 'wall', needs: ARMS | LEGS,
-    before: (p, a) => { p.pelvis[2] -= 0.2 * a.w; p.pelvis[1] -= 0.05 * a.w; spine(p, a, -0.1, 0.05); head(p, a, 0.12 + 0.1 * sin(a.t * 0.5), wander(a.t, a.own) * 0.55); },
+    before: (p, a) => { p.pelvis[2] -= 0.15 * a.w; p.pelvis[1] -= 0.05 * a.w; spine(p, a, -0.1, 0.05); head(p, a, 0.12 + 0.1 * sin(a.t * 0.5), wander(a.t, a.own) * 0.55); },
     after: (p, a) => { foot(p, a, -1, -0.12, 0.09, 0.1); foot(p, a, 1, 0.05, 0.1, 0.24); const [x, y, z] = at(p, 'spine_03'); hand(p, a, -1, x + 0.17, y - 0.06, z + 0.21, [0, -0.2, -1], [1, 0.15, -0.1]); hand(p, a, 1, x - 0.15, y - 0.01, z + 0.25, [0, -0.2, -1], [-1, 0.2, -0.1]); } },
   { name: 'sit', at: 'seat', needs: LEGS, prop: cup,
     before: (p, a) => { p.pelvis[1] += (0.56 - p.pelvis[1]) * a.w; p.pelvis[2] -= 0.12 * a.w; const u = span(a.t % 7, 2, 4.6, 0.6); spine(p, a, 0.42 - 0.2 * u, wander(a.t, a.own) * 0.12); head(p, a, -0.18 - 0.22 * u, wander(a.t, a.own) * 0.5 * (1 - u)); },

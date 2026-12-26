@@ -1,0 +1,100 @@
+// The open road as a running place: ground that comes and goes around the crew, their trucks, the trip director, and the frame that follows them.
+import type { Level } from './collide.ts';
+import { CHUNK, REBASE } from './frame.ts';
+import type { TripLength } from './gen/network.ts';
+import { Land } from './land.ts';
+import { DeadRoad } from './dead-road.ts';
+import { LongHaul } from './long-haul.ts';
+import { Mechanics } from './mechanics.ts';
+import { OpenTrip, trucksFor } from './open-trip.ts';
+import type { OpenCheckpoint } from './road-types.ts';
+import { Stream } from './stream.ts';
+import { Ultimates } from './ultimates.ts';
+import type { Player, World } from './world.ts';
+import type { Vehicle } from './fleet.ts';
+import { T } from './truck.ts';
+
+/** One road, how many trucks start on it, trip length, and optional Dead Road / Long Haul / checkpoint flags. */
+export interface OpenSpec {
+  seed: number;
+  trucks: number;
+  length?: TripLength;
+  /** Spawn crew bots & road threats (defaults to true in matches; tests can set false for pure physics). */
+  trip?: boolean;
+  /** Slice 9: Dead Road mode (zombies, horde piles, set pieces & abominations instead of raiders). */
+  dead?: boolean;
+  /** Slice 10: Endless Long Haul mode (8 regions, 34 encounters, The Giant, scored by distance). */
+  haul?: boolean;
+  /** Optional saved checkpoint to resume from (Save v5). */
+  checkpoint?: OpenCheckpoint;
+}
+/** Where the first truck stands, metres down the road; the next ones stand behind it. */
+export const START = 40, APART = 12;
+export { trucksFor };
+/** A level with nothing in it: the ground is streamed. */
+export function openLevel(spec: OpenSpec): Level {
+  return { brushes: [], anchors: [], dummies: [], spawn: { x: -2.6, y: 0.3, z: START, yaw: 0 }, open: spec };
+}
+
+export class Open {
+  readonly land: Land;
+  readonly stream: Stream;
+  readonly trip: OpenTrip | null;
+  readonly dead: DeadRoad | null;
+  readonly haul: LongHaul | null;
+  private readonly w: World;
+  constructor(w: World, land: Land, spec: OpenSpec) {
+    this.w = w; this.land = land;
+    const length: TripLength = spec.haul ? 'long' : spec.length ?? 'short';
+    this.stream = new Stream(spec.seed, land, 2, 2, length);
+    const startZ = spec.checkpoint ? Math.max(START, spec.checkpoint.distance) : START;
+    if (spec.checkpoint) {
+      const cx = Math.round(this.stream.road.x(startZ) / CHUNK), cz = Math.floor(startZ / CHUNK);
+      w.originX = cx; w.originZ = cz; land.origin(cx, cz);
+    }
+    this.stream.step(startZ - w.originZ * CHUNK - 40, startZ - w.originZ * CHUNK + 40);
+    w.edge = 1e9; w.depth = -400; w.freeGuns = false;
+    const count = Math.max(1, Math.min(2, spec.trucks || 1));
+    const friendlyIds: number[] = [];
+    for (let i = 0; i < count; i++) {
+      const z = startZ - i * APART, x = this.stream.road.x(z);
+      const lx = x - w.originX * CHUNK, lz = z - w.originZ * CHUNK;
+      const v = w.fleet.add(lx, land.height(lx, lz) + 0.05, lz, Math.atan2(this.stream.road.slope(z), 1), i);
+      friendlyIds.push(v.id);
+    }
+    if (spec.trip || spec.dead || spec.haul) {
+      w.ultimates ??= new Ultimates(w, spec.seed);
+      w.mechanics ??= new Mechanics(w, spec.seed);
+    }
+    if (spec.haul) {
+      this.trip = null; this.dead = null;
+      this.haul = new LongHaul(w, land, this.stream.road, friendlyIds, spec.checkpoint);
+    } else if (spec.dead) {
+      this.trip = null; this.haul = null;
+      this.dead = new DeadRoad(w, land, this.stream.road, length, friendlyIds, { bots: spec.trip !== false, checkpoint: spec.checkpoint });
+    } else {
+      this.dead = null; this.haul = null;
+      this.trip = spec.trip ? new OpenTrip(w, land, this.stream.road, length, friendlyIds, { checkpoint: spec.checkpoint }) : null;
+    }
+  }
+  /** Before the world's own tick. */
+  tick(): void {
+    const { w, land } = this;
+    let lo = Infinity, hi = -Infinity, x = 0, z = 0, n = 0;
+    const at = (pz: number): void => { lo = Math.min(lo, pz); hi = Math.max(hi, pz); };
+    for (const p of w.players) if (p.s.alive) { at(p.s.z); if (p.team === 0) { x += p.s.x; z += p.s.z; n++; } }
+    for (const v of w.fleet.list) if (v.live && this.near(v)) at(v.s[T.Z]);
+    if (lo <= hi) {
+      this.stream.step(lo, hi);
+      if (n && (Math.abs(z / n) > REBASE || Math.abs(x / n) > REBASE)) {
+        w.shift(w.originX + Math.round(x / n / CHUNK), w.originZ + Math.round(z / n / CHUNK));
+        land.origin(w.originX, w.originZ);
+      }
+    }
+    this.trip?.tick();
+    this.dead?.tick();
+    this.haul?.tick();
+  }
+  /** Trucks left far behind are not waited for. */
+  private near(v: Vehicle): boolean { return this.w.players.some((p: Player) => p.s.alive === 1 && Math.abs(p.s.z - v.s[T.Z]) < CHUNK * 2); }
+}

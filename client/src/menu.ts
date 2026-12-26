@@ -13,7 +13,8 @@ import { choices, depart, finishLeg, newRun, setupFor } from '@shared/run';
 import type { LegResult, RoadMode } from '@shared/road-types';
 import { STOCK_LOADOUT, decode, partOf, type Build } from '@shared/gunsmith';
 import { PARTS } from '@shared/parts';
-import { NAME, ACTIONS, ACTION_LIST, newKeys, toldKeys, GRAPPLE_STOCK, bind, canBind, keyName, resetBinds, save, settings, type Action } from './settings';
+import { NAME, ACTIONS, ACTION_LIST, newKeys, toldKeys, GRAPPLE_STOCK, bind, bindDrive, canBind, keyName, resetBinds, save, settings, type Action } from './settings';
+import { DRIVE_KEYS, DRIVE_LIST, type DriveKey } from '@shared/driving';
 
 /** What there is to play. The road comes first and largest; the last three are for practice. */
 /** Roadsides wide enough for the squad to stand abreast. */
@@ -59,7 +60,7 @@ export class Menu {
   /** The node being driven, or -1 outside a run. */
   private leg = -1;
   /** Action waiting for its new key. */
-  private catching: Action | null = null;
+  private catching: { kind: 'foot'; key: Action } | { kind: 'drive'; key: DriveKey } | null = null;
 
   constructor(game: Game) {
     this.game = game;
@@ -220,7 +221,7 @@ export class Menu {
   private begin(s: Start): void {
     this.truck.hide(); if (this.bench.open) this.bench.hide(); this.end.hide(); this.ended = null; this.leg = -1; this.aboard = false;
     this.scene(false);
-    this.game.start(s.mode, { leg: s.leg, road: s.road, online: this.online });
+    this.game.start(s.mode, { leg: s.leg, road: s.road, open: s.open, online: this.online });
     this.play();
   }
   /** The fight is over for everybody. */
@@ -246,7 +247,7 @@ export class Menu {
     where.append(this.code(pick), pick('', 'leave', 'Leave', '', () => { o.leave(); this.home2(); }));
     modes.append(where);
     const four = el('div', 'modes four');
-    for (const [id, i, name] of [['road', 'road', 'Road'], ['extract', 'extract', 'Extract'], ['holdout', 'holdout', 'Holdout'], ['skirmish', 'skirmish', 'Skirmish']] as [RoomMode, Icon, string][]) {
+    for (const [id, i, name] of [['haul', 'road', 'Long Haul'], ['dead', 'foe', 'Dead 30m'], ['dead-long', 'foe', 'Dead 60m'], ['open', 'road', 'Open 30m'], ['open-long', 'road', 'Open 60m'], ['road', 'road', 'Road'], ['extract', 'extract', 'Extract'], ['holdout', 'holdout', 'Holdout'], ['skirmish', 'skirmish', 'Skirmish']] as [RoomMode, Icon, string][]) {
       const b = pick(`mode${room.mode === id ? ' on' : ''}`, i, name, '', () => o.say({ t: 'mode', mode: id }));
       b.disabled = !o.first || room.phase !== 'lobby'; b.setAttribute('aria-pressed', String(room.mode === id)); four.append(b);
     }
@@ -346,6 +347,13 @@ export class Menu {
       if (next) main.append(el('em', '', next));
       modes.append(main);
       if (r) { const b = pick('fresh', 'fresh', 'New run', '', () => { if (b.classList.contains('sure')) { runs.begin(); this.road(); } else { b.classList.add('sure'); b.querySelector('b')!.textContent = 'Drop this run?'; } }); modes.append(b); }
+      modes.append(
+        pick('open', 'road', 'The Long Haul', 'Endless road — 8 regions & Giant', () => { this.scene(false); this.leg = -1; this.game.start('open', { open: { seed: 1 + Math.floor(Math.random() * 1e6), trucks: 1, length: 'long', trip: true, haul: true } }); this.play(); }),
+        pick('open', 'foe', 'Dead road (30m)', 'Hordes, piles & abominations', () => { this.scene(false); this.leg = -1; this.game.start('open', { open: { seed: 1 + Math.floor(Math.random() * 1e6), trucks: 1, length: 'short', trip: true, dead: true } }); this.play(); }),
+        pick('open', 'foe', 'Dead road (60m)', 'Long dead haul — 30 km', () => { this.scene(false); this.leg = -1; this.game.start('open', { open: { seed: 1 + Math.floor(Math.random() * 1e6), trucks: 1, length: 'long', trip: true, dead: true } }); this.play(); }),
+        pick('open', 'road', 'Open road (30m)', 'Raiders — 15 km', () => { this.scene(false); this.leg = -1; this.game.start('open', { open: { seed: 1 + Math.floor(Math.random() * 1e6), trucks: 1, length: 'short', trip: true } }); this.play(); }),
+        pick('open', 'road', 'Open road (60m)', 'Raiders — 30 km', () => { this.scene(false); this.leg = -1; this.game.start('open', { open: { seed: 1 + Math.floor(Math.random() * 1e6), trucks: 1, length: 'long', trip: true } }); this.play(); }),
+      );
       modes.append(pick('mode', 'extract', 'Extraction', 'Grab it, get out', () => this.single('extract')), pick('mode', 'holdout', 'Holdout', 'Last stand', () => this.single('holdout')), pick('mode', 'skirmish', 'Skirmish', 'Five waves', () => this.play('skirmish')));
       if (this.online.there) {
         const with_ = el('div', 'friends'), code = el('div', 'code'), box2 = Object.assign(document.createElement('input'), { maxLength: 7, placeholder: 'Room code', spellcheck: false, autocomplete: 'off' });
@@ -414,15 +422,23 @@ export class Menu {
       toggle('Damage to you', settings.hurt, (v) => { settings.hurt = v; save(); this.game.applySettings(); }),
       toggle('Gun jams', settings.jams, (v) => { settings.jams = v; save(); this.game.applySettings(); }),
       toggle('Barrel overheating', settings.heat, (v) => { settings.heat = v; save(); this.game.applySettings(); }),
+      toggle('Automatic gears', settings.autoGears, (v) => { settings.autoGears = v; save(); }),
       button('Back', () => this.back(), 'big'),
     );
     keys.append(el('h2', '', 'Controls'), el('p', '', 'Click, then press a key.'));
     const lost = ACTION_LIST.filter((a) => !settings.binds[a]);
     if (lost.length) keys.append(el('p', 'note', `No key yet: ${lost.map((a) => ACTIONS[a][0]).join('; ')}.`));
     for (const a of ACTION_LIST) {
-      const row = el('div', 'row');
-      const b = button(this.catching === a ? 'Press a key' : keyName(settings.binds[a]), () => { this.catching = a; this.word = ''; this.render(); }, this.catching === a ? 'key wait' : 'key');
+      const row = el('div', 'row'), wait = this.catching?.kind === 'foot' && this.catching.key === a;
+      const b = button(wait ? 'Press a key' : keyName(settings.binds[a]), () => { this.catching = { kind: 'foot', key: a }; this.word = ''; this.render(); }, wait ? 'key wait' : 'key');
       row.append(el('span', '', ACTIONS[a][0]), b);
+      keys.append(row);
+    }
+    keys.append(el('h2', '', 'Driving'), el('p', '', 'Behind the wheel. May match keys on foot.'));
+    for (const k of DRIVE_LIST) {
+      const row = el('div', 'row'), wait = this.catching?.kind === 'drive' && this.catching.key === k;
+      const b = button(wait ? 'Press a key' : keyName(settings.drive[k]), () => { this.catching = { kind: 'drive', key: k }; this.word = ''; this.render(); }, wait ? 'key wait' : 'key');
+      row.append(el('span', '', DRIVE_KEYS[k][0]), b);
       keys.append(row);
     }
     keys.append(el('p', 'note', this.word), button('Restore default keys', () => { resetBinds(); this.render(); }));
@@ -430,9 +446,12 @@ export class Menu {
   }
   private word = '';
   private caught(code: string): void {
-    const a = this.catching!;
+    const c = this.catching!;
     this.catching = null;
-    if (code !== 'Escape') this.word = canBind(code) && bind(a, code) ? '' : `${code.startsWith('Control') ? 'Ctrl' : keyName(code)} cannot be used.`;
+    if (code !== 'Escape') {
+      const ok = canBind(code) && (c.kind === 'drive' ? bindDrive(c.key, code) : bind(c.key, code));
+      this.word = ok ? '' : `${code.startsWith('Control') ? 'Ctrl' : keyName(code)} cannot be used${c.kind === 'drive' && code.startsWith('Mouse') ? ' for driving' : ''}.`;
+    }
     this.render();
   }
 }

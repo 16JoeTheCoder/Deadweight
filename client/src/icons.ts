@@ -37,6 +37,9 @@ export const ICONS = {
   turret: 'M9 2h14v4H9zM2 1h7v7H2zM7 9h4l1 4h-6zM5.500 14h4L6 23H2zM10.500 14h3L18 23h-4z', light: 'M1 8h9l4-3v14l-4-3H1zM16 10.500h7v3h-7zM15.500 7L21 2.500l1.500 2-5 4zM15.500 17l2-1.500 5 4-1.500 2z',
   hand: 'M6 11V4h2.500v6h1V1.500H12V10h1V2.500h2.500V11h1V5H19v11l-4 7H8l-6-8 2-2z', five: 'M8 9V3h2v5h1V1h2v7h1V2h2v7h1V5h2v10l-3 6v2H9v-2l-6-7 2-2zM1 4l3 2-1 1.500-3-2zM23 1l1 1.500-3 2L20 3z', salute: 'M7 9h10v9H7zM5 19h14v4H5zM16 3l6-1-9 6H4V5h9z', shrug: 'M9 2h6v7H9zM7 11h10v12H7zM1 8h4v5l1 1v5l-5-4zM23 8h-4v5l-1 1v5l5-4z',
   ready: 'M1 12l4-4 5 5L20 3l3 4-13 14z', people: 'M8 2h8v7H8zM5 11h14v11H5z', drop: 'M10 1h4v10h5l-7 7-7-7h5zM3 20h18v3H3z', lock: 'M5 10V7a7 7 0 0 1 14 0v3h2v13H3V10zM8.500 10h7V7a3.500 3.500 0 0 0-7 0z', map: 'M1 4l7-3v19l-7 3zM9 1l6 3v19l-6-3zM16 4l7-3v19l-7 3z', ping: 'M12 0a8 8 0 0 1 8 8c0 5-8 16-8 16S4 13 4 8a8 8 0 0 1 8-8zM12 4.500a3.500 3.500 0 1 0 0 7 3.500 3.500 0 0 0 0-7z',
+  oil: 'M5 6h7v2H9.5v2H14l7-4 1.5 2-6 5.5V19H3V10h4.5V8H5zM21.5 13c1 2 1.5 3 1.5 4a1.5 1.5 0 0 1-3 0c0-1 .5-2 1.5-4z',
+  tyre: `${DOT(12, 12, 10)}${DOT(12, 12, 4.5)}`,
+  brake: `${DOT(12, 12, 7.5)}${DOT(12, 12, 5)}M10.8 8h2.4v5h-2.4zM10.8 14h2.4v2h-2.4zM3.5 5a11 11 0 0 0 0 14l2-1.5a8.5 8.5 0 0 1 0-11zM20.5 5l-2 1.5a8.5 8.5 0 0 1 0 11l2 1.5a11 11 0 0 0 0-14z`,
 } as const;
 export type Icon = keyof typeof ICONS;
 export const icon = (name: Icon, cls = ''): string => `<svg class="i ${cls}" viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" fill-rule="evenodd" d="${ICONS[name]}"/></svg>`;

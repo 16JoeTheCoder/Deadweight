@@ -1,13 +1,19 @@
 // The authoritative game: every player, bullet and loose limb. Only a server runs this.
 import { PathDesk } from './nav.ts';
 import {
-  Btn, Ev, FULL_BODY_MASK, Kit, LIMB_COUNT, LimbBit, Move, PARENT_LIMB, PartMode, Rope, Upgrade, upgradeOn, allied, bitIndex, isPlate, machine, originOf, setOrigin, type Cmd, type GameEvent,
+  Btn, Ev, FULL_BODY_MASK, onFoot, Op, placeOf, truckOf, Kit, LIMB_COUNT, LimbBit, Move, PARENT_LIMB, PartMode, Rope, Upgrade, upgradeOn, allied, bitIndex, isPlate, machine, originOf, setOrigin, type Cmd, type GameEvent,
 } from './contracts.ts';
 import { Arsenal, isHead } from './arsenal.ts';
 import { Foes } from './foes.ts';
+import { Fleet } from './fleet.ts';
+import { Horde } from './horde.ts';
+import { Mechanics } from './mechanics.ts';
+import { Ultimates } from './ultimates.ts';
+import type { Ride } from './truck.ts';
 import { Collider, newTrace, type Level } from './collide.ts';
 import { Targets, bodyHit, castBody } from './aim.ts';
 import { Bullets } from './bullets.ts';
+import { CHUNK, shiftSpot, shiftState } from './frame.ts';
 import { lerp, segSeg } from './math.ts';
 import { copyState, isDown, newPlayerState, stepPlayer, type PlayerEnv, type PlayerState, type Rules } from './player.ts';
 import { CAPS, eyeX, eyeZ, newCapsules, poseCapsules } from './poses.ts';
@@ -75,7 +81,7 @@ export interface Player {
   /** Interact in progress (see `Use`; -1: done, waiting for the key to come up); when and by which team it was last pointed out; its own last ping. */
   /** Upgrades waiting for it at the locker; tick of its last rocket. */
   due: number; launched: number;
-  using: number; marked: number; markedBy: number; pinged: number;
+  using: number; /** Seconds the key has been down on something to do with a truck. */ held: number; marked: number; markedBy: number; pinged: number;
   /** Rifle, long gun, sidearm, as this body carries them. */
   guns: readonly WeaponDef[];
   loadout: Loadout;
@@ -115,7 +121,7 @@ const RESUPPLY = 2.2;
 /** Half the width of the world. Positions are sent with 16 bits at 200 steps a metre, which reaches 163 m. */
 export const BOUNDS = 158;
 
-export const newCmd = (): Cmd => ({ seq: 0, mx: 0, mz: 0, yaw: 0, pitch: 0, buttons: 0, slot: 0, op: 0, opArg: 0, viewTick: -1 });
+export const newCmd = (): Cmd => ({ seq: 0, mx: 0, mz: 0, yaw: 0, pitch: 0, buttons: 0, slot: 0, op: 0, opArg: 0, drive: 0, viewTick: -1 });
 
 const tr = newTrace();
 const hitT = { t: 0 };
@@ -152,8 +158,17 @@ export class World implements PlayerEnv {
   /** Where every fighter's way is looked for. */
   readonly paths = new PathDesk();
   readonly foes = new Foes(this);
+  readonly fleet: Fleet;
+  /** Slice 9: zombie & abomination crowd simulation (active in Dead Road & zombie mixer modes). */
+  horde: Horde | null = null;
+  /** Slice 10: 12 Ultimates, cores, battery feeding, and damage/nav volumes. */
+  ultimates: Ultimates | null = null;
+  /** Slice 10: 2-mechanic quick-fire repair & overclock quiz jobs. */
+  mechanics: Mechanics | null = null;
   private actor!: Player;
   private rewind = 0;
+  /** The same without a limit: only for the seat a player sits in, which is nobody else's business. */
+  private behind = 0;
   private catchUp = 0;
   private readonly seen = new Targets();
   private seenFor = -1;
@@ -162,9 +177,36 @@ export class World implements PlayerEnv {
   private hitPlayer: Player | null = null;
   private hitBit = 0;
 
-  constructor(level: Level) {
+  /** The chunk the origin is at (see frame.ts), how far out the world goes, and the depth nobody comes back from. */
+  originX = 0; originZ = 0;
+  edge = BOUNDS; depth = -12;
+  /** Whoever else remembers places. */
+  readonly onShift: ((dx: number, dz: number) => void)[] = [];
+  /** Move everything so that the origin lies at another chunk. */
+  shift(ox: number, oz: number): void {
+    const dx = (this.originX - ox) * CHUNK, dz = (this.originZ - oz) * CHUNK, b = this.bullets;
+    this.originX = ox; this.originZ = oz;
+    for (const p of this.players) {
+      shiftState(p.s, dx, dz);
+      p.spawn = { ...p.spawn, x: p.spawn.x + dx, z: p.spawn.z + dz };
+      for (let i = 0; i < p.hist.length; i += HF) { p.hist[i] += dx; p.hist[i + 2] += dz; }
+    }
+    for (const q of this.parts) shiftSpot(q, dx, dz);
+    for (let k = 0; k < b.count; k++) { b.x[b.live[k]] += dx; b.z[b.live[k]] += dz; }
+    for (const e of this.events) shiftSpot(e, dx, dz);
+    for (const n of this.noises) shiftSpot(n, dx, dz);
+    for (const r of this.foes.rockets) shiftSpot(r, dx, dz);
+    this.fleet.shift(dx, dz);
+    this.horde?.shift(dx, dz);
+    this.ultimates?.shift(dx, dz);
+    this.seenFor = -1;
+    for (const f of this.onShift) f(dx, dz);
+  }
+
+  constructor(level: Level, col = new Collider(level.brushes)) {
     this.level = level;
-    this.col = new Collider(level.brushes);
+    this.col = col;
+    this.fleet = new Fleet(this);
     for (let id = 0; id < PARTS; id++) {
       this.parts.push({ id, live: false, owner: 0, origin: 0, bit: 0, mode: 0, by: -1, x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, t: 0, power: 0, hp: 0, hitLo: 0, hitHi: 0, changed: 0, gear: 0, yaw: 0, pitch: 0, aimYaw: 0, aimPitch: 0, weapon: 0, ammo: 0, wait: 0, seen: -1, seed: 0 });
     }
@@ -176,7 +218,7 @@ export class World implements PlayerEnv {
     let id = 0;
     while (used.has(id)) id++;
     const p: Player = {
-      id, team, s: newPlayerState(), cmd: newCmd(), integrity: new Float64Array(LIMB_COUNT), spawn, brain, dummy, mass: COMBAT.bodyMass, tough: 1, armour: 1, rest: 0, hurtBy: id, fell: 0, due: this.freeGuns ? 7 : 0, launched: -9999, using: 0, marked: -9999, markedBy: -1, pinged: -9999, guns: STOCK_LOADOUT.guns, loadout: STOCK_LOADOUT, equipped: this.tick, wants: null, frame: 0, disguise: 0,
+      id, team, s: newPlayerState(), cmd: newCmd(), integrity: new Float64Array(LIMB_COUNT), spawn, brain, dummy, mass: COMBAT.bodyMass, tough: 1, armour: 1, rest: 0, hurtBy: id, fell: 0, due: this.freeGuns ? 7 : 0, launched: -9999, using: 0, held: 0, marked: -9999, markedBy: -1, pinged: -9999, guns: STOCK_LOADOUT.guns, loadout: STOCK_LOADOUT, equipped: this.tick, wants: null, frame: 0, disguise: 0,
       hist: new Float64Array(HN * HF),
     };
     p.s.rng = (id * 7919 + 17) >>> 0;
@@ -186,6 +228,8 @@ export class World implements PlayerEnv {
   }
 
   remove(id: number): void {
+    const gone = this.byId(id);
+    if (gone) this.fleet.leave(gone);
     const i = this.players.findIndex((p) => p.id === id);
     if (i >= 0) this.players.splice(i, 1);
     for (const q of this.parts) if (q.live && (q.owner === id || q.origin === id)) { q.live = false; q.changed = this.tick; }
@@ -197,7 +241,7 @@ export class World implements PlayerEnv {
   }
 
   respawn(p: Player): void {
-    this.arsenal.letGo(p);
+    this.arsenal.letGo(p); this.fleet.leave(p);
     this.fresh(p, p.spawn.x, p.spawn.y, p.spawn.z, p.spawn.yaw);
     this.event(Ev.SPAWN, p.id, 0, 0, 0, p.s.x, p.s.y, p.s.z, p.s.yaw, 0);
   }
@@ -291,16 +335,20 @@ export class World implements PlayerEnv {
     this.noise(ex, ey, ez, earshot(p.guns[s.weapon].noise), p.id, Math.sin(yaw) * cp, -Math.sin(pitch), Math.cos(yaw) * cp);
     const n = this.bullets.shoot(p.id, s.weapon, p.guns[s.weapon], seed, ex, ey, ez, yaw, pitch, spread);
     // Catch the new shot up through the past the shooter was looking at.
+    const skip = this.col.skip;
+    this.col.skip = -2;
     for (let k = this.bullets.count - 1, end = this.bullets.count - n; k >= end; k--) {
       let alive = true;
       for (this.catchUp = this.rewind; alive && this.catchUp > 0; this.catchUp--) alive = this.bullets.advance(k, this.col, this.strike, null);
       this.catchUp = 0;
       if (!alive) this.bullets.remove(k);
     }
+    this.col.skip = skip;
   }
 
+  ride(): Ride | null { return this.fleet.ride(this.actor, this.behind); }
   /** What one body sees right now, outside its own step. */
-  lookFrom(p: Player): Targets { this.actor = p; this.seenFor = -1; this.rewind = 0; return this.see(); }
+  lookFrom(p: Player): Targets { this.actor = p; this.seenFor = -1; this.rewind = this.behind = 0; return this.see(); }
   /** Height of the ground below a point. */
   floor(x: number, y: number, z: number): number { this.col.sweep(x, y, z, 0, -40, 0, 0, 0, tr); return tr.brush < 0 ? y : y - 40 * tr.t; }
 
@@ -333,7 +381,7 @@ export class World implements PlayerEnv {
 
   sling(s: PlayerState, who: number): void {
     const p = this.byId(who);
-    if (!p || !p.s.alive || !allied(p.team, this.actor.team) || p.s.move === Move.CARRIED) return;
+    if (!p || !p.s.alive || !allied(p.team, this.actor.team) || p.s.move === Move.CARRIED || p.s.move === Move.SEAT) return;
     const f = p.s;
     f.vx = s.vx * 0.9 + Math.sin(s.yaw) * 6; f.vz = s.vz * 0.9 + Math.cos(s.yaw) * 6; f.vy = Math.max(6, s.vy * 0.5 + 5); f.grounded = 0; f.y += 0.02;
   }
@@ -344,7 +392,7 @@ export class World implements PlayerEnv {
     const dx = s.x - s.rx, dy = s.y + 1.2 - s.ry, dz = s.z - s.rz, d = Math.hypot(dx, dy, dz) || 1;
     if (allied(p.team, me.team)) {
       // A friend is not torn but fetched: thrown so that they land beside you.
-      if (!tear || p.s.move === Move.CARRIED) return;
+      if (!tear || p.s.move === Move.CARRIED || p.s.move === Move.SEAT) return;
       const f = p.s, T = 0.35 + d * 0.022, k = Math.max(0, d - 1.6) / d / T;
       f.vx = dx * k; f.vz = dz * k; f.vy = (s.y - f.y) / T - 0.5 * MOVE.gravity * T; f.grounded = 0; f.y += 0.02;
       if (f.move !== Move.HEAD) f.move = Move.AIR;
@@ -422,10 +470,30 @@ export class World implements PlayerEnv {
       if (t < best) { best = t; this.hitPlayer = p; this.hitBit = bodyHit.bit; }
     }
     const v: Player | null = this.hitPlayer as Player | null;
-    const team = this.byId(owner)?.team ?? -1, w = (this.byId(owner)?.guns ?? WEAPONS)[b.weapon[i]], sp = Math.hypot(b.vx[i], b.vy[i], b.vz[i]);
+    const from = this.byId(owner), team = from?.team ?? -1, w = (from?.guns ?? WEAPONS)[b.weapon[i]], sp = Math.hypot(b.vx[i], b.vy[i], b.vz[i]);
+    if (this.fleet.list.length) {
+      const t = this.fleet.struck(from, px, py, pz, dx * maxT, dy * maxT, dz * maxT, this.catchUp), first = t <= 1 && t * maxT < best;
+      this.fleet.take(first ? t : best / (maxT || 1), w.damage, first, owner);
+      if (first) return true;
+    }
     if (this.arsenal.targets.length) {
       const got = this.arsenal.struck(team, px, py, pz, dx * maxT, dy * maxT, dz * maxT);
       if (got && got.t * maxT < best) { const t = got.t * maxT; this.arsenal.hurt(got.q, owner, w.damage, px + dx * t, py + dy * t, pz + dz * t, Math.atan2(dx, dz)); return true; }
+    }
+    if (this.ultimates && team === 0 && this.ultimates.catchStasisBullet(px, py, pz, dx * maxT, dy * maxT, dz * maxT, w.damage, owner)) {
+      return true;
+    }
+    if (this.horde) {
+      const zt = this.horde.struck(px, py, pz, dx * maxT, dy * maxT, dz * maxT, this.catchUp);
+      const zDist = zt * maxT;
+      // Shots aimed at a pile on a pinned teammate hit the pinning zombies first!
+      const saveAlly = !!v && v.s.pinned > 0 && allied(team, v.team);
+      if (zt <= 1 && (zDist < best || (saveAlly && zDist < best + 0.85))) {
+        const hitZ = this.horde.hit.z;
+        this.horde.takeHit(w.damage, owner);
+        if (hitZ && from && this.ultimates && from.s.chainT > 0) this.ultimates.onChainHit(from, hitZ, w.damage);
+        return true;
+      }
     }
     if (this.extra) {
       const t = this.extra.struck(team, px, py, pz, dx * maxT, dy * maxT, dz * maxT) * maxT;
@@ -453,6 +521,7 @@ export class World implements PlayerEnv {
     if (human && bit >= LimbBit.ARM_L && bit <= LimbBit.LEG_R && amount <= 60 && p.integrity[bitIndex(bit)] <= 0) bit = LimbBit.TORSO;
     const k = bitIndex(bit);
     if (push > 2) s.stun = COMBAT.stun;
+    if (s.move === Move.SEAT) push = 0;
     if (!p.dummy || push > 2) {
       s.vx += dx * push; s.vz += dz * push;
       if (push > 2) { s.vy += 2; s.grounded = 0; }
@@ -465,7 +534,10 @@ export class World implements PlayerEnv {
     this.wounds(p);
     const kills = k < 2 && p.integrity[k] <= 0;
     this.event(Ev.HIT, p.id, by, bit, kills ? 1 : 0, x, y, z, Math.atan2(dx, dz), -Math.asin(Math.max(-1, Math.min(1, dy))));
-    if (kills && k === 1 && this.arsenal.pop(p, by, dx * 2, 4, dz * 2)) return;
+    if (kills && k === 1) {
+      this.ultimates?.onTorsoDestroyed(p);
+      if (this.arsenal.pop(p, by, dx * 2, 4, dz * 2)) return;
+    }
     // Bullets ruin a person's arm or leg; only a blast, a kick or the hook takes it off.
     const off = !human || isPlate(bit) || (bit === LimbBit.HEAD ? p.integrity[k] < -COMBAT.overkill : amount > 60);
     if (p.integrity[k] <= 0 && bit !== LimbBit.TORSO && off) this.sever(p, bit, dx * 3, 2.5, dz * 3);
@@ -490,7 +562,7 @@ export class World implements PlayerEnv {
   kill(p: Player, by: number): void {
     const s = p.s;
     if (!s.alive) return;
-    this.arsenal.letGo(p);
+    this.arsenal.letGo(p); this.fleet.leave(p);
     s.alive = 0; s.on = 0;
     p.fell = this.tick;
     s.respawnT = COMBAT.respawn;
@@ -636,7 +708,7 @@ export class World implements PlayerEnv {
         }
       } else { q.x += dx; q.y += dy; q.z += dz; }
       if (free) q.changed = this.tick;
-      if (q.y < -20) { q.live = false; q.changed = this.tick; if (q.bit === LimbBit.HEAD) { const p = this.byId(q.origin); if (p && !(p.s.mask & LimbBit.HEAD)) this.kill(p, p.id); } }
+      if (q.y < this.depth - 8) { q.live = false; q.changed = this.tick; if (q.bit === LimbBit.HEAD) { const p = this.byId(q.origin); if (p && !(p.s.mask & LimbBit.HEAD)) this.kill(p, p.id); } }
     }
   }
 
@@ -664,24 +736,40 @@ export class World implements PlayerEnv {
   stepPlayer(p: Player, cmd: Cmd, rewind: number): void {
     this.actor = p;
     this.seenFor = -1;
-    this.rewind = Math.max(0, Math.min(NET.maxRewindTicks, Math.round(rewind)));
+    this.behind = Math.max(0, Math.round(rewind));
+    this.rewind = Math.min(NET.maxRewindTicks, this.behind);
     if (!p.s.alive) {
       p.s.respawnT -= DT;
       if (p.s.respawnT <= 0 && this.autoRespawn) this.respawn(p);
     }
     let n = 0;
     for (const o of this.players) {
-      if (o === p || !o.s.alive || o.s.move >= Move.HEAD) continue;
+      if (o === p || !o.s.alive || !onFoot(o.s.move)) continue;
       const b = this.bodies;
       b[n * 4] = o.s.x; b[n * 4 + 1] = o.s.y; b[n * 4 + 2] = o.s.z; b[n * 4 + 3] = o.s.height;
       if (++n === 64) break;
     }
     this.bodyCount = n;
+    const { fleet } = this;
+    if (fleet.list.length) {
+      if (p.s.seat) { fleet.drive(p, cmd); this.col.skip = truckOf(p.s.seat); }
+      // Trucks stand where this player saw them, for their feet as for their eyes.
+      fleet.pose(p.s.seat && placeOf(p.s.seat) === 0 ? 0 : this.rewind);
+    }
     stepPlayer(p.s, cmd, this);
-    if (cmd.op) this.onOp?.(p, cmd.op, cmd.opArg);
+    this.col.skip = -1;
+    if (this.rewind) fleet.pose(0);
+    if (cmd.op) {
+      if (cmd.op === Op.POWER_FIRE) this.ultimates?.fire(p);
+      else if (cmd.op === Op.TAKE_CORE) this.ultimates?.takeCore(p);
+      else if (cmd.op === Op.FEED) { const mate = this.byId(cmd.opArg); if (mate) this.ultimates?.feed(p, mate); }
+      else if (cmd.op === Op.REPAIR_ANSWER) this.mechanics?.answer(p, cmd.opArg, this.tick, this.behind, 0);
+      else if (cmd.op === Op.OVERCLOCK_JOB) { const v = this.fleet.of(p); if (v) this.mechanics?.start(p, v, 'overclock', 0, this.tick); }
+      else this.onOp?.(p, cmd.op, cmd.opArg);
+    }
     this.arsenal.use(p, cmd);
     if (p.s.alive && isDown(p.s)) this.drained(p); else if (p.s.alive) p.s.respawnT = 0;
-    if (p.s.y < -12 || Math.abs(p.s.x) > BOUNDS || Math.abs(p.s.z) > BOUNDS) this.respawn(p);
+    if (!p.s.seat && (p.s.y < this.depth || Math.abs(p.s.x) > this.edge || Math.abs(p.s.z) > this.edge)) this.respawn(p);
   }
 
   /** Out of blood: dead. A machine only stops, and has a while for somebody to start it again. */
@@ -702,17 +790,24 @@ export class World implements PlayerEnv {
       this.stepPlayer(p, p.cmd, 0);
     }
     this.paths.run(WAYS);
+    this.fleet.step();
+    this.col.skip = -2;
     for (let k = this.bullets.count - 1; k >= 0; k--) if (!this.bullets.advance(k, this.col, this.strike, null)) this.bullets.remove(k);
+    this.col.skip = -1;
     this.stepParts();
     this.arsenal.step();
     this.foes.step();
     this.extra?.step();
     if (this.level.resupply) for (const p of this.players) if (p.s.alive && this.atLocker(p)) this.resupply(p);
+    this.horde?.tick();
+    this.ultimates?.tick();
+    this.mechanics?.tick();
     this.record();
     this.tick++;
   }
 
   private record(): void {
+    this.fleet.remember();
     const o = (this.tick % HN) * HF;
     for (const p of this.players) {
       const h = p.hist, s = p.s;

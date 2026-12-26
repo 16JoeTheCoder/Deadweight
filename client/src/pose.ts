@@ -53,6 +53,7 @@ export class Pose {
   readonly J: Record<string, number>;
   /** Local rotations and pelvis position. */
   readonly q: Float32Array;
+  /** In model space: right, up, ahead. The files keep it in the root's own axes, which lie on their back. */
   readonly pelvis = new Float32Array(3);
   /** Model-space results. */
   readonly wq: Float32Array;
@@ -82,7 +83,7 @@ export class Pose {
   rest(): void {
     this.q.set(this.rig.restR);
     const p = this.J.pelvis * 3;
-    for (let k = 0; k < 3; k++) this.pelvis[k] = this.rig.restT[p + k];
+    const r = this.rig.restT; this.pelvis[0] = r[p]; this.pelvis[1] = r[p + 2]; this.pelvis[2] = -r[p + 1];
     this.hasExtra.fill(0);
   }
   /** How far a joint has turned from the rest pose, in model space. */
@@ -102,7 +103,7 @@ export class Pose {
     const f = Math.min(0.99999, Math.max(0, phase)) * (clip.frames - 1), i = Math.floor(f), t = f - i;
     const st = 4 + this.n * 4, a = i * st, b = a + st, d = clip.data, q = this.q;
     if (whole) for (let k = 0; k < 3; k++) {
-      const v = (d[a + k] + (d[b + k] - d[a + k]) * t) / 8000;
+      const m = k === 1 ? 2 : k === 2 ? 1 : 0, v = ((d[a + m] + (d[b + m] - d[a + m]) * t) / 8000) * (k === 2 ? -1 : 1);
       this.pelvis[k] = u >= 1 ? v : this.pelvis[k] + (v - this.pelvis[k]) * u;
     }
     for (let j = from; j < to; j++) {
@@ -131,11 +132,10 @@ export class Pose {
     const { parents, restT } = this.rig, { q, wq, wp } = this, pel = this.J.pelvis;
     for (let j = from; j < to; j++) {
       const p = parents[j], o = j * 4, v = j * 3;
-      const T = j === pel ? this.pelvis : restT, t = j === pel ? 0 : v;
-      if (p < 0) { for (let k = 0; k < 4; k++) wq[o + k] = q[o + k]; wp[v] = T[t]; wp[v + 1] = T[t + 1]; wp[v + 2] = T[t + 2]; }
+      if (p < 0) { for (let k = 0; k < 4; k++) wq[o + k] = q[o + k]; wp[v] = restT[v]; wp[v + 1] = restT[v + 1]; wp[v + 2] = restT[v + 2]; }
       else {
         qMul(wq, o, wq, p * 4, q, o);
-        qRot(tv, 0, wq, p * 4, T[t], T[t + 1], T[t + 2]);
+        if (j === pel) for (let k = 0; k < 3; k++) tv[k] = this.pelvis[k]; else qRot(tv, 0, wq, p * 4, restT[v], restT[v + 1], restT[v + 2]);
         wp[v] = wp[p * 3] + tv[0]; wp[v + 1] = wp[p * 3 + 1] + tv[1]; wp[v + 2] = wp[p * 3 + 2] + tv[2];
       }
       if (this.hasExtra[j]) qMul(wq, o, this.extra, o, wq, o);

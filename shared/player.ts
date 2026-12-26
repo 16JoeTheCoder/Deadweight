@@ -5,6 +5,7 @@ import { newTrace, type Collider, type Level, type Trace } from './collide.ts';
 import { approach, clamp, lerp, nextSeed, rand, smooth, wrapAngle } from './math.ts';
 import { newAim, solveAim, type Target, type Targets } from './aim.ts';
 import { LEAN, eyeX, eyeZ, isLow, legCount, limbPoint, nearLimb } from './poses.ts';
+import { PLACES, Seat, fires, type Ride } from './truck.ts';
 import { AIM, BODY, COMBAT, COVER, DT, GEAR, GRAPPLE, GUN, HEAD, MAGNET, MANTLE, MOVE, POWER, SLIDE, WALL, WEAPONS, type WeaponDef } from './tuning.ts';
 
 const makeState = () => ({
@@ -71,6 +72,10 @@ const makeState = () => ({
   charge: MAGNET.charge, chargeWait: 0, magHeld: -1, recalling: 0,
   // Decided by the server only.
   alive: 1, respawnT: 0,
+  /** Slice 9: zombies pinning this body (0..3), struggle bar (0..1), post-release grace (s), limb-sacrifice hold (0..1). */
+  pinned: 0, struggle: 0, pinGrace: 0, sacHold: 0,
+  /** Slice 10: held ultimate id (0..12), cooldown remaining (s), teammate feed bonus (0..0.5), Titan Frame timer (s), Chain Lightning timer (s). */
+  powerId: 0, powerCd: 0, powerFeed: 0, titanT: 0, chainT: 0,
   // Unsigned integers, kept last (see STATE_U32).
   prev: 0, rng: 1, mask: FULL_BODY_MASK,
   /** Two bits per part in LimbBit order: 0 fine, 1 damaged, 2 leaking, 3 destroyed. */
@@ -79,6 +84,8 @@ const makeState = () => ({
   gear: 0, on: 0,
   /** What interact would do now (see `Use`); decided by the server. */
   offer: 0,
+  /** The seat it sits in (`seatOf`), 0 on foot; decided by the server. */
+  seat: 0,
   /** Limbs worn from another body, and whose they are: a byte each, head first, three to a number. */
   foreign: 0, from0: 0, from1: 0,
 });
@@ -86,7 +93,7 @@ export type PlayerState = ReturnType<typeof makeState>;
 
 const KEYS = Object.keys(makeState()) as (keyof PlayerState)[];
 /** Fields sent as uint32; everything before them is sent as float32. */
-export const STATE_U32 = 10;
+export const STATE_U32 = 11;
 export const STATE_KEYS: readonly (keyof PlayerState)[] = KEYS;
 /** Every float field holds a fraction once, so the engine settles on one layout now and not in the middle of a fight. */
 export function newPlayerState(): PlayerState {
@@ -111,8 +118,8 @@ export function copyState(to: PlayerState, from: PlayerState): void {
   to.heat1 = from.heat1; to.heat2 = from.heat2; to.hot = from.hot; to.jam = from.jam; to.armHurt = from.armHurt; to.legHurt = from.legHurt; to.torsoHurt = from.torsoHurt;
   to.fluid = from.fluid; to.power = from.power; to.cover = from.cover; to.peek = from.peek; to.lean = from.lean;
   to.cnx = from.cnx; to.cnz = from.cnz; to.cside = from.cside; to.csh = from.csh; to.cup = from.cup; to.cgx = from.cgx; to.cgz = from.cgz; to.cgt = from.cgt; to.scd = from.scd; to.load = from.load; to.useT = from.useT; to.charge = from.charge;
-  to.chargeWait = from.chargeWait; to.magHeld = from.magHeld; to.recalling = from.recalling; to.alive = from.alive; to.respawnT = from.respawnT; to.prev = from.prev; to.rng = from.rng;
-  to.mask = from.mask; to.parts = from.parts; to.gear = from.gear; to.on = from.on; to.offer = from.offer; to.foreign = from.foreign; to.from0 = from.from0; to.from1 = from.from1;
+  to.chargeWait = from.chargeWait; to.magHeld = from.magHeld; to.recalling = from.recalling; to.alive = from.alive; to.respawnT = from.respawnT; to.pinned = from.pinned; to.struggle = from.struggle; to.pinGrace = from.pinGrace; to.sacHold = from.sacHold; to.powerId = from.powerId; to.powerCd = from.powerCd; to.powerFeed = from.powerFeed; to.titanT = from.titanT; to.chainT = from.chainT; to.prev = from.prev; to.rng = from.rng;
+  to.mask = from.mask; to.parts = from.parts; to.gear = from.gear; to.on = from.on; to.offer = from.offer; to.seat = from.seat; to.foreign = from.foreign; to.from0 = from.from0; to.from1 = from.from1;
 }
 /** Round to what the wire carries, so a replay from a received state matches the server bit for bit. */
 export function roundState(s: PlayerState): void {
@@ -133,7 +140,7 @@ export function roundState(s: PlayerState): void {
   s.heat1 = f(s.heat1); s.heat2 = f(s.heat2); s.hot = f(s.hot); s.jam = f(s.jam); s.armHurt = f(s.armHurt); s.legHurt = f(s.legHurt); s.torsoHurt = f(s.torsoHurt);
   s.fluid = f(s.fluid); s.power = f(s.power); s.cover = f(s.cover); s.peek = f(s.peek); s.lean = f(s.lean);
   s.cnx = f(s.cnx); s.cnz = f(s.cnz); s.cside = f(s.cside); s.csh = f(s.csh); s.cup = f(s.cup); s.cgx = f(s.cgx); s.cgz = f(s.cgz); s.cgt = f(s.cgt); s.scd = f(s.scd); s.load = f(s.load); s.useT = f(s.useT); s.charge = f(s.charge);
-  s.chargeWait = f(s.chargeWait); s.magHeld = f(s.magHeld); s.recalling = f(s.recalling); s.alive = f(s.alive); s.respawnT = f(s.respawnT);
+  s.chargeWait = f(s.chargeWait); s.magHeld = f(s.magHeld); s.recalling = f(s.recalling); s.alive = f(s.alive); s.respawnT = f(s.respawnT); s.pinned = f(s.pinned); s.struggle = f(s.struggle); s.pinGrace = f(s.pinGrace); s.sacHold = f(s.sacHold); s.powerId = f(s.powerId); s.powerCd = f(s.powerCd); s.powerFeed = f(s.powerFeed); s.titanT = f(s.titanT); s.chainT = f(s.chainT);
 }
 
 export interface Rules { shoot: boolean; hurt: boolean; jams: boolean; heat: boolean }
@@ -152,6 +159,8 @@ export interface PlayerEnv {
   tap(s: PlayerState): void;
   /** Everyone else, where the acting player sees them. */
   see(): Targets;
+  /** The seat this body sits in, where the acting player sees it; null when there is none any more. */
+  ride(s: PlayerState): Ride | null;
   /** This body's three guns, its team (0 is a machine), and the rules in force. */
   readonly guns: readonly WeaponDef[];
   readonly team: number;
@@ -214,7 +223,7 @@ export function quantiseCmd(c: Cmd): void {
 /** Advance one tick. Runs identically on the server and in client prediction. */
 export function stepPlayer(s: PlayerState, c: Cmd, env: PlayerEnv): void {
   move(s, c, env);
-  if (env.level.area && s.move !== Move.CARRIED) keepIn(s, env.level.area);
+  if (env.level.area && s.move !== Move.CARRIED && s.move !== Move.SEAT) keepIn(s, env.level.area);
 }
 /** Half a square and most of the rim. */
 const REACH = 20 + 9;
@@ -258,6 +267,25 @@ function move(s: PlayerState, c: Cmd, env: PlayerEnv): void {
 
   if (s.move === Move.CARRIED) { roundState(s); return; }
   if (s.move === Move.HEAD) { rollHead(s, c, pressed, env); return; }
+  if (s.move === Move.SEAT) { sit(s, c, pressed, env); return; }
+  if (s.pinGrace > 0) s.pinGrace = Math.max(0, s.pinGrace - DT);
+  if (s.powerCd > 0) s.powerCd = Math.max(0, s.powerCd - DT);
+  if (s.titanT > 0) s.titanT = Math.max(0, s.titanT - DT);
+  if (s.chainT > 0) s.chainT = Math.max(0, s.chainT - DT);
+  if (s.pinned > 0) {
+    // Pinned by zombies: skip movement & jumping; JUMP rising edges fill struggle, holding F (KICK) sacrifices an arm.
+    s.vx = s.vy = s.vz = 0;
+    s.rope = Rope.IDLE; s.cover = s.peek = s.lean = s.cgt = 0;
+    const gain = s.pinned <= 1 ? 0.28 : s.pinned === 2 ? 0.14 : 0.04;
+    const decay = 0.08 * s.pinned * DT;
+    if (pressed & Btn.JUMP) s.struggle = Math.min(1, s.struggle + gain);
+    else s.struggle = Math.max(0, s.struggle - decay);
+    if ((c.buttons & (Btn.MAGNET | Btn.KICK)) && (s.mask & (LimbBit.ARM_L | LimbBit.ARM_R))) s.sacHold = Math.min(1, s.sacHold + DT / 0.55);
+    else s.sacHold = 0;
+    roundState(s);
+    return;
+  }
+  s.struggle = 0; s.sacHold = 0;
   bleed(s, env);
   drain(s, env);
   // The head is off scouting: the body stands and waits, and can only call it back.
@@ -288,7 +316,7 @@ function move(s: PlayerState, c: Cmd, env: PlayerEnv): void {
   roundState(s);
 }
 
-const still: Cmd = { seq: 0, mx: 0, mz: 0, yaw: 0, pitch: 0, buttons: 0, slot: 0, op: 0, opArg: 0, viewTick: -1 };
+const still: Cmd = { seq: 0, mx: 0, mz: 0, yaw: 0, pitch: 0, buttons: 0, slot: 0, op: 0, opArg: 0, drive: 0, viewTick: -1 };
 function idle(c: Cmd): Cmd { still.buttons = 0; still.seq = c.seq; still.yaw = c.yaw; still.pitch = c.pitch; still.slot = c.slot; return still; }
 /** Out of fluid or power. Only machines come back from it. */
 export const isDown = (s: PlayerState): boolean => s.fluid <= 0 || s.power <= 0;
@@ -306,6 +334,30 @@ function drain(s: PlayerState, env: PlayerEnv): void {
   let use = (s.recalling ? POWER.recall : 0) + (s.gear & SENTRY_OUT ? POWER.sentry : 0) + (s.load > 50 ? POWER.carry : 0);
   for (let i = 0; i < 6; i++) if (s.mask & (1 << i) && partState(s.parts, i) >= 2) use += BODY.robot.limb * POWER.leak;
   if (use) s.power = Math.max(0, s.power - use * DT);
+}
+
+/** In a seat: the truck does the moving, the hands are free unless they hold the wheel. */
+function sit(s: PlayerState, c: Cmd, pressed: number, env: PlayerEnv): void {
+  bleed(s, env); drain(s, env);
+  const r = env.ride(s), off = machine(env.team) && (isDown(s) || !(s.mask & LimbBit.HEAD));
+  // Seen from outside or not, a rider shoots from the seat.
+  s.cam = 0;
+  s.rope = Rope.IDLE; s.recalling = 0; s.magHeld = -1; s.cover = s.peek = s.lean = s.cgt = s.cup = s.crouched = 0; s.grounded = 1; s.faceYaw = s.yaw;
+  if (r) {
+    const p = PLACES[r.place];
+    s.eye = p.eye; s.height = p.height;
+    s.x = r.x; s.y = r.y - p.eye; s.z = r.z; s.vx = r.vx; s.vy = r.vy; s.vz = r.vz;
+  }
+  if (c.op === Op.LIGHT && !off) s.gear ^= DARK;
+  // Hands on the wheel, or the gun would point through the truck.
+  if (!r || off || r.place === Seat.DRIVER) { c = idle(c); c.slot = s.weapon; pressed = 0; }
+  else if (!fires(r.place, aimYaw(s) - r.yaw, aimPitch(s))) { const b = c.buttons & ~(Btn.FIRE | Btn.ADS); c = idle(c); c.buttons = b; pressed &= ~Btn.FIRE; s.trig = 0; }
+  if (r?.place === Seat.GUNNER && c.slot !== 0) { const b = c.buttons; c = c === still ? c : idle(c); c.buttons = b; c.slot = 0; }
+  weapons(s, c, pressed & ~Btn.SPRINT, env);
+  // The mount takes most of the kick.
+  if (r?.place === Seat.GUNNER) { s.recP *= 0.8; s.recY *= 0.8; }
+  s.kickCd = Math.max(0, s.kickCd - DT);
+  roundState(s);
 }
 
 /** A head on its own rolls slowly, hops a little, and looks about. */

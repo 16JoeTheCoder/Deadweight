@@ -39,8 +39,17 @@ export const ROGUES = 5;
 export const machine = (team: number): boolean => team === 0 || team === ROGUES;
 export const allied = (a: number, b: number): boolean => a === b || (a === 0 && b === FIRETEAM) || (a === FIRETEAM && b === 0);
 
-export const Move = { GROUND: 0, AIR: 1, SLIDE: 2, WALLRUN: 3, MANTLE: 4, /** A live head rolling on its own. */ HEAD: 5, /** On someone's back or in their bag; the server places it. */ CARRIED: 6 } as const;
-export const MOVE_NAMES = ['GROUND', 'AIR', 'SLIDE', 'WALLRUN', 'MANTLE', 'HEAD', 'CARRIED'] as const;
+export const Move = { GROUND: 0, AIR: 1, SLIDE: 2, WALLRUN: 3, MANTLE: 4, /** A live head rolling on its own. */ HEAD: 5, /** On someone's back or in their bag; the server places it. */ CARRIED: 6, /** In a seat of a truck, which places it. The last free value. */ SEAT: 7 } as const;
+export const MOVE_NAMES = ['GROUND', 'AIR', 'SLIDE', 'WALLRUN', 'MANTLE', 'HEAD', 'CARRIED', 'SEAT'] as const;
+/** A body with its own feet under it: it can be bumped into, and walks. */
+export const onFoot = (move: number): boolean => move < Move.HEAD;
+export const seated = (move: number): boolean => move === Move.SEAT;
+/** A body that shoots and is seen doing so, on foot or in a seat. */
+export const armed = (move: number): boolean => move < Move.HEAD || move === Move.SEAT;
+/** `PlayerState.seat`, and the byte on the wire: truck and place in it, plus one. */
+export const seatOf = (truck: number, place: number): number => 1 + truck * 8 + place;
+export const truckOf = (seat: number): number => (seat ? (seat - 1) >> 3 : -1);
+export const placeOf = (seat: number): number => (seat ? (seat - 1) & 7 : -1);
 
 export const Btn = {
   JUMP: 1, SPRINT: 2, SLIDE: 4, FIRE: 8, ADS: 16, RELOAD: 32, GRAPPLE: 64, MAGNET: 128, KICK: 256,
@@ -69,7 +78,9 @@ export const upgradeOn = (bit: number): number => (bit === LimbBit.ARM_L ? Upgra
 /** What interact would do, as the server sees it: kind, then a body (or camera) at bit 4, then a limb's index at bit 10. */
 export const Use = { NONE: 0, HEAD: 1, BODY: 2, WAKE: 3, PLUG: 4, LEND: 5, CAMERA: 6, LEAVE: 7, DROP: 8,
   /** The power cell in and out of hand, and the clothes of somebody who no longer needs them. */
-  TAKE: 9, THROW: 10, DRESS: 11 } as const;
+  TAKE: 9, THROW: 10, DRESS: 11,
+  /** Into a seat of a truck (`seatOf`), out of it, over to another one, mending what the seat reaches, back onto its wheels. */
+  SEAT: 12, MEND: 13, SWAP: 14, RIGHT: 15 } as const;
 export const useOf = (kind: number, id: number, limb = 0): number => kind | (id << 4) | (limb << 10);
 
 export const PartMode = {
@@ -100,7 +111,12 @@ export const Op = {
   ORDER_BREACH: 26, ORDER_GRAPPLE: 27, ORDER_REGROUP: 28, ORDER_RECOVER: 29,
   /** What these mean depends on what you look at: see `command` in squad.ts. */
   ORDER_ATTACK: 30, ORDER_FETCH: 31,
+  /** Slice 10: Ultimates (key 4), battery feeding, repair/overclock quiz answers, and ultimate cores. */
+  POWER_AIM: 32, POWER_FIRE: 33, POWER_CANCEL: 34, REPAIR_ANSWER: 35, FEED: 36, OVERCLOCK_JOB: 37, TAKE_CORE: 38,
 } as const;
+
+/** Battery floor below which ultimates, feeding, and overclock drain refuse to go (robot shuts down at 0). */
+export const LOW_POWER = 20;
 
 export const isOrder = (op: number): boolean => op >= Op.ORDER_MOVE && op <= Op.ORDER_FETCH;
 
@@ -117,6 +133,8 @@ export interface Cmd {
   /** One of `Op`, and its argument (0 to 255). Brains must clear it after each step. */
   op: number;
   opArg: number;
+  /** From the driver's seat only, else 0: 16 plus the wanted gear (see `Gear` in truck.ts), plus 8 with the handbrake on. */
+  drive: number;
   /** Server tick the client was looking at (remote players are drawn in the past). */
   viewTick: number;
 }
@@ -140,7 +158,10 @@ export const Ev = {
   NOTE: 41,
   /** Cover: 1 back against it, 2 running for it, 0 off again. */
   COVER: 42,
+  /** Trucks, whose number is `other`: somebody got in (`bits` is the seat) or out (0); it hit something (`value` is the energy in kJ); a part broke or was mended (`bits` is a `Broke`, `value` how bad); glass (`bits` is the pane, `value` its state). */
+  SEAT: 43, CRASH: 44, BROKE: 45, GLASS: 46,
 } as const;
+export const Broke = { ENGINE: 0, RADIATOR: 1, SUMP: 2, CLUTCH: 3, TANK: 4, TYRE: 5, WRECK: 9, MENDED: 16 } as const;
 export const Note = {
   GO: 0, STEAL: 1, HOLD: 2, SEEN: 3, BLOWN: 4, DRESSED: 5, REINFORCED: 6, HUNTERS: 7, CHIEF: 8, WAVE: 9, GATE: 10, CELL: 11, SCRAP: 12, PART: 13, UPGRADE: 14, CHASSIS: 15,
   DRONE_DOWN: 16, CAMERA_DOWN: 17, WON: 18, LOST: 19, FUEL: 20,

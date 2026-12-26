@@ -66,10 +66,15 @@ export interface Trace {
 }
 export const newTrace = (): Trace => ({ t: 1, nx: 0, ny: 0, nz: 0, brush: -1, stuck: false });
 
+/** Something solid that moves and turns as a whole: boxes in its own axes, wherever it is now. */
+export interface Mover { on: boolean; x: number; y: number; z: number; /** Its right, up and ahead. */ axes: Float64Array; col: Collider; /** Nothing of it is further from its middle. */ reach: number }
+/** `Trace.brush` of a mover: this, plus 256 for each place in the list, plus its box. */
+export const MOVER = 1 << 25;
+
 const CELL = 4;
-const SKIN = 0.001;
+export const SKIN = 0.001;
 /** Overlaps shallower than this count as resting contact, not as being inside. */
-const TOUCH = 0.0005;
+export const TOUCH = 0.0005;
 
 export class Collider {
   readonly brushes: Brush[];
@@ -82,6 +87,9 @@ export class Collider {
   private readonly nz: number;
   private readonly stamp: Int32Array;
   private pass = 0;
+  /** What moves about here, and which of it is let through right now (-1: none, -2: all). */
+  movers: Mover[] = [];
+  skip = -1;
 
   constructor(brushes: Brush[]) {
     this.brushes = brushes;
@@ -175,7 +183,40 @@ export class Collider {
         }
       }
     }
+    return this.movers.length ? this.moving(px, py, pz, dx, dy, dz, r, hh, out) : out;
+  }
+  /** The same path against everything that moves, in the axes of each. An upright shape leans with it a little; no harm at the angles a truck stands at. */
+  protected moving(px: number, py: number, pz: number, dx: number, dy: number, dz: number, r: number, hh: number, out: Trace): Trace {
+    if (this.skip === -2) return out;
+    for (let k = 0; k < this.movers.length; k++) {
+      const m = this.movers[k], a = m.axes, x = px - m.x, y = py - m.y, z = pz - m.z, far = m.reach + r + hh;
+      if (!m.on || k === this.skip) continue;
+      // Nearest the path comes to its middle.
+      const l = dx * dx + dy * dy + dz * dz, u = l > 0 ? Math.max(0, Math.min(1, -(x * dx + y * dy + z * dz) / l)) : 0, nx = x + dx * u, ny = y + dy * u, nz = z + dz * u;
+      if (nx * nx + ny * ny + nz * nz > far * far) continue;
+      const t = m.col.sweep(x * a[0] + y * a[1] + z * a[2], x * a[3] + y * a[4] + z * a[5], x * a[6] + y * a[7] + z * a[8], dx * a[0] + dy * a[1] + dz * a[2], dx * a[3] + dy * a[4] + dz * a[5], dx * a[6] + dy * a[7] + dz * a[8], r, hh, inner);
+      if (t.stuck) out.stuck = true;
+      if (t.brush < 0 || (out.brush >= 0 && t.t >= out.t)) continue;
+      out.t = t.t; out.brush = MOVER + k * 256 + t.brush;
+      out.nx = a[0] * t.nx + a[3] * t.ny + a[6] * t.nz; out.ny = a[1] * t.nx + a[4] * t.ny + a[7] * t.nz; out.nz = a[2] * t.nx + a[5] * t.ny + a[8] * t.nz;
+    }
     return out;
+  }
+  /** Nothing that moves lies on the segment. */
+  protected past(ax: number, ay: number, az: number, bx: number, by: number, bz: number): boolean {
+    if (this.movers.length === 0) return true;
+    outer.t = 1; outer.brush = -1;
+    return this.moving(ax, ay, az, bx - ax, by - ay, bz - az, 0, 0, outer).brush < 0;
+  }
+  protected shove(p: { x: number; y: number; z: number }, r: number, hh: number): void {
+    if (this.skip === -2) return;
+    for (let k = 0; k < this.movers.length; k++) {
+      const m = this.movers[k], a = m.axes, x = p.x - m.x, y = p.y - m.y, z = p.z - m.z;
+      if (!m.on || k === this.skip || Math.hypot(x, y, z) > m.reach + r + hh) continue;
+      const q = { x: x * a[0] + y * a[1] + z * a[2], y: x * a[3] + y * a[4] + z * a[5], z: x * a[6] + y * a[7] + z * a[8] };
+      m.col.unstick(q, r, hh);
+      p.x = m.x + a[0] * q.x + a[3] * q.y + a[6] * q.z; p.y = m.y + a[1] * q.x + a[4] * q.y + a[7] * q.z; p.z = m.z + a[2] * q.x + a[5] * q.y + a[8] * q.z;
+    }
   }
 
   /** Push a capsule out of anything it overlaps, along the shallowest plane. */
@@ -194,10 +235,15 @@ export class Collider {
       const push = -best + SKIN;
       p.x += pl[at] * push; p.y += pl[at + 1] * push; p.z += pl[at + 2] * push;
     }
+    if (this.movers.length) this.shove(p, r, hh);
   }
 
+  /** What a hit of `sweep` is made of; the place matters only where the ground is one piece. */
+  mat(brush: number, _x: number, _z: number): Mat { return brush >= MOVER ? 'metal' : this.brushes[brush].mat; }
+
   /** True when nothing solid lies on the segment. */
-  clear(ax: number, ay: number, az: number, bx: number, by: number, bz: number): boolean {
+  clear(ax: number, ay: number, az: number, bx: number, by: number, bz: number): boolean { return this.free(ax, ay, az, bx, by, bz) && this.past(ax, ay, az, bx, by, bz); }
+  private free(ax: number, ay: number, az: number, bx: number, by: number, bz: number): boolean {
     const dx = bx - ax, dy = by - ay, dz = bz - az, { box, cells, stamp, nx, nz } = this, pass = ++this.pass;
     // Walk the grid cell by cell along the line, and stop at the first thing in the way.
     const ix = dx > 1e-9 ? 1 : dx < -1e-9 ? -1 : 0, iz = dz > 1e-9 ? 1 : dz < -1e-9 ? -1 : 0;
@@ -242,6 +288,8 @@ export class Collider {
   }
 }
 
+const inner = newTrace(), outer = newTrace();
+
 export interface Level {
   brushes: Brush[];
   /** Points the grapple prefers. */
@@ -255,4 +303,6 @@ export interface Level {
   /** Bodies without a head, waiting for one, and cameras a head can look through. */
   chassis?: { x: number; y: number; z: number; yaw: number }[];
   cameras?: { x: number; y: number; z: number; yaw: number }[];
+  /** The open road: its seed and its trucks. The ground is streamed (see open.ts). */
+  open?: { seed: number; trucks: number };
 }

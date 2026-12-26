@@ -48,14 +48,14 @@ export function drift(s: Shape, b: Tagged, act: 1 | 2, w: Where): void {
   }
 }
 
-function tuft(s: Shape, x: number, y: number, z: number, h: number, c: RGB, d: Dice, n = 9): void {
+export function tuft(s: Shape, x: number, y: number, z: number, h: number, c: RGB, d: Dice, n = 9): void {
   for (let i = 0; i < n; i++) {
     const a = d.f() * 6.28, l = h * d.in(0.55, 1), out = l * d.in(0.25, 0.8), w = 0.012 + h * 0.022, dx = Math.sin(a), dz = Math.cos(a), g = dim(c, d.in(0.75, 1.2)); s.paint(g, L.cloth, { kind: Kind.leaf, a: 0 });
     const p = s.v(x + dz * w, y, z - dx * w, dx * 0.3, 0.95, dz * 0.3, 0, 0), q = s.v(x - dz * w, y, z + dx * w, dx * 0.3, 0.95, dz * 0.3, 0.05, 0); s.a_(0.35); const m = s.v(x + dx * out * 0.45 + dz * w * 0.7, y + l * 0.7, z + dz * out * 0.45 - dx * w * 0.7, dx * 0.4, 0.9, dz * 0.4, 0, 0.1), k = s.v(x + dx * out * 0.45 - dz * w * 0.7, y + l * 0.7, z + dz * out * 0.45 + dx * w * 0.7, dx * 0.4, 0.9, dz * 0.4, 0.05, 0.1); s.a_(0.8); const t = s.v(x + dx * out, y + l, z + dz * out, dx * 0.4, 0.9, dz * 0.4, 0, 0.2); s.quadI(p, q, k, m, true); s.tri(m, k, t, true);
   }
 }
 /** A thorny bush: a knot of twigs with small leaves. Too thin to hide behind. */
-function bush(s: Shape, x: number, y: number, z: number, r: number, c: RGB, d: Dice): void {
+export function bush(s: Shape, x: number, y: number, z: number, r: number, c: RGB, d: Dice): void {
   for (let i = 0; i < 13; i++) {
     const a = d.f() * 6.28, up = d.in(0.25, 1.4), l = r * d.in(0.6, 1), dx = Math.sin(a) * Math.cos(up), dy = Math.sin(up), dz = Math.cos(a) * Math.cos(up); s.paint([0.36, 0.28, 0.2], L.cloth, { kind: Kind.leaf, a: 0.1 }).rod([x, y, z], [x + dx * l, y + dy * l, z + dz * l], 0.008, 3);
     for (let j = 0; j < 4; j++) { const t = d.in(0.45, 1.05) * l, w = r * d.in(0.09, 0.17), b = d.f() * 6.28, ex = Math.sin(b) * w, ez = Math.cos(b) * w; s.paint(dim(c, d.in(0.7, 1.25)), L.cloth, { kind: Kind.leaf, a: 0.4 }); const px = x + dx * t, py = y + dy * t, pz = z + dz * t; s.quadI(s.v(px - ex, py, pz - ez, dx, 0.8, dz, 0, 0), s.v(px + ez * 0.5, py + w * 0.4, pz - ex * 0.5, dx, 0.8, dz, 0.1, 0), s.v(px + ex, py + w * 0.5, pz + ez, dx, 0.8, dz, 0.1, 0.1), s.v(px - ez * 0.5, py + w * 0.2, pz + ex * 0.5, dx, 0.8, dz, 0, 0.1), true); }
@@ -143,10 +143,12 @@ export function horizon(s: Shape, sparks: Spark[], act: 1 | 2, place: string, cx
     far(c, share); const o = d.f() * 90, f = (t: number) => { const a = t * Math.PI * 2, h = 0.5 + 0.24 * Math.sin(a * 3 + o) + 0.12 * Math.sin(a * 7 + o * 2) + 0.07 * Math.sin(a * 17 + o * 3) + 0.055 * Math.sin(a * 41 + o) + 0.03 * Math.sin(a * 89 + o * 5); return base + high * (mesa ? Math.min(1, Math.max(0, (h - 0.45) * 5)) * (0.62 + 0.38 * Math.sin(a * 5 + o)) + h * 0.22 : Math.max(0.05, h)); };
     let last: number[] | null = null;
     for (let i = 0; i <= N; i++) {
-      const t = i / N, a = t * Math.PI * 2, x = Math.sin(a), z = Math.cos(a), h = f(t), lit = 0.94 + 0.12 * Math.sin(a * 23 + Math.sin(a * 9) * 2), rows = [[-6, 1.05], [h * 0.45, 0.98], [h * 0.8, lit], [h, lit * 1.12]].map(([y, k], j) => { s.paint(dim(c, k), L.rock, { kind: Kind.far }); const r = R + j * h * 0.16; return s.v(cx + x * r, y, cz + z * r, -x, 0.3, -z, 0, 0, Math.min(1, share + (j ? 0 : 0.14))); });
+      const t = i / N, a = t * Math.PI * 2, x = Math.sin(a), z = Math.cos(a), h = f(t), lit = 0.94 + 0.12 * Math.sin(a * 23 + Math.sin(a * 9) * 2), rows = [[place === 'open' ? -90 : -6, 1.05], [h * 0.45, 0.98], [h * 0.8, lit], [h, lit * 1.12]].map(([y, k], j) => { s.paint(dim(c, k), L.rock, { kind: Kind.far }); const r = R + j * h * 0.16; return s.v(cx + x * r, y, cz + z * r, -x, 0.3, -z, 0, 0, Math.min(1, share + (j ? 0 : 0.14))); });
       if (last) for (let j = 0; j < 3; j++) s.quadI(last[j], rows[j], rows[j + 1], last[j + 1], true); last = rows;
     }
   };
+  // The open road is seen for more than a kilometre: its hills stand behind that.
+  if (place === 'open') { ridge(1440, 60, 330, [0.4, 0.36, 0.38], 0.86, 0, 360); ridge(1330, 18, 190, [0.5, 0.37, 0.29], 0.76, 1, 360); return; }
   if (wild) { ridge(900, 30, 215, [0.4, 0.36, 0.38], 0.82, 0); ridge(640, 8, 118, [0.5, 0.36, 0.27], 0.66, 1); ridge(400, 1, place === 'wadi' ? 62 : 34, [0.6, 0.44, 0.31], 0.44, place === 'wadi' ? 1 : 0); }
   else { ridge(900, 20, 130, [0.34, 0.36, 0.38], 0.84, 0); ridge(520, 2, 16, [0.34, 0.33, 0.29], 0.64, 0); }
   const slab = (x: number, z: number, w: number, h: number, l: number, share: number, c: RGB, windows: number) => {

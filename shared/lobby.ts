@@ -1,15 +1,16 @@
 // What a room and the screens in it say to each other. Text frames carry these as JSON; binary frames carry the game itself.
 import type { LegSpec } from './match.ts';
+import type { OpenSpec } from './open.ts';
 import type { LegResult, RoadSetup, RunState } from './road-types.ts';
 
 export const ROOM = { most: 6, fill: 5, code: 6, name: 14, letters: 'ABCDEFGHJKMNPQRSTUVWXYZ23456789' } as const;
-export const ROOM_MODES = ['road', 'extract', 'holdout', 'skirmish'] as const;
+export const ROOM_MODES = ['haul', 'dead', 'dead-long', 'open', 'open-long', 'road', 'extract', 'holdout', 'skirmish'] as const;
 export type RoomMode = (typeof ROOM_MODES)[number];
 /** `here`: connected now. An empty seat is null; the number of a seat is the number of the machine in the crew. */
 export interface Seat { name: string; ready: boolean; here: boolean }
 export interface RoomState { code: string; mode: RoomMode; host: number; seats: (Seat | null)[]; phase: 'lobby' | 'truck' | 'play'; run: RunState | null; /** What just happened, for the truck. */ news: string }
 /** Everything a screen needs to build the same place. */
-export interface Start { gen: number; mode: 'road' | 'skirmish'; seed: number; leg?: LegSpec; road?: RoadSetup }
+export interface Start { gen: number; mode: 'open' | 'road' | 'skirmish'; seed: number; leg?: LegSpec; road?: RoadSetup; open?: OpenSpec }
 
 export type ToRoom =
   /** `build`: which page is speaking; `dev` for one that was never built. */

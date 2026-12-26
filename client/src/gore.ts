@@ -42,6 +42,7 @@ export class Gore {
     this.marks.used = MARKS + POOLS;
     this.marks.mesh.alphaIndex = 1;
   }
+  move(dx: number, dz: number): void { this.marks.move(dx, dz); for (const q of this.pools) { q.x += dx; q.z += dz; } this.dirty = true; }
   clear(): void {
     this.marks.pos.fill(0);
     this.pools.length = this.stumps.length = 0;

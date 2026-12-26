@@ -5,8 +5,11 @@ import { Quaternion } from '@babylonjs/core/Maths/math.vector';
 import type { Mesh } from '@babylonjs/core/Meshes/mesh';
 import '@babylonjs/core/Meshes/instancedMesh';
 import { TransformNode } from '@babylonjs/core/Meshes/transformNode';
+import { StandardMaterial } from '@babylonjs/core/Materials/standardMaterial';
+import { Color3 } from '@babylonjs/core/Maths/math.color';
+import { TRUCK_SCALE } from '@shared/truck';
 import { BARE, DARK, Forge, mix, mul, type V } from './forge';
-import type { Stage } from './stage';
+import { toMesh, type Stage } from './stage';
 
 /** Real sizes, in millimetres. */
 export const TRUCK_MM = {
@@ -24,7 +27,12 @@ const side = (y: number, z: number): number => bulge(y) - 0.1 * max(0, (z - 1.95
 const top = (z: number): number => (z > COWL ? m('bonnet') - 0.075 * ((z - COWL) / (NOSE - COWL)) ** 1.6 : BELT);
 const archY = (z: number): number => { let y = m('sill'); for (const a of [FRONT, REAR]) { const d = m('arch') ** 2 - (z - a) ** 2; if (d > 0) y = max(y, R + sqrt(d)); } return y; };
 
-export interface Pickup { root: TransformNode; body: Mesh; parts: Record<string, Mesh>; wheels: (Mesh | InstancedMesh)[]; glass: Mesh[]; triangles: number; dispose(): void }
+/** Height of the gun's cradle (scaled bed floor + standing gun ergonomics). */
+export const GUN_Y = 2.27;
+/** How far ahead the wheel sits (scaled). */
+export const WHEEL_Z = 0.36 * TRUCK_SCALE;
+
+export interface Pickup { root: TransformNode; body: Mesh; far: Mesh; parts: Record<string, Mesh>; wheels: (Mesh | InstancedMesh)[]; glass: Mesh[]; mirror: StandardMaterial; triangles: number; farTriangles: number; dispose(): void }
 
 function wheel(): Forge {
   const f = new Forge(), w = m('tread') / 2, n = 26, r = m('rim') / 2;
@@ -58,7 +66,8 @@ export function buildPickup(stage: Stage, tint: V = [0.29, 0.41, 0.4]): Pickup {
   const root = new TransformNode('pickup', stage.scene), parts: Record<string, Mesh> = {}, glass: Mesh[] = [], PRIMER: V = [0.47, 0.46, 0.42];
   root.rotationQuaternion = Quaternion.Identity();
   let tris = 0;
-  const done = (name: string, f: Forge): Mesh => { tris += f.p.length / 9; return (parts[name] = f.mesh(stage, name, root)); };
+  const K = TRUCK_SCALE;
+  const done = (name: string, f: Forge, scale = true): Mesh => { if (scale) for (let i = 0; i < f.p.length; i++) f.p[i] *= K; tris += f.p.length / 9; return (parts[name] = f.mesh(stage, name, root)); };
   /** Sun-bleached above, dust from the road below, worn in patches. */
   const paint = (base: V) => (p: V): V => { const low = max(0, min(1, (0.95 - p[1]) / 0.5)), worn = 0.5 + 0.5 * sin(p[0] * 9 + p[2] * 4.3) * sin(p[2] * 6.1 - p[1] * 7); return mix(mix(base, [0.6, 0.62, 0.58], 0.1 + 0.12 * worn * max(0, p[1] - 0.8)), DUST, 0.1 + 0.55 * low * (0.65 + 0.35 * worn)); };
   const body = paint(tint), inner = mul(tint, 0.62), S = [-1, 1];
@@ -103,8 +112,9 @@ export function buildPickup(stage: Stage, tint: V = [0.29, 0.41, 0.4]): Pickup {
   f.sheet([m('sill'), 0.8, BELT].map((y) => steps(-side(y, BACK), side(y, BACK), 8).map((x): V => [x, y, BACK])), body, [0, 0, -1]);
   f.sheet([0.52, 0.8, BELT].map((y) => [-0.84, 0, 0.84].map((x): V => [x, y, BACK + 0.03])), CLOTH, [0, 0, 1]);
   f.box([0, BELT + 0.01, BACK + 0.015], [1.66, 0.05, 0.05], tint);
-  // Cab floor, firewall, tunnel, scuttle and wipers.
-  f.box([0, 0.46, 0.05], [1.62, 0.05, 1.8], [0.13, 0.125, 0.12]); f.box([0, 0.78, COWL + 0.03], [1.6, 0.68, 0.04], [0.12, 0.12, 0.12]); f.box([0, 0.56, 0.12], [0.24, 0.16, 1.5], [0.15, 0.145, 0.14], 0, 0, 0.5);
+  // Cab floor, firewall, kick panels, tunnel, scuttle and wipers.
+  f.box([0, 0.46, 0.08], [1.74, 0.05, 1.88], [0.13, 0.125, 0.12]); f.box([0, 0.78, COWL + 0.01], [1.74, 0.7, 0.06], [0.12, 0.12, 0.12]); f.box([0, 0.56, 0.12], [0.24, 0.16, 1.5], [0.15, 0.145, 0.14], 0, 0, 0.5);
+  for (const s of S) f.box([s * 0.84, 0.78, 0.94], [0.06, 0.66, 0.18], [0.13, 0.125, 0.12]);
   f.box([0, top(COWL) + 0.012, COWL + 0.035], [1.56, 0.03, 0.12], TRIM); for (const x of [-0.42, 0.12]) { f.tube([x, 1.15, 0.965], [x + 0.36, 1.2, 0.915], 0.006, 0.005, 5, RUBBER); f.tube([x, 1.13, 0.98], [x, 1.155, 0.96], 0.012, 0.012, 6, RUBBER); }
   // Nose: radiator behind plain bars, lamps, and a steel bumper with a hoop.
   f.box([0, 0.8, NOSE - 0.09], [1.3, 0.42, 0.05], [0.05, 0.05, 0.05]); f.box([0, 1.015, NOSE - 0.025], [1.5, 0.05, 0.07], tint); f.box([0, 0.615, NOSE - 0.03], [1.5, 0.05, 0.08], tint);
@@ -159,10 +169,15 @@ export function buildPickup(stage: Stage, tint: V = [0.29, 0.41, 0.4]): Pickup {
     // Mirror on two arms.
     d.tube([s * 0.87, 1.09, 0.8], [s * 1.05, 1.16, 0.83], 0.011, 0.011, 7, TRIM); d.tube([s * 0.85, 1.19, 0.79], [s * 1.05, 1.31, 0.83], 0.011, 0.011, 7, TRIM); d.box([s * 1.07, 1.25, 0.83], [0.17, 0.25, 0.06], TRIM, 0, 0, 0.5); d.box([s * 1.07, 1.25, 0.798], [0.145, 0.22, 0.006], [0.5, 0.56, 0.62]);
     done(s < 0 ? 'doorL' : 'doorR', d);
-    const g = new Forge(); g.quad(W[0], W[1], W[2], W[3], [1, 1, 1], 0, [s, 0.3, 0]); done(s < 0 ? 'glassL' : 'glassR', g);
+    const gl = toMesh(s < 0 ? 'glassL' : 'glassR', stage.scene, [W[0][0] * K, W[0][1] * K, W[0][2] * K, W[1][0] * K, W[1][1] * K, W[1][2] * K, W[2][0] * K, W[2][1] * K, W[2][2] * K, W[3][0] * K, W[3][1] * K, W[3][2] * K], [s, 0.3, 0, s, 0.3, 0, s, 0.3, 0, s, 0.3, 0], null, s > 0 ? [0, 1, 2, 0, 2, 3] : [0, 2, 1, 0, 3, 2], [0, 0, 0, 1, 1, 1, 1, 0]);
+    gl.parent = root; parts[s < 0 ? 'glassL' : 'glassR'] = gl; tris += 2;
   }
   const t = new Forge(); t.sheet(steps(0.62, BELT, 6).map((y) => steps(-0.785, 0.785, 14).map((x): V => [x, y, TAIL + 0.012 * (abs(y - 0.88) < 0.14 && abs(x) < 0.6 ? 1 : 0)])), body, [0, 0, -1]); t.sheet([FLOOR, BELT].map((y) => [-0.785, 0, 0.785].map((x): V => [x, y, TAIL + 0.05])), inner, [0, 0, 1]); t.box([0, BELT + 0.006, TAIL + 0.025], [1.57, 0.028, 0.06], TRIM); t.box([0, 1.03, TAIL - 0.008], [0.2, 0.05, 0.025], TRIM); done('tailgate', t);
-  const pane = (name: string, q: V[], out: V): void => { const g = new Forge(); g.quad(q[0], q[1], q[2], q[3], [1, 1, 1], 0, out); done(name, g); };
+  const pane = (name: string, q: V[], out: V): void => {
+    const flip = out[2] < 0;
+    const gm = toMesh(name, stage.scene, [...q[0].map((v) => v * K), ...q[1].map((v) => v * K), ...q[2].map((v) => v * K), ...q[3].map((v) => v * K)], [...out, ...out, ...out, ...out], null, flip ? [0, 2, 1, 0, 3, 2] : [0, 1, 2, 0, 2, 3], [0, 0, 1, 0, 1, 1, 0, 1]);
+    gm.parent = root; parts[name] = gm; tris += 2;
+  };
   pane('screen', [[-0.775, BELT + 0.03, 0.945], [0.775, BELT + 0.03, 0.945], [0.625, 1.72, 0.345], [-0.625, 1.72, 0.345]], [0, 0.5, 1]);
   pane('rear', [[-0.72, BELT + 0.03, BACK + 0.012], [0.72, BELT + 0.03, BACK + 0.012], [0.6, 1.69, BACK + 0.045], [-0.6, 1.69, BACK + 0.045]], [0, 0, -1]);
   for (const k of ['glassL', 'glassR', 'screen', 'rear']) { const g = parts[k]; g.material = stage.glass; g.visibility = 2.4; g.receiveShadows = false; stage.shadows.removeShadowCaster(g); glass.push(g); }
@@ -181,45 +196,61 @@ export function buildPickup(stage: Stage, tint: V = [0.29, 0.41, 0.4]): Pickup {
   c.box([0, 0.97, 0.728], [0.2, 0.065, 0.02], DARK); c.box([0, 0.975, 0.716], [0.1, 0.022, 0.006], [0.25, 0.5, 0.42]); for (const e of [-1, 1]) c.tube([e * 0.078, 0.97, 0.722], [e * 0.078, 0.97, 0.7], 0.014, 0.012, 10, BARE); for (let i = 0; i < 5; i++) c.box([-0.06 + i * 0.03, 0.9, 0.726], [0.017, 0.026, 0.02], i === 2 ? [0.6, 0.45, 0.15] : DARK);
   for (const x of [-0.71, -0.06, 0.075, 0.7]) { c.box([x, 1.06, 0.648], [0.11, 0.065, 0.02], DARK); for (const y of [1.042, 1.06, 1.078]) c.block([x, y, 0.636], [0.046, 0, 0], [0, 0.003, 0.002], [0, 0, 0.004], TRIM); }
   // Column, pedals, both levers, the inside mirror, visors.
-  c.tube([X, 0.94, 0.76], [X, 0.99, 0.49], 0.032, 0.026, 10, DARK); c.tube([X - 0.03, 0.975, 0.55], [X - 0.17, 1.0, 0.53], 0.006, 0.008, 6, DARK); c.tube([X + 0.03, 0.975, 0.55], [X + 0.17, 1.0, 0.53], 0.006, 0.008, 6, DARK);
-  for (const [x, w] of [[X - 0.14, 0.055], [X, 0.075], [X + 0.14, 0.05]]) { c.tube([x, 0.86, 0.9], [x, 0.62, 0.78], 0.009, 0.009, 6, BARE); c.box([x, 0.61, 0.77], [w, 0.075, 0.018], RUBBER, -0.6); }
-  c.tube([0, 0.64, 0.42], [0, 0.72, 0.42], 0.055, 0.02, 10, RUBBER); c.tube([0, 0.7, 0.42], [0.0, 0.93, 0.36], 0.009, 0.008, 8, BARE); c.tube([0, 0.915, 0.364], [0, 0.965, 0.351], 0.02, 0.024, 12, DARK, 0, BARE); c.tube([0.07, 0.66, 0.02], [0.07, 0.75, 0.24], 0.013, 0.013, 8, DARK);
-  c.box([0, 1.64, 0.4], [0.25, 0.07, 0.025], DARK); c.box([0, 1.64, 0.386], [0.23, 0.055, 0.004], [0.5, 0.56, 0.62]); c.tube([0, 1.66, 0.41], [0, 1.71, 0.39], 0.008, 0.008, 6, DARK); for (const x of [X, -X]) c.box([x, 1.69, 0.24], [0.42, 0.015, 0.15], [0.33, 0.3, 0.25], -0.1);
-  // Dials: revs, speed, and fuel, temperature and oil. Their needles are pieces of their own.
-  const lean = 0.26, face = (x: number, y: number, z: number, dx: number, dy: number, out = 0): V => [x + dx, y + dy * cos(lean) + out * sin(lean), z + dy * sin(lean) - out * cos(lean)];
-  const dial = (name: string, dx: number, y: number, r: number, marks: number, red: number, value: number, low = false): void => {
-    const x = X + dx, z = 0.6, a0 = -2.3, a1 = 2.3, dir = (a: number): [number, number] => [sin(a), cos(a)];
-    c.tube(face(x, y, z, 0, 0, -0.012), face(x, y, z, 0, 0, 0.004), r + 0.008, r + 0.008, 24, BARE, 0, BARE); c.tube(face(x, y, z, 0, 0, 0.003), face(x, y, z, 0, 0, 0.005), r, r, 24, [0.035, 0.035, 0.04]);
-    for (let i = 0; i <= marks; i++) { const k = i / marks, [s, o] = dir(a0 + (a1 - a0) * k), big = i % 2 === 0, len = r * (big ? 0.11 : 0.06), hot = low ? k <= red : k >= red, e = (v: number) => mul([o, -s * cos(lean), -s * sin(lean)], v), l = mul([s, o * cos(lean), o * sin(lean)], len); c.block(face(x, y, z, s * r * 0.84, o * r * 0.84, 0.006), e(r * (big ? 0.026 : 0.015)), l, [0, 0.0006 * sin(lean), -0.0006 * cos(lean)], hot ? [0.85, 0.14, 0.1] : [0.92, 0.9, 0.8]); }
-    const n = new Forge(); n.block([0, r * 0.32, 0], [r * 0.028, 0, 0], [0, r * 0.46, 0], [0, 0, 0.001], [1.0, 0.62, 0.15]); n.tube([0, 0, 0.002], [0, 0, -0.004], r * 0.11, r * 0.09, 10, DARK);
-    const k = done(name, n); k.position.set(...face(x, y, z, 0, 0, 0.009)); k.rotationQuaternion = Quaternion.RotationYawPitchRoll(0, lean, -(a0 + (a1 - a0) * value)); stage.shadows.removeShadowCaster(k);
-  };
-  dial('revs', -0.115, 1.058, 0.06, 16, 0.82, 0); dial('speed', 0.115, 1.058, 0.06, 16, 2, 0); dial('fuel', 0, 1.095, 0.029, 8, 0.13, 0.62, true); dial('heat', -0.031, 1.03, 0.025, 6, 0.84, 0.3); dial('oil', 0.031, 1.03, 0.025, 6, 0.18, 0.55, true);
+  c.tube([X, 0.93, 0.76], [X, 0.985, 0.39], 0.032, 0.026, 10, DARK); c.tube([X - 0.03, 0.968, 0.45], [X - 0.17, 0.993, 0.43], 0.006, 0.008, 6, DARK); c.tube([X + 0.03, 0.968, 0.45], [X + 0.17, 0.993, 0.43], 0.006, 0.008, 6, DARK);
+  c.tube([0, 0.62, 0.42], [0, 0.665, 0.42], 0.07, 0.045, 12, TRIM); 
+  c.box([0, 1.64, 0.4], [0.25, 0.07, 0.025], DARK); c.tube([0, 1.66, 0.41], [0, 1.71, 0.39], 0.008, 0.008, 6, DARK); for (const x of [X, -X]) c.box([x, 1.725, 0.2], [0.4, 0.014, 0.13], [0.33, 0.3, 0.25], 0.05);
   done('cab', c);
+  // Inside rear mirror glass: UV-flipped left-to-right so a backwards camera reflects like a real mirror.
+  const mirrorMat = new StandardMaterial('mirror', stage.scene);
+  mirrorMat.disableLighting = true; mirrorMat.diffuseColor = Color3.Black(); mirrorMat.specularColor = Color3.Black(); mirrorMat.emissiveColor = new Color3(0.32, 0.36, 0.4); mirrorMat.fogEnabled = false;
+  const mir = toMesh('mirror', stage.scene, [-0.115 * K, 1.6125 * K, 0.386 * K, -0.115 * K, 1.6675 * K, 0.386 * K, 0.115 * K, 1.6675 * K, 0.386 * K, 0.115 * K, 1.6125 * K, 0.386 * K], [0, 0, -1, 0, 0, -1, 0, 0, -1, 0, 0, -1], null, [0, 2, 1, 0, 3, 2], [1, 0, 1, 1, 0, 1, 0, 0]);
+  mir.material = mirrorMat; mir.parent = root; mir.applyFog = false; mir.layerMask = 0x2; parts.mirror = mir; tris += 2;
+  // Pedals, gear lever and handbrake swing about their own feet.
+  const lever = (name: string, at: V, f: Forge): void => { done(name, f).position.set(at[0] * K, at[1] * K, at[2] * K); };
+  for (const [name, x, w] of [['clutch', X - 0.14, 0.055], ['brake', X, 0.075], ['gas', X + 0.14, 0.05]] as [string, number, number][]) { const g = new Forge(); g.tube([0, 0, 0], [0, -0.24, -0.12], 0.009, 0.009, 6, BARE); g.box([0, -0.25, -0.13], [w, 0.075, 0.018], RUBBER, -0.6); for (const e of [-0.022, 0, 0.022]) g.block([0, -0.25 + e * 0.82 + 0.006, -0.139 - e * 0.55], [w * 0.4, 0, 0], [0, 0.003, 0], [0, 0, 0.003], TRIM); lever(name, [x, 0.86, 0.77], g); }
+  const st = new Forge(); st.tube([0, 0, 0], [0, 0.05, 0], 0.052, 0.018, 12, RUBBER); st.tube([0, 0.03, 0], [0, 0.29, -0.06], 0.009, 0.0075, 9, BARE); st.tube([0, 0.275, -0.057], [0, 0.29, -0.06], 0.016, 0.021, 12, DARK); st.tube([0, 0.29, -0.06], [0, 0.318, -0.066], 0.023, 0.021, 14, DARK, 0, [0.7, 0.69, 0.66]); lever('stick', [0, 0.655, 0.42], st);
+  const hb = new Forge(); hb.tube([0, 0, 0], [0, 0.045, 0.2], 0.009, 0.009, 8, BARE); hb.tube([0, 0.04, 0.17], [0, 0.066, 0.29], 0.015, 0.014, 10, RUBBER); hb.tube([0, 0.066, 0.29], [0, 0.068, 0.3], 0.007, 0.007, 8, [0.7, 0.2, 0.12]); lever('handbrake', [0.085, 0.645, 0.0], hb);
   const sw = new Forge(), rr = 0.185, ringAt = (a: number, b: number): V => [sin(a) * (rr + cos(b) * 0.015), cos(a) * (rr + cos(b) * 0.015), sin(b) * 0.015];
   for (let i = 0; i < 28; i++) for (let k = 0; k < 7; k++) { const a = (i / 28) * PI * 2, b = ((i + 1) / 28) * PI * 2, p = (k / 7) * PI * 2, q = ((k + 1) / 7) * PI * 2, mid = (p + q) / 2; sw.quad(ringAt(a, p), ringAt(b, p), ringAt(b, q), ringAt(a, q), RUBBER, 0, [sin((a + b) / 2) * cos(mid), cos((a + b) / 2) * cos(mid), sin(mid)]); }
   for (const a of [PI, PI / 2 - 0.12, -PI / 2 + 0.12]) sw.tube([0, 0, 0.012], [sin(a) * rr, cos(a) * rr, 0], 0.013, 0.011, 8, TRIM); sw.tube([0, 0, 0.03], [0, 0, -0.018], 0.05, 0.044, 16, TRIM); sw.tube([0, 0, -0.017], [0, 0, -0.021], 0.022, 0.02, 12, STEEL);
-  const wheelIn = done('steering', sw); wheelIn.position.set(X, 0.995, 0.465); wheelIn.rotationQuaternion = Quaternion.RotationYawPitchRoll(0, 0.38, 0);
+  const wheelIn = done('steering', sw); wheelIn.position.set(X * K, 0.99 * K, WHEEL_Z); wheelIn.rotationQuaternion = Quaternion.RotationYawPitchRoll(0, 0.38, 0);
 
   // ------------------------------------------------ on the bed: seats, gun, load
   const b = new Forge(), OLIVE: V = [0.27, 0.3, 0.2];
-  for (const [x, z] of [[-0.42, -2.28], [0.42, -2.28], [0.52, -1.16]]) { b.box([x, FLOOR + 0.3, z], [0.4, 0.07, 0.38], CLOTH, 0, 0, 0.6); for (const e of [-1, 1]) for (const k of [-1, 1]) b.tube([x + e * 0.16, FLOOR, z + k * 0.15], [x + e * 0.16, FLOOR + 0.27, z + k * 0.15], 0.014, 0.014, 6, STEEL); }
-  b.tube([0, FLOOR, -1.55], [0, FLOOR + 0.05, -1.55], 0.25, 0.22, 20, STEEL); b.tube([0, FLOOR + 0.05, -1.55], [0, 1.52, -1.55], 0.055, 0.045, 14, TRIM); for (let i = 0; i < 6; i++) { const a = (i / 6) * PI * 2; b.tube([sin(a) * 0.19, FLOOR + 0.05, -1.55 + cos(a) * 0.19], [sin(a) * 0.19, FLOOR + 0.068, -1.55 + cos(a) * 0.19], 0.014, 0.014, 6, BARE); if (i % 2) b.tube([sin(a) * 0.2, FLOOR + 0.04, -1.55 + cos(a) * 0.2], [sin(a) * 0.05, FLOOR + 0.34, -1.55 + cos(a) * 0.05], 0.015, 0.015, 7, TRIM); }
+  for (const [x, z] of [[-0.46, -2.28], [0.46, -2.28], [0.52, -1.2]]) { b.box([x, FLOOR + 0.3, z], [0.4, 0.07, 0.38], CLOTH, 0, 0, 0.6); for (const e of [-1, 1]) for (const k of [-1, 1]) b.tube([x + e * 0.16, FLOOR, z + k * 0.15], [x + e * 0.16, FLOOR + 0.27, z + k * 0.15], 0.014, 0.014, 6, STEEL); }
+  b.tube([0, FLOOR, -1.55], [0, FLOOR + 0.05, -1.55], 0.25, 0.22, 20, STEEL); b.tube([0, FLOOR + 0.05, -1.55], [0, (GUN_Y - 0.04) / K, -1.55], 0.055, 0.045, 14, TRIM); for (let i = 0; i < 6; i++) { const a = (i / 6) * PI * 2; b.tube([sin(a) * 0.19, FLOOR + 0.05, -1.55 + cos(a) * 0.19], [sin(a) * 0.19, FLOOR + 0.068, -1.55 + cos(a) * 0.19], 0.014, 0.014, 6, BARE); if (i % 2) b.tube([sin(a) * 0.2, FLOOR + 0.04, -1.55 + cos(a) * 0.2], [sin(a) * 0.05, FLOOR + 0.34, -1.55 + cos(a) * 0.05], 0.015, 0.015, 7, TRIM); }
   for (const [x, k] of [[-0.68, 0], [-0.68, 1]]) { const z = -1.02 - k * 0.2; b.box([x, FLOOR + 0.24, z], [0.32, 0.44, 0.16], OLIVE, 0, 0, 0.2); b.box([x, FLOOR + 0.485, z], [0.18, 0.02, 0.03], OLIVE); for (const e of [-1, 1]) b.box([x + e * 0.08, FLOOR + 0.47, z], [0.02, 0.04, 0.03], OLIVE); b.block([x, FLOOR + 0.24, z - 0.081], [0.1, 0.1, 0], [-0.008, 0.008, 0], [0, 0, 0.003], mul(OLIVE, 0.7)); b.block([x, FLOOR + 0.24, z - 0.081], [0.1, -0.1, 0], [0.008, 0.008, 0], [0, 0, 0.003], mul(OLIVE, 0.7)); }
-  b.box([0.62, FLOOR + 0.13, -1.75], [0.24, 0.24, 0.42], OLIVE); done('load', b);
+  b.box([0.6, FLOOR + 0.13, -1.78], [0.24, 0.24, 0.42], OLIVE); done('load', b);
   // A belt-fed gun of no make in particular: it turns on the post, behind a plate with a slot.
   const g = new Forge(), GUN: V = [0.16, 0.165, 0.17]; g.box([0, -0.02, 0], [0.14, 0.06, 0.2], TRIM); for (const s of S) g.box([s * 0.075, 0.06, 0], [0.014, 0.16, 0.12], TRIM);
   g.box([0, 0.11, 0.02], [0.105, 0.14, 0.56], GUN); g.box([0, 0.19, 0.06], [0.095, 0.03, 0.34], mul(GUN, 1.2)); g.tube([0, 0.115, 0.3], [0, 0.115, 0.62], 0.038, 0.034, 14, mul(GUN, 0.85)); for (let i = 0; i < 6; i++) for (let k = 0; k < 6; k++) { const a = (k / 6) * PI * 2; g.tube([sin(a) * 0.035, 0.115 + cos(a) * 0.035, 0.34 + i * 0.045], [sin(a) * 0.0385, 0.115 + cos(a) * 0.0385, 0.34 + i * 0.045], 0.009, 0.009, 5, [0.03, 0.03, 0.03]); }
-  g.tube([0, 0.115, 0.62], [0, 0.115, 1.16], 0.017, 0.015, 12, GUN); g.tube([0, 0.115, 1.12], [0, 0.115, 1.22], 0.024, 0.024, 12, GUN, 0, [0.02, 0.02, 0.02]); g.box([0, 0.155, 1.1], [0.008, 0.05, 0.012], GUN); g.box([0, 0.225, -0.12], [0.04, 0.045, 0.012], GUN);
+  g.tube([0, 0.115, 0.62], [0, 0.115, 1.16], 0.017, 0.015, 12, GUN); g.tube([0, 0.115, 1.12], [0, 0.115, 1.22], 0.024, 0.024, 12, GUN, 0, [0.02, 0.02, 0.02]); g.box([0, 0.155, 1.1], [0.008, 0.05, 0.012], GUN); g.box([0, 0.204, -0.12], [0.044, 0.012, 0.012], GUN); for (const s of S) g.box([s * 0.019, 0.224, -0.12], [0.008, 0.032, 0.012], GUN);
   for (const s of S) { g.tube([s * 0.055, 0.05, -0.34], [s * 0.055, 0.17, -0.34], 0.017, 0.017, 10, RUBBER); g.sheet([[-0.1, 0.02], [0.38, 0]].map(([y, z]) => [0.065, 0.24, 0.42].map((x, i): V => [s * x, y, 0.34 + z - i * i * 0.022])), paint(OLIVE), [0, 0, 1]); g.sheet([[-0.1, 0.012], [0.38, -0.008]].map(([y, z]) => [0.065, 0.24, 0.42].map((x, i): V => [s * x, y, 0.34 + z - i * i * 0.022])), mul(OLIVE, 0.7), [0, 0, -1]); }
   g.box([0, 0.11, -0.3], [0.13, 0.018, 0.05], GUN); g.box([-0.17, 0.05, 0.05], [0.16, 0.2, 0.27], OLIVE); for (let i = 0; i < 7; i++) g.tube([-0.12 + i * 0.012, 0.152 + 0.012 * sin(i * 0.5), 0.02], [-0.12 + i * 0.012, 0.152 + 0.012 * sin(i * 0.5), 0.1], 0.0065, 0.004, 6, [0.62, 0.48, 0.2]);
-  const mg = done('gun', g); mg.position.set(0, 1.56, -1.55);
+  const mg = done('gun', g, false); mg.position.set(0, GUN_Y, -1.55 * K);
 
   // ------------------------------------------------ wheels: one shape, five times
-  const wheels: (Mesh | InstancedMesh)[] = [], w0 = wheel(), W0 = w0.mesh(stage, 'wheel', root), half = m('track') / 2; tris += (w0.p.length / 9) * 5;
-  [[-half, R, FRONT], [half, R, FRONT], [-half, R, REAR], [half, R, REAR], [-0.32, 1.3, BED - 0.2]].forEach(([x, y, z], i) => {
+  const wheels: (Mesh | InstancedMesh)[] = [], w0 = wheel(); for (let i = 0; i < w0.p.length; i++) w0.p[i] *= K;
+  const W0 = w0.mesh(stage, 'wheel', root), half = (m('track') / 2) * K; tris += (w0.p.length / 9) * 5;
+  [[-half, R * K, FRONT * K], [half, R * K, FRONT * K], [-half, R * K, REAR * K], [half, R * K, REAR * K], [-0.32 * K, 1.3 * K, (BED - 0.2) * K]].forEach(([x, y, z], i) => {
     const k = i ? W0.createInstance(`wheel${i}`) : W0; if (i) { k.parent = root; stage.shadows.addShadowCaster(k); }
     k.position.set(x, y, z); k.rotationQuaternion = i === 4 ? Quaternion.RotationYawPitchRoll(PI / 2, 0, 0) : Quaternion.RotationYawPitchRoll(x < 0 ? PI : 0, i * 1.1, 0); wheels.push(k);
   });
-  return { root, body: parts.body, parts, wheels, glass, triangles: tris, dispose: () => { for (const k of [...Object.values(parts), ...wheels]) stage.shadows.removeShadowCaster(k); root.dispose(false, false); } };
+  // ------------------------------------------------ far LOD (< 3k tris, 1 draw call past 65 m)
+  const lf = new Forge();
+  lf.box([0, 0.78, 0.0], [1.82, 0.68, 5.1], tint);
+  lf.box([0, 1.44, -0.18], [1.46, 0.68, 1.38], tint);
+  lf.box([0, 1.45, 0.5], [1.36, 0.54, 0.06], [0.28, 0.34, 0.38]);
+  lf.box([0, 1.45, -0.86], [1.36, 0.54, 0.06], [0.28, 0.34, 0.38]);
+  lf.box([0, 0.48, 2.52], [1.52, 0.24, 0.16], TRIM);
+  lf.box([0, 0.5, -2.62], [1.62, 0.18, 0.14], TRIM);
+  lf.tube([0, 0.74, -1.55], [0, 2.0, -1.55], 0.05, 0.045, 6, TRIM);
+  lf.box([0, 2.05, -1.45], [0.65, 0.38, 0.22], OLIVE);
+  lf.tube([0, 2.05, -1.3], [0, 2.05, -0.2], 0.025, 0.02, 6, DARK);
+  for (const [wx, wz] of [[-0.78, FRONT], [0.78, FRONT], [-0.78, REAR], [0.78, REAR]]) lf.tube([wx - 0.12, R, wz], [wx + 0.12, R, wz], R, R, 10, RUBBER);
+  for (let i = 0; i < lf.p.length; i++) lf.p[i] *= K;
+  const farTriangles = lf.p.length / 9, far = lf.mesh(stage, 'pickup-far', root);
+  far.setEnabled(false);
+
+  return { root, body: parts.body, far, parts, wheels, glass, mirror: mirrorMat, triangles: tris, farTriangles, dispose: () => { for (const k of [...Object.values(parts), ...wheels, far]) stage.shadows.removeShadowCaster(k); mirrorMat.dispose(); root.dispose(false, false); } };
 }

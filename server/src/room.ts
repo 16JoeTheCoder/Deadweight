@@ -3,13 +3,14 @@ import { createHash, randomBytes, randomInt } from 'node:crypto';
 import { ROOM, ROOM_MODES, cleanName, type FromRoom, type RoomMode, type RoomState, type Seat, type Start, type ToRoom } from '../../shared/lobby.ts';
 import type { MatchOptions } from '../../shared/match.ts';
 import { answer, choices, depart, enlist, finishLeg, load, newRun, save, setupFor, work } from '../../shared/run.ts';
-import type { LegResult, RunState } from '../../shared/road-types.ts';
+import { trucksFor } from '../../shared/open.ts';
+import type { LegResult, OpenCheckpoint, RunState } from '../../shared/road-types.ts';
 
 /** Somebody's connection. */
 export interface Line { say(m: FromRoom): void; game(data: Uint8Array): void; drop(): void }
 /** A fight in progress. */
 export interface Fight { join(seat: number, fresh: boolean): void; gone(seat: number): void; input(seat: number, data: Uint8Array): void; stop(): void }
-export interface FightEvents { out(seat: number, data: Uint8Array): void; who(bodies: number[]): void; over(result: LegResult | null, won: boolean, wave: number, progress: number): void; crash(): void }
+export interface FightEvents { out(seat: number, data: Uint8Array): void; who(bodies: number[]): void; checkpoint?: (cp: OpenCheckpoint) => void; over(result: LegResult | null, won: boolean, wave: number, progress: number): void; crash(): void }
 export type StartFight = (options: MatchOptions, gen: number, seats: number[], on: FightEvents) => Fight;
 
 /** `lock`: a hash of the key its owner holds; the key itself is not kept. */
@@ -53,13 +54,22 @@ export class Room {
     const run = this.phase === 'play' ? this.before : this.run ? save(this.run) : '';
     return { v: 1, mode: this.mode, host: this.host, run, news: this.phase === 'play' ? '' : this.news, cut: this.phase === 'play', seats: this.seats.map((p) => p && { name: p.name, lock: p.lock }) };
   }
-  /** Back from the disk: at the truck or in the lobby, everybody still on their way. False when it makes no sense. */
+  /** True when the room is at a truck, lobby, or recently reached Open Road checkpoint (safe to restart). */
+  get atCheckpoint(): boolean { return !this.playing || (this.checkpointAt > 0 && this.clock() - this.checkpointAt < 20_000); }
+  private checkpointAt = 0;
+  /** Back from the disk: at the truck, checkpoint, or in the lobby, everybody still on their way. False when it makes no sense. */
   restore(s: Saved): boolean {
     if (s?.v !== 1 || !ROOM_MODES.includes(s.mode) || !Array.isArray(s.seats) || s.seats.length !== ROOM.most || typeof s.run !== 'string') return false;
     const now = this.clock(), run = s.run ? load(s.run) : null;
     s.seats.forEach((p, i) => { this.seats[i] = p && typeof p.lock === 'string' && /^[0-9a-f]{64}$/.test(p.lock) ? { name: cleanName(p.name), ready: false, here: false, lock: p.lock, line: null, away: now } : null; });
     this.mode = s.mode; this.host = Number.isInteger(s.host) && this.seats[s.host] ? s.host : 0; this.emptyAt = now;
-    if (run?.phase === 'truck') { this.run = run; this.phase = 'truck'; this.news = s.cut ? 'The server was restarted. Back at the last truck' : String(s.news ?? '').slice(0, 200); }
+    if (run && (s.mode === 'haul' || s.mode === 'open' || s.mode === 'open-long' || s.mode === 'dead' || s.mode === 'dead-long') && run.open) {
+      this.run = run; this.before = save(run); this.phase = 'lobby';
+      this.news = s.cut ? 'The server was restarted. Ready to resume at the last checkpoint' : String(s.news ?? '').slice(0, 200);
+    } else if (run?.phase === 'truck') {
+      this.run = run; this.phase = 'truck';
+      this.news = s.cut ? 'The server was restarted. Back at the last truck' : String(s.news ?? '').slice(0, 200);
+    }
     return true;
   }
   get playing(): boolean { return this.fight !== null; }
@@ -130,6 +140,17 @@ export class Room {
 
   private go(saved: string): void {
     const seed = randomInt(1, 0xffffffff), many = Math.max(ROOM.fill, this.many);
+    if (this.mode === 'haul' || this.mode === 'open' || this.mode === 'open-long' || this.mode === 'dead' || this.mode === 'dead-long') {
+      const restored = this.run?.open ? this.run : load(saved);
+      const haul = this.mode === 'haul';
+      const length = haul || this.mode === 'open-long' || this.mode === 'dead-long' ? 'long' : 'short';
+      const dead = this.mode === 'dead' || this.mode === 'dead-long';
+      const run = restored?.open ? restored : newRun(seed, [], many);
+      this.run = run; this.before = save(run);
+      const trucks = trucksFor(this.people || this.many);
+      this.launch({ mode: 'open', seed: run.seed, open: { seed: run.seed, trucks, length, trip: true, dead, haul, checkpoint: run.open } });
+      return;
+    }
     if (this.mode === 'road') { this.run = load(saved); if (this.run?.phase !== 'truck') this.run = null; this.run ??= newRun(seed, []); enlist(this.run, this.many); this.news = ''; this.phase = 'truck'; return; }
     this.run = null; this.before = '';
     if (this.mode === 'skirmish') { this.launch({ mode: 'skirmish', seed }); return; }
@@ -148,11 +169,12 @@ export class Room {
   private launch(s: Omit<Start, 'gen'>): void {
     this.stop();
     const gen = ++this.gen, here = this.seats.flatMap((p, i) => (p?.here ? [i] : [])), mine = (f: () => void) => { if (gen === this.gen) f(); };
-    this.start = { gen, ...s }; this.phase = 'play'; this.bodies = [];
+    this.start = { gen, ...s }; this.phase = 'play'; this.bodies = []; this.checkpointAt = 0;
     for (const p of this.seats) { if (p) p.ready = false; p?.line?.say({ t: 'start', start: this.start }); }
-    this.fight = this.begin({ mode: s.mode, rttMs: 0, lossPct: 0, bots: 0, seed: s.seed, leg: s.leg, road: s.road, online: true, rules: RULES, tuning: {} }, gen, here, {
+    this.fight = this.begin({ mode: s.mode, rttMs: 0, lossPct: 0, bots: 0, seed: s.seed, leg: s.leg, road: s.road, open: s.open, online: true, rules: RULES, tuning: {} }, gen, here, {
       out: (seat, data) => mine(() => this.seats[seat]?.line?.game(data)),
       who: (bodies) => mine(() => { this.bodies = bodies; this.all({ t: 'who', bodies }); }),
+      checkpoint: (cp) => mine(() => { if (this.run) { this.run.open = cp; this.run.heat = cp.heat; this.run.scrap = cp.scrap; this.before = save(this.run); this.checkpointAt = this.clock(); this.onChange(); } }),
       over: (result, won, wave, progress) => mine(() => this.over(result, won, wave, progress)),
       crash: () => mine(() => this.over(null, false, 0, 0)),
     });

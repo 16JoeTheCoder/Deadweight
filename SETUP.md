@@ -21,7 +21,9 @@ npm run test:server # rooms with real sockets and six players, about 50 s
 
 Playing with friends on your own computer: `npm run build`, then `npm run serve`, then open http://localhost:2567 in two tabs. `npm run dev` is enough for single player. Run `npm run serve` in a second terminal as well and the room buttons appear there too.
 
-Address options: `?mode=range`, `?mode=yard`, `?mode=sandbox` or `?mode=skirmish` skips the menu; `&wave=5` starts a skirmish at a later wave; `?net=100,5` fakes 100 ms round trip and 5% loss; `?bots=8` is the load test. `window.__DW__` holds the test hooks (`client/src/debug.ts`).
+Address options: `?mode=open`, `?mode=range`, `?mode=yard`, `?mode=sandbox` or `?mode=skirmish` skips the menu; `?mode=open&road=7&trucks=2&trip=long` launches Open Road with seed 7, two forced trucks, and the 30 km Long trip; add `&dead=1` for **Dead Road** (zombies, horde piles, set pieces & abominations) or `&haul=1` for **The Long Haul** (endless road across 8 regions, 34 encounters, ultimates & The Giant); `&wave=5` starts a skirmish at a later wave; `?net=100,5` fakes 100 ms round trip and 5% loss; `?bots=8` is the load test. `window.__DW__` holds the test hooks (`client/src/debug.ts`).
+
+`tools/build-questions.mjs` regenerates and second-pass verifies `client/public/data/questions.json` (3,330 questions across 10 subjects, 249 KB) used by mechanic repairs and overclock jobs. Normal builds use the checked-in file directly.
 
 `tools/sculta/` rebuilds the grapple and gun models with `sculta-3d` (build-time only, GPL). Normal builds do not need it: `node tools/sculta/grapple.mjs`, `node tools/sculta/guns/build.mjs` (about 3 s).
 
@@ -84,9 +86,9 @@ Keep port 2567 closed in the firewall then (`HOST=127.0.0.1` closes it on the ma
 
 **Without a domain, to try it:** set `Environment=PORT=2567 ROOMS=4` (no `PROXY`, no `HOST`), open port 2567, and play at `http://<ip>:2567`. Names and codes then travel unencrypted.
 
-Settings: `PORT` (2567), `HOST` (all addresses), `ROOMS` (4), `PROXY=1` (behind a proxy only), `ORIGIN=https://<your-domain>` (refuse pages from elsewhere), `SITE` (another folder to hand out), `DATA` (folder for the rooms), `NOTICE` (seconds of warning before a restart, 60; keep `TimeoutStopSec` above it).
+Settings: `PORT` (2567), `HOST` (all addresses), `ROOMS` (4), `PROXY=1` (behind a proxy only), `ORIGIN=https://<your-domain>` (refuse pages from elsewhere), `SITE` (another folder to hand out), `DATA` (folder for the rooms), `NOTICE` (max seconds to wait for rooms to reach a truck, lobby or checkpoint before a restart, default `600` = 10 min; keep `TimeoutStopSec` above it).
 
-Update. It first waits until nobody is in the middle of a leg, for 10 minutes at most; the restart then warns every room for 60 s and brings all of them back at the truck under the same codes. A leg cut short starts again from the last truck. Pages of the old build are told to load again by themselves.
+Update. On `SIGTERM`, the server waits until every occupied room is at a truck, lobby, or Open Road checkpoint (up to 10 minutes), warning players along the way, then flushes Save v3 state to disk and restarts cleanly under the same room codes. An interrupted trip resumes at the last checkpoint. Pages of an old build reload themselves automatically.
 
 ```bash
 for i in $(seq 60); do curl -sf http://127.0.0.1:2567/health | grep -q '"playing":0' && break; sleep 10; done
