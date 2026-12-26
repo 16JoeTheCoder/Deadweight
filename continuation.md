@@ -3,11 +3,11 @@
 **Resume here (26 Dec 2026, evening).** Paste this into a new session:
 
 ```text
-Read DONT-TOUCH.md, then continuation.md, then "Quality pass 16 progress" in log.md. Finish quality pass 16 on branch quality-16 as QUALITY-PASSES.md describes (it is cut from slice-16, whose pull request is #25). Then push, open a ready pull request into main, do not merge or deploy, and go on to Slice 17 (SLICE-17-PROMPT.md; its last section says what is already done). Write ideas you come across in BACKLOG.md, and build none of them unasked.
+Read DONT-TOUCH.md, then continuation.md, then the end of log.md. Do Slice 17 (SLICE-17-PROMPT.md, all of it including the sections at its end) on branch slice-17, starting with Stage 0, "fill the road". Commit after each step and push often. Then push, open a ready pull request into main, do not merge or deploy, and go on with the plan. Write ideas you come across in BACKLOG.md, and build none of them unasked.
 ```
 
-- Slice 16 is built, with a follow camera, drifts and troubles for the truck on top: PR 25, waiting for Josef to merge.
-- What the pass has done and what is left: "Quality pass 16 progress" at the end of `log.md`.
+- Slice 16 is pull request 25; quality pass 16 is on `quality-16` with a pull request of its own, which contains Slice 16. Both wait for Josef to merge.
+- `slice-17` is cut from `quality-16`. What is done of it: "Slice 17 progress" at the end of `log.md`, if it is there.
 
 Everything below is history.
 
