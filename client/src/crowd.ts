@@ -7,10 +7,11 @@ import { Mesh } from '@babylonjs/core/Meshes/mesh';
 import { VertexData } from '@babylonjs/core/Meshes/mesh.vertexData';
 import { Collider, box, newTrace } from '@shared/collide';
 import { Ev, LimbBit, type GameEvent } from '@shared/contracts';
-import { ABOM_DEFS, MAX_PILES, ZKind, ZOMBIE_SLOTS, ZState } from '@shared/horde';
+import { ABOM_DEFS, CLING_SLOTS, MAX_PILES, ZKind, ZOMBIE_SLOTS, ZState } from '@shared/horde';
 import { Land } from '@shared/land';
 import { wrapAngle } from '@shared/math';
 import type { ClientSession, PileView, ZombieView } from '@shared/net';
+import { axesOf, newAxes, onTruck } from '@shared/truck';
 import type { Sound } from './audio';
 import { FALLS, Fallen, LIFE, SPARE, type Body, type Plane } from './dead-fall';
 import { Batch, Poses, deadMaterial, fetched, loadModel, place, type Model, type Skinned } from './dead-mesh';
@@ -54,12 +55,15 @@ interface Walker {
   /** A flinch from a hit, ahead and sideways, and a weak spot's flare. */
   fp: number; fr: number; hot: number;
   m: Float32Array; mid: boolean; away: number; scale: number; tint: number;
+  /** Which truck it hangs on, and which of the eight holds; -1 when it does not. */
+  truck: number; hold: number;
 }
 const walker = (i: number): Walker => ({
   on: false, gone: 0, dead: 0, kind: 0, mask: 63, state: 0, since: 0, x: 0, y: 0, z: 0, yaw: 0, vx: 0, vz: 0, speed: 0, moving: false,
   gx: 1e9, gz: 1e9, ground: { h: 0, gx: 0, gz: 0 }, range: null, phase: (i * 0.618) % 1, rows: new Float32Array(3), prev: 0, fade: 0, attack: 0,
-  fp: 0, fr: 0, hot: 0, m: new Float32Array(16), mid: false, away: 0, scale: 0.96 + ((i * 7) % 9) * 0.01, tint: (i * 7) % 16,
+  fp: 0, fr: 0, hot: 0, m: new Float32Array(16), mid: false, away: 0, scale: 0.96 + ((i * 7) % 9) * 0.01, tint: (i * 7) % 16, truck: -1, hold: -1,
 });
+const gripAxes = newAxes(), grip = { x: 0, y: 0, z: 0 };
 /** A death told and not yet acted on: how it stood, and the blow. */
 interface Death {
   on: boolean; x: number; y: number; z: number; toward: number; value: number; headless: boolean; hadHead: boolean;
@@ -315,15 +319,38 @@ export class Crowd {
     if (this.shades) this.shade.thinInstanceBufferUpdated('matrix');
   }
 
+  /** Find the hold it has: the nearest of eight on the truck as the server last sent it, and not one already taken. */
+  private gripped(z: ZombieView, w: Walker, session: ClientSession): void {
+    let best = 1.6;
+    for (const v of session.trucks) {
+      const q = v.snaps[v.head];
+      if (!v.present || !q) continue;
+      axesOf(q, gripAxes);
+      for (let i = 0; i < CLING_SLOTS.length; i++) {
+        const h = CLING_SLOTS[i]; onTruck(q, gripAxes, h[0], h[1], h[2], grip);
+        const d = Math.hypot(grip.x - z.tx, grip.z - z.tz);
+        if (d < best && !this.walkers.some((o) => o !== w && o.on && o.truck === v.id && o.hold === i)) { best = d; w.truck = v.id; w.hold = i; }
+      }
+    }
+  }
+
   /** A living one for this frame: where it is, which frames it shows, how it leans. */
   private walk(z: ZombieView, w: Walker, dt: number, smooth: number, session: ClientSession): void {
     const fresh = !w.on || w.kind !== z.kind || Math.abs(z.tx - w.x) + Math.abs(z.tz - w.z) > 5;
     if (fresh) { z.x = z.tx; z.z = z.tz; z.yaw = z.tyaw; }
-    // One hanging on a truck is carried at road speed: it is chased harder, or it trails well behind the side it holds.
-    const chase = z.state === ZState.CLING ? 1 - Math.exp(-40 * dt) : smooth;
-    z.x += (z.tx - z.x) * chase;
-    z.z += (z.tz - z.z) * chase;
-    z.yaw = wrapAngle(z.yaw + wrapAngle(z.tyaw - z.yaw) * smooth);
+    // One hanging on a truck is part of it: it goes where its hold goes on the truck as drawn, not where the server last saw it.
+    if (z.state !== ZState.CLING) w.truck = -1; else if (w.truck < 0 || !session.trucks[w.truck]?.present) this.gripped(z, w, session);
+    const held = w.truck >= 0 ? session.trucks[w.truck] : null;
+    let ty = z.ty;
+    if (held) {
+      const h = CLING_SLOTS[w.hold], in4 = 1 - Math.exp(-14 * (w.since + dt));
+      onTruck(held.now, held.axes, h[0] * 0.96, h[1], h[2], grip); ty = grip.y;
+      z.x += (grip.x - z.x) * in4; z.z += (grip.z - z.z) * in4;
+      z.yaw = wrapAngle(z.yaw + wrapAngle(Math.atan2(held.axes[6], held.axes[8]) + h[3] * (Math.PI / 2) - z.yaw) * smooth);
+    } else {
+      z.x += (z.tx - z.x) * smooth; z.z += (z.tz - z.z) * smooth;
+      z.yaw = wrapAngle(z.yaw + wrapAngle(z.tyaw - z.yaw) * smooth);
+    }
     // Feet on the ground: a zombie sent without its height is put there here.
     const p = w.ground;
     if (fresh) { w.gx = 1e9; p.h = -1e9; }
@@ -334,8 +361,8 @@ export class Crowd {
       if (p.h < -1e8) { p.h = base; p.gx = p.gz = 0; }
       w.gx = z.x; w.gz = z.z;
     }
-    const floor = z.high ? z.ty : p.h + p.gx * (z.x - w.gx) + p.gz * (z.z - w.gz);
-    z.y = fresh ? floor : z.y + (floor - z.y) * smooth;
+    const floor = z.high ? ty : p.h + p.gx * (z.x - w.gx) + p.gz * (z.z - w.gz);
+    z.y = fresh ? floor : z.y + (floor - z.y) * (held ? 1 - Math.exp(-14 * (w.since + dt)) : smooth);
     if (z.high) { p.h = floor; w.gx = z.x; w.gz = z.z; p.gx = p.gz = 0; }
 
     const mx = fresh ? 0 : z.x - w.x, mz = fresh ? 0 : z.z - w.z, went = Math.hypot(mx, mz);
