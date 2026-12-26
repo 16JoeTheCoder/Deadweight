@@ -30,6 +30,8 @@ export const TruckUp = {
 export const DRIVER_HEAT_WARN = 360;
 /** Seconds to pump a full tank at a Dead Road fuel station (loud!). */
 export const FUEL_PUMP_S = 25;
+/** Seconds to set a nest alight. */
+export const NEST_S = 6;
 
 export class DeadRoad {
   readonly w: World;
@@ -54,6 +56,8 @@ export class DeadRoad {
   readonly driverHeat = new Float32Array(64);
   /** Fuel pumping progress at current fuel stop (0..FUEL_PUMP_S). */
   pumpT = 0;
+  /** Seconds a nest has been burning; and whether a machine at the wheel should pull up here for fuel. */
+  private burnT = 0; private thirsty = false;
   /** Last saved Save v4 checkpoint. */
   checkpoint: OpenCheckpoint;
   onCheckpoint: (cp: OpenCheckpoint) => void = () => {};
@@ -246,7 +250,7 @@ export class DeadRoad {
     } else {
       this.resumeTimer = -1;
     }
-    this.crew.hold = this.view.phase === RoadPhase.HOLD;
+    this.crew.hold = this.view.phase === RoadPhase.HOLD || this.thirsty;
     this.crew.tick();
 
     // 3. Stops (loud 25 s fuel pumping, shops/garages, flesh nests, town checkpoints, Home Gate finale).
@@ -269,7 +273,10 @@ export class DeadRoad {
 
   private checkStops(refX: number, refZ: number, lead: Vehicle | null): void {
     const speed = lead ? Math.abs(speedOf(lead.s)) : 0;
-    let pumpingNow = false;
+    // A stop is something to stop at: nothing is filled, mended, found or burned from a truck going by.
+    const halted = !!lead && speed < 2.5;
+    let pumpingNow = false, burning = false;
+    this.thirsty = false;
     for (let i = 0; i < this.network.stops.length; i++) {
       const stop = this.network.stops[i];
       const dz = stop.z - refZ;
@@ -289,13 +296,14 @@ export class DeadRoad {
 
       if (this.visited.has(stop.id)) continue;
 
-      if (stop.kind === 'fuel' && Math.abs(dz) < 48 && Math.abs(refX - stop.x) < 55) {
+      if (stop.kind === 'fuel' && lead && lead.s[T.FUEL] < 0.45 && Math.abs(dz) < 40) this.thirsty = true;
+      if (stop.kind === 'fuel' && halted && Math.abs(dz) < 48 && Math.abs(refX - stop.x) < 55) {
         // Loud 25 s fuel pumping draws horde streams!
         pumpingNow = true;
         this.pumpT += DT;
         this.horde.intensity = 1.0;
         this.horde.phase = 'peak';
-        if (this.pumpT >= FUEL_PUMP_S || speed > 14) {
+        if (this.pumpT >= FUEL_PUMP_S) {
           for (const id of this.friendlyIds) {
             const v = this.w.fleet.list[id];
             if (v && v.live && !v.s[T.DEAD]) { v.s[T.FUEL] = 1; v.changed = this.w.tick; }
@@ -304,7 +312,7 @@ export class DeadRoad {
           this.visited.add(stop.id);
           this.saveHere(stop.z, stop.chunk, stop.id);
         }
-      } else if (stop.kind === 'trader' && Math.abs(dz) < 48 && Math.abs(refX - stop.x) < 55) {
+      } else if (stop.kind === 'trader' && halted && Math.abs(dz) < 48 && Math.abs(refX - stop.x) < 55) {
         // Garage/Shop: repair trucks & refuel + save checkpoint
         if (this.scrap >= 10) {
           this.scrap -= 10;
@@ -319,9 +327,9 @@ export class DeadRoad {
         this.visited.add(stop.id);
         this.saveHere(stop.z, stop.chunk, stop.id);
       } else if (stop.kind === 'camp' && Math.abs(dz) < 45 && Math.abs(refX - stop.x) < 55) {
-        // Flesh nest beside the road: passing/clearing burns it & slows fusion clock!
-        this.burnNest(stop.id);
-      } else if (stop.kind === 'wreck' && Math.abs(dz) < 42) {
+        // The nest fights back for as long as it takes to set alight.
+        if (halted) { burning = true; this.burnT += DT; this.horde.intensity = 1; if (this.burnT >= NEST_S) { this.burnT = 0; const x = stop.x - this.land.originX * CHUNK, z = stop.z - this.land.originZ * CHUNK; this.w.event(Ev.BROKE, 255, 0, 9, 1, x, this.land.height(x, z) + 1.5, z, 0, 0); this.burnNest(stop.id); } }
+      } else if (stop.kind === 'wreck' && halted && Math.abs(dz) < 42) {
         // Shop/salvage supplies: scrap & battery top-off
         this.scrap += 18 + stop.tier * 5;
         for (const p of this.w.players) if (p.team === 0 && p.s.alive) p.s.power = Math.min(100, p.s.power + 35);
@@ -332,6 +340,7 @@ export class DeadRoad {
         this.saveHere(stop.z + CHUNK * 0.95, stop.chunk + 1, stop.id);
       }
     }
+    if (!burning) this.burnT = 0;
     if (!pumpingNow && this.pumpT > 0) this.pumpT = Math.max(0, this.pumpT - DT * 0.5);
   }
 

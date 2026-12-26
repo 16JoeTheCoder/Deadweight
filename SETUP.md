@@ -57,7 +57,7 @@ After=network.target
 [Service]
 WorkingDirectory=/opt/deadweight
 ExecStart=/usr/bin/node server/src/main.ts
-Environment=PORT=2567 HOST=127.0.0.1 ROOMS=4 PROXY=1 NODE_ENV=production
+Environment=PORT=2567 HOST=127.0.0.1 ROOMS=2 PROXY=1 NODE_ENV=production
 DynamicUser=yes
 Restart=always
 RestartSec=2
@@ -84,9 +84,9 @@ sudo systemctl reload caddy
 
 Keep port 2567 closed in the firewall then (`HOST=127.0.0.1` closes it on the machine as well): `PROXY=1` trusts the address the proxy reports, and without a proxy in front anybody could make one up.
 
-**Without a domain, to try it:** set `Environment=PORT=2567 ROOMS=4` (no `PROXY`, no `HOST`), open port 2567, and play at `http://<ip>:2567`. Names and codes then travel unencrypted.
+**Without a domain, to try it:** set `Environment=PORT=2567 ROOMS=2` (no `PROXY`, no `HOST`), open port 2567, and play at `http://<ip>:2567`. Names and codes then travel unencrypted.
 
-Settings: `PORT` (2567), `HOST` (all addresses), `ROOMS` (4), `PROXY=1` (behind a proxy only), `ORIGIN=https://<your-domain>` (refuse pages from elsewhere), `SITE` (another folder to hand out), `DATA` (folder for the rooms), `NOTICE` (max seconds to wait for rooms to reach a truck, lobby or checkpoint before a restart, default `600` = 10 min; keep `TimeoutStopSec` above it).
+Settings: `PORT` (2567), `HOST` (all addresses), `ROOMS` (4 if unset; use 2 on the 2-core, 2 GB Lighthouse box), `PROXY=1` (behind a proxy only), `ORIGIN=https://<your-domain>` (refuse pages from elsewhere), `SITE` (another folder to hand out), `DATA` (folder for the rooms), `NOTICE` (max seconds to wait for rooms to reach a truck, lobby or checkpoint before a restart, default `600` = 10 min; keep `TimeoutStopSec` above it).
 
 Update. On `SIGTERM`, the server waits until every occupied room is at a truck, lobby, or Open Road checkpoint (up to 10 minutes), warning players along the way, then flushes Save v3 state to disk and restarts cleanly under the same room codes. An interrupted trip resumes at the last checkpoint. Pages of an old build reload themselves automatically.
 
