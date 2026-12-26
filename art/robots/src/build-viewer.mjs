@@ -1,0 +1,17 @@
+import fs from 'node:fs';
+import zlib from 'node:zlib';
+const esbuild = await import(`${process.env.DZ_MODULES ?? new URL("../../../node_modules/", import.meta.url).pathname}esbuild/lib/main.js`);
+import { meta, REPO } from './model.mjs';
+const ROOT = new URL('..', import.meta.url).pathname.replace(/\/$/, '');
+const blocks = [];
+const pack = (id, buf) => blocks.push(`<script type="application/octet-stream" id="${id}">${zlib.gzipSync(buf, { level: 9 }).toString('base64')}</script>`);
+for (const l of ['near', 'mid', 'far']) pack(`robot-${l}`, fs.readFileSync(`${ROOT}/assets/robot-${l}.glb`));
+pack('clipdata', fs.readFileSync(`${REPO}/client/public/assets/body/clips.bin`));
+const want = ['idle', 'walk', 'jog', 'sprint', 'crouchWalk', 'aim', 'crawl', 'death'];
+const json = (id, o) => blocks.push(`<script type="application/json" id="${id}">${JSON.stringify(o)}</script>`);
+json('clipmeta', { joints: meta.joints, clips: Object.fromEntries(want.map((n) => [n, meta.clips[n]])) });
+json('report', JSON.parse(fs.readFileSync(`${ROOT}/assets/report.json`, 'utf8')));
+const app = (await esbuild.build({ entryPoints: [`${ROOT}/src/crew.js`], bundle: true, minify: true, format: 'iife', write: false, nodePaths: [process.env.DZ_MODULES ?? new URL('../../../node_modules/', import.meta.url).pathname], alias: { looks: `${REPO}/shared/looks.ts` } })).outputFiles[0].text;
+const html = fs.readFileSync(`${ROOT}/src/crew.html`, 'utf8').replace('<!--DATA-->', () => blocks.join('\n')).replace('/*APP*/', () => app.replace(/<\/script/g, '<\\/script'));
+fs.writeFileSync(`${ROOT}/viewer/deadweight-crew.html`, html);
+console.log('viewer', (html.length / 1e6).toFixed(2), 'MB');
