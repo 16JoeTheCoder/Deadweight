@@ -211,3 +211,13 @@ Items 4 (reloads, jams, heat) and 5 (recoil, high-ready run) landed in one commi
 - **Truck Overclock in driver prediction (`shared/truck.ts`, `shared/driving.ts`, `shared/net.ts`)**: Overclock charge lives in `TruckState[T.OC]` (`0..1`), and the driver's boost input (`ShiftLeft`) rides in bit 5 (`32`) of `cmd.drive` (`& 47` in `shared/net.ts`). Because `stepTruck` consumes `T.OC` directly, driver prediction replays overclock boost (`+35%` torque & top speed, `2×` fuel burn, `+4.4` heat rate) with zero correction spikes at 100 ms & 5% loss.
 - **The Long Haul, 8 regions, 34 encounters & The Giant (`shared/gen/regions.ts`, `shared/gen/encounters.ts`, `shared/long-haul.ts`)**: Regions rotate every 3.5 km across 8 biomes with region-specific towns/cities (4 sizes × 4 layout patterns). `EncounterDirector` draws from 34 encounters across 7 categories with `>= 10 km` repeat spacing and a `< 90 s` dead-air trigger (`maxQuietS < 120 s`). The Giant appears at most once per run after 15 km on the horizon for ~10 min and falls at a dam/bridge/refinery when both legs drop.
 - **Save version 5 (`shared/run.ts`, `shared/road-types.ts`)**: Bumps save format to v5 (migrating v1–v4 cleanly), adding `mode: 'haul'`, `region`, `bestDistance`, `giantSeen`, `encountersUsed`, and `crewUlts`.
+
+# Decisions: Quality pass A
+
+- **New bodies come back at the truck** (in a seat if it is moving), and machines left more than 90 m behind are put back aboard. Walking after a truck is never fun, and one straggler made the server build kilometres of road in one tick.
+- **Speed is not free.** Each of the dead hit above 47 km/h costs 1.4% of a radiator and 1.5% of the speed; leapers may land on the truck instead. Machine drivers ease off into a pack once the radiator is half gone.
+- **The crew mends by itself:** a whole part in 20 s, 60 s with enemies near, leaks before the engine. A person who answers well is about twice as fast, so doing it yourself still pays.
+- **The dead are real models at every distance** (6 draws for 60 living, 40 lying and 3 heaps); falls are recorded once at load and played back. The far-crowd vertex animation is no longer shipped.
+- **Mirrors share one picture** drawn from above the tailgate; three cameras would have cost three times as much.
+- **No hit-stop, only the caster's own camera moves.** Soft flashes is a switch in the menu.
+- **Long Haul, left out on purpose** because each needs its own rules, not only its own look: flooded road, dam, runway, hospital, racing the train, ravine collapse, trader, stranded robot, rival convoy, broken drone, wrong-map fork, sealed bunker, robot workshop, gamble shrine, armoured train, abandoned tank. The sandstorm horde and the burning wheel are one encounter. A "city" is a 640 m town.

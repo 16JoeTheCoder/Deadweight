@@ -371,7 +371,7 @@ Not yet explained: one Long Haul run where the player on foot lost every limb wi
 
 ### Ultimates, Gate 1
 Why Orbital Strike and Arc Blast pass: pictures of every phase from the side and from two windows on a 100 ms, 5% line (`PLAYTEST.md`), and these numbers at 1920×1080 on an RTX 3060:
-- Frame work with 24 dead: median 3.4 to 6.9 ms. Orbital worst 11.7 ms, Arc 11.1 to 12.7 ms once warm. The very first Arc of a page took 38 ms because the cab's shaders were built when a truck was first seen close; they and the first lost limb are now prepared while loading (14.8 ms with two builders busy on the same machine; measure again when it is quiet).
+- Frame work with 24 dead: median 3.4 to 6.9 ms. Orbital worst 11.7 ms, Arc 11.1 to 12.7 ms once warm. The very first Arc of a page took 38 ms because the cab's shaders were built when a truck was first seen close; they and the first lost limb are now prepared while loading (on a quiet machine: 99th 9.5 to 11.2 ms, worst 10.9 to 18; the same scene with no ultimate has a worst of 11.7 to 18.2, so what is left over 14 ms is not the strikes).
 - 24 deaths in one tick: 1.0 to 1.4 ms by steps, 0.9 ms for the events (each used to cost 1 to 2 ms).
 - Bodies: at most 0.3 cm per frame after 2 s; all 354 points checked within 2.8 cm of the ground, on the road and on a 0.32 slope.
 The other ten were caught in the same way from the side; all read at 30 m and none was cut.
@@ -381,3 +381,19 @@ Real models, falls recorded at load, at most 6 bodies tumbling at once. Planted 
 
 ### Server
 Six people and 60 of the dead in one room: 0.31 ms a tick (99th 0.96, worst 2.5), 17.8 KB/s each, largest packet 1,133 bytes, on this machine. `ROOMS=2` in `SETUP.md` for the 2-core box.
+
+### Whole runs, played by machines
+`trip` seeds 5, 7, 21 and 33 end after 23 to 26 minutes, Dead Road after 13, and the Long Haul was still going after 32 (27 km). Worst tick 15 ms (before: 385 ms), average 0.2 ms.
+
+### Speed and size
+Quiet machine, 1920x1080, RTX 3060, 100 ms and 5% loss, 12 s of driving:
+
+| | median | 99th | worst | draws |
+|---|---|---|---|---|
+| Open road, High / Low | 4.9 / 6.8 ms | 11.2 / 12.3 | 34.9 / 35.7 | 194 / 194 |
+| Dead Road | 4.8 / 6.1 | 11.3 / 15 | 43 / 37.3 | 117 / 202 |
+| Long Haul | 6.1 / 5.4 | 15 / 13.8 | 32.9 / 35.9 | 202 / 202 |
+| Skirmish | 4.6 / 4.9 | 10.3 / 9 | 29.1 / 26.6 | 66 / 76 |
+| Road trip | 6.1 / 6.1 | 10.8 / 10.9 | 13.2 / 12.3 | 125 / 121 |
+
+Low hardly lightens the main thread; Slice 11 item 6 deals with it. The single worst frame falls in the first second of driving. Download 38 MB. All 32 test files pass one at a time.
