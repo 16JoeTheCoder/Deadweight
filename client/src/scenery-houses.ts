@@ -241,7 +241,7 @@ export function indoors(p: Place, o: Opening, w: Where, d: Dice, seen: Set<strin
     q.paint(dye, L.cloth, { under: L.dirt, blend: 0.4 }).box(0, 0.002, 0, W - 0.42, 0.012, D - 0.42); for (let i = -1; i <= 1; i++) q.paint(i ? pale : dim(dye, 1.7), L.cloth).push(0, 0.004, i * D * 0.24, Math.PI / 4).box(0, 0, 0, 0.42, 0.013, 0.42).pop(); q.pop();
   }
   // Along each wall, where nothing opens and nothing stands.
-  for (const [dx, dz, out, wide] of [[-nx, -nz, deep / 2, (r + l) / 2], [sx, sz, (r + l) / 2, deep / 2], [-sx, -sz, (r + l) / 2, deep / 2], [nx, nz, deep / 2, (r + l) / 2]]) for (const at of [-0.55, 0.05, 0.6]) {
+  for (const [dx, dz, out, wide] of [[-nx, -nz, deep / 2, (r + l) / 2], [sx, sz, (r + l) / 2, deep / 2], [-sx, -sz, (r + l) / 2, deep / 2], [nx, nz, deep / 2, (r + l) / 2]]) for (const at of wide > 2.4 ? [-0.6, 0, 0.6] : wide > 1.3 ? [-0.5, 0.5] : [0]) {
     if (!d.chance(0.72)) continue; const ax = dz, az = -dx, off = at * wide, X = cx + dx * out + ax * off, Z = cz + dz * out + az * off;
     const wall = (s: number, h: number) => !!w.at(X + ax * s + dx * 0.05, y + h, Z + az * s + dz * 0.05, solid) && !w.at(X + ax * s - dx * 0.08, y + h, Z + az * s - dz * 0.08);
     if (![-0.5, 0, 0.5].every((s) => wall(s, 1.35) && wall(s, 2.1))) continue;

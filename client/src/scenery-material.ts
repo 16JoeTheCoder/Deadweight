@@ -46,7 +46,7 @@ const LIT = {
   '!info=computeDirectionalLighting\\((.*?)\\);': 'info=computeDirectionalLighting($1);info.diffuse*=airSun;info.specular*=airSun;',
   '!aggShadow=aggShadow/numLights;': 'aggShadow=aggShadow/numLights;diffuseBase+=uLamp.rgb*airHere.b*airHere.b*1.5+uCool.rgb*airHere.a*airHere.a*1.5;',
 };
-const SAMPLE_AIR = 'vec4 airHere=airAt(vPositionW,normalW);float airOpen=mix(.5,1.,airHere.r)*mix(.62,1.,airHere.g);vec3 airSky=vec3(airOpen);float airSun=mix(smoothstep(.25,.7,airHere.g),1.,uSize.w);';
+const SAMPLE_AIR = 'vec4 airHere=airAt(vPositionW,normalW);float airOpen=mix(.55,1.,airHere.r)*mix(.7,1.,airHere.g);vec3 airSky=vec3(airOpen);float airSun=mix(smoothstep(.25,.7,airHere.g),1.,uSize.w);';
 
 const WORLD = `
 int kind=int(vSurf.z*255.+.5);
@@ -86,7 +86,7 @@ else if(kind==4){float f=pow(1.-max(dot(viewDirectionW,normalW),0.),3.);vec3 r=r
   glowing=skyAt(vec3(r.x,abs(r.y),r.z))*(.12+.6*f)*mix(.35,1.,airHere.g);col=mix(tint,uDust*.5,smoothstep(.45,.8,n2.b)*.4);shine=vec3(.7);gloss=90.;}
 else{
   vec3 ca=mix(vec3(1.),texture(surfMap,vec3(vTuv,la)).rgb*2.318,BITE[int(la)]);
-  vec3 na=texture(bumpMap,vec3(vTuv,la)).rgb;nm=na;
+  vec3 na=texture(bumpMap,vec3(vTuv,la)).rgb;if(la==17.)na=mix(vec3(.5,.5,.8),na,.45);nm=na;
   col=tint*ca*mix(.9,1.1,n1.b);
   float upright=1.-abs(N0.y);
   if(vSurf.w>.004){float w=smoothstep(0.,.09,vSurf.w+(n1.r*.55+n2.r*.45)*1.5-1.22+(.5-na.b)*.12);
@@ -190,7 +190,7 @@ else{float n=texture(noiseMap,vTuv*vec2(.22,.1)+vSurf.zw-uTime.x*.02).b;float a=
     };
     return {
       CUSTOM_FRAGMENT_DEFINITIONS: `${DECLARE}uniform highp sampler2DArray surfMap;uniform highp sampler2DArray bumpMap;uniform sampler2D noiseMap;uniform sampler2D splatMap;varying vec4 vSurf;varying vec4 vEdge;varying vec2 vTuv;
-const float BITE[18]=float[18](.5,.27,.75,.9,.8,.75,.75,.9,.85,.9,.8,1.,.85,.9,.9,.85,.9,.7);
+const float BITE[18]=float[18](.5,.27,.75,.9,.8,.75,.75,.9,.85,.9,.8,1.,.85,.9,.9,.85,.9,.38);
 const vec3 NATURE[18]=vec3[18](${NATURE.map((c) => `vec3(${c.map((v) => (v / 255).toFixed(3)).join()})`).join()});${AIR}${SKY}`,
       CUSTOM_FRAGMENT_UPDATE_DIFFUSE: `float gloss=10.;vec3 shine=vec3(0.);${SAMPLE_AIR}${WORLD}`,
       '!float glossiness=vSpecularColor\\.a;': 'float glossiness=gloss;', '!vec3 specularColor=vSpecularColor\\.rgb;': 'vec3 specularColor=shine;',
