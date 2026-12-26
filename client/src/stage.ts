@@ -1,6 +1,7 @@
 // Engine, sun, sky, haze and the level mesh.
 import { ShaderStore } from '@babylonjs/core/Engines/shaderStore';
 import { shadowsFragmentFunctions } from '@babylonjs/core/Shaders/ShadersInclude/shadowsFragmentFunctions';
+import { vertexColorMixing } from '@babylonjs/core/Shaders/ShadersInclude/vertexColorMixing';
 import '@babylonjs/core/Engines/AbstractEngine/abstractEngine.timeQuery';
 import '@babylonjs/core/Engines/Extensions/engine.query';
 import { EngineInstrumentation } from '@babylonjs/core/Instrumentation/engineInstrumentation';
@@ -73,6 +74,9 @@ export async function probeWebGpu(): Promise<boolean> {
 {
   const { name, shader } = shadowsFragmentFunctions, from = shader.indexOf('const vec3 PoissonSamplers32'), to = shader.lastIndexOf('#endif', shader.lastIndexOf('#endif') - 1);
   if (from > 0 && to > from) ShaderStore.IncludesShadersStore[name] = shader.slice(0, from) + shader.slice(to);
+  // Babylon 9 vertexColorMixing references `instanceColor` under `#ifdef INSTANCESCOLOR` even when `INSTANCES` is undefined
+  // (e.g. during Scene.whenReadyAsync pre-compilation of thin-instanced color meshes), whereas instancesDeclaration only declares it inside `#ifdef INSTANCES`.
+  ShaderStore.IncludesShadersStore[vertexColorMixing.name] = vertexColorMixing.shader.replace('#ifdef INSTANCESCOLOR', '#if defined(INSTANCESCOLOR) && defined(INSTANCES)');
 }
 
 export type Time = 'day' | 'dusk' | 'night';

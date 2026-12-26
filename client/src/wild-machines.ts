@@ -1,11 +1,14 @@
 // Wild machines (PICKER flying claw drone, HOUND quadrupedal scrap dog) and distinct 40 m
 // readable silhouettes/overlays for the 3 new dead (SHAMBLER, GASBAG, RIOT).
 // Exactly 3 thin-instanced draw calls total via Swarm.
+import { StandardMaterial } from '@babylonjs/core/Materials/standardMaterial';
+import { Color3 } from '@babylonjs/core/Maths/math.color';
 import { Mesh } from '@babylonjs/core/Meshes/mesh';
 import { VertexData } from '@babylonjs/core/Meshes/mesh.vertexData';
 import '@babylonjs/core/Meshes/thinInstanceMesh';
 import { Cell, type Effects } from './fx';
 import { Forge, type V } from './forge';
+import { breathe } from './scenery-material';
 import type { Stage } from './stage';
 import { Swarm } from './swarm';
 
@@ -51,7 +54,11 @@ function forgeSwarmMesh(stage: Stage, name: string, f: Forge): Mesh {
   vd.colors = new Float32Array(f.c);
   vd.indices = idx;
   vd.applyToMesh(m);
-  m.material = stage.solid.clone(`${name}-mat`);
+  const mat = new StandardMaterial(`${name}-mat`, stage.scene);
+  mat.specularColor = new Color3(0.12, 0.12, 0.12);
+  mat.specularPower = 24;
+  breathe(mat, stage.tex);
+  m.material = mat;
   m.hasVertexAlpha = false;
   m.receiveShadows = true;
   return m;

@@ -400,7 +400,7 @@ export class TruckRig {
 
     if (count > 0) {
       this.ringMesh.setEnabled(true);
-      this.ringMesh.thinInstanceCount = count;
+      this.ringMesh.thinInstanceCount = Math.max(1, count);
       this.ringMesh.thinInstanceBufferUpdated('matrix');
       this.ringMesh.thinInstanceBufferUpdated('color');
     } else if (this.ringMesh.isEnabled()) {
