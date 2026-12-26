@@ -444,6 +444,8 @@ export class World implements PlayerEnv {
     if (!s.alive || (!this.rules.hurt && !p.brain && by !== p.id)) return;
     // A vest without plates in it stops nothing.
     if (human && p.armour === 1 && isPlate(bit)) bit = PARENT_LIMB[bit] ?? LimbBit.TORSO;
+    // A ruined arm or leg that still hangs on a person stops nothing either.
+    if (human && bit >= LimbBit.ARM_L && bit <= LimbBit.LEG_R && amount <= 60 && p.integrity[bitIndex(bit)] <= 0) bit = LimbBit.TORSO;
     const k = bitIndex(bit);
     if (push > 2) s.stun = COMBAT.stun;
     if (!p.dummy || push > 2) {

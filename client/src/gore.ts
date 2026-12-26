@@ -7,7 +7,7 @@ import { newTrace, type Collider } from '@shared/collide';
 import { Cell, Quads, type Effects } from './fx';
 import type { Stage } from './stage';
 
-const MARKS = 320, POOLS = 28, STUMPS = 14;
+const MARKS = 480, POOLS = 40, STUMPS = 14;
 /** Cells of the splatter sheet: 0-7 splats, 8-11 pools, 12-15 streaks. */
 const POOL = 8, SMEAR = 12;
 const tr = newTrace(), r2 = (m: number) => (Math.random() - 0.5) * 2 * m;
@@ -97,7 +97,14 @@ export class Gore {
       this.fx.spawn(Cell.SMOKE, false, x, y, z, dx * 1.5, 0.3, dz * 1.5, 0.05, 1.1, 0.28, r * 1.5, g, b, 0.5, 0, 4);
     }
     // Exit spray: on the wall behind and the ground beneath.
-    for (let k = 0; k < (heavy ? 3 : 1); k++) this.cast(human, x + dx * 0.3, y, z + dz * 0.3, ...unit(dx + r2(0.25), dy + r2(0.25), dz + r2(0.25)), 3.5, 0.13 + Math.random() * 0.2);
+    // A fine cone right behind the wound, and a few heavy gouts that carry further and drop.
+    const near = this.share(x, z), n = human ? Math.ceil((heavy ? 7 : 3) * near) : 1;
+    for (let k = 0; k < n; k++) { const w = 0.12 + 0.3 * (k / n); this.cast(human, x + dx * 0.3, y, z + dz * 0.3, ...unit(dx + r2(w), dy + r2(w) - k * 0.03, dz + r2(w)), human ? 4.5 : 3.5, (k === 0 && heavy ? 0.34 : 0.09) + Math.random() * 0.2); }
+    if (human) {
+      const [r, g, b] = BLOOD;
+      for (let k = Math.ceil((heavy ? 26 : 12) * near); k > 0; k--) this.fx.spawn(Cell.DROP, false, x + dx * 0.15, y, z + dz * 0.15, dx * (5 + Math.random() * 7) + r2(1.5), dy * 6 + r2(1.3) + 0.8, dz * (5 + Math.random() * 7) + r2(1.5), 0.005 + Math.random() * 0.01, 0, 0.2 + Math.random() * 0.3, r, g, b, 0.95, -12, 0.8, 0.035);
+      if (heavy) this.fx.spawn(Cell.SMOKE, false, x + dx * 0.3, y, z + dz * 0.3, dx * 2.4, 0.4, dz * 2.4, 0.09, 1.7, 0.4, r * 1.3, g, b, 0.55, 0, 3.5);
+    }
     this.cast(human, x, y, z, ...unit(dx * 0.6 + r2(0.4), -1, dz * 0.6 + r2(0.4)), 3, 0.07 + Math.random() * 0.12);
   }
   /** A limb comes off. `at` reports the stump's place and direction for as long as the body is there. */
@@ -111,6 +118,12 @@ export class Gore {
   }
   /** Blood soaking out from under a body or a limb at rest. */
   bleedOut(human: boolean, x: number, y: number, z: number, size: number): void { if (this.on) this.pool(human, x, y, z, size); }
+  /** Somebody dies: what lands around him at once; the wide pool comes when the body has settled. */
+  death(human: boolean, x: number, y: number, z: number): void {
+    if (!this.on) return;
+    this.pool(human, x, y, z, human ? 0.55 : 0.4);
+    if (human) for (let k = Math.ceil(5 * this.share(x, z)); k > 0; k--) this.cast(true, x, y + 0.9, z, ...unit(r2(0.9), -1, r2(0.9)), 4, 0.08 + Math.random() * 0.16);
+  }
   /** Dragged trail behind someone crawling. */
   smear(human: boolean, x: number, y: number, z: number, dx: number, dz: number): void {
     if (this.on) { this.col.sweep(x, y + 0.3, z, 0, -1, 0, 0, 0, tr); if (tr.brush >= 0) this.mark(human, x, y + 0.3 - tr.t, z, tr.nx, tr.ny, tr.nz, 0.34, SMEAR + Math.floor(Math.random() * 4), dx, 0, dz); }

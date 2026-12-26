@@ -20,7 +20,10 @@ import { newBeat, playTake } from './takes';
 import { CreateCylinderVertexData } from '@babylonjs/core/Meshes/Builders/cylinderBuilder';
 import type { Assets, Clip, MeshData } from './assets';
 import { Pose, qBasis, qEuler, qHand, qMul, qRot, type Q } from './pose';
+import { Ragdoll, type Shove } from './ragdoll';
 import { toMesh, type Stage } from './stage';
+
+const q4 = [0, 0, 0, 1], tmpQ4 = (q: Quaternion): number[] => { q4[0] = q.x; q4[1] = q.y; q4[2] = q.z; q4[3] = q.w; return q4; };
 
 /** Shared GPU geometry, made once. */
 export class Models {
@@ -435,9 +438,19 @@ export class Soldier {
     const x = dir.x - at.x, y = dir.y - at.y, z = dir.z - at.z, l = Math.hypot(x, y, z) || 1;
     dir.x = x / l; dir.y = y / l; dir.z = z / l;
   }
-  dispose(): void { this.gun.node.dispose(); this.skin.dispose(); }
+  dispose(): void { this.rag?.stop(); this.gun.node.dispose(); this.skin.dispose(); }
+  /** Falling, or lying where it fell. */
+  rag: Ragdoll | null = null;
+  private living = false;
+  private hitT = 0;
+  private readonly shove: Shove = { x: 0, y: 0, z: 0, dx: 0, dy: 0, dz: 0, power: 0 };
+  /** Hit just now: if this was the last one, this is the way it falls. */
+  struck(x: number, y: number, z: number, dx: number, dy: number, dz: number, power: number): void {
+    Object.assign(this.shove, { x, y, z, dx, dy, dz, power }); this.hitT = 0.35;
+    this.rag?.push(this.shove);
+  }
   /** Start upright, as the body it takes over from stood. */
-  stand(from?: Soldier): void { this.w.fill(0); this.time.fill(0); this.w[from ? from.state : S.ground] = 1; this.state = -1; this.hadGun = false; this.shownMask = FULL_BODY_MASK; this.gun.held(); }
+  stand(from?: Soldier): void { this.w.fill(0); this.time.fill(0); this.w[from ? from.state : S.ground] = 1; this.state = -1; this.hadGun = false; this.shownMask = FULL_BODY_MASK; this.gun.held(); this.rag?.stop(); this.rag = null; this.living = false; }
 
   kick(): void { this.kickT = 0; }
   /** Flinch away from a hit. The direction is in world space, `yaw` is the body's. */
@@ -471,6 +484,10 @@ export class Soldier {
   }
   private draw(v: View, dt: number, hidden: number): void {
     const { pose } = this.skin, { J } = pose, c = this.clips;
+    this.hitT -= dt;
+    if (v.alive) { if (this.rag) { this.rag.stop(); this.rag = null; } }
+    else if (this.living && Ragdoll.col && v.move < Move.HEAD) { const r = this.skin.root, q = r.rotationQuaternion!, e = r.position; this.rag = new Ragdoll(pose, [q.x, q.y, q.z, q.w], e.x, e.y, e.z, v.vx, v.vy, v.vz, this.hitT > 0 ? this.shove : null); }
+    this.living = v.alive === 1 && v.move < Move.HEAD;
     const sin = Math.sin(v.yaw), cos = Math.cos(v.yaw);
     const lx = v.vx * cos - v.vz * sin, lz = v.vz * cos + v.vx * sin;
     const raw = Math.hypot(v.vx, v.vz);
@@ -585,6 +602,7 @@ export class Soldier {
     }
     if (useLeft && v.alive) this.reachRope(v, sin, cos);
     this.act(v, dt);
+    if (this.rag) { this.rag.update(dt, v.x, v.y, v.z); this.rag.write(pose, tmpQ4(root.rotationQuaternion!), root.position.x, root.position.y, root.position.z); }
     if (v.move === Move.HEAD || v.move === Move.CARRIED) this.loosely(v, raw, dt);
     this.skin.paint(v);
     this.launcher?.update(pose, (v.mask & this.shownMask & LimbBit.ARM_L) !== 0);

@@ -27,6 +27,7 @@ import { eyeX, eyeZ } from '@shared/poses';
 import { newCmd } from '@shared/world';
 import { HostLink } from './link';
 import { COVER, DT, FOES, GRAPPLE, GUN, SENTRY, type WeaponDef } from '@shared/tuning';
+import { Ragdoll } from './ragdoll';
 import { TURRET_TOP, Tripod, rise, seat } from './turret';
 import { loadout } from '@shared/gunsmith';
 import type { Assets } from './assets';
@@ -221,7 +222,7 @@ export class Game {
     for (const l of [...this.loose.values()]) this.dropLoose(l);
     this.shots = new Bullets();
     this.fx.clear();
-    this.gore.clear();
+    this.gore.clear(); Ragdoll.clear();
     this.marks.clear();
     this.rockets.clear();
     for (const h of this.husks) { h.t = 0; h.body.skin.root.setEnabled(false); }
@@ -242,7 +243,7 @@ export class Game {
     this.squad.reset(mode === 'skirmish' || mode === 'road');
     this.closeWheels();
     this.level = level;
-    this.col = this.gore.col = new Collider(level.brushes);
+    this.col = this.gore.col = Ragdoll.col = new Collider(level.brushes);
     const crew = trip?.road?.crew ?? (leg ? newRun(leg.seed, []).crew : []);
     // Bodies are numbered in the order they climb out; those lost for good are not there.
     nameCrew(leg ? [...crew.filter((c, i) => !i || c.state !== 'lost').map((c) => trip?.road?.nicknames[c.slot] ?? c.name)] : []);
@@ -588,6 +589,15 @@ export class Game {
     for (const l of this.loose.values()) if (!l.bled && !isPlate(l.bit) && this.session.parts[l.id].mode === 0) { l.bled = true; this.gore.bleedOut(this.soldierOf(l.owner)?.human ?? false, l.x, l.y, l.z, 0.24); }
   }
   private trail(q: Soldier, v: View): void {
+    const r = q.rag;
+    if (r && !v.alive) {
+      // A body that slides paints the ground; where it stops, it soaks.
+      const last = q.trail, d = Math.hypot(r.x - last.x, r.z - last.z);
+      if (d > 3) { last.x = r.x; last.z = r.z; }
+      else if (d > 0.3 && r.low && !r.asleep) { this.gore.smear(q.human, r.x, r.y, r.z, (r.x - last.x) / d, (r.z - last.z) / d); last.x = r.x; last.z = r.z; }
+      if (r.asleep && !r.bled) { r.bled = true; this.gore.bleedOut(q.human, r.x, r.y + 0.1, r.z, q.human ? 1.05 : 0.6); }
+      return;
+    }
     const last = q.trail, d = Math.hypot(v.x - last.x, v.z - last.z);
     if (d < 0.45) return;
     if (d < 2 && v.alive && v.grounded && (v.mask & (LimbBit.LEG_L | LimbBit.LEG_R)) === 0) this.gore.smear(q.human, v.x, v.y, v.z, (v.x - last.x) / d, (v.z - last.z) / d);
@@ -732,7 +742,9 @@ export class Game {
       }
       case Ev.ROCKET: this.rockets.launch(e); break;
       case Ev.NOTE: this.road.event(e); snd.play(e.bits === 3 || e.bits === 4 || e.bits === 7 ? 'hitmarker' : 'switch', 0.6, e.bits === 3 || e.bits === 4 || e.bits === 7 ? 0.5 : 1.2, undefined); break;
-      case Ev.BLAST: { this.rockets.blast(e); const d = Math.hypot(e.x - this.cam.x, e.y - this.cam.y, e.z - this.cam.z); this.shake += clamp(1.6 - d / 12, 0, 1.4); break; }
+      case Ev.BLAST: { this.rockets.blast(e); const d = Math.hypot(e.x - this.cam.x, e.y - this.cam.y, e.z - this.cam.z); this.shake += clamp(1.6 - d / 12, 0, 1.4);
+        for (const q of [this.me, ...this.soldiers.values()]) { const b = q.skin.root.position, x = b.x - e.x, y = b.y + 0.9 - e.y, z = b.z - e.z, l = Math.hypot(x, y, z) || 1; if (l < 6) q.struck(e.x, e.y, e.z, x / l * 0.8, y / l * 0.6 + 0.5, z / l * 0.8, 26 * (1 - l / 6)); }
+        break; }
       case Ev.HAUL: if (e.other === this.session.id) this.say(e.value ? `Your ${limbName(e.bits)}! Stop him` : `${limbName(e.bits)} gone`); snd.play('switch', 0.6, 0.6, e, 20); break;
       case Ev.EMOTE: body?.gesture(e.bits); if (mine) this.boomFor = 1.7; break;
       case Ev.UPGRADE: snd.play('reload_in', 0.8, 0.8, at, 20); if (mine) this.say(`Fitted: ${[[Upgrade.ACTUATORS, 'leg actuators'], [Upgrade.OPTICS, 'head optics'], [Upgrade.SHIELD, 'forearm shield']].filter(([b]) => e.bits & Number(b)).map(([, n]) => n).join(', ')}`); break;
@@ -765,6 +777,7 @@ export class Game {
         if (plate || !this.gore.on) this.fx.bodyHit(e.x, e.y, e.z, dx, dy, dz, plate);
         if (!plate) { this.gore.hit(body?.human ?? false, e.x, e.y, e.z, dx, dy, dz, e.bits === LimbBit.HEAD || e.value > 0); if (this.gore.on) body?.soak(true); }
         if (view) body?.flinch(dx, dz, view.yaw, e.bits === LimbBit.HEAD ? 5 : 3);
+        body?.struck(e.x, e.y, e.z, dx, dy, dz, plate ? 2 : e.bits === LimbBit.HEAD ? 5.5 : 4.2);
         snd.play(plate ? 'impact_plate' : 'impact_body', 0.6, 1, mine ? undefined : e, 25);
         if (e.other === this.session.id && !mine) { this.hud.hit(e.value > 0); snd.play('hitmarker', e.value > 0 ? 0.7 : 0.4, e.value > 0 ? 0.75 : 1); }
         if (mine) { this.hud.hurt(wrapAngle(Math.atan2(-dx, -dz) - this.input.yaw)); this.shake += 0.5; }
@@ -831,7 +844,7 @@ export class Game {
         break;
       case Ev.SWITCH: snd.play('switch', 0.4, 1, at, 10); break;
       case Ev.KICK: body?.kick(); snd.play('kick', 0.5, 1, at, 15); if (mine) this.shake += 0.4; break;
-      case Ev.DEATH: this.gore.bleedOut(body?.human ?? false, e.x, e.y, e.z, body?.human ? 0.95 : 0.7); if (mine) this.say('You are down'); break;
+      case Ev.DEATH: this.gore.death(body?.human ?? false, e.x, e.y, e.z); if (mine) this.say('You are down'); break;
       case Ev.DOWN: snd.play('switch', 0.7, 0.4, at, 25); if (mine) this.say('Shut down. A teammate can start you again'); break;
       case Ev.REPAIR: snd.play('reload_in', 0.8, 0.8, at, 20); if (body) body.soak(false); this.clearLimbs(e.who, body); if (mine) this.say('Repaired'); break;
       case Ev.BARK: { if (e.who === this.session.id) break; const far = Math.hypot(e.x - this.cam.x, e.z - this.cam.z); this.squad.bark(e, view, this.session.team, far); if (view && allied(view.team, this.session.team)) snd.play('switch', 0.25, 1.9); break; }

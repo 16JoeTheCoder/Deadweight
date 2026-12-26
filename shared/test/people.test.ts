@@ -29,6 +29,9 @@ test('a hit limb is ruined but stays on; a blast takes it off', () => {
   assert.equal(p.s.mask, mask); assert.equal(p.s.alive, 1);
   hit(w, p, LimbBit.LEG_R, 85); assert.ok(!(p.s.mask & LimbBit.LEG_R));
 });
+test('an arm in the way is no shield: once ruined, rounds go through it', () => {
+  for (const limb of [LimbBit.ARM_L, LimbBit.LEG_R]) { const { w, p } = make(1); let n = 0; while (p.s.alive && n < 20) { hit(w, p, limb, 24); n++; } assert.ok(n >= 4 && n <= 5, `${n} hits`); }
+});
 test('people flinch and stagger; machines and players do not', () => {
   const a = make(1); hit(a.w, a.p, LimbBit.TORSO, 24); assert.ok(a.p.s.vz > 0.5 && a.p.s.recP > 0.05 && a.p.s.fireCd > 0.1);
   for (const team of [0, ROGUES]) { const b = make(team); hit(b.w, b.p, LimbBit.TORSO, 24); assert.equal(b.p.s.vz, 0); assert.equal(b.p.s.recP, 0); assert.ok(b.p.s.alive); }
