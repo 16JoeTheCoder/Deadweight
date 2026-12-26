@@ -6,12 +6,13 @@ import '@babylonjs/core/Meshes/thinInstanceMesh';
 import { CHUNK } from '@shared/frame';
 import { CELL, Highway } from '@shared/gen/highway';
 import { furnish } from '@shared/gen/roadside';
+import { regionMix } from '@shared/gen/regions';
 import type { Art } from '@shared/gen/kit';
 import type { Land } from '@shared/land';
 import { bush, horizon, SOIL, tuft } from './scenery-land';
 import { air, Kind, L, SPAN } from './scenery-material';
 import { Dice, dim, mix, Shape, type P3, type RGB } from './scenery-shape';
-import { DARK, drawThing, scree, type Place } from './scenery-things';
+import { DARK, drawThing, scree, THINGS, type Place } from './scenery-things';
 import type { Stage } from './stage';
 
 /** Chunks behind and ahead that are drawn: fine ones, coarse ones on High, on Low. */
@@ -96,6 +97,8 @@ export class Ground {
     }
     const base = s.count, row = (j: number, drop: number): void => {
       const z = z0 + j * step, mid = road.x(z), sl = road.slope(z), k = 1 / Math.sqrt(1 + sl * sl), o = (j + 1) * w;
+      // The Long Haul's regions colour the earth, one giving way to the next over a couple of hundred metres.
+      if (road.haul) { const g = regionMix(road.seed, z, region); s.paint(mix(g.a.soil, g.b.soil, g.k), L.sand, { kind: Kind.land, under: L.dirt }); }
       for (let i = 0; i < n; i++) {
         const x = x0 + xs[i], l = Math.max(0, i - 1), r = Math.min(n - 1, i + 1), gx = (H[o + r] - H[o + l]) / (xs[r] - xs[l]), gz = (H[o + w + i] - H[o - w + i]) / (2 * step), q = 1 / Math.sqrt(1 + gx * gx + gz * gz), off = (x - mid) * k, wild = road.wild(x, z);
         s.v(xs[i], H[o + i] - drop, j * step, -gx * q, q, -gz * q, xs[i] + u0, j * step + v0, off, j * step, Math.max(0, Math.min(1, (wild - 0.3) * 4)), Math.max(0, Math.min(1, (-wild - 0.5) * 5)));
@@ -112,10 +115,13 @@ export class Ground {
     add(s, 'land');
     yield;
     const main = new Shape(), little = new Shape(), p: Place = { act: 1, main, small: little, lamps: [], sparks: [], poles: [], stain: () => {} }, things = new Map<Art, ReturnType<typeof furnish>>();
-    const matStyle: Record<string, [RGB, number]> = { plaster: [[0.76, 0.67, 0.54], L.plaster], concrete: [[0.58, 0.56, 0.52], L.concrete], metal: [[0.38, 0.36, 0.34], L.rusty], wood: [[0.48, 0.36, 0.25], L.dirt], sand: [[0.64, 0.54, 0.38], L.sand] };
     for (const b of furnish(road, index, cx)) {
-      if (b.art) { const l = things.get(b.art); if (l) l.push(b); else things.set(b.art, [b]); }
-      else { const [c, lay] = matStyle[b.mat] ?? matStyle.concrete; main.paint(c, lay).box(b.x, b.y, b.z, b.hx * 2, b.hy * 2, b.hz * 2); }
+      // What has no picture of its own is drawn as the boxes it is made of, turned as they are.
+      if (b.art && THINGS[b.art.kind]) { const l = things.get(b.art); if (l) l.push(b); else things.set(b.art, [b]); continue; }
+      const [c, lay] = matStyle[b.mat] ?? matStyle.concrete;
+      main.paint(dim(c, 1 + b.tint), lay);
+      if (b.axes[0] > 0.999 && b.axes[4] > 0.999) main.box(b.x, b.y - b.hy, b.z, b.hx * 2, b.hy * 2, b.hz * 2);
+      else main.pushAxes(b.x, b.y, b.z, b.axes).box(0, -b.hy, 0, b.hx * 2, b.hy * 2, b.hz * 2).pop();
     }
     for (const [a, l] of things) { if (fine || a.kind === 'pole' || a.kind === 'boulder' || a.kind === 'truck') drawThing(p, a, l); if (fine) yield; }
     // Wires run on into the next chunk, whose first pole follows from the seed as well.
@@ -167,4 +173,6 @@ export class Ground {
   }
   dispose(): void { for (const t of this.tiles.values()) this.drop(t); this.tiles.clear(); this.hills.dispose(); for (const p of this.patches) p.mesh.dispose(); air.moved = [0, 0]; air.hills = 0; }
 }
+const matStyle: Record<string, [RGB, number]> = { plaster: [[0.76, 0.67, 0.54], L.plaster], concrete: [[0.58, 0.56, 0.52], L.concrete], metal: [[0.42, 0.4, 0.37], L.rusty], wood: [[0.48, 0.36, 0.25], L.planks], sand: [[0.64, 0.54, 0.38], L.sand], mud: [[0.6, 0.4, 0.3], L.mud], rubble: [[0.5, 0.46, 0.41], L.debris], canvas: [[0.58, 0.5, 0.34], L.cloth], dark: [[0.17, 0.16, 0.15], L.concrete] };
+const region = regionMix(0, 0);
 const up = new Vector3(), tilt = new Quaternion(), turn = new Quaternion(), scale = new Vector3(), spot = new Vector3(), mat = new Matrix();

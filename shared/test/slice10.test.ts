@@ -8,11 +8,13 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { mergeBinds } from '../binds.ts';
+import { Collider } from '../collide.ts';
 import { COMPOUND } from '../compound.ts';
+import { CHUNK } from '../frame.ts';
 import { LOW_POWER, Op } from '../contracts.ts';
-import { ENCOUNTERS, ENCOUNTER_REPEAT_GAP_M, EncounterDirector } from '../gen/encounters.ts';
+import { ENCOUNTERS, FUEL, FUEL_GAP_M, HaulPlan, PLACES, REPEAT_GAP_M } from '../gen/encounters.ts';
 import { Highway } from '../gen/highway.ts';
-import { REGIONS, makeRegionPlace, regionAt } from '../gen/regions.ts';
+import { REGIONS, REGION_SPAN_M, regionAt } from '../gen/regions.ts';
 import { Horde, ZKind } from '../horde.ts';
 import { Land } from '../land.ts';
 import { Match, levelOf } from '../match.ts';
@@ -174,32 +176,47 @@ test('overclock drain, speed boost and engine heat replay deterministically at 1
   assert.ok(speedOf(sOc) > speedOf(sNorm) * 1.15, `OC faster: ${speedOf(sOc).toFixed(1)} vs ${speedOf(sNorm).toFixed(1)} m/s`);
 });
 
-test('Long Haul: 8 regions, >= 30 encounters with 10 km repeat spacing, < 120 s dead air, cities, The Giant & Save v5', () => {
+test('Long Haul: 8 regions, a road planned by place, < 120 s quiet, towns, The Giant & Save v5', () => {
   assert.equal(REGIONS.length, 8);
-  assert.ok(ENCOUNTERS.length >= 30, `bank has ${ENCOUNTERS.length} encounters`);
+  assert.ok(ENCOUNTERS.filter((e) => e.dead || e.air || e.loot).length >= 20, 'at least 20 entries that do something');
 
-  // Simulate a 22 km Long Haul journey: crosses >= 3 regions & >= 1 city, >= 8 unique encounters, 0 repeats in 10 km, maxQuiet < 120 s!
-  const dir = new EncounterDirector(101);
-  const seenRegions = new Set<string>();
-  const lastAt = new Map<string, number>();
-  let cities = 0;
-  const speed = 22; // 22 m/s (~80 km/h)
-  let dist = 0, sec = 0;
-  while (dist < 22_000) {
-    dist += speed; sec += 1;
-    seenRegions.add(regionAt(101, dist).id);
-    if (dist % 5000 < speed) { const pl = makeRegionPlace(101, dist, 'city'); if (pl.size === 'city') cities++; }
-    const e = dir.step(dist, 1, sec, dist % 7000 < 200);
-    if (e) {
+  for (const seed of [101, 7, 991]) {
+    // 120 km of road. The same seed gives the same list, however far at a time it is asked for.
+    const plan = new HaulPlan(seed), again = new HaulPlan(seed);
+    for (let z = 0; z <= 120_000; z += 700) plan.upTo(z);
+    again.upTo(120_000);
+    const list = plan.list.filter((e) => e.z <= 120_000);
+    assert.deepEqual(again.list.filter((e) => e.z <= 120_000), list);
+
+    const lastAt = new Map<string, number>(), speed = 22;
+    let fuel = 0, end = 0;
+    for (const e of list) {
+      // Quiet runs from the end of one to the trigger of the next.
+      assert.ok((e.z - end) / speed < 120, `quiet ${(e.z - end) / speed} s before ${e.def.id} at ${e.z}`);
+      end = e.z + e.def.len;
+      if (e.def === FUEL) { assert.ok(e.z - fuel <= FUEL_GAP_M, `fuel after ${e.z - fuel} m`); fuel = e.z; continue; }
       const prev = lastAt.get(e.def.id);
-      if (prev !== undefined) assert.ok(dist - prev >= ENCOUNTER_REPEAT_GAP_M, `encounter ${e.def.id} repeated inside 10 km (${dist - prev} m)`);
-      lastAt.set(e.def.id, dist);
+      if (prev !== undefined) assert.ok(e.z - prev >= REPEAT_GAP_M, `${e.def.id} again after ${e.z - prev} m`);
+      lastAt.set(e.def.id, e.z);
+      assert.ok(e.z >= e.def.minKm * 1000, `${e.def.id} too early`);
+    }
+    assert.ok(lastAt.size >= 20, `met ${lastAt.size} distinct entries`);
+    for (const p of PLACES) assert.ok(lastAt.has(p.id), `no ${p.id}`);
+    assert.equal(new Set(Array.from({ length: 8 }, (_v, i) => regionAt(seed, i * REGION_SPAN_M).id)).size, 8);
+  }
+
+  // What stands there is solid, and the lane stays clear up to the height of a truck and its crew.
+  const road = new Highway(101, 'long', true);
+  let built = 0;
+  for (let i = 1; i < 460; i++) {
+    const c = road.chunk(i), x0 = c.cx * CHUNK, z0 = i * CHUNK, col = new Collider(c.brushes);
+    built += c.brushes.filter((b) => b.solid).length;
+    for (let z = 0; z < CHUNK; z += 4) for (const off of [-2.4, 0, 2.4]) for (const h of [0.7, 2, 4]) {
+      const at = (dz: number): [number, number, number] => [road.x(z0 + dz) + off - x0, road.y(z0 + dz) + h, dz];
+      assert.ok(col.clear(...at(z), ...at(z + 4)), `blocked at ${z0 + z} m, ${off} m off, ${h} m up`);
     }
   }
-  assert.ok(seenRegions.size >= 3, `crossed ${seenRegions.size} regions`);
-  assert.ok(cities >= 1, 'crossed at least 1 city');
-  assert.ok(new Set(dir.history.map((e) => e.def.id)).size >= 8, `met ${new Set(dir.history.map((e) => e.def.id)).size} distinct encounters`);
-  assert.ok(dir.maxQuietS < 120, `longest quiet stretch ${dir.maxQuietS} s (limit < 120 s)`);
+  assert.ok(built > 2000, `only ${built} solid boxes`);
 
   // The Giant spawns at >= 15 km and is beaten when both legs drop!
   const spec = { seed: 55, trucks: 1, length: 'long' as const, trip: true, haul: true };

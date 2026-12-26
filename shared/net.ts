@@ -1,6 +1,7 @@
 // Multiplayer plumbing, independent of any real network: wire format, server host, client session
 // (prediction, reconciliation, interpolation) and an in-process link with fake latency and loss.
 import { newRoadView, type RoadView } from './road-types.ts';
+import { GIANT, type GiantState } from './long-haul.ts';
 import { allied, onFoot, placeOf, truckOf, Ev, FULL_BODY_MASK, LimbBit, Move, PREDICTED, PartMode, Rope, originOf, setOrigin, type Cmd, type GameEvent } from './contracts.ts';
 import { Targets } from './aim.ts';
 import { Collider, type Level, type Mover } from './collide.ts';
@@ -183,6 +184,8 @@ const due = (changed: number, sent: number, ok: number, now: number): boolean =>
 export class ServerHost {
   /** Set by the road trip: goes out with every snapshot. */
   road: RoadView | null = null;
+  /** Set by the Long Haul: sent while it stands or falls. */
+  giant: GiantState | null = null;
   readonly world: World;
   readonly clients: Client[] = [];
   /** Packets nobody could read. */
@@ -376,6 +379,12 @@ export class ServerHost {
       b.bytes[flags] |= 2;
       b.u8(job.part | (job.kind === 'repair' ? 16 : 0)); b.u8(job.truckId); b.u32(job.qIndex); b.u32(job.choiceSeed); b.u32(job.issuedTick);
       b.u8(job.step); b.u8(job.streak); b.u8(job.lockout * 100); b.u8(m!.left(job) * 255);
+    }
+    // The Giant, 9 bytes: where it walks in world metres, what is left of its legs, and how long it has been falling.
+    const g = this.giant;
+    if (g && (g.active || g.fall > 0) && b.at < MAX_SNAPSHOT - 40) {
+      b.bytes[flags] |= 4;
+      b.u32(g.z * 10); b.i16(g.x * 10); b.u8((g.legLHp / GIANT.hp) * 255); b.u8((g.legRHp / GIANT.hp) * 255); b.u8(g.fall * 25);
     }
   }
 
@@ -879,6 +888,8 @@ export class ClientSession implements PlayerEnv {
   /** Power cores lying about, and the job in our hands. */
   readonly cores: { id: number; ultId: number; x: number; y: number; z: number }[] = [];
   job: JobView | null = null;
+  /** The Giant as last heard of, or null when there is none about. */
+  giant: { z: number; x: number; legL: number; legR: number; fall: number } | null = null;
   readonly zombies: ZombieView[] = Array.from({ length: ZOMBIE_SLOTS }, (_, i) => newZombieView(i));
   readonly piles: PileView[] = Array.from({ length: MAX_PILES }, (_, i) => newPileView(i));
   /** The machine this player drives, as predicted: now, a tick ago, and after each of the last commands. */
@@ -1153,9 +1164,13 @@ export class ClientSession implements PlayerEnv {
       this.cores.length = b.ru8();
       for (let i = 0; i < this.cores.length; i++) { const k = this.cores[i] = { id: b.ru8(), ultId: b.ru8(), x: 0, y: 0, z: 0 }; b.rspot(k); }
     }
-    if (!(f & 2)) { this.job = null; return; }
+    const job = f & 2 ? this.readJob(b) : null;
+    this.job = job;
+    this.giant = f & 4 ? { z: b.ru32() / 10, x: b.ri16() / 10, legL: b.ru8() / 255, legR: b.ru8() / 255, fall: b.ru8() / 25 } : null;
+  }
+  private readJob(b: Buf): JobView {
     const what = b.ru8();
-    this.job = { part: what & 15, repair: what > 15, truck: b.ru8(), qIndex: b.ru32() | 0, choiceSeed: b.ru32(), issued: b.ru32(), step: b.ru8(), streak: b.ru8(), lockout: b.ru8() / 100, left: b.ru8() / 255 };
+    return { part: what & 15, repair: what > 15, truck: b.ru8(), qIndex: b.ru32() | 0, choiceSeed: b.ru32(), issued: b.ru32(), step: b.ru8(), streak: b.ru8(), lockout: b.ru8() / 100, left: b.ru8() / 255 };
   }
   private readHorde(b: Buf): void {
     const ax = b.ax, ay = b.ay, az = b.az;

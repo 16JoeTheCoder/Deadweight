@@ -46,7 +46,7 @@ export class Open {
   constructor(w: World, land: Land, spec: OpenSpec) {
     this.w = w; this.land = land;
     const length: TripLength = spec.haul ? 'long' : spec.length ?? 'short';
-    this.stream = new Stream(spec.seed, land, 2, 2, length);
+    this.stream = new Stream(spec.seed, land, 2, 2, length, spec.haul);
     const startZ = spec.checkpoint ? Math.max(START, spec.checkpoint.distance) : START;
     if (spec.checkpoint) {
       const cx = Math.round(this.stream.road.x(startZ) / CHUNK), cz = Math.floor(startZ / CHUNK);

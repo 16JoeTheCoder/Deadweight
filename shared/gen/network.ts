@@ -199,6 +199,8 @@ export class RoadNetwork {
     this.landmarks = landmarks;
   }
 
+  /** The Long Haul plans its own places, so the road has none of these. */
+  bare(): this { (this.stops as RoadStop[]).length = 0; (this.forks as RoadFork[]).length = 0; this.byChunk.clear(); this.forkBlockByChunk.clear(); return this; }
   stopAt(chunk: number): RoadStop | undefined { return this.byChunk.get(chunk); }
   blockedForkAt(chunk: number): RoadFork | undefined { return this.forkBlockByChunk.get(chunk); }
 
@@ -229,6 +231,6 @@ export function networkOf(road: Highway, length: TripLength = 'short'): RoadNetw
   let m = cache.get(road);
   if (!m) { m = new Map(); cache.set(road, m); }
   let net = m.get(length);
-  if (!net) { net = new RoadNetwork(road, length); m.set(length, net); }
+  if (!net) { net = new RoadNetwork(road, length); if (road.haul) net.bare(); m.set(length, net); }
   return net;
 }

@@ -3,6 +3,8 @@
 // home base gate, and out-of-date blocked forks). All solid, deterministic from the seed alone.
 import { DESERT, makeKit, makeRng, newOut, type Kit, type Tagged } from './kit.ts';
 import { bareTree, boulder, car, crates, jersey, palm, truck } from './props.ts';
+import { fuelStation, haulFurnish } from './haul-props.ts';
+import { regionAt } from './regions.ts';
 import { CHUNK } from '../frame.ts';
 import type { Highway } from './highway.ts';
 import { networkOf, type RoadFork, type RoadStop } from './network.ts';
@@ -24,24 +26,7 @@ function building(k: Kit, w: number, h: number, d: number, roofWall = true): voi
 function buildStop(stop: RoadStop, index: number, at: (off: number, z: number, size: number) => Kit, r: ReturnType<typeof makeRng>): void {
   const s = stop.side || 1;
   switch (stop.kind) {
-    case 'fuel': {
-      // Fuel station on one side of the highway: overhead canopy, 3 pump islands, office shack, storage tanks.
-      const base = at(s * 22, 64, 8);
-      base.put('concrete', 0, 0, 0, 20, 0.3, 32);
-      for (const px of [-6.5, 6.5]) for (const pz of [-9, 9]) base.put('metal', px, 0, pz, 0.7, 5.4, 0.7);
-      base.put('metal', 0, 5.2, 0, 16, 0.84, 23);
-      for (const pz of [-5.5, 0, 5.5]) {
-        base.put('concrete', 0, 0, pz, 3.6, 0.5, 1.4);
-        base.put('metal', 0, 0.5, pz, 1.0, 1.5, 0.8);
-      }
-      building(at(s * 36, 62, 5), 10, 3.6, 12, true);
-      const tanks = at(s * 34, 82, 4);
-      tanks.put('metal', 0, 0, -2.2, 9.0, 3.2, 2.8);
-      tanks.put('metal', 0, 0, 2.2, 9.0, 3.2, 2.8);
-      crates(at(s * 16, 48, 1), 0, 0, 3);
-      car(at(s * 14, 82, 1.2), 0, 0, 'z', true);
-      break;
-    }
+    case 'fuel': fuelStation(at, s, 64); break;
     case 'trader': {
       // Walled scrapyard & trader post off the shoulder: stall canopy, supply stacks, mast, parked salvage truck.
       const yard = at(s * 25, 64, 8);
@@ -160,15 +145,24 @@ export function furnish(road: Highway, index: number, cx: number): Tagged[] {
   if (stop) buildStop(stop, index, at, r);
   const bfork = net.blockedForkAt(index);
   if (bfork) buildForkBlock(bfork, road, z0, at);
+  // The Long Haul's own things. Where they stand, nothing else does.
+  let planned = false, trees = 1, stones = 1;
+  if (road.haul) {
+    const first = road.haul.from(z0 - 100), next = road.haul.list[first];
+    planned = next.z - 90 < z0 + CHUNK;
+    haulFurnish(road.haul.list, first, index, at);
+    ({ trees, stones } = regionAt(road.seed, z0 + CHUNK / 2));
+  }
 
   const side = (): number => (r.chance(0.5) ? 1 : -1);
-  const minOff = stop ? 55 : 17;
-  for (let n = r.int(2, stop ? 3 : 5); n > 0; n--) {
+  const busy = !!stop || planned;
+  const minOff = busy ? 80 : 17;
+  for (let n = Math.round(r.int(2, busy ? 3 : 5) * stones); n > 0; n--) {
     const off = side() * r.cm(minOff, 170), z = r.cm(6, CHUNK - 6), big = r.cm(1.2, 3.4);
-    for (let i = r.int(1, 4), s = big, a = 0, b = 0; i > 0; i--, s *= r.cm(0.45, 0.7), a += side() * r.cm(1, 1.8) * big, b += side() * r.cm(0.4, 1.4) * big) if (s > 0.5 && z + b > 3 && z + b < CHUNK - 3 && Math.abs(off + a) > (stop ? 50 : 13)) boulder(at(off + a, z + b, s * 0.4), 0, 0, s);
+    for (let i = r.int(1, 4), s = big, a = 0, b = 0; i > 0; i--, s *= r.cm(0.45, 0.7), a += side() * r.cm(1, 1.8) * big, b += side() * r.cm(0.4, 1.4) * big) if (s > 0.5 && z + b > 3 && z + b < CHUNK - 3 && Math.abs(off + a) > (busy ? 75 : 13)) boulder(at(off + a, z + b, s * 0.4), 0, 0, s);
   }
-  for (let n = r.int(1, stop ? 3 : 5); n > 0; n--) { const t = at(side() * r.cm(stop ? 48 : 14, 130), r.cm(3, CHUNK - 3), 0.2); if (r.chance(0.2)) palm(t, 0, 0); else bareTree(t, 0, 0); }
-  if (!stop) {
+  for (let n = Math.round(r.int(1, busy ? 3 : 5) * trees); n > 0; n--) { const t = at(side() * r.cm(busy ? 75 : 14, 130), r.cm(3, CHUNK - 3), 0.2); if (r.chance(road.haul ? 0.06 : 0.2)) palm(t, 0, 0); else bareTree(t, 0, 0); }
+  if (!busy) {
     if (r.chance(0.3)) { const s = side(); car(at(s * r.cm(6.4, 10), r.cm(12, CHUNK - 12), 1.2), 0, 0, r.chance(0.7) ? 'z' : 'x', true); }
     else if (r.chance(0.12)) truck(at(side() * r.cm(8, 14), r.cm(16, CHUNK - 16), 1.4), 0, 0, 'z', r.chance(0.5));
     if (r.chance(0.14)) { const s = side(), z = r.cm(20, CHUNK - 20); for (let i = 0; i < 3; i++) if (r.chance(0.8)) jersey(at(s * (5.6 + i * 0.35), z + i * 3.1, 0.4), 0, 0, 'z'); }

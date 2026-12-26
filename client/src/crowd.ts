@@ -356,7 +356,7 @@ export class Crowd {
     if (fresh) { w.gx = 1e9; p.h = -1e9; }
     if (!z.high && Math.abs(z.x - w.gx) + Math.abs(z.z - w.gz) > 0.3 && (fresh || this.looks < GROUND_BUDGET)) {
       this.looks++;
-      const base = p.h > -1e8 ? p.h : 0;
+      const base = p.h > -1e8 ? p.h : this.col instanceof Land ? this.col.height(z.x, z.z) : z.ty;
       this.ground(z.x, z.z, base + 1.2, p);
       if (p.h < -1e8) { p.h = base; p.gx = p.gz = 0; }
       w.gx = z.x; w.gz = z.z;

@@ -151,6 +151,13 @@ export interface Zombie {
   hist: Float32Array;
 }
 
+/** Something bigger than the crowd that bullets can hit: the Long Haul's Giant. */
+export interface Boss {
+  /** Metres along the ray to its first hit, or Infinity. */
+  struck(ox: number, oy: number, oz: number, nx: number, ny: number, nz: number, max: number, cast: typeof castCapsule): number;
+  hurt(damage: number, by: number): void;
+}
+
 export interface ZombieHit {
   z: Zombie | null;
   pile: Pile | null;
@@ -274,6 +281,8 @@ export class Horde {
   private streamIndex = 0;
   private readonly flowDir = { x: 0, z: 0 };
   readonly hit: ZombieHit = { z: null, pile: null, t: 9, part: 0, weak: false, baseZone: false };
+  boss: Boss | null = null;
+  private bossHit = false;
 
   constructor(w: World, seed = 1) {
     this.w = w;
@@ -1055,6 +1064,7 @@ export class Horde {
   struck(ox: number, oy: number, oz: number, dx: number, dy: number, dz: number, back: number): number {
     const h = this.hit;
     h.z = null; h.pile = null; h.t = 9; h.part = 0; h.weak = false; h.baseZone = false;
+    this.bossHit = false;
     const len = Math.hypot(dx, dy, dz);
     if (len < 1e-6) return 9;
     const nx = dx / len, ny = dy / len, nz = dz / len;
@@ -1146,6 +1156,10 @@ export class Horde {
         h.baseZone = (oy + ny * pt) < p.y + 1.35;
       }
     }
+    if (this.boss) {
+      const max = h.t < 9 ? h.t * len : len, bt = this.boss.struck(ox, oy, oz, nx, ny, nz, max, castCapsule);
+      if (bt < max) { h.z = null; h.pile = null; h.t = bt / len; h.part = 0; h.weak = false; this.bossHit = true; }
+    }
     return h.t;
   }
 
@@ -1157,6 +1171,7 @@ export class Horde {
   get hitId(): number { return this.hit.pile ? ZOMBIE_SLOTS + this.hit.pile.id : this.hit.z ? this.hit.z.id - ZOMBIE_MIN : 255; }
   takeHit(damage: number, by: number): void {
     const h = this.hit;
+    if (this.bossHit) { this.bossHit = false; this.boss?.hurt(damage, by); return; }
     if (h.pile) {
       if (h.baseZone) {
         h.pile.baseHp -= damage;

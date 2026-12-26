@@ -4,6 +4,7 @@ import { CHUNK } from '../frame.ts';
 import type { Brush } from '../collide.ts';
 import { furnish } from './roadside.ts';
 import { networkOf, type TripLength } from './network.ts';
+import { HaulPlan } from './encounters.ts';
 
 /** Metres between ground points, points along a chunk, and half its width in metres. */
 export const CELL = 4, ROWS = CHUNK / CELL, HALF = 448, COLS = (2 * HALF) / CELL;
@@ -32,7 +33,9 @@ function sheet(seed: number, x: number, z: number): number {
 export class Highway {
   readonly seed: number;
   readonly length: TripLength;
-  constructor(seed: number, length: TripLength = 'long') { this.seed = seed >>> 0; this.length = length; }
+  /** The Long Haul's plan: no network stops then, but its own things at their own places. */
+  readonly haul: HaulPlan | null;
+  constructor(seed: number, length: TripLength = 'long', haul = false) { this.seed = seed >>> 0; this.length = length; this.haul = haul ? new HaulPlan(this.seed) : null; }
   /** Distance to secondary fork spur centreline, or Infinity if none at z. */
   forkOff(x: number, z: number): number {
     const f = networkOf(this, this.length).forkAt(z);

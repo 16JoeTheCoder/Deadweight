@@ -103,7 +103,7 @@ export function apartment(k: Kit): void {
 }
 
 // ---- railway
-function boxcar(k: Kit, x: number, z: number, open: boolean): void {
+export function boxcar(k: Kit, x: number, z: number, open: boolean): void {
   const c = k.at(x, z), t = k.r.pick([-0.4, -0.15, 0.05]), o = { tint: t }, done = c.tag('boxcar', { n: Number(open), tint: t });
   for (const s of [-4, 4]) c.put('dark', 0, 0, s, 2, 0.85, 2.2, { tint: -0.1 });
   c.put('metal', 0, 0.85, 0, 2.9, 0.25, 12, { tint: -0.4 });
@@ -116,7 +116,7 @@ function boxcar(k: Kit, x: number, z: number, open: boolean): void {
   done();
 }
 /** Tracks along local z at each x. */
-function tracks(k: Kit, xs: number[]): void {
+export function tracks(k: Kit, xs: number[]): void {
   for (const x of xs) {
     const done = k.tag('track', { x });
     k.deco('rubble', x, 0, 0, 3.4, 0.03, 40, { tint: -0.35 });
