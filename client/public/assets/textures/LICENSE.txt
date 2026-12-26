@@ -1,0 +1,21 @@
+Surface textures. All from Poly Haven, licence CC0 1.0 (https://polyhaven.com/license), made from the 1K pictures by tools/textures.mjs.
+
+file       KB    source
+plaster    1040  https://polyhaven.com/a/rough_plaster_broken
+paint      1435  https://polyhaven.com/a/cracked_concrete_wall
+bricky     1353  https://polyhaven.com/a/damaged_plaster
+mud        1510  https://polyhaven.com/a/clay_block_wall
+concrete    957  https://polyhaven.com/a/concrete_wall_008
+stained    1512  https://polyhaven.com/a/dirty_concrete
+sand       1373  https://polyhaven.com/a/sand_03
+dirt       1572  https://polyhaven.com/a/dry_ground_rocks
+asphalt    1549  https://polyhaven.com/a/asphalt_02
+rusty      1176  https://polyhaven.com/a/rusty_metal_02
+sheet      1348  https://polyhaven.com/a/worn_corrugated_iron
+planks     1250  https://polyhaven.com/a/weathered_brown_planks
+cliff      1409  https://polyhaven.com/a/cliff_side
+rock       1526  https://polyhaven.com/a/rock_face_03
+cloth      1414  https://polyhaven.com/a/denim_fabric_03
+debris     1538  https://polyhaven.com/a/concrete_debris
+brick      1515  https://polyhaven.com/a/broken_brick_wall
+cracked    1508  https://polyhaven.com/a/mud_cracked_dry_03
