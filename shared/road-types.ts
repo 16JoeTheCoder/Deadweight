@@ -33,7 +33,7 @@ export interface SavedTruck {
   /** Up to 32 dents as [x, y, z, nx, ny, nz, e]. */
   dents: number[][];
 }
-/** Persisted Open Road trip checkpoint (Save version 3). */
+/** Persisted Open Road / Dead Road trip checkpoint (Save version 4). */
 export interface OpenCheckpoint {
   length: 'short' | 'long';
   distance: number;
@@ -43,9 +43,14 @@ export interface OpenCheckpoint {
   heat: number;
   seconds: number;
   trucks: SavedTruck[];
+  /** Slice 9 (Save v4): 'open' (raiders) or 'dead' (zombies), used set pieces, garage upgrades, nests burned. */
+  mode?: 'open' | 'dead';
+  setPiecesUsed?: number[];
+  truckUpgrades?: number;
+  nestsBurned?: number;
 }
 export interface RunState {
-  version: 3; seed: number; route: RouteNode[];
+  version: 4; seed: number; route: RouteNode[];
   /** Node just finished (-1 before the first), and those finished so far. */
   node: number; done: number[];
   /** 0 to 100; what is carried into the next leg. */

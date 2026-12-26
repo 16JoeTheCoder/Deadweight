@@ -9,6 +9,7 @@ import { clamp, lerp, lerpAngle, nextSeed, rand } from './math.ts';
 import { STATE_KEYS, STATE_U32, copyState, heatOf, isDown, newPlayerState, quantiseCmd, stepPlayer, type PlayerEnv, type PlayerState, type Rules } from './player.ts';
 import { PARTS, newCmd, type Player, type World } from './world.ts';
 import { DENTS, TRUCKS, type Dent, type Vehicle } from './fleet.ts';
+import { MAX_PILES, ZOMBIE_MIN, ZOMBIE_SLOTS, ZState, type Horde } from './horde.ts';
 import { PLACES, REACH, SEATS, SHELL, Seat, T, TRUCK, TRUCK_SIZE, TW, W0, WN, axesOf, driveOf, newAxes, newDrive, newRide, newTruck, rideOf, rpmOf, stepTruck, type Ride, type TruckEnv, type TruckState } from './truck.ts';
 import { newSocket, socket } from './poses.ts';
 import { CODE_MAX, STOCK_LOADOUT, loadout, type Loadout } from './gunsmith.ts';
@@ -43,7 +44,7 @@ export class Buf {
   ru32(): number { this.at += 4; return this.view.getUint32(this.at - 4); }
   rf32(): number { this.at += 4; return this.view.getFloat32(this.at - 4); }
   /** Places are sent as steps from an anchor in whole metres: whoever the packet is for. */
-  private ax = 0; private ay = 0; private az = 0;
+  ax = 0; ay = 0; az = 0;
   anchor(x: number, y: number, z: number): void {
     this.ax = clamp(Math.round(x), -2048, 2047); this.az = clamp(Math.round(z), -2048, 2047); this.ay = clamp(Math.round(y), -128, 127);
     this.u32(((this.ax + 2048) << 20) | ((this.az + 2048) << 8) | (this.ay + 128));
@@ -354,7 +355,62 @@ export class ServerHost {
       c.partSent[q.id] = w.tick;
       b.bytes[at]++;
     }
+    if (w.horde) this.writeHorde(b, c, w.horde, beat);
     c.link.send(b.bytes.subarray(0, b.at));
+  }
+
+  /** Compact zombie & pile section (~6 B per zombie, ~10 B per pile; near at 15 Hz on alternating beats, far at 5 Hz). */
+  private writeHorde(b: Buf, c: Client, h: Horde, beat: number): void {
+    const { world: w } = this, me = c.player.s;
+    const anyLive = h.aliveCount > 0 || h.piles.some((p) => p.live);
+    if (!anyLive) return;
+    // 10-byte live bitmask (80 slots)
+    for (let byte = 0; byte < 10; byte++) {
+      let mask = 0;
+      for (let bit = 0; bit < 8; bit++) if (h.list[byte * 8 + bit].live) mask |= 1 << bit;
+      b.u8(mask);
+    }
+    const zAt = b.at;
+    b.u8(0);
+    const farPhase = Math.floor(w.tick / NET.snapshotEvery) % 6;
+    const ax = b.ax, ay = b.ay, az = b.az;
+    for (let i = 0; i < ZOMBIE_SLOTS && b.at < MAX_SNAPSHOT - 26; i++) {
+      const z = h.list[i];
+      if (!z.live) continue;
+      const d = Math.hypot(z.x - me.x, z.z - me.z);
+      if (d > 158) continue;
+      const near = d <= 48;
+      if (near ? ((i & 1) !== beat && w.tick - z.changed > 4) : ((i % 6) !== farPhase && w.tick - z.changed > 4)) continue;
+      const high = z.state === ZState.LEAP || z.state === ZState.CLIMB || z.state === ZState.CLING;
+      const maskOff = z.mask !== 0x3f;
+      const dx = clamp(Math.round((z.x - ax) * 25) + 4096, 0, 8191);
+      const dz = clamp(Math.round((z.z - az) * 25) + 4096, 0, 8191);
+      const y6 = Math.round(((wrap(z.yaw) + Math.PI) / (Math.PI * 2)) * 63) & 63;
+      b.u8(i | (high ? 128 : 0));
+      b.u32((dx | (dz << 13) | (y6 << 26)) >>> 0);
+      b.u8((z.state & 15) | ((z.kind & 7) << 4) | (maskOff ? 128 : 0));
+      if (high) b.i8(clamp(Math.round((z.y - ay) * 10), -127, 127));
+      if (maskOff) b.u8(z.mask & 63);
+      b.bytes[zAt]++;
+    }
+    // Piles (~10 B each at 10 Hz)
+    const pAt = b.at;
+    b.u8(0);
+    if ((w.tick / NET.snapshotEvery) % 3 === 0) {
+      for (let i = 0; i < MAX_PILES && b.at < MAX_SNAPSHOT - 12; i++) {
+        const p = h.piles[i];
+        if (!p.live && w.tick - p.changed > 20) continue;
+        b.u8(i | (p.live ? 128 : 0));
+        if (p.live) {
+          b.spot(p.x, p.y, p.z);
+          b.u8(clamp(Math.round(p.height * 40), 0, 255));
+          b.u8(clamp(p.feed, 0, 255));
+          b.i8(clamp(Math.round(p.nx * 127), -127, 127));
+          b.i8(clamp(Math.round(p.nz * 127), -127, 127));
+        }
+        b.bytes[pAt]++;
+      }
+    }
   }
 
   /** The trucks about, what is wrong with them, new dents, and for a driver the whole machine. */
@@ -388,6 +444,17 @@ const SKIPPED = 16, ROAD_BIT = 32, FLEET_BIT = 64, OWN_BIT = 128, OP_BIT = 1 << 
 /** While a snapshot is late a client looks a little past the last one it has. */
 const AHEAD = 16;
 const spareCmds: Cmd[] = [];
+
+/** One zombie as drawn on the client, interpolated from compact snapshots. */
+export interface ZombieView {
+  id: number; slot: number; present: boolean; kind: number; state: number; mask: number;
+  x: number; y: number; z: number; yaw: number;
+  tx: number; ty: number; tz: number; tyaw: number;
+  high: boolean; animT: number;
+}
+export interface PileView { id: number; live: boolean; x: number; y: number; z: number; nx: number; nz: number; height: number; feed: number }
+const newZombieView = (slot: number): ZombieView => ({ id: ZOMBIE_MIN + slot, slot, present: false, kind: 0, state: 0, mask: 0x3f, x: 0, y: 0, z: 0, yaw: 0, tx: 0, ty: 0, tz: 0, tyaw: 0, high: false, animT: (slot * 0.37) % 1 });
+const newPileView = (id: number): PileView => ({ id, live: false, x: 0, y: 0, z: 0, nx: 0, nz: 1, height: 0, feed: 0 });
 
 /** One truck as others draw it: place, turn, speed, wheel angle, revs, pedal, four springs, how far each tyre's speed is off the road's. */
 const POSE = 21;
@@ -787,6 +854,8 @@ export class ClientSession implements PlayerEnv {
   // ---- trucks
 
   readonly trucks: TruckView[] = Array.from({ length: TRUCKS }, (_, i) => newTruckView(i));
+  readonly zombies: ZombieView[] = Array.from({ length: ZOMBIE_SLOTS }, (_, i) => newZombieView(i));
+  readonly piles: PileView[] = Array.from({ length: MAX_PILES }, (_, i) => newPileView(i));
   /** The machine this player drives, as predicted: now, a tick ago, and after each of the last commands. */
   own: TruckState | null = null;
   readonly ownPrev: TruckState = newTruck();
@@ -1021,6 +1090,8 @@ export class ClientSession implements PlayerEnv {
       b.rspot(q);
       if (q.mode === PartMode.SENTRY) q.yaw = b.ri16() / ANG;
     }
+    if (b.at < data.byteLength) this.readHorde(b);
+    else for (const z of this.zombies) z.present = false;
     // Reconcile: replay everything the server has not seen yet on top of its state.
     this.acked = Math.max(this.acked, seq);
     if (this.firstSnapshot || this.seq - seq > 120) {
@@ -1050,6 +1121,40 @@ export class ClientSession implements PlayerEnv {
     }
   }
 
+  private readHorde(b: Buf): void {
+    const ax = b.ax, ay = b.ay, az = b.az;
+    for (let byte = 0; byte < 10; byte++) {
+      const mask = b.ru8();
+      for (let bit = 0; bit < 8; bit++) {
+        const z = this.zombies[byte * 8 + bit];
+        if ((mask & (1 << bit)) === 0) z.present = false;
+      }
+    }
+    for (let n = b.ru8(); n > 0; n--) {
+      const h0 = b.ru8(), slot = h0 & 127, high = (h0 & 128) !== 0;
+      const packed = b.ru32();
+      const dx = (packed & 8191) - 4096, dz = ((packed >>> 13) & 8191) - 4096, y6 = (packed >>> 26) & 63;
+      const s0 = b.ru8(), state = s0 & 15, kind = (s0 >>> 4) & 7, maskOff = (s0 & 128) !== 0;
+      const ty = high ? ay + b.ri8() / 10 : ay;
+      const mask = maskOff ? b.ru8() & 63 : 0x3f;
+      const z = this.zombies[slot];
+      if (!z) continue;
+      const tx = ax + dx / 25, tz = az + dz / 25, tyaw = (y6 / 63) * Math.PI * 2 - Math.PI;
+      if (!z.present) { z.x = tx; z.y = ty; z.z = tz; z.yaw = tyaw; z.present = true; }
+      z.tx = tx; z.ty = ty; z.tz = tz; z.tyaw = tyaw;
+      z.state = state; z.kind = kind; z.mask = mask; z.high = high;
+    }
+    for (let n = b.ru8(); n > 0; n--) {
+      const h0 = b.ru8(), id = h0 & 127, live = (h0 & 128) !== 0;
+      const p = this.piles[id];
+      if (!live) { if (p) { p.live = false; p.height = 0; p.feed = 0; } continue; }
+      const spot = { x: 0, y: 0, z: 0 };
+      b.rspot(spot);
+      const height = b.ru8() / 40, feed = b.ru8(), nx = b.ri8() / 127, nz = b.ri8() / 127;
+      if (p) { p.live = true; p.x = spot.x; p.y = spot.y; p.z = spot.z; p.height = height; p.feed = feed; p.nx = nx; p.nz = nz; }
+    }
+  }
+
   /** The chunk the origin is at. A server that has moved its world says so in every packet; this side follows at once. */
   originX = 0; originZ = 0;
   onShift: (dx: number, dz: number) => void = () => {};
@@ -1057,6 +1162,8 @@ export class ClientSession implements PlayerEnv {
     const dx = (this.originX - ox) * CHUNK, dz = (this.originZ - oz) * CHUNK;
     this.originX = ox; this.originZ = oz;
     if (this.firstSnapshot) { this.onShift(dx, dz); return; }
+    for (const z of this.zombies) if (z.present) { z.x += dx; z.z += dz; z.tx += dx; z.tz += dz; }
+    for (const p of this.piles) if (p.live) { p.x += dx; p.z += dz; }
     shiftState(this.s, dx, dz); shiftState(this.prev, dx, dz);
     for (const p of this.seen) { p[0] += dx; p[2] += dz; }
     for (const r of this.remotes.values()) for (const v of [r.view, ...r.snaps]) { shiftSpot(v, dx, dz); v.rx += dx; v.rz += dz; }

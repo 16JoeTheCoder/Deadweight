@@ -145,10 +145,10 @@ test('Stage 4: road network stops & out-of-date forks, trucks per squad, checkpo
   assert.ok(v.s[T.FUEL] > 0.9, `refueled at fuel station: ${v.s[T.FUEL]}`);
   assert.ok(trip.checkpoint.trucks[0].dents.length >= 1, 'checkpoint preserved truck dents');
 
-  // Persist checkpoint in Save v3, reload, and verify exact restoration on restart!
+  // Persist checkpoint in Save v4, reload, and verify exact restoration on restart!
   const r = newRun(spec.seed, []); r.open = trip.checkpoint;
   const reloaded = load(save(r))!;
-  assert.equal(reloaded.version, 3);
+  assert.equal(reloaded.version, 4);
   assert.deepEqual(reloaded.open, trip.checkpoint);
 
   // Wreck the only friendly truck: trip must resume automatically at the last checkpoint with saved dents!

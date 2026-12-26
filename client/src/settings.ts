@@ -27,6 +27,8 @@ const defaults = () => ({
   drive: Object.fromEntries(DRIVE_LIST.map((k) => [k, DRIVE_KEYS[k][1]])) as Record<DriveKey, string>,
   /** The gears change by themselves. */
   autoGears: false,
+  /** Slice 9 accessibility: show driver fatigue heat on HUD only (no view ghosting). */
+  hudOnlyHeat: false,
   /** Vertical field of view in degrees; the menu shows the horizontal angle. */
   fov: 63,
   sensitivity: 1,

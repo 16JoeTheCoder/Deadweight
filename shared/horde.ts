@@ -1,0 +1,1248 @@
+// Slice 9: The Dead — light zombie pool (ids 64..254), spatial hash grid, 6-capsule hitboxes with 16-tick rewind history,
+// flow fields rebuilt on a spread schedule, leapers & pins (struggle + limb sacrifice), part/head hauling, truck clinging
+// (clingLoad + shake-offs + seated shove + broken window reach), horde piles on tagged walls, spawn director, and
+// data-driven abomination fusing (Yoke, Trawler, Landslide). 60 Hz, seeded, deterministic, zero per-tick allocations.
+import { isHead } from './arsenal.ts';
+import type { Brush, Collider } from './collide.ts';
+import { Btn, Ev, LimbBit, Move, Note, PartMode, onFoot } from './contracts.ts';
+import { clamp, nextSeed, rand, segSeg, wrapAngle } from './math.ts';
+import { DT } from './tuning.ts';
+import { Pane, Seat, T, TRUCK_SCALE, onTruck, push, speedOf } from './truck.ts';
+import type { Vehicle } from './fleet.ts';
+import type { Part, Player, World } from './world.ts';
+
+export const ZOMBIE_MIN = 64, ZOMBIE_SLOTS = 80, ZOMBIE_CAP = 60, MAX_PILES = 3, MAX_PILE_HEIGHT = 6, MAX_CLING = 8;
+const ZMASK_FULL = 0x3f; // HEAD | TORSO | ARM_L | ARM_R | LEG_L | LEG_R
+const HN = 16, HF = 6; // 16 ticks of rewind history: x, y, z, yaw, state, animT
+
+export const ZKind = { RUNNER: 0, LEAPER: 1, YOKE: 2, TRAWLER: 3, LANDSLIDE: 4 } as const;
+export const ZState = {
+  RUN: 0, LEAP: 1, PIN: 2, CRAWL: 3, STAGGER: 4, CLIMB: 5, CLING: 6, FUSE: 7, CHARGE: 8, KNEEL: 9, DEAD: 10,
+} as const;
+
+/** Data-driven fusion & abomination definitions (Slice 9 item 17: future fusions are added here as data). */
+export interface AbomDef {
+  kind: number;
+  name: string;
+  bodies: number;
+  slotCost: number;
+  scale: number;
+  hp: number;
+  speed: number;
+  accel: number;
+  turnRate: number;
+  weakHp: number;
+  weakY: number;
+  weakZ: number;
+  weakR: number;
+  unlockShortS: number;
+  unlockLongS: number;
+  pushesTruck: boolean;
+  unique: boolean;
+}
+export const ABOM_DEFS: Record<number, AbomDef> = {
+  [ZKind.YOKE]: {
+    kind: ZKind.YOKE, name: 'Yoke', bodies: 2, slotCost: 4, scale: 1.15, hp: 380, speed: 6.4, accel: 8, turnRate: 3.4,
+    weakHp: 110, weakY: 1.55, weakZ: -0.32, weakR: 0.34, unlockShortS: 600, unlockLongS: 1080, pushesTruck: false, unique: false,
+  },
+  [ZKind.TRAWLER]: {
+    kind: ZKind.TRAWLER, name: 'Trawler', bodies: 6, slotCost: 4, scale: 1.45, hp: 920, speed: 7.4, accel: 11, turnRate: 2.6,
+    weakHp: 180, weakY: 1.35, weakZ: 0.72, weakR: 0.42, unlockShortS: 1140, unlockLongS: 2160, pushesTruck: true, unique: true,
+  },
+  [ZKind.LANDSLIDE]: {
+    kind: ZKind.LANDSLIDE, name: 'Landslide', bodies: 8, slotCost: 4, scale: 1.9, hp: 1650, speed: 5.2, accel: 6, turnRate: 2.0,
+    weakHp: 260, weakY: 2.15, weakZ: 0.25, weakR: 0.46, unlockShortS: 1500, unlockLongS: 3000, pushesTruck: true, unique: true,
+  },
+};
+
+/** Truck-relative cling positions (tailgate & bed sides + cab side windows for reaching through broken glass). */
+export const CLING_SLOTS: readonly (readonly [number, number, number, number])[] = [
+  [-0.7 * TRUCK_SCALE, 0.2, -2.85 * TRUCK_SCALE, 0],
+  [0.0, 0.2, -2.85 * TRUCK_SCALE, 0],
+  [0.7 * TRUCK_SCALE, 0.2, -2.85 * TRUCK_SCALE, 0],
+  [-1.08 * TRUCK_SCALE, 0.25, -2.1 * TRUCK_SCALE, 1],
+  [1.08 * TRUCK_SCALE, 0.25, -2.1 * TRUCK_SCALE, -1],
+  [-1.08 * TRUCK_SCALE, 0.25, -1.2 * TRUCK_SCALE, 1],
+  [1.08 * TRUCK_SCALE, 0.25, -1.2 * TRUCK_SCALE, -1],
+  [-1.08 * TRUCK_SCALE, 0.45, -0.05 * TRUCK_SCALE, 1], // driver side window reach
+];
+
+/** Tagged vertical wall segment where a horde pile may form (built identically on client & server). */
+export interface WallTag {
+  id: number;
+  x: number; y: number; z: number;
+  nx: number; nz: number;
+  width: number;
+  topY: number;
+  dropSide: number;
+}
+
+/** Deterministically tag climbable wall segments from level/chunk brushes (identical on client & server). */
+export function tagWalls(brushes: readonly Brush[]): WallTag[] {
+  const out: WallTag[] = [];
+  for (let i = 0; i < brushes.length; i++) {
+    const b = brushes[i];
+    if (!b.solid) continue;
+    const h = b.hy * 2;
+    if (h < 2.1 || h > 7.5) continue;
+    const wX = b.hx * 2, wZ = b.hz * 2;
+    // Pick wide wall faces (>= 3.5 m wide) that aren't thin poles.
+    if (wX >= 3.5 && wZ <= 2.4) {
+      out.push({ id: out.length, x: b.x, y: b.y - b.hy, z: b.z - b.hz, nx: 0, nz: -1, width: wX, topY: b.y + b.hy, dropSide: 1 });
+      out.push({ id: out.length, x: b.x, y: b.y - b.hy, z: b.z + b.hz, nx: 0, nz: 1, width: wX, topY: b.y + b.hy, dropSide: -1 });
+    } else if (wZ >= 3.5 && wX <= 2.4) {
+      out.push({ id: out.length, x: b.x - b.hx, y: b.y - b.hy, z: b.z, nx: -1, nz: 0, width: wZ, topY: b.y + b.hy, dropSide: 1 });
+      out.push({ id: out.length, x: b.x + b.hx, y: b.y - b.hy, z: b.z, nx: 1, nz: 0, width: wZ, topY: b.y + b.hy, dropSide: -1 });
+    }
+    if (out.length >= 64) break;
+  }
+  return out;
+}
+
+/** One active horde pile ramp against a tagged wall segment. */
+export interface Pile {
+  id: number;
+  live: boolean;
+  wallId: number;
+  x: number; y: number; z: number;
+  nx: number; nz: number;
+  topY: number;
+  height: number;
+  feed: number;
+  baseHp: number;
+  seed: number;
+  topCd: number;
+  changed: number;
+  /** 16-tick height history for lag-compensated hits. */
+  hist: Float32Array;
+}
+
+export interface Zombie {
+  /** Network id 64..143 (always >= ZOMBIE_MIN). */
+  id: number;
+  slot: number;
+  gen: number;
+  live: boolean;
+  kind: number;
+  state: number;
+  x: number; y: number; z: number;
+  vx: number; vy: number; vz: number;
+  yaw: number;
+  mask: number;
+  hp: number;
+  weakHp: number;
+  /** Landslide knees (2 bits) or Trawler shoulders (4 bits). */
+  joints: number;
+  target: number;
+  pinTarget: number;
+  clingTruck: number;
+  clingSlot: number;
+  /** Dragged robot head player id (-1 none) or hauled loose part id (-1 none). */
+  haulHead: number;
+  haulPart: number;
+  animT: number;
+  timer: number;
+  leapT: number;
+  staggerT: number;
+  fuseT: number;
+  changed: number;
+  /** Rewind ring: HN * HF floats [x, y, z, yaw, state, animT]. */
+  hist: Float32Array;
+}
+
+export interface ZombieHit {
+  z: Zombie | null;
+  pile: Pile | null;
+  t: number;
+  part: number;
+  weak: boolean;
+  baseZone: boolean;
+}
+
+/** Spatial grid for O(1) zombie queries (machine-gun fire, blasts, AI targeting). */
+const GRID_SHIFT = 3; // 8 m cells
+const GRID_BUCKETS = 256;
+
+const tmpSeg = { t: 0 };
+const tmpSpot = { x: 0, y: 0, z: 0 };
+
+/** Ray segment vs capsule distance check (returns t in 0..maxT or Infinity). */
+function castCapsule(
+  ox: number, oy: number, oz: number, dx: number, dy: number, dz: number, maxT: number,
+  ax: number, ay: number, az: number, bx: number, by: number, bz: number, r: number,
+): number {
+  const d2 = segSeg(ox, oy, oz, dx * maxT, dy * maxT, dz * maxT, ax, ay, az, bx, by, bz, tmpSeg);
+  if (d2 > r * r) return Infinity;
+  return clamp(tmpSeg.t, 0, 1) * maxT;
+}
+
+/** Lightweight flow field rebuilt incrementally (8 rows per tick, never stalls a tick). */
+export class FlowField {
+  readonly size = 24;
+  readonly cell = 6;
+  originX = 0; originZ = 0;
+  readonly dirX: Float32Array;
+  readonly dirZ: Float32Array;
+  private row = 0;
+  private tx = 0; private tz = 0;
+
+  constructor() {
+    const n = this.size * this.size;
+    this.dirX = new Float32Array(n);
+    this.dirZ = new Float32Array(n);
+  }
+
+  /** Step 8 rows per tick toward target (tx, tz), using collider checks for simple obstacle deflection. */
+  step(tx: number, tz: number, col: Collider): void {
+    if (this.row === 0) {
+      this.tx = tx; this.tz = tz;
+      this.originX = Math.floor(tx / this.cell) * this.cell - (this.size * this.cell) * 0.5;
+      this.originZ = Math.floor(tz / this.cell) * this.cell - (this.size * this.cell) * 0.5;
+    }
+    const end = Math.min(this.size, this.row + 6);
+    for (let j = this.row; j < end; j++) {
+      const wz = this.originZ + (j + 0.5) * this.cell;
+      for (let i = 0; i < this.size; i++) {
+        const wx = this.originX + (i + 0.5) * this.cell;
+        let dx = this.tx - wx, dz = this.tz - wz;
+        const d = Math.hypot(dx, dz) || 1;
+        dx /= d; dz /= d;
+        // Quick obstacle deflection if blocked 3 m ahead at waist height.
+        if (d > 4 && !col.clear(wx, 1.1, wz, wx + dx * 3.5, 1.1, wz + dz * 3.5)) {
+          // Rotate 60° toward clearer side.
+          const lx = -dz, lz = dx;
+          const leftClear = col.clear(wx, 1.1, wz, wx + lx * 3.5, 1.1, wz + lz * 3.5);
+          dx = leftClear ? lx : -lx;
+          dz = leftClear ? lz : -lz;
+        }
+        const k = j * this.size + i;
+        this.dirX[k] = dx; this.dirZ[k] = dz;
+      }
+    }
+    this.row = end >= this.size ? 0 : end;
+  }
+
+  sample(x: number, z: number, out: { x: number; z: number }): boolean {
+    const i = Math.floor((x - this.originX) / this.cell), j = Math.floor((z - this.originZ) / this.cell);
+    if (i < 0 || i >= this.size || j < 0 || j >= this.size) return false;
+    const k = j * this.size + i;
+    out.x = this.dirX[k]; out.z = this.dirZ[k];
+    return out.x !== 0 || out.z !== 0;
+  }
+
+  shift(dx: number, dz: number): void { this.originX += dx; this.originZ += dz; this.tx += dx; this.tz += dz; }
+}
+
+export class Horde {
+  readonly w: World;
+  readonly list: Zombie[] = [];
+  readonly piles: Pile[] = [];
+  walls: WallTag[] = [];
+  readonly flow = new FlowField();
+
+  /** Spawn director state. */
+  enabled = true;
+  directorOn = true;
+  cap = ZOMBIE_CAP;
+  intensity = 0.25;
+  phase: 'build' | 'peak' | 'breather' = 'build';
+  phaseT = 0;
+  runSeconds = 0;
+  nestsBurned = 0;
+  longTrip = false;
+  nestPos = { x: 0, y: 0, z: -60 };
+
+  /** Conservation & telemetry counters (verified by Gate 1 tests). */
+  totalSpawned = 0;
+  totalKilled = 0;
+  totalAbsorbed = 0;
+  totalFromPiles = 0;
+  totalPins = 0;
+  totalFusions = 0;
+
+  private seed: number;
+  private readonly buckets: Int16Array[] = Array.from({ length: GRID_BUCKETS }, () => new Int16Array(16));
+  private readonly bucketLen = new Uint8Array(GRID_BUCKETS);
+  private readonly lastLeapAt = new Float64Array(64).fill(-99);
+  private readonly truckLatG = new Float32Array(8);
+  private readonly truckLatTicks = new Uint8Array(8);
+  private readonly truckPrevVx = new Float32Array(8);
+  private readonly truckPrevVz = new Float32Array(8);
+  private readonly killMarks: { x: number; z: number; t: number }[] = [];
+  private streamCd = 6;
+  private streamIndex = 0;
+  private readonly flowDir = { x: 0, z: 0 };
+  readonly hit: ZombieHit = { z: null, pile: null, t: 9, part: 0, weak: false, baseZone: false };
+
+  constructor(w: World, seed = 1) {
+    this.w = w;
+    this.seed = nextSeed(seed ^ 0xdeadbeef);
+    for (let i = 0; i < ZOMBIE_SLOTS; i++) {
+      this.list.push({
+        id: ZOMBIE_MIN + i, slot: i, gen: 0, live: false, kind: ZKind.RUNNER, state: ZState.DEAD,
+        x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, yaw: 0, mask: ZMASK_FULL, hp: 85, weakHp: 0, joints: 0,
+        target: -1, pinTarget: -1, clingTruck: -1, clingSlot: -1, haulHead: -1, haulPart: -1,
+        animT: 0, timer: 0, leapT: 0, staggerT: 0, fuseT: 0, changed: 0, hist: new Float32Array(HN * HF),
+      });
+    }
+    for (let i = 0; i < MAX_PILES; i++) {
+      this.piles.push({
+        id: i, live: false, wallId: -1, x: 0, y: 0, z: 0, nx: 0, nz: 1, topY: 3, height: 0,
+        feed: 0, baseHp: 180, seed: 1 + i * 97, topCd: 0, changed: 0, hist: new Float32Array(HN),
+      });
+    }
+    this.walls = tagWalls(w.level.brushes);
+  }
+
+  private rnd(): number { this.seed = nextSeed(this.seed); return rand(this.seed); }
+
+  /** Weighted count of live zombies (abominations count as 4 slots). */
+  get weight(): number {
+    let n = 0;
+    for (let i = 0; i < ZOMBIE_SLOTS; i++) {
+      const z = this.list[i];
+      if (!z.live) continue;
+      n += z.kind >= ZKind.YOKE ? 4 : 1;
+    }
+    return n;
+  }
+
+  get aliveCount(): number {
+    let n = 0;
+    for (let i = 0; i < ZOMBIE_SLOTS; i++) if (this.list[i].live) n++;
+    return n;
+  }
+
+  /** Spawn a zombie or abomination into a free slot (returns null if at cap). */
+  spawn(x: number, y: number, zPos: number, kind: number = ZKind.RUNNER, yaw = 0, ignoreCap = false): Zombie | null {
+    const cost = kind >= ZKind.YOKE ? 4 : 1;
+    if (!ignoreCap && this.weight + cost > this.cap) return null;
+    const def = ABOM_DEFS[kind];
+    if (def?.unique && this.list.some((o) => o.live && (o.kind === ZKind.TRAWLER || o.kind === ZKind.LANDSLIDE))) return null;
+    const z = this.list.find((o) => !o.live);
+    if (!z) return null;
+    z.gen = (z.gen + 1) & 255;
+    z.live = true;
+    z.kind = kind;
+    z.state = ZState.RUN;
+    z.x = x; z.y = y; z.z = zPos;
+    z.vx = z.vy = z.vz = 0;
+    z.yaw = yaw;
+    z.mask = ZMASK_FULL;
+    z.hp = def ? def.hp : kind === ZKind.LEAPER ? 70 : 85;
+    z.weakHp = def ? def.weakHp : 0;
+    z.joints = kind === ZKind.TRAWLER ? 0xf : kind === ZKind.LANDSLIDE ? 0x3 : 0;
+    z.target = -1; z.pinTarget = -1; z.clingTruck = -1; z.clingSlot = -1;
+    z.haulHead = -1; z.haulPart = -1;
+    z.animT = (z.slot * 0.37) % 1;
+    z.timer = 0; z.leapT = 0; z.staggerT = 0; z.fuseT = 0;
+    z.changed = this.w.tick;
+    for (let k = 0; k < HN; k++) this.recordHist(z, k);
+    this.totalSpawned++;
+    return z;
+  }
+
+  /** Shift everything on a floating-origin rebase. */
+  shift(dx: number, dz: number): void {
+    for (let i = 0; i < ZOMBIE_SLOTS; i++) {
+      const z = this.list[i];
+      if (!z.live) continue;
+      z.x += dx; z.z += dz;
+      for (let k = 0; k < HN; k++) { z.hist[k * HF] += dx; z.hist[k * HF + 2] += dz; }
+    }
+    for (const p of this.piles) if (p.live) { p.x += dx; p.z += dz; }
+    for (const w of this.walls) { w.x += dx; w.z += dz; }
+    for (const m of this.killMarks) { m.x += dx; m.z += dz; }
+    this.nestPos.x += dx; this.nestPos.z += dz;
+    this.flow.shift(dx, dz);
+  }
+
+  /** Clear all live zombies and piles. */
+  clear(): void {
+    for (const z of this.list) { z.live = false; z.state = ZState.DEAD; z.pinTarget = -1; z.clingTruck = -1; }
+    for (const p of this.piles) { p.live = false; p.height = 0; p.feed = 0; }
+    for (const pl of this.w.players) { pl.s.pinned = 0; pl.s.struggle = 0; }
+    for (const v of this.w.fleet.list) v.s[T.CLING] = 0;
+    this.killMarks.length = 0;
+  }
+
+  private recordHist(z: Zombie, k: number): void {
+    const o = k * HF;
+    z.hist[o] = z.x; z.hist[o + 1] = z.y; z.hist[o + 2] = z.z;
+    z.hist[o + 3] = z.yaw; z.hist[o + 4] = z.state; z.hist[o + 5] = z.animT;
+  }
+
+  private hashCell(cx: number, cz: number): number {
+    return ((Math.imul(cx, 73856093) ^ Math.imul(cz, 19349663)) >>> 0) & (GRID_BUCKETS - 1);
+  }
+
+  private rebuildGrid(): void {
+    this.bucketLen.fill(0);
+    for (let i = 0; i < ZOMBIE_SLOTS; i++) {
+      const z = this.list[i];
+      if (!z.live) continue;
+      const b = this.hashCell(Math.floor(z.x) >> GRID_SHIFT, Math.floor(z.z) >> GRID_SHIFT);
+      const len = this.bucketLen[b];
+      if (len < 16) { this.buckets[b][len] = i; this.bucketLen[b] = len + 1; }
+    }
+  }
+
+  // ---------------------------------------------------------------- main 60 Hz step
+
+  tick(): void {
+    if (!this.enabled) return;
+    const { w } = this;
+    this.runSeconds += DT;
+    const histIdx = w.tick % HN;
+
+    // 1. Update flow field toward lead player/truck (incremental, 6 rows/tick).
+    const lead = this.leadTarget();
+    if (lead) this.flow.step(lead.x, lead.z, w.col);
+
+    // 2. Check pinned players for struggle breakout or F-hold limb sacrifice.
+    this.tickPinnedPlayers();
+
+    // 3. Measure truck lateral acceleration for shake-offs, reset cling counts, and check seated shoves.
+    this.tickTrucks();
+
+    // 4. Rebuild spatial grid.
+    this.rebuildGrid();
+
+    // 5. Step every live zombie (near every tick, far spread every 3 ticks for steering).
+    const farBeat = w.tick % 3;
+    for (let i = 0; i < ZOMBIE_SLOTS; i++) {
+      const z = this.list[i];
+      if (!z.live) continue;
+      this.stepZombie(z, i % 3 === farBeat);
+      this.recordHist(z, histIdx);
+    }
+
+    // 6. Step horde piles (top spawning + height history).
+    this.tickPiles(histIdx);
+
+    // 7. Spawn director (3–5 staggered streams, intensity cycles, recycling far zombies).
+    if (this.directorOn && lead) this.tickDirector(lead.x, lead.z);
+
+    // 8. Prune old kill marks (> 18 s).
+    for (let i = this.killMarks.length - 1; i >= 0; i--) {
+      if (this.runSeconds - this.killMarks[i].t > 18) this.killMarks.splice(i, 1);
+    }
+  }
+
+  private leadTarget(): { x: number; y: number; z: number } | null {
+    for (const v of this.w.fleet.list) if (v.live && !v.s[T.DEAD] && v.kind < 4) return { x: v.s[T.X], y: v.s[T.Y], z: v.s[T.Z] };
+    const p = this.w.players.find((q) => q.team === 0 && q.s.alive);
+    return p ? { x: p.s.x, y: p.s.y, z: p.s.z } : null;
+  }
+
+  private tickPinnedPlayers(): void {
+    const { w } = this;
+    for (const p of w.players) {
+      if (!p.s.alive || p.team !== 0) { p.s.pinned = 0; continue; }
+      let count = 0;
+      for (let i = 0; i < ZOMBIE_SLOTS; i++) {
+        const z = this.list[i];
+        if (z.live && z.state === ZState.PIN && z.pinTarget === p.id) count++;
+      }
+      p.s.pinned = Math.min(3, count);
+      if (count === 0) continue;
+
+      // Struggle bar full -> push all pinning zombies off with 3 s grace!
+      if (p.s.struggle >= 1) {
+        this.releasePin(p, false);
+        continue;
+      }
+      // Limb sacrifice (holding F / Btn.KICK for 0.55 s while pinned) -> blow off an arm & burst free!
+      if (p.s.sacHold >= 1) {
+        const arm = (p.s.mask & LimbBit.ARM_L) ? LimbBit.ARM_L : (p.s.mask & LimbBit.ARM_R) ? LimbBit.ARM_R : 0;
+        if (arm) {
+          w.sever(p, arm, 0, 3, 0);
+          this.releasePin(p, true);
+        }
+      }
+    }
+  }
+
+  private releasePin(p: Player, blast: boolean): void {
+    p.s.pinned = 0;
+    p.s.struggle = 0;
+    p.s.sacHold = 0;
+    p.s.pinGrace = 3.0;
+    for (let i = 0; i < ZOMBIE_SLOTS; i++) {
+      const z = this.list[i];
+      if (!z.live || z.state !== ZState.PIN || z.pinTarget !== p.id) continue;
+      z.pinTarget = -1;
+      z.state = ZState.STAGGER;
+      z.staggerT = blast ? 1.8 : 1.1;
+      const a = (i * 2.1) % (Math.PI * 2);
+      z.vx = Math.sin(a) * (blast ? 7 : 3.5);
+      z.vz = Math.cos(a) * (blast ? 7 : 3.5);
+      if (blast) this.hurtZombie(z, 45, LimbBit.TORSO, p.id, false);
+      z.changed = this.w.tick;
+    }
+  }
+
+  private tickTrucks(): void {
+    const { w } = this;
+    for (const v of w.fleet.list) {
+      if (!v.live) continue;
+      const id = v.id;
+      // Lateral acceleration check (> 0.5 g = 4.9 m/s² for 10 ticks shakes off clinging zombies!).
+      const dvx = (v.s[T.VX] - this.truckPrevVx[id]) / DT;
+      const dvz = (v.s[T.VZ] - this.truckPrevVz[id]) / DT;
+      this.truckPrevVx[id] = v.s[T.VX];
+      this.truckPrevVz[id] = v.s[T.VZ];
+      const latA = Math.abs(dvx * v.axes[0] + dvz * v.axes[2]) + Math.abs(v.s[T.WY]) * Math.abs(speedOf(v.s)) * 0.45;
+      this.truckLatG[id] = latA / 9.81;
+      if (this.truckLatG[id] > 0.5) this.truckLatTicks[id] = Math.min(30, this.truckLatTicks[id] + 1);
+      else this.truckLatTicks[id] = 0;
+
+      // Count clinging zombies on this truck and apply shake-off if lateral G held >= 10 ticks.
+      let cling = 0;
+      const shakeOff = this.truckLatTicks[id] >= 10;
+      for (let i = 0; i < ZOMBIE_SLOTS; i++) {
+        const z = this.list[i];
+        if (!z.live || z.state !== ZState.CLING || z.clingTruck !== id) continue;
+        if (shakeOff || v.s[T.DEAD]) {
+          z.clingTruck = -1; z.clingSlot = -1;
+          z.state = ZState.STAGGER; z.staggerT = 1.4;
+          const side = (i & 1 ? 1 : -1);
+          z.vx = v.s[T.VX] * 0.5 + v.axes[0] * side * 6;
+          z.vz = v.s[T.VZ] * 0.5 + v.axes[2] * side * 6;
+          z.changed = w.tick;
+        } else cling++;
+      }
+      if (shakeOff) this.truckLatTicks[id] = 0;
+      // Server sets clingLoad on this tick; shared stepTruck applies drag purely from s[T.CLING]!
+      if (v.s[T.CLING] !== cling) { v.s[T.CLING] = cling; v.touched = w.tick; }
+
+      // Seated player shove (Btn.KICK while seated) knocks off clinging zombies near their seat!
+      for (let k = 0; k < v.seats.length; k++) {
+        const pid = v.seats[k];
+        if (pid < 0) continue;
+        const p = w.byId(pid);
+        if (!p || !p.s.alive || !(p.cmd.buttons & Btn.KICK) || (p.s.prev & Btn.KICK)) continue;
+        for (let i = 0; i < ZOMBIE_SLOTS; i++) {
+          const z = this.list[i];
+          if (!z.live || z.state !== ZState.CLING || z.clingTruck !== id) continue;
+          if (Math.hypot(z.x - p.s.x, z.z - p.s.z) < 3.0) {
+            z.clingTruck = -1; z.clingSlot = -1; z.state = ZState.STAGGER; z.staggerT = 1.5;
+            z.vx = v.s[T.VX] * 0.3 + Math.sin(p.s.yaw) * 6;
+            z.vz = v.s[T.VZ] * 0.3 + Math.cos(p.s.yaw) * 6;
+            z.changed = w.tick;
+          }
+        }
+      }
+    }
+  }
+
+  private stepZombie(z: Zombie, fullThink: boolean): void {
+    const { w } = this;
+    z.animT += DT * (z.state === ZState.RUN ? 1.35 : 1.0);
+
+    // 1. Stagger or Kneel (Landslide weak-point window).
+    if (z.state === ZState.STAGGER || z.state === ZState.KNEEL) {
+      z.staggerT -= DT;
+      z.x += z.vx * DT; z.z += z.vz * DT;
+      z.vx *= 0.88; z.vz *= 0.88;
+      z.y = this.groundY(z.x, z.z, z.y);
+      if (z.staggerT <= 0) {
+        z.state = this.hasLegs(z) ? ZState.RUN : ZState.CRAWL;
+        if (z.kind === ZKind.LANDSLIDE) z.joints = 0x3;
+        z.changed = w.tick;
+      }
+      return;
+    }
+
+    // 2. Pinning a player.
+    if (z.state === ZState.PIN) {
+      const target = w.byId(z.pinTarget);
+      if (!target || !target.s.alive || target.s.move === Move.SEAT) {
+        z.pinTarget = -1; z.state = this.hasLegs(z) ? ZState.RUN : ZState.CRAWL; z.changed = w.tick;
+        return;
+      }
+      const a = z.slot * 1.9;
+      z.x = target.s.x + Math.cos(a) * 0.45;
+      z.z = target.s.z + Math.sin(a) * 0.45;
+      z.y = target.s.y;
+      z.yaw = Math.atan2(target.s.x - z.x, target.s.z - z.z);
+      z.timer += DT;
+      // Losing the pin tears off a limb after 6.5 s and grants 3 s pin immunity!
+      if (z.timer >= 6.5) {
+        const limbs = [LimbBit.ARM_L, LimbBit.ARM_R, LimbBit.LEG_L, LimbBit.LEG_R].filter((b) => (target.s.mask & b) !== 0);
+        if (limbs.length) w.sever(target, limbs[z.slot % limbs.length], 0, 2, 0);
+        else w.damage(target, z.id, LimbBit.TORSO, 45, target.s.x, target.s.y + 0.9, target.s.z, 0, 1, 0, 0);
+        this.releasePin(target, false);
+      }
+      return;
+    }
+
+    // 3. Clinging to a truck.
+    if (z.state === ZState.CLING) {
+      const v = w.fleet.list[z.clingTruck];
+      if (!v || !v.live || v.s[T.DEAD]) {
+        z.clingTruck = -1; z.clingSlot = -1; z.state = ZState.RUN; z.changed = w.tick;
+        return;
+      }
+      const slot = CLING_SLOTS[z.clingSlot % CLING_SLOTS.length];
+      onTruck(v.s, v.axes, slot[0], slot[1], slot[2], tmpSpot);
+      z.x = tmpSpot.x; z.y = tmpSpot.y; z.z = tmpSpot.z;
+      z.vx = v.s[T.VX]; z.vy = v.s[T.VY]; z.vz = v.s[T.VZ];
+      z.yaw = Math.atan2(v.axes[6], v.axes[8]);
+      z.timer += DT;
+      // Over 4 clinging zombies OR reaching through a broken side window hurts riders!
+      const windowReach = z.clingSlot === 7 && (v.glass[Pane.LEFT] === 3 || v.glass[Pane.RIGHT] === 3);
+      if ((v.s[T.CLING] > 4 || windowReach) && z.timer >= 1.6) {
+        z.timer = 0;
+        const speed = Math.abs(speedOf(v.s));
+        // Find nearest seated rider on this truck.
+        for (let k = 0; k < v.seats.length; k++) {
+          const pid = v.seats[k];
+          if (pid < 0) continue;
+          const rider = w.byId(pid);
+          if (!rider || !rider.s.alive) continue;
+          if (windowReach && k > Seat.PASSENGER) continue;
+          // Drag out of seat ONLY when the truck is stopped!
+          if (speed < 1.2 && k !== Seat.GUNNER) {
+            w.fleet.leave(rider, true);
+            this.tryPin(z, rider);
+            z.clingTruck = -1; z.clingSlot = -1;
+            break;
+          }
+          w.damage(rider, z.id, LimbBit.ARM_L, 18, rider.s.x, rider.s.y + 1, rider.s.z, 0, 0.2, 0, 0);
+          break;
+        }
+      }
+      return;
+    }
+
+    // 4. Leaping arc (0.35 s wind-up, then ballistic arc resolved on landing).
+    if (z.state === ZState.LEAP) {
+      z.leapT += DT;
+      if (z.leapT < 0.35) {
+        // Wind-up crouch before launch
+        return;
+      }
+      z.vy -= 14.5 * DT;
+      z.x += z.vx * DT; z.y += z.vy * DT; z.z += z.vz * DT;
+      const gy = this.groundY(z.x, z.z, z.y);
+      const target = w.byId(z.target);
+      if (target && target.s.alive && onFoot(target.s.move) && Math.hypot(target.s.x - z.x, target.s.z - z.z) < 1.35 && Math.abs(target.s.y - z.y) < 1.6) {
+        if (this.tryPin(z, target)) return;
+      }
+      if (z.y <= gy) {
+        z.y = gy; z.vx = z.vy = z.vz = 0;
+        z.state = this.hasLegs(z) ? ZState.RUN : ZState.CRAWL;
+        z.changed = w.tick;
+      }
+      return;
+    }
+
+    // 5. Fusing into an abomination (thrashing for 3.5 s; taking damage interrupts!).
+    if (z.state === ZState.FUSE) {
+      z.fuseT += DT;
+      if (z.fuseT >= 3.5) {
+        this.completeFusion(z);
+      }
+      return;
+    }
+
+    // 6. Trawler committed charge (telegraphed 0.9 s roar, then charges straight into trucks/players!).
+    if (z.state === ZState.CHARGE) {
+      z.timer += DT;
+      if (z.timer < 0.9) return; // Telegraph roar & dust
+      const sp = 14.5;
+      z.vx = Math.sin(z.yaw) * sp; z.vz = Math.cos(z.yaw) * sp;
+      z.x += z.vx * DT; z.z += z.vz * DT;
+      z.y = this.groundY(z.x, z.z, z.y);
+      // Trawler pushes trucks!
+      for (const v of w.fleet.list) {
+        if (!v.live || v.s[T.DEAD]) continue;
+        if (Math.hypot(v.s[T.X] - z.x, v.s[T.Z] - z.z) < 3.4 * TRUCK_SCALE) {
+          push(v.s, 0, 0.2, 0, z.vx * 550, 1200, z.vz * 550);
+          w.fleet.dent(v, 0, 0.3, 2.0, -Math.sin(z.yaw), 0, -Math.cos(z.yaw), 26_000);
+          v.touched = w.tick;
+          z.state = ZState.STAGGER; z.staggerT = 1.6; z.vx = -z.vx * 0.2; z.vz = -z.vz * 0.2;
+          z.changed = w.tick;
+          return;
+        }
+      }
+      if (z.timer > 2.8) { z.state = ZState.RUN; z.timer = 0; z.changed = w.tick; }
+      return;
+    }
+
+    // 7. Hauling a grabbed robot head or loose robot part toward the nest!
+    if (z.haulHead >= 0) {
+      const head = w.byId(z.haulHead);
+      if (!head || !head.s.alive || head.s.move !== Move.HEAD) { z.haulHead = -1; }
+      else {
+        this.steerToward(z, this.nestPos.x, this.nestPos.z, 5.2);
+        // Grabbed robot head stays Move.HEAD with head.s.on === 0, placed at zombie's hand each tick!
+        head.s.on = 0;
+        head.s.x = z.x + Math.sin(z.yaw) * 0.45;
+        head.s.y = z.y + 1.05;
+        head.s.z = z.z + Math.cos(z.yaw) * 0.45;
+        head.s.vx = z.vx; head.s.vy = 0; head.s.vz = z.vz;
+        return;
+      }
+    }
+    if (z.haulPart >= 0) {
+      const part = w.parts[z.haulPart];
+      if (!part || !part.live || part.mode !== PartMode.HAULED) { z.haulPart = -1; }
+      else {
+        this.steerToward(z, this.nestPos.x, this.nestPos.z, 5.6);
+        part.x = z.x + Math.sin(z.yaw) * 0.4;
+        part.y = z.y + 1.1;
+        part.z = z.z + Math.cos(z.yaw) * 0.4;
+        part.changed = w.tick;
+        return;
+      }
+    }
+
+    // 8. Normal pursuit (RUN / CRAWL): pick nearest target, steer, check wall pile / truck cling / leap / melee / fusion.
+    const def = ABOM_DEFS[z.kind];
+    const targetPlayer = this.nearestFriendly(z.x, z.z);
+    const targetTruck = this.nearestFriendlyTruck(z.x, z.z);
+    const dPlayer = targetPlayer ? Math.hypot(targetPlayer.s.x - z.x, targetPlayer.s.z - z.z) : 1e9;
+    const dTruck = targetTruck ? Math.hypot(targetTruck.s[T.X] - z.x, targetTruck.s[T.Z] - z.z) : 1e9;
+    const near = Math.min(dPlayer, dTruck) < 42;
+
+    if (near || fullThink) {
+      // Grab loose robot head or part if passing right by one (runners only).
+      if (z.kind === ZKind.RUNNER && (z.mask & (LimbBit.ARM_L | LimbBit.ARM_R))) {
+        if (this.tryGrabLoose(z)) return;
+      }
+      // Check fusion near a recent kill (runners only).
+      if (z.kind === ZKind.RUNNER && this.tryStartFusion(z)) return;
+    }
+
+    // Decide goal (player vs truck).
+    let gx = z.x, gz = z.z;
+    if (targetTruck && dTruck < dPlayer + 6) {
+      gx = targetTruck.s[T.X]; gz = targetTruck.s[T.Z];
+      // Truck interaction: runners hit by moving truck take fatal/heavy damage; slow/close runners cling!
+      if (dTruck < 3.2 * TRUCK_SCALE) {
+        const sp = Math.abs(speedOf(targetTruck.s));
+        if (z.kind <= ZKind.LEAPER) {
+          if (sp > 6.5) {
+            // Runners NEVER push the truck: hit runner dies with a cosmetic bump!
+            this.hurtZombie(z, 200, LimbBit.TORSO, -1, false);
+            return;
+          }
+          if (targetTruck.s[T.CLING] < MAX_CLING && this.tryCling(z, targetTruck)) return;
+        } else if (z.kind === ZKind.LANDSLIDE && z.timer > 2.0) {
+          // Landslide overhead arm slam pushes the truck!
+          z.timer = 0;
+          const dx = (targetTruck.s[T.X] - z.x) / (dTruck || 1), dz = (targetTruck.s[T.Z] - z.z) / (dTruck || 1);
+          push(targetTruck.s, 0, 0.3, 0, dx * 6800, 2200, dz * 6800);
+          w.fleet.dent(targetTruck, 0, 0.4, 0, -dx, 0, -dz, 32_000);
+          targetTruck.touched = w.tick;
+        }
+      }
+      // Trawler initiates telegraphed charge at 10..26 m!
+      if (z.kind === ZKind.TRAWLER && dTruck > 9 && dTruck < 26 && z.timer > 5) {
+        z.yaw = Math.atan2(gx - z.x, gz - z.z);
+        z.state = ZState.CHARGE; z.timer = 0; z.changed = w.tick;
+        w.event(Ev.NOTE, z.id, 0, Note.HUNTERS, 0, z.x, z.y + 1.5, z.z, 0, 0);
+        return;
+      }
+    } else if (targetPlayer) {
+      gx = targetPlayer.s.x; gz = targetPlayer.s.z;
+      z.target = targetPlayer.id;
+      // Leaper wind-up at 4..9 m when target is on foot and pin-eligible!
+      if (z.kind === ZKind.LEAPER && this.hasLegs(z) && onFoot(targetPlayer.s.move) && dPlayer > 3.5 && dPlayer < 9.5 && targetPlayer.s.pinned < 3 && targetPlayer.s.pinGrace <= 0 && this.runSeconds - this.lastLeapAt[targetPlayer.id] >= 1.5) {
+        this.lastLeapAt[targetPlayer.id] = this.runSeconds;
+        z.yaw = Math.atan2(gx - z.x, gz - z.z);
+        z.vx = Math.sin(z.yaw) * 13.5; z.vz = Math.cos(z.yaw) * 13.5; z.vy = 5.2;
+        z.state = ZState.LEAP; z.leapT = 0; z.changed = w.tick;
+        w.event(Ev.NOTE, z.id, targetPlayer.id, Note.WAVE, 0, z.x, z.y + 1.2, z.z, 0, 0);
+        return;
+      }
+      // Melee bite / slam (armless runners still bite!).
+      const reach = def ? 2.1 * def.scale : 1.45;
+      if (dPlayer < reach && z.timer >= (def ? 1.3 : 0.85)) {
+        z.timer = 0;
+        const dmg = z.kind === ZKind.LANDSLIDE ? 55 : z.kind === ZKind.TRAWLER ? 42 : z.kind === ZKind.YOKE ? 32 : 16;
+        w.damage(targetPlayer, z.id, LimbBit.TORSO, dmg, targetPlayer.s.x, targetPlayer.s.y + 1.0, targetPlayer.s.z, Math.sin(z.yaw), 0.2, Math.cos(z.yaw), def ? 4 : 0.8);
+      }
+    }
+
+    z.timer += DT;
+    // Check if runner ran into a tagged wall segment blocking its path -> join horde pile!
+    if (z.kind === ZKind.RUNNER && this.hasLegs(z) && this.walls.length > 0 && this.tryJoinPile(z, gx, gz)) return;
+
+    // Steer with flow field when far, direct when close.
+    const crippled = z.kind === ZKind.TRAWLER ? (1 - 0.14 * (4 - this.popcount4(z.joints))) : 1;
+    const maxSpeed = !this.hasLegs(z) ? 2.6 : def ? def.speed * crippled : 8.5;
+    if (!near && this.flow.sample(z.x, z.z, this.flowDir)) {
+      this.steerDir(z, this.flowDir.x, this.flowDir.z, maxSpeed, def ? def.accel : 9, def ? def.turnRate : 3.8);
+    } else {
+      this.steerToward(z, gx, gz, maxSpeed, def ? def.accel : 9, def ? def.turnRate : 3.8);
+    }
+  }
+
+  private popcount4(n: number): number { return ((n & 1) + ((n >> 1) & 1) + ((n >> 2) & 1) + ((n >> 3) & 1)); }
+  private hasLegs(z: Zombie): boolean { return (z.mask & (LimbBit.LEG_L | LimbBit.LEG_R)) !== 0; }
+
+  private steerToward(z: Zombie, gx: number, gz: number, maxSpeed: number, accel = 9, turnRate = 3.8): void {
+    const dx = gx - z.x, dz = gz - z.z, d = Math.hypot(dx, dz);
+    if (d < 0.2) return;
+    this.steerDir(z, dx / d, dz / d, maxSpeed, accel, turnRate);
+  }
+
+  private steerDir(z: Zombie, dx: number, dz: number, maxSpeed: number, accel: number, turnRate: number): void {
+    const wantYaw = Math.atan2(dx, dz);
+    const diff = wrapAngle(wantYaw - z.yaw);
+    z.yaw = wrapAngle(z.yaw + clamp(diff, -turnRate * DT, turnRate * DT));
+    // Wide turns slow slightly so corners/mantles/slides break contact cleanly.
+    const corner = Math.max(0.45, Math.cos(clamp(diff, -1.2, 1.2)));
+    const targetVx = Math.sin(z.yaw) * maxSpeed * corner;
+    const targetVz = Math.cos(z.yaw) * maxSpeed * corner;
+    const step = accel * DT;
+    z.vx += clamp(targetVx - z.vx, -step, step);
+    z.vz += clamp(targetVz - z.vz, -step, step);
+    z.x += z.vx * DT;
+    z.z += z.vz * DT;
+    z.y = this.groundY(z.x, z.z, z.y);
+  }
+
+  private groundY(x: number, z: number, curY: number): number {
+    const land = this.w.col as Collider & { height?: (x: number, z: number) => number };
+    if (typeof land.height === 'function') return land.height(x, z);
+    return Math.max(0, curY * 0.85);
+  }
+
+  private tryPin(z: Zombie, p: Player): boolean {
+    if (p.s.pinned >= 3 || p.s.pinGrace > 0) return false;
+    z.state = ZState.PIN;
+    z.pinTarget = p.id;
+    z.timer = 0;
+    z.vx = z.vy = z.vz = 0;
+    p.s.pinned = Math.min(3, p.s.pinned + 1);
+    p.s.struggle = Math.max(0, p.s.struggle - 0.25);
+    z.changed = this.w.tick;
+    this.totalPins++;
+    return true;
+  }
+
+  private tryCling(z: Zombie, v: Vehicle): boolean {
+    // Pick first free cling slot 0..7 on this truck.
+    let used = 0;
+    for (let i = 0; i < ZOMBIE_SLOTS; i++) {
+      const o = this.list[i];
+      if (o.live && o.state === ZState.CLING && o.clingTruck === v.id) used |= 1 << o.clingSlot;
+    }
+    for (let s = 0; s < MAX_CLING; s++) {
+      if (!(used & (1 << s))) {
+        z.state = ZState.CLING;
+        z.clingTruck = v.id;
+        z.clingSlot = s;
+        z.timer = 0;
+        z.changed = this.w.tick;
+        return true;
+      }
+    }
+    return false;
+  }
+
+  private tryGrabLoose(z: Zombie): boolean {
+    const { w } = this;
+    // Check live rolling robot heads first (`head.s.on === 0`).
+    for (const p of w.players) {
+      if (p.team === 0 && p.s.alive && isHead(p) && p.s.on === 0 && Math.hypot(p.s.x - z.x, p.s.z - z.z) < 2.2) {
+        if (this.list.some((o) => o.live && o.haulHead === p.id)) continue;
+        z.haulHead = p.id;
+        z.changed = w.tick;
+        return true;
+      }
+    }
+    // Check loose robot limbs.
+    for (let i = 0; i < w.parts.length; i++) {
+      const pt: Part = w.parts[i];
+      if (!pt.live || pt.mode !== PartMode.LOOSE) continue;
+      if (Math.hypot(pt.x - z.x, pt.z - z.z) < 2.0) {
+        pt.mode = PartMode.HAULED;
+        pt.by = -1; // `by` stays internal (never sent over network)
+        pt.changed = w.tick;
+        z.haulPart = pt.id;
+        z.changed = w.tick;
+        return true;
+      }
+    }
+    return false;
+  }
+
+  // ---------------------------------------------------------------- horde piles
+
+  private tryJoinPile(z: Zombie, gx: number, gz: number): boolean {
+    for (let i = 0; i < this.walls.length; i++) {
+      const wt = this.walls[i];
+      const dx = z.x - wt.x, dz = z.z - wt.z;
+      const distNormal = dx * wt.nx + dz * wt.nz;
+      if (distNormal < -0.4 || distNormal > 1.8) continue;
+      // Tangent distance along wall segment
+      const tx = -wt.nz, tz = wt.nx;
+      if (Math.abs(dx * tx + dz * tz) > wt.width * 0.5) continue;
+      // Only pile if the target is actually across/behind the wall!
+      const goalSide = (gx - wt.x) * wt.nx + (gz - wt.z) * wt.nz;
+      if (goalSide > 0) continue;
+      return this.feedPile(z, wt);
+    }
+    return false;
+  }
+
+  /** Absorb a runner into a wall's pile (freeing its zombie slot, raising pile height & feed count). */
+  feedPile(z: Zombie, wt: WallTag): boolean {
+    let p = this.piles.find((o) => o.live && o.wallId === wt.id);
+    if (!p) {
+      p = this.piles.find((o) => !o.live);
+      if (!p) return false;
+      p.live = true; p.wallId = wt.id;
+      p.x = wt.x; p.y = wt.y; p.z = wt.z;
+      p.nx = wt.nx; p.nz = wt.nz;
+      p.topY = wt.topY;
+      p.height = 0.5; p.feed = 0; p.baseHp = 180;
+      p.topCd = 1.2;
+      p.seed = (wt.id * 997 + this.w.tick) >>> 0;
+      p.hist.fill(0.5);
+    }
+    if (p.feed >= 60) return false;
+    // Free runner id and add to pile!
+    z.live = false; z.state = ZState.DEAD; z.changed = this.w.tick;
+    p.feed++;
+    p.height = Math.min(MAX_PILE_HEIGHT, p.topY - p.y, 0.45 + p.feed * 0.16);
+    p.changed = this.w.tick;
+    this.totalAbsorbed++;
+    this.w.event(Ev.NOTE, z.id, p.id, Note.WAVE, 1, p.x, p.y, p.z, 0, 0);
+    return true;
+  }
+
+  private tickPiles(histIdx: number): void {
+    for (let i = 0; i < MAX_PILES; i++) {
+      const p = this.piles[i];
+      if (!p.live) continue;
+      p.hist[histIdx] = p.height;
+      // When pile reaches top of wall (or >= 2.2 m), spawn real runners over the top edge!
+      if (p.feed >= 6 && p.height >= Math.min(2.2, p.topY - p.y - 0.3)) {
+        p.topCd -= DT;
+        const rate = Math.max(0.55, 1.8 - p.feed * 0.02);
+        if (p.topCd <= 0) {
+          p.topCd = rate;
+          const sx = p.x - p.nx * 1.2, sz = p.z - p.nz * 1.2;
+          const spawned = this.spawn(sx, p.topY + 0.1, sz, ZKind.RUNNER, Math.atan2(-p.nx, -p.nz));
+          if (spawned) {
+            p.feed = Math.max(1, p.feed - 1);
+            p.height = Math.min(MAX_PILE_HEIGHT, p.topY - p.y, 0.45 + p.feed * 0.16);
+            p.changed = this.w.tick;
+            this.totalFromPiles++;
+          }
+        }
+      }
+    }
+  }
+
+  collapsePile(p: Pile, by: number): void {
+    if (!p.live) return;
+    const survivors = Math.min(5, Math.floor(p.feed * 0.25));
+    const px = p.x + p.nx * 1.4, py = p.y, pz = p.z + p.nz * 1.4;
+    p.live = false; p.height = 0; p.feed = 0; p.changed = this.w.tick;
+    this.w.event(Ev.BROKE, by < 0 ? 255 : by, p.id, 9, 1, px, py + 1, pz, 0, 0);
+    for (let i = 0; i < survivors; i++) {
+      const s = this.spawn(px + (i - 2) * 0.9, py + 0.2, pz + (i % 2) * 0.8, ZKind.RUNNER);
+      if (s) { s.state = ZState.STAGGER; s.staggerT = 1.3; this.totalFromPiles++; }
+    }
+  }
+
+  // ---------------------------------------------------------------- fusing & abominations
+
+  private unlockedFusionKind(): number {
+    // Nests burned slow the abomination clock by 90 s each!
+    const effTime = Math.max(0, this.runSeconds - this.nestsBurned * 90);
+    const l = this.longTrip;
+    if (effTime >= (l ? ABOM_DEFS[ZKind.LANDSLIDE].unlockLongS : ABOM_DEFS[ZKind.LANDSLIDE].unlockShortS)) return ZKind.LANDSLIDE;
+    if (effTime >= (l ? ABOM_DEFS[ZKind.TRAWLER].unlockLongS : ABOM_DEFS[ZKind.TRAWLER].unlockShortS)) return ZKind.TRAWLER;
+    if (effTime >= (l ? ABOM_DEFS[ZKind.YOKE].unlockLongS : ABOM_DEFS[ZKind.YOKE].unlockShortS)) return ZKind.YOKE;
+    return -1;
+  }
+
+  private tryStartFusion(z: Zombie): boolean {
+    const kind = this.unlockedFusionKind();
+    if (kind < 0) return false;
+    // Must be near a kill mark that is >= 8 s old AND have another live runner within 3.5 m!
+    const mark = this.killMarks.find((m) => this.runSeconds - m.t >= 8 && Math.hypot(m.x - z.x, m.z - z.z) < 4.5);
+    if (!mark) return false;
+    const mate = this.list.find((o) => o.live && o !== z && o.kind === ZKind.RUNNER && o.state === ZState.RUN && Math.hypot(o.x - z.x, o.z - z.z) < 3.5);
+    if (!mate) return false;
+    z.state = ZState.FUSE; z.fuseT = 0; z.vx = z.vz = 0; z.changed = this.w.tick;
+    mate.state = ZState.FUSE; mate.fuseT = 0; mate.vx = mate.vz = 0; mate.changed = this.w.tick;
+    this.w.event(Ev.NOTE, z.id, 0, Note.HUNTERS, 2, z.x, z.y + 1, z.z, 0, 0);
+    return true;
+  }
+
+  private completeFusion(z: Zombie): void {
+    const kind = this.unlockedFusionKind();
+    if (kind < 0) { z.state = ZState.RUN; z.fuseT = 0; return; }
+    // Consume nearby fusing runners into the abomination.
+    const x = z.x, y = z.y, zz = z.z, yaw = z.yaw;
+    for (const o of this.list) {
+      if (o.live && o.state === ZState.FUSE && Math.hypot(o.x - x, o.z - zz) < 5) {
+        o.live = false; o.state = ZState.DEAD; o.changed = this.w.tick;
+      }
+    }
+    const abom = this.spawn(x, y, zz, kind, yaw, true);
+    if (abom) this.totalFusions++;
+  }
+
+  // ---------------------------------------------------------------- spawn director
+
+  private tickDirector(refX: number, refZ: number): void {
+    // Cycle: build (35 s) -> peak (22 s) -> breather (18 s).
+    this.phaseT += DT;
+    if (this.phase === 'build' && this.phaseT >= 35) { this.phase = 'peak'; this.phaseT = 0; }
+    else if (this.phase === 'peak' && this.phaseT >= 22) { this.phase = 'breather'; this.phaseT = 0; }
+    else if (this.phase === 'breather' && this.phaseT >= 18) { this.phase = 'build'; this.phaseT = 0; }
+    const base = this.phase === 'peak' ? 0.95 : this.phase === 'build' ? 0.55 : 0.15;
+    this.intensity += (base - this.intensity) * DT * 0.4;
+
+    // Recycle zombies left > 180 m behind or far off.
+    if (this.w.tick % 20 === 0) {
+      for (let i = 0; i < ZOMBIE_SLOTS; i++) {
+        const z = this.list[i];
+        if (!z.live || z.state === ZState.CLING || z.state === ZState.PIN) continue;
+        if (Math.hypot(z.x - refX, z.z - refZ) > 195) { z.live = false; z.state = ZState.DEAD; z.changed = this.w.tick; }
+      }
+    }
+
+    if (this.phase === 'breather') return;
+    this.streamCd -= DT;
+    if (this.streamCd > 0) return;
+    // Stagger 3–5 streams at least 60° apart every 5..12 s!
+    this.streamCd = clamp(12 - this.intensity * 7, 4.5, 12);
+    const bearing = ((this.streamIndex++ * 1.35 + this.rnd() * 0.4) % (Math.PI * 2));
+    const dist = 48 + this.rnd() * 24;
+    const sx = refX + Math.sin(bearing) * dist, sz = refZ + Math.cos(bearing) * dist;
+    const sy = this.groundY(sx, sz, 0);
+    // Scream cue from stream bearing!
+    this.w.event(Ev.NOTE, 255, 0, Note.WAVE, 0, sx, sy + 1.5, sz, bearing, 0);
+    const burst = this.phase === 'peak' ? 6 : 4;
+    for (let i = 0; i < burst; i++) {
+      const kind = i === 0 && this.rnd() < 0.18 ? ZKind.LEAPER : ZKind.RUNNER;
+      this.spawn(sx + (this.rnd() - 0.5) * 8, sy, sz + (this.rnd() - 0.5) * 8, kind, bearing + Math.PI);
+    }
+  }
+
+  // ---------------------------------------------------------------- bullets, lag compensation & blasts
+
+  /** Test one bullet segment against rewound zombie 6-capsule hitboxes and active horde piles. Returns t in 0..1 or 9. */
+  struck(ox: number, oy: number, oz: number, dx: number, dy: number, dz: number, back: number): number {
+    const h = this.hit;
+    h.z = null; h.pile = null; h.t = 9; h.part = 0; h.weak = false; h.baseZone = false;
+    const len = Math.hypot(dx, dy, dz);
+    if (len < 1e-6) return 9;
+    const nx = dx / len, ny = dy / len, nz = dz / len;
+    const histIdx = (((this.w.tick - Math.min(HN - 1, Math.max(0, back))) % HN) + HN) % HN;
+
+    // 1. Query spatial grid buckets along the ray segment (plus 1-cell margin for moving zombies).
+    const minCx = (Math.floor(Math.min(ox, ox + dx)) >> GRID_SHIFT) - 1;
+    const maxCx = (Math.floor(Math.max(ox, ox + dx)) >> GRID_SHIFT) + 1;
+    const minCz = (Math.floor(Math.min(oz, oz + dz)) >> GRID_SHIFT) - 1;
+    const maxCz = (Math.floor(Math.max(oz, oz + dz)) >> GRID_SHIFT) + 1;
+    const spanCells = (maxCx - minCx + 1) * (maxCz - minCz + 1);
+
+    const testZombie = (z: Zombie): void => {
+      const o = histIdx * HF;
+      const zx = back > 0 ? z.hist[o] : z.x;
+      const zy = back > 0 ? z.hist[o + 1] : z.y;
+      const zz = back > 0 ? z.hist[o + 2] : z.z;
+      const zyaw = back > 0 ? z.hist[o + 3] : z.yaw;
+      const zst = back > 0 ? z.hist[o + 4] : z.state;
+      const sc = ABOM_DEFS[z.kind]?.scale ?? 1;
+      const maxD = h.t < 9 ? h.t * len : len;
+
+      // Broadphase sphere check first (fast reject).
+      const cx = zx - ox, cy = zy + 0.95 * sc - oy, cz = zz - oz;
+      const proj = clamp(cx * nx + cy * ny + cz * nz, 0, maxD);
+      const bx = cx - nx * proj, by = cy - ny * proj, bz = cz - nz * proj;
+      const rad = 1.45 * sc;
+      if (bx * bx + by * by + bz * bz > rad * rad) return;
+
+      const sy = Math.sin(zyaw), cyaw = Math.cos(zyaw), rx = cyaw, rz = -sy;
+      const crawl = zst === ZState.CRAWL;
+
+      // Abomination weak point check first!
+      const def = ABOM_DEFS[z.kind];
+      if (def) {
+        const wx = zx + sy * def.weakZ, wy = zy + (z.kind === ZKind.LANDSLIDE && zst === ZState.KNEEL ? def.weakY * 0.65 : def.weakY), wz = zz + cyaw * def.weakZ;
+        const wt = castCapsule(ox, oy, oz, nx, ny, nz, maxD, wx, wy - 0.1, wz, wx, wy + 0.1, wz, def.weakR);
+        if (wt < maxD) { h.z = z; h.t = wt / len; h.part = LimbBit.TORSO; h.weak = true; return; }
+        // Landslide knee knots drop it to kneeling!
+        if (z.kind === ZKind.LANDSLIDE && zst !== ZState.KNEEL) {
+          for (const side of [-1, 1]) {
+            const kt = castCapsule(ox, oy, oz, nx, ny, nz, maxD, zx + rx * side * 0.55, zy + 0.6, zz + rz * side * 0.55, zx + rx * side * 0.55, zy + 1.0, zz + rz * side * 0.55, 0.36);
+            if (kt < maxD) { h.z = z; h.t = kt / len; h.part = side < 0 ? LimbBit.LEG_L : LimbBit.LEG_R; h.weak = true; return; }
+          }
+        }
+      }
+
+      // 6-capsule hitbox (HEAD, TORSO, ARM_L, ARM_R, LEG_L, LEG_R).
+      const tryCap = (bit: number, ax: number, ay: number, az: number, ex: number, ey: number, ez: number, r: number): void => {
+        if (!(z.mask & bit)) return;
+        const t = castCapsule(ox, oy, oz, nx, ny, nz, h.t < 9 ? h.t * len : len, ax, ay, az, ex, ey, ez, r * sc);
+        if (t < (h.t < 9 ? h.t * len : len)) { h.z = z; h.t = t / len; h.part = bit; h.weak = false; }
+      };
+      if (crawl) {
+        tryCap(LimbBit.HEAD, zx + sy * 0.65, zy + 0.35, zz + cyaw * 0.65, zx + sy * 0.85, zy + 0.38, zz + cyaw * 0.85, 0.22);
+        tryCap(LimbBit.TORSO, zx - sy * 0.2, zy + 0.28, zz - cyaw * 0.2, zx + sy * 0.5, zy + 0.32, zz + cyaw * 0.5, 0.28);
+      } else {
+        // Head (slightly forward in lope)
+        tryCap(LimbBit.HEAD, zx + sy * 0.14, zy + 1.54 * sc, zz + cyaw * 0.14, zx + sy * 0.16, zy + 1.82 * sc, zz + cyaw * 0.16, 0.22);
+        // Torso
+        tryCap(LimbBit.TORSO, zx, zy + 0.88 * sc, zz, zx + sy * 0.1, zy + 1.46 * sc, zz + cyaw * 0.1, 0.27);
+        // Arms
+        tryCap(LimbBit.ARM_L, zx - rx * 0.34 * sc, zy + 1.38 * sc, zz - rz * 0.34 * sc, zx - rx * 0.42 * sc + sy * 0.35 * sc, zy + 0.9 * sc, zz - rz * 0.42 * sc + cyaw * 0.35 * sc, 0.14);
+        tryCap(LimbBit.ARM_R, zx + rx * 0.34 * sc, zy + 1.38 * sc, zz + rz * 0.34 * sc, zx + rx * 0.42 * sc + sy * 0.35 * sc, zy + 0.9 * sc, zz + rz * 0.42 * sc + cyaw * 0.35 * sc, 0.14);
+        // Legs
+        tryCap(LimbBit.LEG_L, zx - rx * 0.18 * sc, zy + 0.12 * sc, zz - rz * 0.18 * sc, zx - rx * 0.18 * sc, zy + 0.86 * sc, zz - rz * 0.18 * sc, 0.16);
+        tryCap(LimbBit.LEG_R, zx + rx * 0.18 * sc, zy + 0.12 * sc, zz + rz * 0.18 * sc, zx + rx * 0.18 * sc, zy + 0.86 * sc, zz + rz * 0.18 * sc, 0.16);
+      }
+    };
+
+    if (back === 0 && spanCells <= 25) {
+      for (let cx = minCx; cx <= maxCx; cx++) for (let cz = minCz; cz <= maxCz; cz++) {
+        const b = this.hashCell(cx, cz), bLen = this.bucketLen[b], arr = this.buckets[b];
+        for (let k = 0; k < bLen; k++) testZombie(this.list[arr[k]]);
+      }
+    } else {
+      for (let i = 0; i < ZOMBIE_SLOTS; i++) if (this.list[i].live) testZombie(this.list[i]);
+    }
+
+    // 2. Test active horde piles (sloped box, rewound height).
+    for (let i = 0; i < MAX_PILES; i++) {
+      const p = this.piles[i];
+      if (!p.live) continue;
+      const ph = back > 0 ? p.hist[histIdx] : p.height;
+      const maxD = h.t < 9 ? h.t * len : len;
+      const pt = castCapsule(ox, oy, oz, nx, ny, nz, maxD, p.x + p.nx * 1.2, p.y + 0.5, p.z + p.nz * 1.2, p.x + p.nx * 0.3, p.y + ph, p.z + p.nz * 0.3, 1.5);
+      if (pt < maxD) {
+        h.z = null; h.pile = p; h.t = pt / len; h.part = 0; h.weak = false;
+        h.baseZone = (oy + ny * pt) < p.y + 1.35;
+      }
+    }
+    return h.t;
+  }
+
+  /** Apply bullet damage to the hit zombie or pile recorded by `struck()`. */
+  takeHit(damage: number, by: number): void {
+    const h = this.hit;
+    if (h.pile) {
+      if (h.baseZone) {
+        h.pile.baseHp -= damage;
+        if (h.pile.baseHp <= 0) this.collapsePile(h.pile, by);
+      }
+      return;
+    }
+    if (h.z && h.z.live) this.hurtZombie(h.z, damage, h.part, by, h.weak);
+  }
+
+  hurtZombie(z: Zombie, damage: number, part: number, by: number, weak: boolean): void {
+    if (!z.live) return;
+    // Shooting a fusing runner interrupts fusion!
+    if (z.state === ZState.FUSE) { z.state = ZState.RUN; z.fuseT = 0; }
+
+    // Abomination weak point mechanics.
+    if (weak && z.kind >= ZKind.YOKE) {
+      if (z.kind === ZKind.YOKE) {
+        z.weakHp -= damage * 1.5;
+        if (z.weakHp <= 0) {
+          // Burst Yoke's fusion knot -> splits into 2 hurt runners!
+          const x = z.x, y = z.y, zz = z.z, yaw = z.yaw;
+          this.killZombie(z, by);
+          for (const side of [-0.7, 0.7]) {
+            const r = this.spawn(x + side, y, zz, ZKind.RUNNER, yaw, true);
+            if (r) { r.hp = 35; r.state = ZState.STAGGER; r.staggerT = 0.8; }
+          }
+          return;
+        }
+      } else if (z.kind === ZKind.LANDSLIDE && (part === LimbBit.LEG_L || part === LimbBit.LEG_R)) {
+        z.joints &= ~(part === LimbBit.LEG_L ? 1 : 2);
+        z.state = ZState.KNEEL; z.staggerT = 5.5; z.changed = this.w.tick;
+        return;
+      } else if (z.kind === ZKind.LANDSLIDE && z.state === ZState.KNEEL) {
+        damage *= 3.0; // Exposed heart behind ribs!
+      } else if (z.kind === ZKind.TRAWLER) {
+        z.weakHp -= damage * 1.6;
+        if (z.weakHp <= 0) damage *= 2.5;
+      }
+    }
+
+    // Runner/Leaper damage rules: headshot kills, 3–4 rifle torso hits kill, lost legs -> crawl.
+    if (z.kind <= ZKind.LEAPER) {
+      if (part === LimbBit.HEAD) { z.mask &= ~LimbBit.HEAD; this.killZombie(z, by); return; }
+      if (part >= LimbBit.ARM_L && part <= LimbBit.LEG_R && damage >= 22) {
+        z.mask &= ~part;
+        if (!this.hasLegs(z) && z.state !== ZState.PIN && z.state !== ZState.CLING) z.state = ZState.CRAWL;
+        z.changed = this.w.tick;
+      }
+      z.hp -= damage;
+      if (z.hp <= 0) this.killZombie(z, by);
+    } else {
+      // Trawler shoulder crippling
+      if (z.kind === ZKind.TRAWLER && (part === LimbBit.ARM_L || part === LimbBit.ARM_R || part === LimbBit.LEG_L || part === LimbBit.LEG_R) && damage >= 25) {
+        const bit = part === LimbBit.ARM_L ? 1 : part === LimbBit.ARM_R ? 2 : part === LimbBit.LEG_L ? 4 : 8;
+        z.joints &= ~bit;
+      }
+      z.hp -= damage;
+      if (z.hp <= 0) this.killZombie(z, by);
+    }
+  }
+
+  private killZombie(z: Zombie, by: number): void {
+    if (!z.live) return;
+    if (z.haulPart >= 0 && this.w.parts[z.haulPart]?.live) {
+      this.w.parts[z.haulPart].mode = PartMode.LOOSE;
+      this.w.parts[z.haulPart].changed = this.w.tick;
+    }
+    z.live = false; z.state = ZState.DEAD; z.pinTarget = -1; z.clingTruck = -1; z.haulHead = -1; z.haulPart = -1;
+    z.changed = this.w.tick;
+    this.totalKilled++;
+    if (this.killMarks.length < 24) this.killMarks.push({ x: z.x, z: z.z, t: this.runSeconds });
+    void by;
+  }
+
+  /** Explosive blast against nearby zombies and horde piles. */
+  blast(x: number, y: number, zPos: number, radius: number, damage: number, by: number): void {
+    for (let i = 0; i < MAX_PILES; i++) {
+      const p = this.piles[i];
+      if (p.live && Math.hypot(p.x - x, p.z - zPos) < radius + 2.2) {
+        p.baseHp -= damage * 2;
+        if (p.baseHp <= 0) this.collapsePile(p, by);
+      }
+    }
+    for (let i = 0; i < ZOMBIE_SLOTS; i++) {
+      const z = this.list[i];
+      if (!z.live) continue;
+      const d = Math.hypot(z.x - x, z.y + 0.9 - y, z.z - zPos);
+      if (d < radius) this.hurtZombie(z, damage * (1 - d / radius), LimbBit.TORSO, by, false);
+    }
+  }
+
+  private nearestFriendly(x: number, z: number): Player | null {
+    let best: Player | null = null, bestD = Infinity;
+    for (const p of this.w.players) {
+      if (p.team !== 0 || !p.s.alive || p.s.move === Move.SEAT) continue;
+      const d = Math.hypot(p.s.x - x, p.s.z - z);
+      if (d < bestD) { bestD = d; best = p; }
+    }
+    return best;
+  }
+
+  private nearestFriendlyTruck(x: number, z: number): Vehicle | null {
+    let best: Vehicle | null = null, bestD = Infinity;
+    for (const v of this.w.fleet.list) {
+      if (!v.live || v.s[T.DEAD] || v.kind >= 4) continue;
+      const d = Math.hypot(v.s[T.X] - x, v.s[T.Z] - z);
+      if (d < bestD) { bestD = d; best = v; }
+    }
+    return best;
+  }
+}

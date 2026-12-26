@@ -21,7 +21,7 @@ npm run test:server # rooms with real sockets and six players, about 50 s
 
 Playing with friends on your own computer: `npm run build`, then `npm run serve`, then open http://localhost:2567 in two tabs. `npm run dev` is enough for single player. Run `npm run serve` in a second terminal as well and the room buttons appear there too.
 
-Address options: `?mode=open`, `?mode=range`, `?mode=yard`, `?mode=sandbox` or `?mode=skirmish` skips the menu; `?mode=open&road=7&trucks=2&trip=long` launches Open Road with seed 7, two forced trucks, and the 30 km Long trip; `&wave=5` starts a skirmish at a later wave; `?net=100,5` fakes 100 ms round trip and 5% loss; `?bots=8` is the load test. `window.__DW__` holds the test hooks (`client/src/debug.ts`).
+Address options: `?mode=open`, `?mode=range`, `?mode=yard`, `?mode=sandbox` or `?mode=skirmish` skips the menu; `?mode=open&road=7&trucks=2&trip=long` launches Open Road with seed 7, two forced trucks, and the 30 km Long trip; add `&dead=1` for **Dead Road** (zombies, horde piles, set pieces & abominations); `&wave=5` starts a skirmish at a later wave; `?net=100,5` fakes 100 ms round trip and 5% loss; `?bots=8` is the load test. `window.__DW__` holds the test hooks (`client/src/debug.ts`).
 
 `tools/sculta/` rebuilds the grapple and gun models with `sculta-3d` (build-time only, GPL). Normal builds do not need it: `node tools/sculta/grapple.mjs`, `node tools/sculta/guns/build.mjs` (about 3 s).
 

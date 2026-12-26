@@ -72,6 +72,8 @@ const makeState = () => ({
   charge: MAGNET.charge, chargeWait: 0, magHeld: -1, recalling: 0,
   // Decided by the server only.
   alive: 1, respawnT: 0,
+  /** Slice 9: zombies pinning this body (0..3), struggle bar (0..1), post-release grace (s), limb-sacrifice hold (0..1). */
+  pinned: 0, struggle: 0, pinGrace: 0, sacHold: 0,
   // Unsigned integers, kept last (see STATE_U32).
   prev: 0, rng: 1, mask: FULL_BODY_MASK,
   /** Two bits per part in LimbBit order: 0 fine, 1 damaged, 2 leaking, 3 destroyed. */
@@ -114,7 +116,7 @@ export function copyState(to: PlayerState, from: PlayerState): void {
   to.heat1 = from.heat1; to.heat2 = from.heat2; to.hot = from.hot; to.jam = from.jam; to.armHurt = from.armHurt; to.legHurt = from.legHurt; to.torsoHurt = from.torsoHurt;
   to.fluid = from.fluid; to.power = from.power; to.cover = from.cover; to.peek = from.peek; to.lean = from.lean;
   to.cnx = from.cnx; to.cnz = from.cnz; to.cside = from.cside; to.csh = from.csh; to.cup = from.cup; to.cgx = from.cgx; to.cgz = from.cgz; to.cgt = from.cgt; to.scd = from.scd; to.load = from.load; to.useT = from.useT; to.charge = from.charge;
-  to.chargeWait = from.chargeWait; to.magHeld = from.magHeld; to.recalling = from.recalling; to.alive = from.alive; to.respawnT = from.respawnT; to.prev = from.prev; to.rng = from.rng;
+  to.chargeWait = from.chargeWait; to.magHeld = from.magHeld; to.recalling = from.recalling; to.alive = from.alive; to.respawnT = from.respawnT; to.pinned = from.pinned; to.struggle = from.struggle; to.pinGrace = from.pinGrace; to.sacHold = from.sacHold; to.prev = from.prev; to.rng = from.rng;
   to.mask = from.mask; to.parts = from.parts; to.gear = from.gear; to.on = from.on; to.offer = from.offer; to.seat = from.seat; to.foreign = from.foreign; to.from0 = from.from0; to.from1 = from.from1;
 }
 /** Round to what the wire carries, so a replay from a received state matches the server bit for bit. */
@@ -136,7 +138,7 @@ export function roundState(s: PlayerState): void {
   s.heat1 = f(s.heat1); s.heat2 = f(s.heat2); s.hot = f(s.hot); s.jam = f(s.jam); s.armHurt = f(s.armHurt); s.legHurt = f(s.legHurt); s.torsoHurt = f(s.torsoHurt);
   s.fluid = f(s.fluid); s.power = f(s.power); s.cover = f(s.cover); s.peek = f(s.peek); s.lean = f(s.lean);
   s.cnx = f(s.cnx); s.cnz = f(s.cnz); s.cside = f(s.cside); s.csh = f(s.csh); s.cup = f(s.cup); s.cgx = f(s.cgx); s.cgz = f(s.cgz); s.cgt = f(s.cgt); s.scd = f(s.scd); s.load = f(s.load); s.useT = f(s.useT); s.charge = f(s.charge);
-  s.chargeWait = f(s.chargeWait); s.magHeld = f(s.magHeld); s.recalling = f(s.recalling); s.alive = f(s.alive); s.respawnT = f(s.respawnT);
+  s.chargeWait = f(s.chargeWait); s.magHeld = f(s.magHeld); s.recalling = f(s.recalling); s.alive = f(s.alive); s.respawnT = f(s.respawnT); s.pinned = f(s.pinned); s.struggle = f(s.struggle); s.pinGrace = f(s.pinGrace); s.sacHold = f(s.sacHold);
 }
 
 export interface Rules { shoot: boolean; hurt: boolean; jams: boolean; heat: boolean }
@@ -264,6 +266,21 @@ function move(s: PlayerState, c: Cmd, env: PlayerEnv): void {
   if (s.move === Move.CARRIED) { roundState(s); return; }
   if (s.move === Move.HEAD) { rollHead(s, c, pressed, env); return; }
   if (s.move === Move.SEAT) { sit(s, c, pressed, env); return; }
+  if (s.pinGrace > 0) s.pinGrace = Math.max(0, s.pinGrace - DT);
+  if (s.pinned > 0) {
+    // Pinned by zombies: skip movement & jumping; JUMP rising edges fill struggle, holding F (KICK) sacrifices an arm.
+    s.vx = s.vy = s.vz = 0;
+    s.rope = Rope.IDLE; s.cover = s.peek = s.lean = s.cgt = 0;
+    const gain = s.pinned <= 1 ? 0.28 : s.pinned === 2 ? 0.14 : 0.04;
+    const decay = 0.08 * s.pinned * DT;
+    if (pressed & Btn.JUMP) s.struggle = Math.min(1, s.struggle + gain);
+    else s.struggle = Math.max(0, s.struggle - decay);
+    if ((c.buttons & (Btn.MAGNET | Btn.KICK)) && (s.mask & (LimbBit.ARM_L | LimbBit.ARM_R))) s.sacHold = Math.min(1, s.sacHold + DT / 0.55);
+    else s.sacHold = 0;
+    roundState(s);
+    return;
+  }
+  s.struggle = 0; s.sacHold = 0;
   bleed(s, env);
   drain(s, env);
   // The head is off scouting: the body stands and waits, and can only call it back.

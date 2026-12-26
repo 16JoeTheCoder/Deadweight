@@ -60,7 +60,7 @@ export const UNLOCKS: Record<string, { text: string; from: string }> = {
 export function newRun(seed: number, unlocks: readonly string[], many = CREW): RunState {
   const has = (u: string) => unlocks.includes(u);
   return {
-    version: 3, seed, route: makeRoute(seed), node: -1, done: [], heat: 0, scrap: has('scrap') ? 30 : 10, fuel: 2, parts: [], upgrades: has('optics') ? [Upgrade.OPTICS] : [], chassis: has('scout') ? ['standard', 'scout'] : ['standard'],
+    version: 4, seed, route: makeRoute(seed), node: -1, done: [], heat: 0, scrap: has('scrap') ? 30 : 10, fuel: 2, parts: [], upgrades: has('optics') ? [Upgrade.OPTICS] : [], chassis: has('scout') ? ['standard', 'scout'] : ['standard'],
     crew: NAMES.slice(0, many).map((_, i) => body(i, i === 1 ? 'heavy' : i === 4 ? 'scout' : 'standard')), contract: null,
     stats: { kills: 0, limbsLost: 0, limbsLent: 0, headsCarried: 0, spotted: 0, legs: 0, dronesDown: 0, seconds: 0 }, nicknames: {}, phase: 'truck', won: false,
   };
@@ -238,18 +238,24 @@ function cleanOpen(o: unknown): OpenCheckpoint | undefined {
   if (!Array.isArray(c.trucks) || c.trucks.length < 1 || c.trucks.length > 2) return undefined;
   const trucks = c.trucks.map(cleanTruck);
   if (trucks.some((t) => !t)) return undefined;
-  return { length: c.length, distance: c.distance, chunk: Math.floor(c.chunk), stop: Math.floor(c.stop), scrap: c.scrap, heat: c.heat, seconds: c.seconds, trucks: trucks as SavedTruck[] };
+  const out: OpenCheckpoint = { length: c.length, distance: c.distance, chunk: Math.floor(c.chunk), stop: Math.floor(c.stop), scrap: c.scrap, heat: c.heat, seconds: c.seconds, trucks: trucks as SavedTruck[] };
+  if (c.mode === 'open' || c.mode === 'dead') out.mode = c.mode;
+  if (Array.isArray(c.setPiecesUsed) && c.setPiecesUsed.length <= 16 && c.setPiecesUsed.every((n) => num(n, 0, 64) && Number.isInteger(n))) out.setPiecesUsed = [...c.setPiecesUsed];
+  if (num(c.truckUpgrades, 0, 0xffff) && Number.isInteger(c.truckUpgrades)) out.truckUpgrades = c.truckUpgrades;
+  if (num(c.nestsBurned, 0, 200) && Number.isInteger(c.nestsBurned)) out.nestsBurned = c.nestsBurned;
+  return out;
 }
-/** Null when it is not ours, damaged or from another version. Migrates versions 1 and 2 to version 3. */
+/** Null when it is not ours, damaged or from another version. Migrates versions 1, 2 and 3 to version 4. */
 export function load(text: string): RunState | null {
   try {
     const raw = JSON.parse(text) as Record<string, unknown>, r = raw as unknown as RunState, list = (v: unknown, ok: (x: never) => boolean): boolean => Array.isArray(v) && v.length < 300 && (v as never[]).every(ok);
     const kind = (x: unknown) => x === 'standard' || x === 'heavy' || x === 'scout';
     // Version 1 had no looks: everybody gets the one their name gives.
     if (raw?.version === 1) { raw.version = 2; if (Array.isArray(r.crew)) for (const c of r.crew) c.look = lookFor(String(c.name)); }
-    // Version 2 had no Open Road checkpoint: bump cleanly to version 3.
+    // Version 2 had no Open Road checkpoint; Version 3 had no Dead Road set-piece fields.
     if (raw?.version === 2) raw.version = 3;
-    if (raw?.version !== 3 || !num(r.seed, 0, 0xffffffff) || !num(r.heat, 0, 100) || !num(r.scrap, 0, 1e6) || !num(r.fuel, 0, 9)) return null;
+    if (raw?.version === 3) raw.version = 4;
+    if (raw?.version !== 4 || !num(r.seed, 0, 0xffffffff) || !num(r.heat, 0, 100) || !num(r.scrap, 0, 1e6) || !num(r.fuel, 0, 9)) return null;
     const route = makeRoute(r.seed), node = (n: unknown) => num(n, 0, route.length - 1) && Number.isInteger(n);
     if (!(r.node === -1 || node(r.node)) || !list(r.done, node) || !list(r.parts, (n) => num(n, 0, PARTS.length - 1) && Number.isInteger(n)) || !list(r.upgrades, (n) => n === 1 || n === 2 || n === 4) || !list(r.chassis, kind)) return null;
     if (!Array.isArray(r.crew) || r.crew.length < CREW || r.crew.length > MOST || !r.crew.every((c, i) => c.slot === i && kind(c.chassis) && num(c.mask, 0, FULL_BODY_MASK) && [c.mask, c.parts, c.gear].every(Number.isInteger) && num(c.parts, 0, 0xffffff) && num(c.power, 0, 100) && num(c.gear, 0, 7) && isLook(c.look) && ['body', 'head', 'lost'].includes(c.state) && Array.isArray(c.limbs) && c.limbs.length === 4 && c.limbs.every((o) => num(o, 0, r.crew.length - 1) && Number.isInteger(o)))) return null;

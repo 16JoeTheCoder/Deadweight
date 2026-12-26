@@ -264,7 +264,8 @@ export class Fleet implements TruckEnv {
     }
   }
   /** Remember the mark. Near ones become one; the faintest makes room. */
-  private dent(v: Vehicle, x: number, y: number, z: number, nx: number, ny: number, nz: number, energy: number): void {
+  /** Record a dent on the vehicle (authoritative on server, synced once in order). */
+  dent(v: Vehicle, x: number, y: number, z: number, nx: number, ny: number, nz: number, energy: number): void {
     const e = energy / 1000, { dents } = v, at = v.changed = this.w.tick;
     for (const d of dents) if (Math.hypot(d.x - x, d.y - y, d.z - z) < 0.45 && d.nx * nx + d.ny * ny + d.nz * nz > 0.6) {
       const k = e / (d.e + e);
