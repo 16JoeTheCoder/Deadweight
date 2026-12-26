@@ -2,23 +2,23 @@
 
 **AI agents: read this, do not edit or delete it.** Only Josef changes it (or asks a planning chat to). Day-to-day state goes in `log.md`, build choices in `decision.md`.
 
-Last updated: 25 Dec 2026 (evening: Slices 4 to 6 restructured).
+Last updated: 26 Dec 2026 (after Josef's first playtest: Slices 7 and 8 rewritten).
 
-**Reading order for agents:** where sections disagree, the later section wins. "Latest agreements" and "Plan from 25 Dec evening" at the bottom override sections 1 to 8. Do not read `HANDOFF.md`, `PLAN.md`, `SLICE-2-PROMPT.md` or `SLICE-3-PROMPT.md`: they are history.
+**Reading order for agents:** where sections disagree, the later section wins. "Plan from 26 Dec" at the bottom overrides everything above it, including "Plan from 25 Dec evening". Do not read `HANDOFF.md`, `PLAN.md`, the Slice 2 to 6 prompts or `SLICE-7-8-IDEAS.md`: they are history.
 
 ## 1. What the game is
 - A grounded modern military shooter in the browser. The players are slim combat robots in grounded SEAL kit in a fictional desert country (later also a ruined, fictional European-style country), against generic human militia. Usually outnumbered.
 - No real groups, flags, religious symbols, scripture or caricature. Grounded military robotics only: no neon, lasers as weapons, flight or magic.
 - Signature mechanic, keep it: limbs and armour come apart and pull back magnetically. Core rule: your body is your arsenal; every part you deploy is one your body no longer has.
 - Gore: humans bleed and are dismembered; robots spark and leak dark fluid. Gore toggle stays. Combat only: no civilians, no torture.
-- Fast parkour movement, AOT-like grapple, real gunfeel.
-- Co-op for up to 5 players later (Slice 6). Heavily optimized.
+- Fast parkour movement, a grapple with real swing physics and a cooldown, real gunfeel.
+- Co-op for up to 6 in rooms on Josef's server. Heavily optimized.
 - Budget: free assets only. No paid packs.
 
 ## 2. Why this process exists
 Vibecoded 3D games kept turning out badly. So: judge by how it plays, not by whether it compiles; an agent's own tests passing does not mean it is good. From Slice 4 on Josef does not play between stages: a Haiku 5.5 verifier agent plays the build in a real Chromium on Josef's machine (real GPU, real mouse and keyboard) and reports, and the lead fixes what it finds before moving on. Josef plays the tagged stages when he has time.
 
-## 3. State on 25 Dec 2026 (evening)
+## 3. State on 25 Dec 2026 (evening; superseded, see "Plan from 26 Dec")
 - `main` holds Slice 3 parts A1, A2 and A3: third-person aim, start menu and settings with rebinding, Grapple Yard, Sandbox, fast grapple with spears and tearing, recoil, heat, jams, staged reloads, high-ready run, gunsmith bench. 54 Node tests pass.
 - Slice 3 part B (cover, navigation, senses, part damage, smart AI, squad, command wheel, skirmish) was never built. It is now the first half of Slice 4.
 - Health still exists (`COMBAT.health`); the only enemy brain is the load-test bot in `shared/world.ts`.
@@ -162,7 +162,41 @@ Two-tab play (the worker host arrives in Slice 4); lobby and join by code; WebRT
 - A lent arm carrying its owner's gun: guns live in loadouts; only paint travels.
 - Chassis from enemy mech parts: wait until mechs exist.
 
+## Plan from 26 Dec (agreed with Josef after his first playtest; overrides anything above)
+
+### State
+`main` holds Slices 4 to 6 (pull requests 5, 6 and 7): part damage, smart AI and squads, the body-is-your-arsenal features, generated legs with Long Way Home, Extraction and Holdout, and rooms of up to 6 on Josef's own server (Tencent Lighthouse, WebSocket) instead of browser-to-browser WebRTC. 149 Node tests and 6 server tests pass. Nothing has been played on a real internet line yet.
+
+### Agreed from the playtest
+- **Cover** is GTA-style on `T`: snap onto any wall angle, run to cover, slide along it, lean at edges, pop out, vault, with animations; the AI uses the same rule.
+- **Fewer keys:** about 14 keys besides movement; the turret, head throw, light and gestures move into a hold-`Q` body wheel; the camera moves to the middle mouse button.
+- **Grapple** has real pendulum physics under full gravity, roughly half the old speed, and a cooldown. This replaces the AOT-like feel agreed earlier.
+- **Humans are ordinary insurgents:** a rifle headshot kills, two or three torso hits kill, hits flinch and shove them, deaths are ragdolls, more blood. Enemies aim mostly at robot bodies and limbs, rarely the head, so robots come apart piece by piece.
+- **Order wheel:** six orders (Go, Hold, Follow, Attack, Cover, Fetch) that adapt to the situation.
+- **The planted arm** unfolds into a scaffold turret, and returning parts fly back with an animation.
+- **The squad screen** in the truck is 3D, with damaged parts shown red, and robots repair each other there.
+- **Home screen:** each robot has its own idle and small gags; no two the same.
+- **Every robot looks different:** paint, faceplate, kit, decals and wear from the crew name, the same for every player and every run; no red or orange paint.
+- **Open Road is the main mode** (Slice 8): two pickup technicals with a mounted gun, an old map, towns, raiders, car fights; short trip about 30 minutes, long about 60; if one truck is lost everyone rides the other. Josef agreed the cuts: the world is a road corridor streamed in chunks, not infinite; distances fit the time (about 15 and 30 km); robots ride in seats, never standing on the moving bed; the truck is generic, with no brand marks.
+- **The existing maps stay as levels;** Long Way Home, Extraction, Holdout and Skirmish remain.
+
+### Map quality bars (no low-poly mess)
+- Real surfaces: CC0 textures (Poly Haven, ambientCG) for plaster, concrete, sand, rust and wood, about 12 sets at 1K as KTX2, mapped from three sides so boxes need no UVs; 512 on Low. Licence notes kept with the assets.
+- No bare box edges: bevels or worn highlights everywhere, and walls show thickness at openings (window reveals, door frames, sills).
+- At least five kit pieces per building (AC units, water tanks, pipes, dishes, awnings, rebar, shutters, cables between buildings) plus roof clutter.
+- Ground is never a flat plane: tyre tracks, ripples, rubble, kerbs, instanced scrub and palms, decals for stains and cracks.
+- No identical building within 150 m; one landmark per town (water tower, radio mast, broken bridge, crane, billboard frame).
+- Light, fog and colour grading per place and time of day, with ambient occlusion; at dusk and night, lamps, fires and headlights.
+- Hills and skylines far out as cheap stand-ins, so the world never ends in a void.
+- Checked on a fixed screenshot set (8 shots per kind of place at day, dusk, night and dust): any bare untextured box, flat ground plane or empty horizon fails.
+- Budgets still hold; download raised to 40 MB for textures.
+
+### Slices
+- **Slice 7: feel, pictures, speed** (`SLICE-7-PROMPT.md`): safe for friends (version check, rooms survive a restart, `PLAYTEST.md`, network numbers, laptop benchmark, screenshot path), then the rules above with tests, then the pictures and quality bars, then speed and minds.
+- **Slice 8: the open road** (`SLICE-8-PROMPT.md`): a moving local frame, streamed chunks, vehicles and seats in the simulation, the truck, the road and its towns and stops, car fights, balance.
+- Later, not agreed: the old Slice 7 and 8 ideas (crew history, road of the day, human hunters, controller, look back, traders) stay in `SLICE-7-8-IDEAS.md` until Josef picks one.
+
 ## 9. Starting a new chat
 Planning chat, paste: "Read DONT-TOUCH.md, log.md and decision.md in my Deadweight folder. Here is what I think of the last slice: ... Plan the next pass. Don't build until I say."
 
-Build session (Opus 5.6 or Sonnet 5.6, Medium), paste: "Read DONT-TOUCH.md, then SLICE-4-PROMPT.md (or the next unbuilt slice) in my Deadweight folder and build it."
+Build session (Opus 5.6 or Sonnet 5.6, Medium), paste: "Read DONT-TOUCH.md, then SLICE-7-PROMPT.md (or the next unbuilt slice) in my Deadweight folder and build it."

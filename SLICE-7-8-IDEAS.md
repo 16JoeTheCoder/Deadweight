@@ -1,3 +1,5 @@
+> **History (26 Dec 2026):** the Slice 7 and 8 prompts were rewritten after Josef's playtest. Ideas here are backlog only; build one only if Josef picks it.
+
 # Ideas for slices 7 and 8
 
 What was picked is in `SLICE-7-PROMPT.md` and `SLICE-8-PROMPT.md`. This is the list behind it, with the reasons.
