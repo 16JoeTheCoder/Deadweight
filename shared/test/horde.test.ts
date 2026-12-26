@@ -242,3 +242,25 @@ test('Slice 9 budgets: 6 players, 2 trucks, 60 active zombies + pile + chunk str
   const seen = client.zombies.filter((z) => z.present).length;
   assert.ok(seen + h.totalKilled >= 50, `client received swarm: ${seen} live + ${h.totalKilled} killed by crew bots`);
 });
+
+test('a moving truck kills what its front runs into, not what runs beside or behind it; walls stop the dead', () => {
+  const m = new Match({ mode: 'open', rttMs: 0, lossPct: 0, bots: 0, rules: { hurt: false }, tuning: {}, open: { seed: 7, trucks: 1, length: 'short', trip: false, dead: true } } as never);
+  const w = m.world, v = w.fleet.list[0], h = w.horde!; h.directorOn = false;
+  const at = (right: number, ahead: number): boolean => {
+    h.clear(); v.s[T.VX] = v.axes[6] * 16; v.s[T.VZ] = v.axes[8] * 16;
+    const x = v.s[T.X] + v.axes[0] * right + v.axes[6] * ahead, z = v.s[T.Z] + v.axes[2] * right + v.axes[8] * ahead;
+    h.spawn(x, v.s[T.Y], z, ZKind.RUNNER); h.tick(); const q = h.list.find((n) => n.changed === w.tick || n.live)!;
+    return !h.list.some((n) => n.live && n.hp > 0) || !q;
+  };
+  for (let i = 0; i < 30; i++) m.tick();
+  assert.equal(at(0, 3), true, 'in front: hit'); assert.equal(at(2.6, 0), false, 'beside: not'); assert.equal(at(0, -3.4), false, 'behind: not');
+
+  const yard = new World(COMPOUND), g = yard.horde = new Horde(yard, 5); g.directorOn = false;
+  // Some wall in the yard with open ground on both sides: run straight at it from 4 m.
+  const b = COMPOUND.brushes.find((q) => q.max[1] - q.min[1] > 2.4 && q.min[1] < 0.3 && q.max[0] - q.min[0] > 6 && q.max[2] - q.min[2] < 1)!;
+  assert.ok(b, 'a wall to test against');
+  const x = (b.min[0] + b.max[0]) / 2; g.walls = [];
+  yard.add(0, { x, y: 0, z: b.max[2] + 5, yaw: 0 });
+  const z = g.spawn(x, 0, b.min[2] - 4, ZKind.RUNNER, 0)!;
+  for (let i = 0; i < 90; i++) { yard.step(); assert.ok(!(z.z > b.min[2] && z.z < b.max[2] && z.x > b.min[0] && z.x < b.max[0]), 'inside the wall'); }
+});

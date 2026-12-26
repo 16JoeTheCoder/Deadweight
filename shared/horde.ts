@@ -4,6 +4,7 @@
 // data-driven abomination fusing (Yoke, Trawler, Landslide). 60 Hz, seeded, deterministic, zero per-tick allocations.
 import { isHead } from './arsenal.ts';
 import type { Brush, Collider } from './collide.ts';
+import { newTrace } from './collide.ts';
 import { Btn, Ev, LimbBit, Move, Note, PartMode, bitIndex, onFoot } from './contracts.ts';
 import { clamp, nextSeed, rand, segSeg, wrapAngle } from './math.ts';
 import { DT } from './tuning.ts';
@@ -721,15 +722,22 @@ export class Horde {
     if (targetTruck && dTruck < dPlayer + 6) {
       gx = targetTruck.s[T.X]; gz = targetTruck.s[T.Z];
       // Truck interaction: runners hit by moving truck take fatal/heavy damage; slow/close runners cling!
+      const ts = targetTruck.s, tv = Math.hypot(ts[T.VX], ts[T.VZ]);
+      // Run to where it will be, not to where it is.
+      if (tv > 3 && dTruck > 7) { const lead = Math.min(3, dTruck / (tv + 6)); gx += ts[T.VX] * lead; gz += ts[T.VZ] * lead; }
       if (dTruck < 3.2 * TRUCK_SCALE) {
-        const sp = Math.abs(speedOf(targetTruck.s));
+        const a = targetTruck.axes, ox = z.x - ts[T.X], oz = z.z - ts[T.Z], sp = Math.abs(speedOf(ts));
+        // Along and across the truck: only what its moving end runs into is hit; from the sides they jump on.
+        const along = (ox * a[6] + oz * a[8]) * (speedOf(ts) < 0 ? -1 : 1), across = Math.abs(ox * a[0] + oz * a[2]);
+        const struck = sp > 6.5 && across < 1.05 * TRUCK_SCALE && along > 1.2 * TRUCK_SCALE && along < 2.75 * TRUCK_SCALE + sp * DT;
         if (z.kind <= ZKind.LEAPER) {
-          if (sp > 6.5) {
-            // Runners NEVER push the truck: hit runner dies with a cosmetic bump!
+          if (struck) {
+            // They never push the truck back; it throws them.
+            this.blow(Math.atan2(ts[T.VX], ts[T.VZ]), Math.min(14, sp * 0.7));
             this.hurtZombie(z, 200, LimbBit.TORSO, -1, false);
             return;
           }
-          if (targetTruck.s[T.CLING] < MAX_CLING && this.tryCling(z, targetTruck)) return;
+          if (sp < 13 && across < 1.5 * TRUCK_SCALE && targetTruck.s[T.CLING] < MAX_CLING && this.tryCling(z, targetTruck)) return;
         } else if (z.kind === ZKind.LANDSLIDE && z.timer > 2.0) {
           // Landslide overhead arm slam pushes the truck!
           z.timer = 0;
@@ -801,10 +809,18 @@ export class Horde {
     const step = accel * DT;
     z.vx += clamp(targetVx - z.vx, -step, step);
     z.vz += clamp(targetVz - z.vz, -step, step);
-    z.x += z.vx * DT;
-    z.z += z.vz * DT;
+    let mx = z.vx * DT, mz = z.vz * DT;
+    // Walls stop them too: looked for every other tick, two ticks ahead, and every tick while against one.
+    const slot = z.id - 64;
+    if (((this.w.tick + z.id) & 1) === 0 || this.against[slot]) {
+      const t = this.w.col.sweep(z.x, z.y + 1.05, z.z, mx * 2, 0, mz * 2, 0.32, 0.4, this.wall);
+      this.against[slot] = t.t < 1 ? 1 : 0;
+      if (t.t < 1) { const into = z.vx * t.nx + z.vz * t.nz; if (into < 0) { z.vx -= into * t.nx; z.vz -= into * t.nz; } mx = z.vx * DT; mz = z.vz * DT; if (t.stuck) { mx += t.nx * 0.02; mz += t.nz * 0.02; } }
+    }
+    z.x += mx; z.z += mz;
     z.y = this.groundY(z.x, z.z, z.y);
   }
+  private readonly wall = newTrace(); private readonly against = new Uint8Array(ZOMBIE_SLOTS);
 
   private groundY(x: number, z: number, curY: number): number {
     const land = this.w.col as Collider & { height?: (x: number, z: number) => number };
@@ -1018,8 +1034,10 @@ export class Horde {
     if (this.streamCd > 0) return;
     // Stagger 3–5 streams at least 60° apart every 5..12 s!
     this.streamCd = clamp(12 - this.intensity * 7, 4.5, 12);
-    const bearing = ((this.streamIndex++ * 1.35 + this.rnd() * 0.4) % (Math.PI * 2));
-    const dist = 48 + this.rnd() * 24;
+    let bearing = ((this.streamIndex++ * 1.35 + this.rnd() * 0.4) % (Math.PI * 2)), dist = 48 + this.rnd() * 24;
+    // Nobody catches a truck from behind: while it moves they come from ahead, left and right in turn, far enough off to be seen coming.
+    const v = this.w.fleet.list.find((q) => q.live && !q.s[T.DEAD] && q.kind < 4), fast = v ? Math.hypot(v.s[T.VX], v.s[T.VZ]) : 0;
+    if (v && fast > 6) { bearing = Math.atan2(v.s[T.VX], v.s[T.VZ]) + (this.streamIndex & 1 ? 1 : -1) * (0.12 + this.rnd() * 0.45); dist = Math.min(150, 45 + fast * 3.2); }
     const sx = refX + Math.sin(bearing) * dist, sz = refZ + Math.cos(bearing) * dist;
     const sy = this.groundY(sx, sz, 0);
     // Scream cue from stream bearing!
