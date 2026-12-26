@@ -4,7 +4,7 @@
 import { DESERT, makeKit, makeRng, newOut, type Kit, type Tagged } from './kit.ts';
 import { bareTree, boulder, car, crates, jersey, palm, truck } from './props.ts';
 import { fuelStation, haulFurnish, powerStation } from './haul-props.ts';
-import { HERO_Z, dressChunk, heroesOf, standArt } from './stream-art.ts';
+import { HERO_Z, dressChunk, heroesOf, houseChunk, standArt } from './stream-art.ts';
 import { regionAt } from './regions.ts';
 import { CHUNK } from '../frame.ts';
 import type { Highway } from './highway.ts';
@@ -438,7 +438,23 @@ export function furnish(road: Highway, index: number, cx: number): Tagged[] {
   if (!road.haul) {
     const hero = heroesOf(road).find((h) => h.chunk === index);
     if (hero) standArt(at(hero.side * hero.off, HERO_Z, 3), hero.kind, hero.side < 0);
-    else if (!busy && !detour && !bfork) { const f = net.forkAt(z0 + 64); dressChunk(road, index, at, (off) => !f || Math.abs(off - f.offset) > 18); }
+    else if (!busy && !detour && !bfork) {
+      const f = net.forkAt(z0 + 64), free = (off: number): boolean => !f || Math.abs(off - f.offset) > 18;
+      const spot = (off: number, z: number): [number, number] => { const s = road.slope(z0 + z); return [road.x(z0 + z) + off * Math.sqrt(1 + s * s), z0 + z]; };
+      if (index > 1) houseChunk(road, index, at, (off, z, hx, hz) => {
+        const [x, wz] = spot(off, z), was = out.brushes;
+        // The road bends: both ends of the house have to keep off it.
+        for (const e of [-hz, hz]) if (Math.abs(x - road.x(wz + e)) < hx + 9.5) return false;
+        if (f && Math.abs(off - f.offset) < 14 + hx) return false;
+        let lo = Infinity, hi = -Infinity;
+        for (const a of [-4.4, 0, 4.4]) for (const b of [-hz + 1, 0, hz - 1]) { const h = road.height(x + a, wz + b); lo = Math.min(lo, h); hi = Math.max(hi, h); }
+        if (hi - lo > 1.2) return false;
+        for (const b of was) { const w = Math.max(b.hx, b.hz); if (Math.abs(b.x - (x - x0)) < hx + w && Math.abs(b.z - z) < hz + w) return false; }
+        return true;
+      });
+      const houses = out.brushes.length;
+      dressChunk(road, index, (off, z, size) => at(off, z, size), free, (off, z) => { const [x] = spot(off, z); for (let i = 0; i < houses; i++) { const b = out.brushes[i]; if (b.hy > 1 && Math.abs(b.x - (x - x0)) < b.hx + 3 && Math.abs(b.z - z) < b.hz + 6) return false; } return true; });
+    }
   }
   return out.brushes;
 }

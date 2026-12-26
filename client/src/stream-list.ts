@@ -107,5 +107,37 @@ export const STREAM = {
  "rail-signal": {
   "file": "europe/rail-signal.68787163.glb",
   "bytes": 22892
+ },
+ "mud-house": {
+  "file": "desert/mud-house.672ee294.glb",
+  "bytes": 166424
+ },
+ "farmhouse": {
+  "file": "europe/farmhouse.1ab1be58.glb",
+  "bytes": 251088
+ },
+ "panel-block": {
+  "file": "europe/panel-block.43e81fa0.glb",
+  "bytes": 285844
+ },
+ "shop-row": {
+  "file": "desert/shop-row.00642088.glb",
+  "bytes": 205864
+ },
+ "garage": {
+  "file": "desert/garage.d10d8455.glb",
+  "bytes": 272556
+ },
+ "shell-house": {
+  "file": "desert/shell-house.3491b865.glb",
+  "bytes": 194316
+ },
+ "barn": {
+  "file": "europe/barn.92b81144.glb",
+  "bytes": 182300
+ },
+ "brick-shop": {
+  "file": "europe/brick-shop.8da11db2.glb",
+  "bytes": 170204
  }
 } as Record<string, { file: string; bytes: number }>;
