@@ -397,3 +397,7 @@ Quiet machine, 1920x1080, RTX 3060, 100 ms and 5% loss, 12 s of driving:
 | Road trip | 6.1 / 6.1 | 10.8 / 10.9 | 13.2 / 12.3 | 125 / 121 |
 
 Low hardly lightens the main thread; Slice 11 item 6 deals with it. The single worst frame falls in the first second of driving. Download 38 MB. All 32 test files pass one at a time.
+
+### Passenger exit sync & hijacked raider truck fix
+- Fixed passenger corrections spiking on exit (`shared/fleet.ts` `leave()` now clears side doors first while moving, widens rear exit to `-3.7 * TRUCK_SCALE`, and lifts the roof fallback above the cab roof collider; `shared/horde.ts` grounds players dragged out and pinned by clinging zombies; `shared/open-trip.ts` promotes hijacked empty raider trucks to `friendlyIds` so crew bots continue driving if the lead truck wrecks).
+- Regression test in `shared/test/fleet.test.ts` passes (`corr` on moving passenger exit at 100 ms, 5% loss: 48 -> 1). Ready for PR into `main`.

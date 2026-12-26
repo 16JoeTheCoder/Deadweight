@@ -622,7 +622,10 @@ export class Horde {
           // Drag out of seat ONLY when the truck is stopped!
           if (speed < 1.2 && k !== Seat.GUNNER) {
             w.fleet.leave(rider, true);
-            this.tryPin(z, rider);
+            if (this.tryPin(z, rider)) {
+              rider.s.y = Math.fround(this.groundY(rider.s.x, rider.s.z, rider.s.y));
+              rider.s.move = Move.GROUND; rider.s.grounded = 1; rider.s.vy = 0;
+            }
             z.clingTruck = -1; z.clingSlot = -1;
             break;
           }
