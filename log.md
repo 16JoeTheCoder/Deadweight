@@ -563,3 +563,15 @@ Tags: `s16-stage2b`, `s16-stage3`, `s16-stage4`, `s16-car`.
 - **Keys and settings:** no new key; settings save and come back after a reload.
 - **Not done:** no whole trip in two windows, start to finish (machine crews play whole trips in the tests); no picture set against the last pass; the feel is for people to judge.
 - **Note:** a test server run from `server/` keeps rooms in `server/data`; with `ROOMS=2` it dropped two old empty saved rooms there. Give test servers their own `DATA` folder.
+
+## Slice 17 progress (`slice-17`, cut from `quality-16`)
+- **Stage 0, fill the road: first part done (26 Dec 2026, late).** Twelve streamed Sculta buildings, six a track: mud house, eating house, shelled house, two-shop block, goods depot, tyre workshop; farmhouse, brick corner shop, barn, terrace, mill, panel block. Hamlets of up to three on ordinary stretches (`houseChunk` in `shared/gen/stream-art.ts`), on level ground, off every lane, neighbouring stretches never share a kind. Test: `shared/test/houses.test.ts`.
+  - Longest stretch without a building within 80 m, six seeds a track: 640 to 1841 m before, 322 to 700 m now.
+  - Speed at 1280x720: High 60 fps, 118 to 125 draws (162 most, as before); Low 55 to 56 (92 most). First download unchanged (30.52 MiB); streamed art 5.09 MB (desert) and 5.11 MB (europe) of the 6 allowed, 1.25 and 1.21 gzipped.
+  - Two windows in a real room, 30 s each: 60 fps, no console errors, largest correction 11 cm at 150 ms and 3% loss.
+  - Typecheck clean; every shared test passes (`open` on its second run). Server tests not run again: nothing in `server/` changed since the pass.
+  - Medium trips, eight seeds, without and with the buildings: 7 and 6 finish. Desert 3 and 13 run out of time with them, and took 38 minutes without; too few trips to tell a difference.
+  - Test control `__DW__.game.link.control({ k: 'give', along: 1500, calm: true })` moves the crew that many metres down the road.
+- **Left of Stage 0:** the middle distance is still bare; yard clutter between houses; about 0.9 MB of streamed art left a track, so new kinds should reuse parts or replace something. The stress test with the buildings has not been run. The old box towns (`building`, `euroBuilding` in `shared/gen/roadside.ts`) look plain beside the new houses: use the new ones there.
+- **Found, not fixed:** a machine crew got stuck at 11.07 km on Open europe seed 3 at Medium, before the buildings were added (with them it gets through).
+- **Next:** the rest of Stage 0, then Stage 1.

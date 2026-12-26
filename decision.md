@@ -324,3 +324,8 @@ Items 4 (reloads, jams, heat) and 5 (recoil, high-ready run) landed in one commi
 ## Quality pass 16
 - **Desert heat is felt, not deadly:** the sun alone never brings an engine to where it is hurt; it only leaves less room for a worn radiator and an overclock.
 - **Taking the wheel:** the truck goes on from where the new driver saw it, and the delay is made up over about a second. Honest place at once would be a leap.
+
+## Slice 17, Stage 0
+- **Buildings nobody can enter:** dark rooms behind real openings look deep enough from the road, and cost a few solid boxes each instead of dozens.
+- **Six kinds a track, dealt in turn:** three to a stretch, so the next stretch always gets the other three. Cheaper and surer than chance with a check.
+- **One draw per kind:** more houses cost triangles, not draws; that is why the number of kinds is what we ration.

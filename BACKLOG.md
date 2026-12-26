@@ -23,6 +23,11 @@ Size: **S** an hour or two, **M** part of a slice, **L** a slice stage of its ow
 - **Shelter in landmarks (M):** a crane or an overpass gives cover from a storm or a drone for a minute.
 - **Battery swap race (S):** a medal for the fastest battery carry of the run.
 
+- **Go inside one of them (L):** one house in ten has a real room with loot and one of the dead waiting in it.
+- **Lights at night (S):** one window in a hamlet glows after dark. Somebody is home, or something is.
+- **Raiders on the roofs (M):** flat roofs in the desert are made for a gunner; the shop's stair block is cover.
+- **Rooms for the crew to hide in (M):** drive the truck into the barn or the workshop bay and wait for a patrol to pass. Fits "lay low".
+
 ### Under the hood
 - **Room in the first download (M):** 0.08 MiB is left. Streaming the guns nobody carries at the start would free the most.
 - **Kinder machine crews on Hard (M):** they lose the truck to raiders because they keep driving at 0 hull instead of stopping to mend behind cover.
