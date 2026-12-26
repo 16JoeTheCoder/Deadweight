@@ -78,7 +78,14 @@ class EnemyXrayPlugin extends MaterialPluginBase {
     if (shader === 'vertex') {
       return {
         CUSTOM_VERTEX_DEFINITIONS: 'varying vec3 vXrayPos;varying vec3 vXrayNorm;',
-        CUSTOM_VERTEX_MAIN_END: 'vXrayPos=worldPos.xyz;vXrayNorm=normalize(mat3(finalWorld)*normalUpdated);',
+        // A mesh without normals has no `normalUpdated` either: it glows evenly.
+        CUSTOM_VERTEX_MAIN_END: `vXrayPos=worldPos.xyz;
+#ifdef NORMAL
+vXrayNorm=normalize(mat3(finalWorld)*normalUpdated);
+#else
+vXrayNorm=vec3(0.,1.,0.);
+#endif
+`,
       };
     }
     return {
