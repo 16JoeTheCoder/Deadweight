@@ -82,6 +82,15 @@ sudo systemctl daemon-reload && sudo systemctl enable --now deadweight
 cd /opt/deadweight && npm run stress -- 20 4   # 20 min per step across 1..4 Dead Road rooms (6 bots, 2 trucks, 60 zombies, piles, abomination)
 ```
 
+Desktop baseline (quiet 12 × i5-10400F, 65 MB bare RSS, ~62 MB RSS per added room, 0 rooms broke; Lighthouse 2-core box still to be measured by Josef):
+
+| Rooms | tick p50 ms | p99 mean | p99 worst 10 s | worst tick | CPU % | rss MB | heap MB/room | buffers MB | KB/s/player | max packet |
+|---|---|---|---|---|---|---|---|---|---|---|
+| 1 | 2.53 | 4.17 | 4.17 | 5.4 | 1 | 151 | 22 | 1 | 14.0 | 727 B |
+| 2 | 1.85 | 3.58 | 4.30 | 8.5 | 3 | 217 | 30 | 1 | 14.1 | 741 B |
+| 3 | 1.81 | 4.01 | 4.67 | 7.5 | 4 | 275 | 36 | 1 | 14.2 | 790 B |
+| 4 | 1.92 | 3.96 | 4.95 | 7.6 | 5 | 338 | 31 | 1 | 14.3 | 757 B |
+
 **With a domain (do this):** Caddy fetches and renews the certificate by itself and passes the sockets through.
 
 ```bash
