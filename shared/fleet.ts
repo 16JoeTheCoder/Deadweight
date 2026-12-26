@@ -25,6 +25,8 @@ const SLOW = 15 / 3.6, STILL = 0.8;
 const TOUGH = [520, 170, 130, 1e9, 260] as const;
 /** Seconds to mend a ruined part, to change seats, to push a truck back on its wheels alone. */
 const MEND = 7, SWAP = 3;
+/** From here an engine is dead and only an arm in it helps; the arm leaves it at 0.9, which tools can mend. */
+const SEIZED = 0.94;
 /** Which parts each seat reaches: `Broke`, tyres from 5 in the order front left, front right, rear left, rear right. */
 const REACHES: readonly (readonly number[])[] = [[3, 5], [0, 1, 2, 3, 6], [], [4, 7], [8, 4], [7, 8]];
 /** Where one stands to work on them. */
@@ -458,7 +460,7 @@ export class Fleet implements TruckEnv {
       else for (const k of REACHES[seat]) if (this.state(own, k) > 0.12) { hold = useOf(Use.MEND, k); break; }
       if (!hold && seat <= Seat.PASSENGER && fast < STILL && machine(p.team)) {
         if (own.armOwner === p.id) hold = useOf(Use.MEND, ARM_OUT);
-        else if (own.armOwner < 0 && own.s[T.ENGINE] >= 0.75 && (s.mask & LimbBit.ARM_R)) hold = useOf(Use.MEND, ARM_IN);
+        else if (own.armOwner < 0 && own.s[T.ENGINE] >= SEIZED && (s.mask & LimbBit.ARM_R)) hold = useOf(Use.MEND, ARM_IN);
       }
       if (!hold && seat !== Seat.DRIVER && fast >= STILL && this.w.mechanics && own.s[T.OC] < 0.9 && !own.s[T.DEAD]) hold = useOf(Use.MEND, OVERCLOCK);
       if (!hold && fast < STILL) { const to = this.next(own, seat, p); if (to >= 0) hold = useOf(Use.SWAP, to); }
@@ -475,7 +477,7 @@ export class Fleet implements TruckEnv {
       if (fast < STILL) {
         if (machine(p.team) && Math.hypot(AT[0][0] - lx, AT[0][1] - lz) < 2.2) {
           if (v.armOwner === p.id) part = ARM_OUT;
-          else if (v.armOwner < 0 && v.s[T.ENGINE] >= 0.75 && (s.mask & LimbBit.ARM_R)) part = ARM_IN;
+          else if (v.armOwner < 0 && v.s[T.ENGINE] >= SEIZED && (s.mask & LimbBit.ARM_R)) part = ARM_IN;
         }
         if (part < 0) for (let k = 0; k < AT.length; k++) { const d = Math.hypot(AT[k][0] - lx, AT[k][1] - lz) - 0.6; if (d < near && this.state(v, k) > (k === keep ? 0 : 0.12)) { near = d; part = k; } }
       }

@@ -15,10 +15,15 @@ const PART_ICONS: readonly Icon[] = ['engine', 'radiator', 'oil', 'clutch', 'fue
 const UNHEARD = 1.5;
 const INK: Record<string, string> = { red: '#e5432c', blue: '#3f86e8', green: '#4fb35f', yellow: '#f7d33e', white: '#f7f2e6', orange: '#f58a1f' };
 
+/** Drawn round a point `@`: nothing, dot, slash, cross, bar, two bars. */
+const MARK: Record<string, string> = { red: '', blue: 'M@m-2 0h4M@m0 -2v4', green: 'M@m-4 4l8 -8', yellow: 'M@m-4 -4l8 8M@m-4 4l8 -8', white: 'M@m0 -6v12', orange: 'M@m-3 -6v12M@m3 -6v12' };
+
 /** A wire or the plug that takes it: the first stripe over the second. */
 function stripes(pair: string, plug: boolean): string {
   const [a, b] = pair.split('/').map((c) => INK[c]), w = plug ? 44 : 170;
-  return `<svg viewBox="0 0 ${plug ? 64 : 200} 30" class="${plug ? 'plug' : 'wire'}"><path fill="${a}" d="M0 3h${w}v12H0z"/><path fill="${b}" d="M0 15h${w}v12H0z"/>${plug ? '<path fill="#8d8172" d="M44 0h9v30h-9zM53 6h11v5H53zM53 19h11v5H53z"/>' : '<path stroke="#c9a15c" stroke-width="3" d="M170 7l24-5M170 15h28M170 23l24 5"/>'}</svg>`;
+  // Each colour has a mark of its own too, for eyes that do not tell them apart.
+  const marks = (c: string, y: number): string => { let d = ''; for (let x = 11; x < w; x += 22) d += (MARK[c] ?? '').replace(/@/g, `${x} ${y}`); return d; }, [m, n] = pair.split('/');
+  return `<svg viewBox="0 0 ${plug ? 64 : 200} 30" class="${plug ? 'plug' : 'wire'}"><path fill="${a}" d="M0 3h${w}v12H0z"/><path fill="${b}" d="M0 15h${w}v12H0z"/><path fill="none" stroke="#17110b" stroke-width="2" d="${marks(m, 9)}${marks(n, 21)}"/>${plug ? '<path fill="#8d8172" d="M44 0h9v30h-9zM53 6h11v5H53zM53 19h11v5H53z"/>' : '<path stroke="#c9a15c" stroke-width="3" d="M170 7l24-5M170 15h28M170 23l24 5"/>'}</svg>`;
 }
 /** A dial of eight steps over three quarters of a turn: with a needle, or with the mark it is to reach. */
 function gauge(n: number, mark: boolean): string {

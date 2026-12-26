@@ -223,3 +223,12 @@ test('arm-in-engine trick keeps a ruined engine running one-armed and returns th
   assert.equal(v.armOwner, -1);
   assert.ok((p.s.mask & LimbBit.ARM_R) !== 0, 'right arm returned');
 });
+
+test('an engine an arm was taken out of can be mended with tools: no endless loop for one person alone', () => {
+  const w = open(plain()), v = w.fleet.add(0, 0, 0, 0), p = w.add(0, { x: 0, y: 0, z: 9, yaw: 0 }), part = () => (w.fleet.choices(p) >>> 20) & 63;
+  w.fleet.enter(p, v, Seat.DRIVER);
+  v.s[T.ENGINE] = 1; hold(w, p, 0.2, {});
+  assert.equal(part(), ARM_IN);
+  v.s[T.ENGINE] = 0.9; hold(w, p, 0.2, {});
+  assert.notEqual(part(), ARM_IN);
+});
