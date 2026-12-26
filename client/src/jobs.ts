@@ -43,6 +43,7 @@ export class JobPanel {
   /** When our answer to this question went out (0: none yet). */
   private sent = 0;
   private locked = false;
+  private right = false; private broke = false;
 
   constructor(root: HTMLElement) {
     this.el.innerHTML = `<div class="jobhead"><span class="jobicon"></span><i class="jobbar"><div></div></i><b class="streak"></b><span class="quit"></span></div><i class="jobtime"><div></div></i><div class="jobq"></div><div class="jobans">${[1, 2, 3, 4].map((n) => `<span><kbd>${n}</kbd><b></b></span>`).join('')}</div>`;
@@ -56,7 +57,7 @@ export class JobPanel {
   /** Key 1 to 4 while a job is up: one answer to each question. */
   private readonly press = (n: number): void => {
     if (!this.q || this.sent || this.locked) return;
-    this.sent = performance.now();
+    this.sent = performance.now(); this.right = n === this.q.answer; this.broke = false;
     this.input!.op(Op.REPAIR_ANSWER, n);
     this.answers[n].className = n === this.q.answer ? 'right' : 'wrong';
   };
@@ -70,19 +71,20 @@ export class JobPanel {
     if (!job || !on) return;
     const key = `${job.qIndex}:${job.choiceSeed}`;
     if (key !== this.key) { this.key = key; this.show(presentQuestion(PACK.rows, job.qIndex, job.choiceSeed)); }
-    else if (this.sent && performance.now() - this.sent > UNHEARD * 1000) this.clearPick();
+    // Right, and yet nothing came of it: there was no scrap left to pay with.
+    else if (this.sent && performance.now() - this.sent > UNHEARD * 1000) { this.broke = this.right && job.repair; this.clearPick(); }
     const locked = job.lockout > 0;
     if (locked !== this.locked) { this.locked = locked; this.el.classList.toggle('locked', locked); }
     const span = Math.max(MIN_PERFECT_TICKS, BASE_PERFECT_TICKS - job.step * 6), left = locked ? 1 : Math.max(0, 1 - (tick - job.issued) / span);
     const part = job.repair ? PART_ICONS[job.part] ?? 'repair' : 'power';
-    const state = `${part}/${(1 - job.left).toFixed(2)}/${left.toFixed(2)}/${job.streak}/${keyName(settings.binds.interact)}`;
+    const state = `${part}/${(1 - job.left).toFixed(2)}/${left.toFixed(2)}/${job.streak}/${this.broke}/${keyName(settings.binds.interact)}`;
     if (state === this.was) return;
     this.was = state;
     if (this.head.dataset.icon !== part) { this.head.dataset.icon = part; this.head.innerHTML = icon(part); }
     this.bar.style.transform = `scaleX(${(1 - job.left).toFixed(2)})`;
     this.time.classList.toggle('late', left <= 0);
     (this.time.firstElementChild as HTMLElement).style.transform = `scaleX(${left.toFixed(2)})`;
-    this.streak.innerHTML = job.streak >= 3 ? `${icon('heat')}${job.streak}` : '';
+    this.streak.innerHTML = this.broke ? `${icon('scrap')}0` : job.streak >= 3 ? `${icon('heat')}${job.streak}` : '';
     this.quit.innerHTML = `<kbd>${keyName(settings.binds.interact)}</kbd>${icon('lost')}`;
   }
 

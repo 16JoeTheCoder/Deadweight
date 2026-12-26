@@ -469,6 +469,9 @@ export class Fleet implements TruckEnv {
       return ((fast < SLOW ? useOf(Use.SEAT, 0) : 0) | (hold << 16)) >>> 0;
     }
     if (!onFoot(s.move) || (machine(p.team) && (isDown(s) || !(s.mask & LimbBit.HEAD)))) return 0;
+    // A core at one's feet comes before the truck beside it.
+    const core = this.w.ultimates?.coreBy(p);
+    if (core && Math.hypot(core.x - s.x, core.z - s.z) < 1.4) return 0;
     for (const v of this.list) {
       if (!v.live || v.s[T.DEAD] || Math.hypot(v.s[T.X] - s.x, v.s[T.Z] - s.z) > 4.6 * TRUCK_SCALE || Math.abs(v.s[T.Y] - s.y) > 2.5 * TRUCK_SCALE) continue;
       const a = v.axes, x = s.x - v.s[T.X], z = s.z - v.s[T.Z], lx = x * a[0] + z * a[2], lz = x * a[6] + z * a[8], fast = Math.hypot(v.s[T.VX], v.s[T.VZ]);

@@ -247,10 +247,12 @@ body.home-up .hud, body.home-up #hud { visibility: hidden; }
 .power .tile { --cd: 0; --feed: 0; position: relative; width: 66px; height: 66px; display: grid; place-items: center; background: #17110bd9; color: var(--cream); box-shadow: 0 0 0 calc(var(--feed) * 7px) var(--teal), inset 0 0 0 2px var(--seam); }
 .power .pico .i { width: 42px; height: 42px; display: block; }
 .power .wipe { position: absolute; inset: 0; background: conic-gradient(#0000 calc((1 - var(--cd)) * 1turn), #0d090699 0); }
-.power .secs { position: absolute; font-size: 24px; font-weight: 800; font-variant-numeric: tabular-nums; text-shadow: 0 0 4px #000, 0 1px 3px #000; }
+.power .secs { position: absolute; right: 4px; bottom: 2px; font-size: 19px; font-weight: 800; font-variant-numeric: tabular-nums; text-shadow: 0 0 4px #000, 0 1px 3px #000; }
 .power .flat { position: absolute; right: -5px; top: -7px; display: none; padding: 1px 3px; background: var(--ink); color: var(--rust); font-size: 17px; line-height: 1; }
 .power .cap { display: flex; align-items: center; gap: 7px; font-size: 13px; white-space: nowrap; }
-.power[data-state=wait] .pico { opacity: .45; }
+.power[data-state=wait] .pico { opacity: .6; }
+/* The same keys answer the repair questions then. */
+body:has(.job:not([hidden])) .power { opacity: .35; } body:has(.job:not([hidden])) .power kbd { visibility: hidden; }
 .power[data-state=ready] .tile { background: var(--amber); color: var(--ink); animation: armed 1.1s var(--out) infinite alternate; }
 .power[data-state=aim] .tile { background: var(--cream); color: var(--ink); box-shadow: 0 0 0 3px var(--amber); animation: armed .35s linear infinite alternate; } .power[data-state=aim] .cap { color: var(--amber); }
 .power[data-state=bad] .tile { color: var(--rust); box-shadow: inset 0 0 0 3px var(--rust); } .power[data-state=bad] .cap { color: var(--rust); }
