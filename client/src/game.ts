@@ -331,7 +331,7 @@ export class Game {
       const track = open.track ?? 'desert';
       this.crowd.track = track;
       this.land = new Land(); this.stream = new Stream(open.seed, this.land, 3, 2, open.length ?? 'short', open.haul, track); this.stream.step(0, START);
-      this.ground = new Ground(this.stage, this.stream.road, this.land); this.ground.update(0, 2, START, settings.graphics === 'low', true);
+      this.ground = new Ground(this.stage, this.stream.road, this.land, settings.graphics === 'low'); this.ground.update(0, 2, START, settings.graphics === 'low', true);
       if (open.haul) { this.haulView = new HaulView(this.stage, this.stream.road, this.land, (t, s) => this.say(t, s)); this.haulView.onOver = (km, best) => this.onHaulOver(km, best); }
     }
     this.col = this.gore.col = Ragdoll.col = this.land ?? new Collider(level.brushes);
