@@ -1,4 +1,6 @@
-# Continuation: Post-Slice 15 → Slice 16 Handoff
+# Continuation
+
+**After Slice 16 (26 Dec 2026):** Slice 16 is built on branch `slice-16`, with a follow camera, drifts and troubles for the truck on top. See the last section of `log.md` and `decision.md`. Next in `DONT-TOUCH.md`: a quality pass (`QUALITY-PASSES.md`), then Slice 17; read the note at the end of `SLICE-17-PROMPT.md` first, as part of it is done. Everything below is history.
 
 Updated 26 Dec 2026. Never edit or delete `DONT-TOUCH.md`.
 
