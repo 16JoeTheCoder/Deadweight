@@ -16,6 +16,8 @@ const names = [
   'ENGINE', 'RADIATOR', 'SUMP', 'TANK',
   // Hands on the back (Slice 9); 1 when wrecked; overclock charge 0..1 (Slice 10).
   'CLING', 'DEAD', 'OC',
+  // What is bolted on (Slice 12, see upgrades.ts): kilograms, more pull, cooling, clutch, tread, overclock store, how the frame pulls, and more fuel.
+  'LOAD', 'BOOST', 'COOL', 'PLATE', 'TREAD', 'BANK', 'PULLS', 'SPARE',
 ] as const;
 const WHEEL = [
   // How far up the spring is pressed and how fast, spin, how far the tyre is wrung lengthways and sideways.
@@ -148,7 +150,7 @@ export function stepTruck(s: TruckState, d: Drive, env: TruckEnv): void {
   // At speed the wheel gives no more than the tyres can use, and turns into a slide by itself, a little.
   const side = s[T.VX] * A[0] + s[T.VY] * A[1] + s[T.VZ] * A[2], most = Math.min(K.lock, Math.atan(((K.front - K.rear) * K.pull) / Math.max(1, ahead * ahead)) + 0.045);
   const askew = Math.hypot(side, ahead) > 4 ? Math.abs(Math.atan2(side, ahead)) : 0;
-  const slip = ahead > 4 ? Math.atan2(side, ahead) : 0, want = clamp(d.steer * most + slip * 0.45, -K.lock, K.lock), quick = (Math.abs(want) < Math.abs(s[T.STEER]) ? 2.6 : 1.5) / (1 + fast * 0.02);
+  const slip = ahead > 4 ? Math.atan2(side, ahead) : 0, want = clamp(d.steer * most + slip * 0.45 + s[T.PULLS] * Math.min(1, fast / 8), -K.lock, K.lock), quick = (Math.abs(want) < Math.abs(s[T.STEER]) ? 2.6 : 1.5) / (1 + fast * 0.02);
   s[T.STEER] += clamp(want - s[T.STEER], -quick * DT, quick * DT);
 
   // ---- engine: starting, clutch
@@ -178,13 +180,15 @@ export function stepTruck(s: TruckState, d: Drive, env: TruckEnv): void {
     GP[o] = px - A[3] * reach * tr.t; GP[o + 1] = py - A[4] * reach * tr.t; GP[o + 2] = pz - A[5] * reach * tr.t;
     GN[o] = tr.nx; GN[o + 1] = tr.ny; GN[o + 2] = tr.nz;
     const m = GROUND[col.mat(tr.brush, GP[o], GP[o + 2])];
-    GRIP[i] = m[0] * (m[0] > 0.9 ? env.wet : 1); DRAG[i] = m[1];
+    // A coarse tread takes back part of what soft ground takes away.
+    const bites = Math.min(0.7, s[T.TREAD]);
+    GRIP[i] = (m[0] > 0.9 ? env.wet : 1) * (m[0] + (1 - m[0]) * bites); DRAG[i] = m[1] - (m[1] - 1) * bites * 0.7;
   }
   for (let i = 0; i < HULL.length; i++) at(s, A, HULL[i], OLD, i * 3);
 
-  const mass = K.mass + 75 * s[T.CLING], soft = (1 + s[T.CLING] * 0.12);
+  const mass = K.mass + s[T.LOAD] + 75 * s[T.CLING], soft = (1 + s[T.CLING] * 0.12);
   const ocOn = Boolean(d.oc) && s[T.OC] > 0 && !dead && !s[T.STALL] && s[T.FUEL] > 0;
-  if (ocOn) s[T.OC] = Math.max(0, s[T.OC] - 0.14 * DT);
+  if (ocOn) s[T.OC] = Math.max(0, s[T.OC] - (0.14 / (1 + s[T.BANK])) * DT);
   const ocBoost = ocOn ? 1.35 : 1;
   for (let n = 0; n < SUB; n++) {
     axesOf(s, A);
@@ -195,14 +199,14 @@ export function stepTruck(s: TruckState, d: Drive, env: TruckEnv): void {
     if (!s[T.STALL]) {
       const r = w * RPM, run = s[T.FUEL] > 0 && !dead && s[T.ENGINE] < 1;
       const feed = run ? Math.max(s[T.SHIFT] > 0 ? 0 : s[T.GAS], clamp((K.idle - r) / 260, 0, 0.55)) : 0;
-      push = (r > K.limit * ocBoost ? 0 : torque(r / ocBoost) * ocBoost * feed * (0.35 + 0.65 * health)) - (19 + 0.018 * r) * (run ? 1 : 2.5);
+      push = (r > K.limit * ocBoost ? 0 : torque(r / ocBoost) * ocBoost * (1 + s[T.BOOST]) * feed * (0.35 + 0.65 * health)) - (19 + 0.018 * r) * (run ? 1 : 2.5);
     }
     let through = 0;
     if (ratio && s[T.CLUTCH] > 0) {
-      const hold = K.clutch * s[T.CLUTCH] * (1 - 0.72 * s[T.WEAR]), heavy = (K.spin * 4) / (ratio * ratio);
+      const hold = K.clutch * (1 + s[T.PLATE]) * s[T.CLUTCH] * (1 - 0.72 * s[T.WEAR]), heavy = (K.spin * 4) / (ratio * ratio);
       // As much as would bring both sides to one speed within this step, if the plates can hold it.
       through = clamp((w - shaft) / (H * (1 / K.flywheel + 1 / Math.max(0.02, heavy))), -hold, hold);
-      s[T.WEAR] = Math.min(1, s[T.WEAR] + Math.abs(through * (w - shaft)) * H * WEARS);
+      s[T.WEAR] = Math.min(1, s[T.WEAR] + Math.abs(through * (w - shaft)) * H * WEARS / (1 + s[T.PLATE]));
     }
     if (!s[T.STALL]) {
       s[T.REV] = Math.max(0, w + ((push - through) / K.flywheel) * H);
@@ -366,7 +370,8 @@ const hitBack = new Float64Array(3);
 /** A push (kg m/s) at a point, from its middle. */
 export function push(s: TruckState, rx: number, ry: number, rz: number, ix: number, iy: number, iz: number): void {
   axesOf(s, A);
-  s[T.VX] += ix / TRUCK.mass; s[T.VY] += iy / TRUCK.mass; s[T.VZ] += iz / TRUCK.mass;
+  const m = 1 / (TRUCK.mass + s[T.LOAD]);
+  s[T.VX] += ix * m; s[T.VY] += iy * m; s[T.VZ] += iz * m;
   twist(s, ry * iz - rz * iy, rz * ix - rx * iz, rx * iy - ry * ix);
 }
 /** Throw the truck back at a point (from its middle) off something moving at (ux, uy, uz) with 1/mass `other`. Returns the energy that went into metal. */
@@ -374,7 +379,7 @@ export function strike(s: TruckState, rx: number, ry: number, rz: number, nx: nu
   axesOf(s, A);
   const vx = s[T.VX] + s[T.WY] * rz - s[T.WZ] * ry - ux, vy = s[T.VY] + s[T.WZ] * rx - s[T.WX] * rz - uy, vz = s[T.VZ] + s[T.WX] * ry - s[T.WY] * rx - uz, into = vx * nx + vy * ny + vz * nz;
   if (into >= 0) return 0;
-  const m = 1 / TRUCK.mass, give = (x: number, y: number, z: number): number => {
+  const m = 1 / (TRUCK.mass + s[T.LOAD]), give = (x: number, y: number, z: number): number => {
     // How easily this point of it moves that way.
     const cx = ry * z - rz * y, cy = rz * x - rx * z, cz = rx * y - ry * x, I = TRUCK.inertia, a = cx * A[0] + cy * A[1] + cz * A[2], b = cx * A[3] + cy * A[4] + cz * A[5], c = cx * A[6] + cy * A[7] + cz * A[8];
     return m + other + (a * a) / I[0] + (b * b) / I[1] + (c * c) / I[2];
@@ -396,8 +401,8 @@ export function strike(s: TruckState, rx: number, ry: number, rz: number, nx: nu
 function wearAndTear(s: TruckState, dead: boolean, ocOn = false): void {
   const r = rpmOf(s), on = !s[T.STALL] && !dead, work = on ? s[T.GAS] * (r / 4000) : 0, wind = Math.min(1, Math.hypot(s[T.VX], s[T.VZ]) / 18);
   // It wants to run at 88; the fan does the rest when slow. A holed radiator loses almost all of that.
-  const cool = (0.35 + 0.65 * wind) * (1 - 0.93 * s[T.RADIATOR]), open = clamp((s[T.TEMP] - 78) / 14, 0.08, 1);
-  s[T.TEMP] += ((on ? 0.55 + 3.1 * work + (ocOn ? 4.4 : 0) : 0) - cool * open * (s[T.TEMP] - 28) * 0.055 - (s[T.TEMP] - 28) * 0.0022) * DT;
+  const cool = (0.35 + 0.65 * wind) * (1 - 0.93 * s[T.RADIATOR]) * (1 + s[T.COOL]), open = clamp((s[T.TEMP] - 78) / 14, 0.08, 1);
+  s[T.TEMP] += ((on ? 0.55 + 3.1 * work * (1 + s[T.LOAD] / 4200) + (ocOn ? 4.4 : 0) : 0) - cool * open * (s[T.TEMP] - 28) * 0.055 - (s[T.TEMP] - 28) * 0.0022) * DT;
   if (on) {
     s[T.FUEL] = Math.max(0, s[T.FUEL] - (0.00006 + 0.00038 * work) * (ocOn ? 2 : 1) * DT);
     s[T.OIL] = Math.max(0, s[T.OIL] - s[T.SUMP] * 0.012 * DT);
