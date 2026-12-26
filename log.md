@@ -444,3 +444,11 @@ Branch `slice-13` stacked on `quality-12`.
 - **Stage 4 (`s13-stage4`)**: All 13 beyond-town special places (toll plaza, border wall, drive-in, quarry, prison, observatory, harbour, campus, film set, robot factory, seed vault, ferry crossing, truck stop), 200–380 m off-road detour sites with driveable terrain pockets (`Highway.lie()`), Cargo jobs (`fragile`, `bomb`, `battery`), story fragments, secrets, and rare finds (`shared/open.ts`).
 - **Stage 5 (`s13-stage5`)**: Five new enemies in `shared/horde.ts` (`SHAMBLER`, `GASBAG` with 6 s corrosive cloud, `RIOT` with 80% frontal shield bypassed by headshots/flanking, flying `PICKER` drone that steals loose limbs/crates, and fast leg-biting `HOUND`), escape-7 extended kind wire encoding in `shared/net.ts` (< 1,200 B), and 3-draw-call thin-instanced silhouettes in `client/src/wild-machines.ts`.
 - **Verification**: `npm run typecheck` clean; `slice13.test.ts` (4/4), `horde.test.ts` (9/9), `open.test.ts` (6/6) pass; `npm run build` 40 MB raw / **30.6 MB gzipped** (`32,040,247` B). Ready for PR on `quality-12`.
+
+## Quality pass 13 progress
+Branch `quality-13`, cut from `slice-13`. No new features.
+- **Defects fixed**:
+  - `client/src/far-layer.ts`: `update()` previously checked only world-space camera displacement (`moved < 1.5`), so on an origin rebase (where `originX`/`originZ` shifts while `camWX`/`camWZ` stays unchanged) landmark vertices stayed in old local coordinates until the camera moved 1.5 m. Now tracks `lastOriginX`/`lastOriginZ` and forces immediate local-vertex rewrite on rebase.
+  - `shared/horde.ts` `struck()`: added a low quadrupedal hitbox branch (`0.46..0.58 m` high) for `ZKind.HOUND` so low shots aimed at hounds connect reliably instead of passing underneath humanoid torso height.
+  - `client/src/ground.ts` & `client/src/game.ts`: passed `settings.graphics === 'low'` into `Ground` -> `RegionStreamer` so Low graphics enforces its 128 MB GPU texture budget.
+- **150 ms / 3% loss netcode & verification**: 2-player Europe track sync with all 5 new enemies held `p0Corr = 0`, `p1Corr = 0`; low 0.5 m shot connects on Hound; `npm run typecheck` clean; 19/19 tests (`slice13.test.ts`, `horde.test.ts`, `open.test.ts`) pass; `npm run build` 40 MB. Ready for PR on `slice-13`.
