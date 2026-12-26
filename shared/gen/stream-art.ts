@@ -1,0 +1,123 @@
+// Models that are fetched on the way: what is solid about each of them, where they stand along a road, and which pack holds them.
+// The solid boxes are the rules' truth on server and screen; they also stand in for a model until it has come, and make its shape on the horizon.
+import type { Mat } from '../collide.ts';
+import { CHUNK } from '../frame.ts';
+import type { Highway } from './highway.ts';
+import { makeRng, type Kit } from './kit.ts';
+import { networkOf } from './network.ts';
+import { trackRegionAt, type TrackId } from './tracks.ts';
+
+/** Material, then the middle of its foot, then its size: x away from the road, y up, z along the road. */
+export type Block = readonly [Mat, number, number, number, number, number, number];
+export type Pack = 'heroes' | 'common' | 'desert' | 'europe';
+export type HeroKind = 'overpass' | 'motel-sign' | 'wind-turbine' | 'giant-tank' | 'tall-mast' | 'dock-crane' | 'dry-ferry';
+export type PropKind = 'gas-canopy' | 'price-board' | 'transformer' | 'battery-cradle' | 'flood-tower' | 'bolt-board' | 'yard-fence' | 'bus-bar'
+  | 'billboard' | 'pylon' | 'guardrail' | 'gantry' | 'pumpjack' | 'grain-silo' | 'road-shack' | 'dead-pump' | 'bus-shelter' | 'brick-stack' | 'stone-wall' | 'rail-signal';
+export type ArtName = HeroKind | PropKind;
+export interface ArtDef {
+  pack: Pack;
+  solid: readonly Block[];
+  /** Seen but not touched: only drawn on the horizon and while the model is on its way. */
+  loose?: readonly Block[];
+}
+const sym = (...b: Block[]): Block[] => b.flatMap((q) => [q, [q[0], -q[1], q[2], q[3], q[4], q[5], q[6]] as Block]);
+/** Same on all four corners. */
+const quad = (m: Mat, x: number, z: number, y: number, w: number, h: number): Block[] => sym([m, x, y, z, w, h, w], [m, x, y, -z, w, h, w]);
+
+export const ART: Record<ArtName, ArtDef> = {
+  // Heroes. Feet go well into the ground, which is never quite flat.
+  overpass: { pack: 'heroes', solid: [
+    ...sym(['concrete', 13.5, -3, 0, 2.2, 11.6, 7]), ['concrete', -32, -3, 0, 2.2, 11.6, 7], ['concrete', 0, 8.6, 0, 36, 1.5, 11], ['concrete', -31, 8.6, 0, 24, 1.5, 11], ['concrete', 32, -3, 0, 2.2, 7, 7],
+    // The fallen end: a slab leaning from the last pier to the ground, in steps.
+    ['concrete', 20.5, 6.4, 0, 5, 1.6, 11], ['concrete', 25.5, 3.9, 0, 5, 1.9, 11], ['concrete', 30.5, 1.4, 0, 5, 1.9, 11], ['rubble', 36, -1, 0, 6, 1.9, 9],
+  ] },
+  'motel-sign': { pack: 'heroes', solid: [...sym(['metal', 1.7, -2, 0, 0.5, 13, 0.5] as Block), ['metal', 0, 7, 0, 7.2, 4.6, 0.7], ['metal', 0.6, 4.4, 0, 5, 1.7, 0.5]], loose: [['metal', 0, 11.6, 0, 4, 2.4, 0.6]] },
+  'wind-turbine': { pack: 'heroes', solid: [['concrete', 0, -3, 0, 7, 3.6, 7], ['plaster', 0, 0.6, 0, 3.6, 22, 3.6], ['plaster', 0, 22.6, 0, 2.9, 38, 2.9], ['plaster', 0, 60, 0.8, 3.4, 3.4, 9]],
+    loose: [['plaster', 0, 61, -4.6, 1.8, 30, 0.6], ['plaster', -13, 47, -4.6, 26, 1.8, 0.6], ['plaster', 13, 47, -4.6, 26, 1.8, 0.6]] },
+  'giant-tank': { pack: 'heroes', solid: [...quad('metal', 7.6, 7.6, -3, 1.1, 27), ['metal', 0, -2, 0, 2.4, 26, 2.4], ['metal', 0, 23, 0, 17, 13, 17], ['metal', 0, 36, 0, 9, 3.4, 9]] },
+  'tall-mast': { pack: 'heroes', solid: [['concrete', 0, -3, 0, 5, 3.6, 5], ['metal', 0, 0.6, 0, 1.9, 92, 1.9], ['metal', 6.5, -2, 3, 4.6, 4.8, 3.4]], loose: [['metal', 0, 60, 0, 3.4, 2.4, 3.4], ['metal', 0, 78, 0, 3, 2, 3]] },
+  'dock-crane': { pack: 'heroes', solid: [...quad('metal', 8.5, 7, -3, 1.4, 33), ...sym(['metal', 8.5, 9.6, 0, 1.2, 1.3, 14] as Block), ['metal', 0, 29.5, 0, 19, 2.2, 15], ['metal', 0, 32, 0, 5.4, 4.4, 58], ['metal', 0, 36, -3, 4.2, 14, 4.2]] },
+  'dry-ferry': { pack: 'heroes', solid: [['metal', 0, -2, 0, 12.5, 7.6, 44], ['metal', 0, -1, -25.5, 8, 7.6, 8], ['plaster', 0, 5.6, 4, 10.4, 3, 28], ['plaster', 0, 8.6, 1, 8.6, 2.8, 17], ['plaster', 0, 11.4, -4, 7.4, 2.7, 5.4], ['metal', 0, 11.4, 6, 3, 6.4, 4.2]] },
+  // Pumps under a roof. Same boxes the station always had.
+  'gas-canopy': { pack: 'common', solid: [['concrete', 0, 0, 0, 20, 0.3, 32], ...sym(['metal', 6.5, 0, -9, 0.7, 5.4, 0.7], ['metal', 6.5, 0, 9, 0.7, 5.4, 0.7]), ['metal', 0, 5.2, 0, 16, 0.84, 23],
+    ...[-5.5, 0, 5.5].flatMap((z): Block[] => [['concrete', 0, 0, z, 3.6, 0.5, 1.4], ['metal', 0, 0.5, z, 1, 1.5, 0.8]])] },
+  'price-board': { pack: 'common', solid: [['metal', 0, 0, 0, 0.35, 7, 0.35], ['plaster', 0, 5.4, 0, 2.6, 2.4, 0.3]] },
+  transformer: { pack: 'common', solid: [['metal', 0, 0, 0, 2.6, 2.7, 2.4], ...[-0.7, 0, 0.7].map((x): Block => ['metal', x, 2.7, 0, 0.16, 1.1, 0.16])], loose: sym(['metal', 1.42, 0.4, 0, 0.18, 1.8, 2.1]) },
+  'battery-cradle': { pack: 'common', solid: [['metal', 0, 0, 0, 0.9, 0.9, 1.5]] },
+  'flood-tower': { pack: 'common', solid: [['metal', 0, 0, 0, 0.4, 9, 0.4], ['metal', 0, 9, 0, 0.7, 0.8, 2.2]] },
+  'bolt-board': { pack: 'common', solid: [['metal', 0, 0, 0, 0.3, 6.6, 0.3], ['plaster', 0, 5, 0, 2.2, 2.6, 0.26]] },
+  // One bay of a fence, 7 m along x.
+  'yard-fence': { pack: 'common', solid: [['metal', 0, 0, 0, 7, 2.4, 0.12]] },
+  'bus-bar': { pack: 'common', solid: [['metal', 0, 3.8, 0, 0.2, 0.16, 21]] },
+  billboard: { pack: 'common', solid: [['metal', 0, -1, -3.4, 0.4, 5, 0.4], ['metal', 0, -1, 3.4, 0.4, 5, 0.4], ['wood', 0, 3.6, 0, 0.5, 4, 10]] },
+  pylon: { pack: 'common', solid: quad('metal', 2.6, 2.6, -1.5, 0.5, 9), loose: [['metal', 0, 7.5, 0, 2.2, 19, 2.2], ['metal', 0, 18, 0, 13, 0.7, 0.8], ['metal', 0, 22, 0, 9, 0.6, 0.7]] },
+  guardrail: { pack: 'common', solid: [['metal', 0, 0, 0, 0.3, 0.85, 12]] },
+  gantry: { pack: 'common', solid: [...sym(['metal', 10.4, -1, 0, 0.8, 7.6, 0.8] as Block), ['metal', 0, 6.5, 0, 21.6, 1, 0.9], ['plaster', -4.6, 5.6, 0.5, 6.4, 2.6, 0.24]] },
+  pumpjack: { pack: 'desert', solid: [['concrete', 0, -0.8, 0, 2.6, 1.2, 9], ['metal', 0, 0.4, 0.6, 1.8, 5, 2.4], ['metal', 0, 0.4, 3.4, 2, 1.7, 2.2]], loose: [['metal', 0, 5.2, 0.4, 0.5, 0.8, 9]] },
+  'grain-silo': { pack: 'desert', solid: [['metal', 0, -1, 0, 5.4, 10, 5.4], ['metal', 0, 9, 0, 3, 1.5, 3], ['metal', 5.4, -1, 0.6, 4, 7.4, 4]] },
+  'road-shack': { pack: 'desert', solid: [['wood', 0.4, -0.6, 0, 4.6, 3.6, 6.4], ['metal', -3, 2.5, 0, 2.8, 0.2, 6.6]] },
+  'dead-pump': { pack: 'desert', solid: [['metal', 0, -0.4, 0, 0.9, 2.2, 0.6], ['concrete', 0, -0.4, 0, 2, 0.6, 1.4]] },
+  'bus-shelter': { pack: 'europe', solid: [['concrete', 1.1, -0.4, 0, 0.25, 3, 4.6], ['concrete', 0, -0.4, 2.2, 2.2, 3, 0.25], ['concrete', 0, -0.4, -2.2, 2.2, 3, 0.25], ['concrete', -0.2, 2.6, 0, 3.2, 0.25, 5.4], ['wood', 0.7, 0.1, 0, 0.45, 0.4, 3.4]] },
+  'brick-stack': { pack: 'europe', solid: [['rubble', 0, -1, 0, 4, 9, 4], ['rubble', 0, 8, 0, 2.9, 14, 2.9]] },
+  'stone-wall': { pack: 'europe', solid: [['rubble', 0, -0.6, 0, 0.7, 1.7, 9]] },
+  'rail-signal': { pack: 'europe', solid: [['metal', 0, -0.4, 0, 0.3, 5, 0.3], ['metal', 0.8, -0.4, 0, 0.8, 1.7, 0.7]] },
+};
+
+/** Stands a model here: its boxes for the rules, under a tag the screen knows it by. `half` turns it round, so that its x always points away from the road. */
+export function standArt(k: Kit, name: ArtName, half = false, quarter = false): void {
+  const m = k.at(0, 0, (half ? 2 : 0) + (quarter ? 1 : 0)), done = m.tag(`model:${name}`), def = ART[name];
+  for (const [mat, x, y, z, w, h, d] of def.solid) m.put(mat, x, y, z, w, h, d);
+  for (const [mat, x, y, z, w, h, d] of def.loose ?? []) m.deco(mat, x, y, z, w, h, d);
+  done();
+}
+export const modelOf = (kind: string): ArtName | null => (kind.startsWith('model:') ? (kind.slice(6) as ArtName) : null);
+
+/** The two or three of each country, in the order they turn up. */
+const HEROES: Record<string, readonly HeroKind[]> = {
+  desert: ['motel-sign', 'giant-tank', 'tall-mast'], 'salt-flats': ['dry-ferry', 'tall-mast'], 'ruined-city': ['overpass', 'giant-tank'], 'oasis-farm': ['wind-turbine', 'motel-sign'],
+  coast: ['dock-crane', 'dry-ferry'], 'mountain-pass': ['tall-mast', 'wind-turbine', 'overpass'],
+  'pine-forest': ['tall-mast', 'motel-sign'], 'industrial-belt': ['dock-crane', 'overpass'], 'panel-city': ['overpass', 'giant-tank'], farmland: ['wind-turbine', 'giant-tank'],
+  'mountain-pass-eu': ['wind-turbine', 'tall-mast'], swamp: ['dry-ferry', 'dock-crane'], 'military-zone': ['tall-mast', 'overpass'], 'exclusion-zone': ['giant-tank', 'dock-crane', 'wind-turbine'],
+};
+export const heroKinds = (region: string): readonly HeroKind[] => HEROES[region] ?? HEROES.desert;
+/** Metres from the middle of the road to the middle of each. */
+const OFF: Record<HeroKind, number> = { overpass: 0, 'motel-sign': 19, 'wind-turbine': 62, 'giant-tank': 46, 'tall-mast': 54, 'dock-crane': 48, 'dry-ferry': 44 };
+export interface Hero { kind: HeroKind; chunk: number; side: -1 | 1; off: number }
+/** Metres along its chunk at which a hero stands. */
+export const HERO_Z = 64;
+const plans = new WeakMap<Highway, readonly Hero[]>();
+/** One every 5 to 8 km, never where the road has a stop. */
+export function heroesOf(road: Highway): readonly Hero[] {
+  let list = plans.get(road);
+  if (list) return list;
+  const out: Hero[] = [], net = networkOf(road, road.length), r = makeRng((road.seed ^ 0x4e20c1) >>> 0), last = net.totalChunks - 8;
+  if (!road.haul) for (let at = r.int(18, 26), n = r.int(0, 2); at < last; n++) {
+    let c = at;
+    while (c < last && (net.stopAt(c) || net.stopAt(c - 1) || net.stopAt(c + 1) || net.forkAt((c + 0.5) * CHUNK) || c % 5 === 3)) c++;
+    if (c >= last) break;
+    const kinds = heroKinds(trackRegionAt(road.track, road.seed, (c + 0.5) * CHUNK).id), was = out[out.length - 1]?.kind;
+    let kind = kinds[n % kinds.length]; if (kind === was) kind = kinds[(n + 1) % kinds.length];
+    // On the flatter side, and with the wide ones a little further out if both rise.
+    const z = (c + 0.5) * CHUNK, off = OFF[kind], x = road.x(z), y = road.y(z), rough = (s: number): number => Math.abs(road.height(x + s * off, z) - y) + Math.abs(road.height(x + s * off, z - 20) - road.height(x + s * off, z + 20));
+    out.push({ kind, chunk: c, side: rough(1) <= rough(-1) ? 1 : -1, off });
+    at = c + r.int(42, 58);
+  }
+  plans.set(road, out);
+  return out;
+}
+
+const BULK: Record<TrackId, readonly [PropKind, number, number][]> = {
+  // Kind, then how far from the road it may stand.
+  desert: [['billboard', 15, 24], ['pumpjack', 24, 60], ['pylon', 34, 70], ['grain-silo', 26, 55], ['road-shack', 16, 30], ['guardrail', 7.6, 7.6], ['dead-pump', 12, 16], ['gantry', 0, 0], ['billboard', 14, 20]],
+  europe: [['guardrail', 7.6, 7.6], ['bus-shelter', 11, 13], ['pylon', 34, 70], ['brick-stack', 30, 60], ['stone-wall', 14, 26], ['rail-signal', 11, 14], ['billboard', 15, 22], ['gantry', 0, 0], ['stone-wall', 13, 20]],
+};
+/** What stands beside an ordinary stretch: one or two things a chunk, from a seed of their own so that nothing else moves. */
+export function dressChunk(road: Highway, index: number, at: (off: number, z: number, size: number) => Kit, free: (off: number) => boolean): void {
+  const r = makeRng((Math.imul(road.seed ^ 0x9d17, 40503) + Math.imul(index, 92821)) >>> 0), list = BULK[road.track];
+  for (let n = r.int(1, 2), z = r.cm(14, 34); n > 0; n--, z += r.cm(44, 66)) {
+    const [kind, a, b] = r.pick(list), s = r.chance(0.5) ? 1 : -1, off = s * r.cm(a, b);
+    if (off && !free(off)) continue;
+    if (kind === 'guardrail' || kind === 'stone-wall') { const bay = kind === 'guardrail' ? 12 : 9; for (let i = 0; i < 3 && z + i * bay < CHUNK - 8; i++) standArt(at(off, z + i * bay, 0.4), kind, s < 0); }
+    else standArt(at(off, z, kind === 'pylon' ? 2.6 : 1.4), kind, s < 0);
+  }
+}

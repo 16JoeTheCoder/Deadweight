@@ -9,7 +9,8 @@
     "test": "node --test shared/test/*.test.ts",
     "test:server": "npm --prefix server test",
     "serve": "npm --prefix server start",
-    "stress": "node server/test/stress/run.ts"
+    "stress": "node server/test/stress/run.ts",
+    "size": "node tools/size.mjs"
   },
   "devDependencies": {
     "@gltf-transform/core": "^4.5.1",

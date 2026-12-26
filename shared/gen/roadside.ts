@@ -4,6 +4,7 @@
 import { DESERT, makeKit, makeRng, newOut, type Kit, type Tagged } from './kit.ts';
 import { bareTree, boulder, car, crates, jersey, palm, truck } from './props.ts';
 import { fuelStation, haulFurnish, powerStation } from './haul-props.ts';
+import { HERO_Z, dressChunk, heroesOf, standArt } from './stream-art.ts';
 import { regionAt } from './regions.ts';
 import { CHUNK } from '../frame.ts';
 import type { Highway } from './highway.ts';
@@ -432,6 +433,12 @@ export function furnish(road: Highway, index: number, cx: number): Tagged[] {
     else if (r.chance(0.12)) truck(at(side() * r.cm(8, 14), r.cm(16, CHUNK - 16), 1.4), 0, 0, 'z', r.chance(0.5));
     if (r.chance(0.14)) { const s = side(), z = r.cm(20, CHUNK - 20); for (let i = 0; i < 3; i++) if (r.chance(0.8)) jersey(at(s * (5.6 + i * 0.35), z + i * 3.1, 0.4), 0, 0, 'z'); }
     if (r.chance(0.12)) crates(at(side() * r.cm(8, 20), r.cm(10, CHUNK - 10), 0.8), 0, 0, r.int(1, 3));
+  }
+  // Models that are fetched on the way, from seeds of their own: a landmark every few kilometres, smaller things in between.
+  if (!road.haul) {
+    const hero = heroesOf(road).find((h) => h.chunk === index);
+    if (hero) standArt(at(hero.side * hero.off, HERO_Z, 3), hero.kind, hero.side < 0);
+    else if (!busy && !detour && !bfork) { const f = net.forkAt(z0 + 64); dressChunk(road, index, at, (off) => !f || Math.abs(off - f.offset) > 18); }
   }
   return out.brushes;
 }

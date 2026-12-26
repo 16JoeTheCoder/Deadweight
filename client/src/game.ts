@@ -646,6 +646,7 @@ export class Game {
     }
     this.view?.update(this.cam.x, this.cam.z, settings.graphics === 'low');
     this.ground?.update(this.stage.camera.position.x, this.stage.camera.position.y, this.stage.camera.position.z, settings.graphics === 'low', false, Math.cos(this.cam.yaw));
+    this.sound.loop('buzz', this.ground ? this.ground.buzz * this.ground.buzz * 0.25 : 0);
     this.haulView?.update(dt, this.session);
     if (this.mode === 'open' && !this.haulView && (this.session.road?.phase ?? 0) >= RoadPhase.WON && this.ended < 3 && (this.ended += dt) >= 3) this.onTripOver(this.session.road!.phase === RoadPhase.WON, (this.session.s.z + this.session.originZ * CHUNK) / 1000, this.session.serverTick / 60);
     this.drawBeams(first);

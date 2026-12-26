@@ -39,7 +39,7 @@ const get = async (path: string): Promise<Response> => {
 };
 
 /** Bytes of each file at start, near enough for a bar. */
-const SIZES: Record<string, number> = { 'guns/parts.glb': 5311360, 'body/soldiers.glb': 422016, 'body/robots.bin': 190289, 'body/clips.bin': 368928, 'grapple/grapple.glb': 48524 };
+const SIZES: Record<string, number> = { 'guns/parts.glb': 4021780, 'body/soldiers.glb': 422016, 'body/robots.bin': 190289, 'body/clips.bin': 368928, 'grapple/grapple.glb': 48524 };
 const FULL = Object.values(SIZES).reduce((a, b) => a + b);
 let done = 0, onLoad: (part: number) => void = () => {};
 
