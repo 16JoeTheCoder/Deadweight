@@ -78,10 +78,25 @@ export interface Player {
   loadout: Loadout;
   /** Guns asked for where they may not be changed yet. */
   wants: Loadout | null;
+  /** What its frame weighs beyond the usual, in kilograms; dressed as one of them. */
+  frame: number; disguise: number;
   /** Tick the guns last changed, so clients are told. */
   equipped: number;
   // Ring of past states for lag compensation.
   hist: Float64Array;
+}
+
+/** A mode that puts more into the world: things to shoot and use, stepped after everybody has moved. */
+export interface Extra {
+  /** How far along this stretch of a bullet's path something of its own is hit, or 9; then `hit` is called if nothing came first. */
+  struck(team: number, x: number, y: number, z: number, dx: number, dy: number, dz: number): number;
+  hit(by: number): void;
+  /** What interact would do here, as `Use.TAKE - 1` and so on: 1 to 3, or 0. */
+  offer(p: Player): number;
+  use(p: Player, what: number): void;
+  /** Whether a head may look through this camera. */
+  works(camera: number): boolean;
+  step(): void;
 }
 
 const HF = 12;
@@ -94,7 +109,8 @@ const EVENTS = 512;
 /** How close to a locker counts. */
 const RESUPPLY = 2.2;
 /** Metres from the middle; further out the wire format runs out of room. */
-const BOUNDS = 140;
+/** Half the width of the world. Positions are sent with 16 bits at 200 steps a metre, which reaches 163 m. */
+export const BOUNDS = 158;
 
 export const newCmd = (): Cmd => ({ seq: 0, mx: 0, mz: 0, yaw: 0, pitch: 0, buttons: 0, slot: 0, op: 0, opArg: 0, viewTick: -1 });
 
@@ -128,6 +144,7 @@ export class World implements PlayerEnv {
   noiseCount = 0;
   /** Discrete requests the world does not handle itself (orders, taking over). */
   onOp: ((p: Player, op: number, arg: number) => void) | null = null;
+  extra: Extra | null = null;
   readonly arsenal = new Arsenal(this);
   readonly foes = new Foes(this);
   private actor!: Player;
@@ -154,7 +171,7 @@ export class World implements PlayerEnv {
     let id = 0;
     while (used.has(id)) id++;
     const p: Player = {
-      id, team, s: newPlayerState(), cmd: newCmd(), integrity: new Float64Array(LIMB_COUNT), spawn, brain, dummy, mass: COMBAT.bodyMass, tough: 1, armour: 1, rest: 0, hurtBy: id, fell: 0, due: this.freeGuns ? 7 : 0, launched: -9999, using: 0, marked: -9999, markedBy: -1, pinged: -9999, guns: STOCK_LOADOUT.guns, loadout: STOCK_LOADOUT, equipped: this.tick, wants: null,
+      id, team, s: newPlayerState(), cmd: newCmd(), integrity: new Float64Array(LIMB_COUNT), spawn, brain, dummy, mass: COMBAT.bodyMass, tough: 1, armour: 1, rest: 0, hurtBy: id, fell: 0, due: this.freeGuns ? 7 : 0, launched: -9999, using: 0, marked: -9999, markedBy: -1, pinged: -9999, guns: STOCK_LOADOUT.guns, loadout: STOCK_LOADOUT, equipped: this.tick, wants: null, frame: 0, disguise: 0,
       hist: new Float64Array(HN * HF),
     };
     p.s.rng = (id * 7919 + 17) >>> 0;
@@ -404,6 +421,10 @@ export class World implements PlayerEnv {
     if (this.arsenal.targets.length) {
       const got = this.arsenal.struck(team, px, py, pz, dx * maxT, dy * maxT, dz * maxT);
       if (got && got.t * maxT < best) { const t = got.t * maxT; this.arsenal.hurt(got.q, owner, w.damage, px + dx * t, py + dy * t, pz + dz * t, Math.atan2(dx, dz)); return true; }
+    }
+    if (this.extra) {
+      const t = this.extra.struck(team, px, py, pz, dx * maxT, dy * maxT, dz * maxT) * maxT;
+      if (t < best) { this.extra.hit(owner); return true; }
     }
     if (!v) return false;
     const mine = this.byId(owner);
@@ -662,6 +683,7 @@ export class World implements PlayerEnv {
     this.stepParts();
     this.arsenal.step();
     this.foes.step();
+    this.extra?.step();
     if (this.level.resupply) for (const p of this.players) if (p.s.alive && this.atLocker(p)) this.resupply(p);
     this.record();
     this.tick++;

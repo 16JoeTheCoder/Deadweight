@@ -1,5 +1,6 @@
 // Multiplayer plumbing, independent of any real network: wire format, server host, client session
 // (prediction, reconciliation, interpolation) and an in-process link with fake latency and loss.
+import { newRoadView, type RoadView } from './road-types.ts';
 import { allied, Ev, FULL_BODY_MASK, LimbBit, Move, PREDICTED, PartMode, Rope, originOf, setOrigin, type Cmd, type GameEvent } from './contracts.ts';
 import { Targets } from './aim.ts';
 import { Collider, type Level } from './collide.ts';
@@ -164,6 +165,8 @@ const due = (changed: number, sent: number, ok: number, now: number): boolean =>
 
 /** Runs a World for any number of connected clients. */
 export class ServerHost {
+  /** Set by the road trip: goes out with every snapshot. */
+  road: RoadView | null = null;
   readonly world: World;
   readonly clients: Client[] = [];
   private readonly out = new Buf();
@@ -283,6 +286,8 @@ export class ServerHost {
       c.gunSent[p.id] = w.tick;
     }
 
+    if (this.road) { b.bytes[rules] |= ROAD_BIT; writeRoad(b, this.road); }
+
     // Who exists, then those near, then every second time those far. What does not fit goes first next time.
     let lo = 0, hi = 0;
     for (const p of w.players) if (p !== c.player) { if (p.id < 32) lo |= 1 << p.id; else hi |= 1 << (p.id - 32); }
@@ -315,7 +320,7 @@ export class ServerHost {
   }
 }
 /** Rules byte: older events were dropped, do not wait for them. Command bits: an op follows. */
-const SKIPPED = 16, OP_BIT = 1 << 15;
+const SKIPPED = 16, ROAD_BIT = 32, OP_BIT = 1 << 15;
 const spareCmds: Cmd[] = [];
 
 function writeLoadout(b: Buf, l: Loadout): void {
@@ -364,13 +369,47 @@ const X = { MASS: 1, COVER: 2, UPGRADES: 4, WEAK: 8, DISGUISE: 16, FOREIGN: 32, 
 /** Below this a battery shows as failing. */
 export const LOW_POWER = 20;
 
+/** The road's own section, a fixed small size: about 40 bytes and 9 for every drone. */
+const at = (b: Buf, p: { x: number; y: number; z: number }): void => { b.i16(p.x * POS); b.i16(p.y * POS); b.i16(p.z * POS); };
+const byte = (n: number): number => Math.round(clamp(n, 0, 1) * 255);
+export function writeRoad(b: Buf, v: RoadView): void {
+  b.u8(v.phase | (v.watcher ? 8 : 0) | (v.cell ? 16 : 0) | (v.low ? 32 : 0));
+  b.u8(byte(v.heat / 100)); b.u8(byte(v.suspicion)); b.u8(byte(v.progress));
+  if (v.watcher) at(b, v.watcher);
+  if (v.cell) { at(b, v.cell); b.u8((v.cell.holder + 1) | (v.cell.have ? 128 : 0)); b.u8(byte(v.cell.burn)); }
+  b.u32(v.loot);
+  b.u8(Math.min(255, v.wave)); b.u8(Math.min(255, v.left)); b.u16(Math.min(6000, Math.ceil(v.timer)));
+  b.u8(v.drones.length);
+  for (const d of v.drones) { b.u8(d.state); if (d.state) { at(b, d); b.i16(wrap(d.yaw) * ANG); } }
+  b.u8(v.cameras.length);
+  for (const c of v.cameras) { b.u8(c.state); b.i8((wrap(c.yaw) / Math.PI) * 127); }
+}
+const spot = (b: Buf): { x: number; y: number; z: number } => ({ x: b.ri16() / POS, y: b.ri16() / POS, z: b.ri16() / POS });
+export function readRoad(b: Buf, v: RoadView): void {
+  const f = b.ru8();
+  v.phase = f & 7; v.low = !!(f & 32);
+  v.heat = (b.ru8() / 255) * 100; v.suspicion = b.ru8() / 255; v.progress = b.ru8() / 255;
+  v.watcher = f & 8 ? spot(b) : null;
+  if (f & 16) { const p = spot(b), h = b.ru8(); v.cell = { ...p, holder: (h & 127) - 1, have: h > 127, burn: b.ru8() / 255 }; } else v.cell = null;
+  v.loot = b.ru32();
+  v.wave = b.ru8(); v.left = b.ru8(); v.timer = b.ru16();
+  v.drones.length = b.ru8();
+  for (let i = 0; i < v.drones.length; i++) {
+    const d = v.drones[i] ??= { id: i, x: 0, y: 0, z: 0, yaw: 0, state: 0 };
+    d.state = b.ru8();
+    if (d.state) { d.x = b.ri16() / POS; d.y = b.ri16() / POS; d.z = b.ri16() / POS; d.yaw = b.ri16() / ANG; }
+  }
+  v.cameras.length = b.ru8();
+  for (let i = 0; i < v.cameras.length; i++) { const c = v.cameras[i] ??= { yaw: 0, state: 0 }; c.state = b.ru8(); c.yaw = (b.ri8() / 127) * Math.PI; }
+}
+
 function writeRemote(b: Buf, p: Player): void {
   const s = p.s, moving = Math.abs(s.vx) + Math.abs(s.vy) + Math.abs(s.vz) > 0.01, whole = s.mask === FULL_BODY_MASK;
   b.u8(p.id);
   // Which of the fields below are away from rest; most bodies leave out most of them.
   const heat = Math.min(127, Math.round(heatOf(s) * 120));
   const foreign = s.foreign & s.mask;
-  const extra = (p.mass !== COMBAT.bodyMass ? X.MASS : 0) | (s.cover || s.lean ? X.COVER : 0) | (s.gear ? X.UPGRADES : 0) | (s.power < LOW_POWER || s.fluid < BODY.low ? X.WEAK : 0) | (foreign ? X.FOREIGN : 0) | (s.parts & 0xfff ? X.PARTS : 0) | (s.on > 0 && s.on < 256 ? X.ON : 0);
+  const extra = (p.mass !== COMBAT.bodyMass ? X.MASS : 0) | (s.cover || s.lean ? X.COVER : 0) | (s.gear ? X.UPGRADES : 0) | (s.power < LOW_POWER || s.fluid < BODY.low ? X.WEAK : 0) | (foreign ? X.FOREIGN : 0) | (s.parts & 0xfff ? X.PARTS : 0) | (s.on > 0 && s.on < 256 ? X.ON : 0) | (p.disguise ? X.DISGUISE : 0);
   const flags = (moving ? 1 : 0) | (s.ads || s.sprintT ? 2 : 0) | (heat > 40 || s.jam & (1 << s.weapon) ? 4 : 0) | (s.reloadT ? 8 : 0) | (s.switchT ? 16 : 0) | (Math.abs(s.height - STAND) > 0.005 ? 32 : 0) | (whole ? 0 : 64) | (extra ? 128 : 0);
   b.u8(flags);
   b.i16(s.x * POS); b.i16(s.y * POS); b.i16(s.z * POS);
@@ -417,7 +456,7 @@ export interface View {
   wsgn: number; wallYaw: number; recalling: number;
   rope: number; rx: number; ry: number; rz: number;
   cover: number; peek: number; lean: number;
-  gear: number; weak: number; parts: number;
+  gear: number; weak: number; parts: number; disguise: number;
   /** Who carries this body: id + 1, and the place in the bag from bit 6. */
   on: number;
   /** Limbs worn from another body, and whose they are (six bits each, head first, in two numbers). */
@@ -428,7 +467,7 @@ export interface View {
 export const newView = (id: number): View => ({
   id, team: 0, x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, yaw: 0, pitch: 0, move: 0, alive: 1, grounded: 1, crouched: 0,
   weapon: 0, mask: 0xfff, mass: 90, ads: 0, sprintT: 0, act: 0, actU: 0, actT: 1, heat: 0, jam: 0, switchT: 0, height: 1.9, wsgn: 1, wallYaw: 0, recalling: 0,
-  rope: Rope.IDLE, rx: 0, ry: 0, rz: 0, cover: 0, peek: 0, lean: 0, gear: 0, weak: 0, parts: 0, on: 0, foreign: 0, from0: 0, from1: 0, present: true,
+  rope: Rope.IDLE, rx: 0, ry: 0, rz: 0, cover: 0, peek: 0, lean: 0, gear: 0, weak: 0, parts: 0, disguise: 0, on: 0, foreign: 0, from0: 0, from1: 0, present: true,
 });
 const VIEW_KEYS = Object.keys(newView(0)) as (keyof View)[];
 const copyView = (a: View, b: View) => { for (const k of VIEW_KEYS) (a as unknown as Record<string, unknown>)[k] = b[k]; };
@@ -460,6 +499,7 @@ function readRemote(b: Buf, v: View): void {
   if (extra & X.COVER) { const k = b.ru8(); v.cover = k & 3; v.peek = (k >> 2) / 63; v.lean = b.ri8() / 127; }
   v.gear = extra & X.UPGRADES ? b.ru8() : 0;
   v.weak = extra & X.WEAK ? 1 : 0;
+  v.disguise = extra & X.DISGUISE ? 1 : 0;
   v.parts = extra & X.PARTS ? b.ru16() : 0;
   if (extra & X.FOREIGN) { const worn = b.ru8(); for (let i = 0; i < 6; i++) if (worn & (1 << i)) setOrigin(v, i, b.ru8(), -1); }
   v.on = extra & X.ON ? b.ru8() : 0;
@@ -514,6 +554,8 @@ export class ClientSession implements PlayerEnv {
   readonly prev: PlayerState = newPlayerState();
   readonly self: View = newView(0);
   readonly remotes = new Map<number, Remote>();
+  /** What the road trip shows, once the first snapshot of one is in. */
+  road: RoadView | null = null;
   readonly parts: PartView[] = Array.from({ length: PARTS }, (_, id) => ({ id, mode: -1, owner: 0, origin: 0, bit: 0, x: 0, y: 0, z: 0, yaw: 0 }));
   /** Every event worth showing, once each: own predicted ones at once, others when their moment is drawn. */
   onEvent: (e: GameEvent) => void = () => {};
@@ -719,6 +761,7 @@ export class ClientSession implements PlayerEnv {
     else if (est > this.serverTick) this.serverTick = est;
     else this.serverTick += (est - this.serverTick) * 0.02;
 
+    if (r & ROAD_BIT) readRoad(b, this.road ??= newRoadView());
     const lo = b.ru32(), hi = b.ru32();
     for (const [id, r] of this.remotes) if (!(((id < 32 ? lo : hi) >>> (id & 31)) & 1)) { r.view.present = false; r.ticks.fill(-1); }
     this.bodyCount = 0;

@@ -182,7 +182,7 @@ export class Squad implements Command {
     const live = this.minds.filter((m) => m.p.s.alive);
     for (const m of live) {
       const a = (i++ / Math.max(1, live.length)) * 6.283, s = m.p.s;
-      m.holdFire = 0;
+      m.holdFire = 0; m.low = false;
       m.role = Role.HOLD; m.leash = 5; m.ax = x; m.ay = y; m.az = z;
       if (foe >= 0) { const o = w.byId(foe)!.s; m.tell(foe, o.x, o.y, o.z, w.tick, 0.95); }
       switch (op) {
@@ -202,10 +202,24 @@ export class Squad implements Command {
   /** "Shoot at that place": the nearest enemy to it that anyone has heard of. */
   private mark(w: World, m: Mind, x: number, y: number, z: number): void { m.ox = x; m.oy = y; m.oz = z; m.oddAt = w.tick; }
   /** Keep the leash on whoever is being followed. */
+  private pace = 0;
   keepUp(): void {
     const f = this.followed;
     if (!f) return;
     for (const m of this.minds) { m.ax = f.s.x; m.ay = f.s.y; m.az = f.s.z; }
+    if (++this.pace % 15) return;
+    // Quiet, they stay close and as low as whoever they follow, and nobody fires first. In a fight they spread out and half of them go round the side.
+    let fight = f.s.sinceShot < 4;
+    for (const m of this.minds) if (m.p.s.alive && (m.p.s.sinceShot < 4 || m.pinned > 0.15 || m.p.s.fluid < 0.6)) fight = true;
+    const sneak = !fight && f.s.height < 1.5;
+    let i = 0;
+    for (const m of this.minds) {
+      if (!m.p.s.alive) continue;
+      const trouble = m.target >= 0 && fight;
+      m.low = sneak; m.holdFire = sneak ? 8 : 0;
+      m.leash = trouble ? 18 : 6;
+      m.role = trouble && i++ % 2 ? Role.FLANK : Role.FOLLOW;
+    }
   }
 }
 

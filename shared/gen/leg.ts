@@ -4,7 +4,7 @@ import { canStand, Walker } from './check.ts';
 import * as D from './desert.ts';
 import { CUT, DEPTH, bridge, bridgeSide, checkpoint, convoy, openRoad, overpass, overpassSide, roadBend } from './road.ts';
 import { DESERT, TOWN, cm, hashBrushes, makeKit, makeRng, newMeta, newOut, turn, type Kit, type Look, type Meta, type Rng, type Slot, type V3 } from './kit.ts';
-import { hulk } from './props.ts';
+import { hulk, truck } from './props.ts';
 import * as T from './town.ts';
 
 export type { Slot } from './kit.ts';
@@ -13,7 +13,7 @@ export type Twist = 'none' | 'drones' | 'hunters' | 'bridge-out' | 'convoy' | 's
 /** One block as placed: its brushes are `level.brushes[from]` up to but not including `to`, sorted by material. */
 export interface Placed { name: string; x: number; z: number; w: number; d: number; q: number; flip: boolean; from: number; to: number; sockets: V3[] }
 export interface Leg {
-  seed: number; node: number; level: Level; biome: string;
+  seed: number; node: number; kind: LegKind; act: 1 | 2; level: Level; biome: string;
   start: Slot; exit: Slot; objective: Slot; spawns: Slot[]; lookouts: Slot[]; cameras: Slot[]; droneRoutes: V3[][]; loot: Slot[]; chassis: Slot[]; station: Slot;
   time: 'day' | 'dusk' | 'night'; weather: 'clear' | 'dust' | 'rain'; mix: string; twist: Twist; hash: number;
   /** Attempts used, 1 when the first was good. `problems` is empty unless all eight failed. */
@@ -262,6 +262,19 @@ function attempt(seed: number, node: number, kind: LegKind, act: 1 | 2): { leg: 
   };
   const objectives = good(meta.objectives), inside = objectives.filter((s) => Math.abs(s.x) < 60 && s.z > 20);
   const objective = finale ? inside[0] : objectives.sort((a, b) => Math.abs(a.z - exit.z * 0.45) - Math.abs(b.z - exit.z * 0.45) || a.x - b.x)[0];
+  // The crew's own truck: where they climbed out, and where they are picked up. Wherever a lorry fits by the road.
+  for (const at of [start, exit]) {
+    const q = ((Math.round(at.yaw / (Math.PI / 2)) % 4) + 4) % 4, along = q % 2, slots = [...meta.objectives, ...meta.loot, ...meta.stations, ...meta.spawns, ...meta.lookouts, ...meta.chassis, start, exit];
+    fit: for (const side of [4.2, -4.2, 5.6, -5.6, 7, -7]) for (const on of [2, 5, -1, 8]) {
+      const [fx, fz] = [[0, 1], [1, 0], [0, -1], [-1, 0]][q], x = at.x + fx * on + fz * side, z = at.z + fz * on - fx * side, hx = along ? 4.6 : 1.6, hz = along ? 1.6 : 4.6;
+      if (brushes.some((b) => b.max[1] > at.y + 0.2 && b.min[1] < at.y + 3.2 && b.max[0] > x - hx && b.min[0] < x + hx && b.max[2] > z - hz && b.min[2] < z + hz)) continue;
+      if (!brushes.some((b) => Math.abs(b.max[1] - at.y) < 0.12 && b.min[0] <= x && b.max[0] >= x && b.min[2] <= z && b.max[2] >= z)) continue;
+      if (slots.some((o) => Math.abs(o.x - x) < hx + 0.6 && Math.abs(o.z - z) < hz + 0.6)) continue;
+      piece(x, at.y, z, q, false, (k) => truck(k, 0, 0, 'z'));
+      break fit;
+    }
+  }
+  col = new Collider(brushes);
   const station = good(meta.stations).filter((s) => dist2(s, objective ?? exit) > 100).sort((a, b) => (finale ? dist2(a, start) - dist2(b, start) : Math.abs(a.z + 20) - Math.abs(b.z + 20)) || a.x - b.x)[0];
   if (station) {
     // The locker stands behind whoever uses it.
@@ -273,7 +286,7 @@ function attempt(seed: number, node: number, kind: LegKind, act: 1 | 2): { leg: 
   const spawns = spread(good(meta.spawns).filter((s) => { const d = dist2(s, start); return d > far * far && (d > 3600 || !sees(col, s, start)); }), 24, 9);
   const nowhere: Slot = { x: 0, y: -50, z: 0, yaw: 0 };
   const leg: Leg = {
-    seed, node, biome: p.biome, blocks, start, exit, objective: objective ?? nowhere, station: station ?? nowhere, spawns: spawns.map((s) => lookAbout(col, s)),
+    seed, node, kind, act, biome: p.biome, blocks, start, exit, objective: objective ?? nowhere, station: station ?? nowhere, spawns: spawns.map((s) => lookAbout(col, s)),
     level: { brushes, anchors: out.anchors, spawn: start, dummies: [], resupply: station ? [{ x: station.x, y: station.y, z: station.z }] : [] },
     lookouts: spread(good(meta.lookouts), 16, 8).map((s) => lookAbout(col, s)), cameras: spread(meta.cameras, 12, 10), droneRoutes: r.shuffle(meta.droneRoutes).slice(0, 5), loot: spread(good(meta.loot), 14, 6), chassis: spread(good(meta.chassis), 4, 25),
     time: twist === 'blackout' ? 'night' : r.pick(['day', 'day', 'dusk', 'night'] as const), weather: r.chance(0.6) ? 'clear' : act === 1 ? 'dust' : 'rain',

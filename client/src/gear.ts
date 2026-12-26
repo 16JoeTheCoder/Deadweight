@@ -24,7 +24,7 @@ const ITEMS: Record<string, { bit: number; on: string; limb: number; boxes: Boxe
   hunter: { bit: Kit.HUNTER, on: 'spine_03', limb: LimbBit.TORSO, boxes: [[0, -0.02, -0.25, 0.42, 0.5, 0.22, ...SAND], [0, 0.24, -0.25, 0.46, 0.05, 0.26, ...DARK], [0.17, 0.32, -0.25, 0.05, 0.3, 0.05, ...STEEL, 0.4], [-0.12, 0.3, -0.25, 0.05, 0.22, 0.05, ...STEEL, -0.3]] },
 };
 const made = new Map<string, Mesh>();
-function shape(models: Models, name: string, boxes: Boxes): Mesh {
+export function shape(models: Models, name: string, boxes: Boxes): Mesh {
   let m = made.get(name);
   if (m && !m.isDisposed()) return m;
   const all = boxes.map(([x, y, z, width, height, depth, r, g, b, pitch]) => {
@@ -33,8 +33,10 @@ function shape(models: Models, name: string, boxes: Boxes): Mesh {
     v.transform(Matrix.RotationX(pitch ?? 0).multiply(Matrix.Translation(x, y, z)));
     return v;
   });
-  const v = new VertexData();
-  Object.assign(v, all[0]); if (all.length > 1) v.merge(all.slice(1));
+  // Joined by hand: VertexData.merge kept the corners of the first box only.
+  const v = new VertexData(), join = (f: (d: VertexData) => ArrayLike<number>): number[] => all.flatMap((d) => Array.from(f(d)));
+  v.positions = join((d) => d.positions!); v.normals = join((d) => d.normals!); v.colors = join((d) => d.colors!);
+  v.indices = all.flatMap((d, i) => Array.from(d.indices!, (n) => n + i * 24));
   m = new Mesh(`gear-${name}`, models.stage.scene);
   v.applyToMesh(m); m.setEnabled(false);
   made.set(name, m);

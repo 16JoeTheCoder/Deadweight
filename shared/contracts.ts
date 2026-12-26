@@ -65,7 +65,9 @@ export const Kit = { HUNTER: 32, JAMMER: 64, ROCKET: 128 } as const;
 export const upgradeOn = (bit: number): number => (bit === LimbBit.ARM_L ? Upgrade.SHIELD : bit === LimbBit.HEAD ? Upgrade.OPTICS : bit === LimbBit.LEG_R ? Upgrade.ACTUATORS : 0);
 
 /** What interact would do, as the server sees it: kind, then a body (or camera) at bit 4, then a limb's index at bit 10. */
-export const Use = { NONE: 0, HEAD: 1, BODY: 2, WAKE: 3, PLUG: 4, LEND: 5, CAMERA: 6, LEAVE: 7, DROP: 8 } as const;
+export const Use = { NONE: 0, HEAD: 1, BODY: 2, WAKE: 3, PLUG: 4, LEND: 5, CAMERA: 6, LEAVE: 7, DROP: 8,
+  /** The power cell in and out of hand, and the clothes of somebody who no longer needs them. */
+  TAKE: 9, THROW: 10, DRESS: 11 } as const;
 export const useOf = (kind: number, id: number, limb = 0): number => kind | (id << 4) | (limb << 10);
 
 export const PartMode = {
@@ -128,6 +130,12 @@ export const Ev = {
   POP: 30, MARK: 31, CARRY: 32, LEND: 33, WAKE: 34, SHOT: 35,
   /** A rocket leaves (`other` is its number) and bursts; a limb is stolen (`value` 1) or gone for good (0); a gesture; new gear. */
   ROCKET: 36, BLAST: 37, HAUL: 38, EMOTE: 39, UPGRADE: 40,
+  /** News of the road: `bits` is a `Note`, `value` its number. */
+  NOTE: 41,
+} as const;
+export const Note = {
+  GO: 0, STEAL: 1, HOLD: 2, SEEN: 3, BLOWN: 4, DRESSED: 5, REINFORCED: 6, HUNTERS: 7, CHIEF: 8, WAVE: 9, GATE: 10, CELL: 11, SCRAP: 12, PART: 13, UPGRADE: 14, CHASSIS: 15,
+  DRONE_DOWN: 16, CAMERA_DOWN: 17, WON: 18, LOST: 19, FUEL: 20,
 } as const;
 /** Event types raised by predicted code: the owning client has already played them. */
 export const PREDICTED = new Uint8Array(256);

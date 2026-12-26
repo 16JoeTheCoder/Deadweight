@@ -40,6 +40,10 @@ export interface Stage {
   gun: StandardMaterial;
   glass: StandardMaterial;
   tile: Texture;
+  /** Keep the shadows around this place. */
+  follow(x: number, z: number): void;
+  /** Light and air for a time of day and a weather. */
+  mood(time: Time, weather: Weather): void;
   /** Milliseconds the graphics card spends per frame, 0 when the browser will not say. */
   gpuMs(): number;
   /** High is everything; low drops shadows and renders at three quarters of the size. */
@@ -53,6 +57,8 @@ export interface Stage {
   if (from > 0 && to > from) ShaderStore.IncludesShadersStore[name] = shader.slice(0, from) + shader.slice(to);
 }
 
+export type Time = 'day' | 'dusk' | 'night';
+export type Weather = 'clear' | 'dust' | 'rain';
 const HAZE = new Color3(0.86, 0.72, 0.54);
 const SUN = new Vector3(-0.62, -0.5, 0.6).normalize();
 
@@ -93,6 +99,7 @@ export function createStage(canvas: HTMLCanvasElement): Stage {
   sun.autoCalcShadowZBounds = false;
   sun.orthoLeft = -43; sun.orthoRight = 43; sun.orthoTop = 30; sun.orthoBottom = -30;
   sun.shadowMinZ = 5; sun.shadowMaxZ = 140;
+  const at = [0, 0];
   const shadows = new ShadowGenerator(2048, sun);
   shadows.usePercentageCloserFiltering = true;
   shadows.filteringQuality = ShadowGenerator.QUALITY_MEDIUM;
@@ -118,16 +125,41 @@ export function createStage(canvas: HTMLCanvasElement): Stage {
 
   const tile = new Texture(`${import.meta.env.BASE_URL}assets/fx/tile.png`, scene);
   tile.anisotropicFilteringLevel = 8;
-  buildSky(scene);
+  const dome = buildSky(scene), domeSkin = dome.material as StandardMaterial;
   let timer: EngineInstrumentation | null = null;
   if (engine.getCaps().timerQuery) { timer = new EngineInstrumentation(engine); timer.captureGPUFrameTime = true; }
   return { engine, scene, camera, shadows, flash, ember, solid, bloody, oily, gun: gunMaterial(scene), glass: glassMaterial(scene), tile,
+    follow: (x, z) => {
+      // In steps, so the edges of shadows do not crawl.
+      const nx = Math.round(x / 8) * 8, nz = Math.round(z / 8) * 8;
+      if (nx === at[0] && nz === at[1]) return;
+      at[0] = nx; at[1] = nz;
+      sun.position.set(nx - SUN.x * 70, -SUN.y * 70, nz - SUN.z * 70);
+    },
+    mood: (time, weather) => {
+      const m = MOODS[time], w = AIR[weather];
+      sky.intensity = m.sky; sky.diffuse.set(...m.up); sky.groundColor.set(...m.down);
+      sun.intensity = m.sun * w.sun; sun.diffuse.set(...m.light);
+      const mix = (k: 0 | 1 | 2) => (HAZE.asArray()[k] * m.haze[k]) * w.tint[k];
+      scene.fogColor.set(mix(0), mix(1), mix(2)); scene.clearColor.set(mix(0), mix(1), mix(2), 1);
+      scene.fogDensity = Math.max(m.fog, w.fog);
+      domeSkin.emissiveColor.set(m.haze[0] * w.tint[0], m.haze[1] * w.tint[1], m.haze[2] * w.tint[2]);
+    },
     gpuMs: () => (timer && timer.gpuFrameTimeCounter.count > 0 ? Math.max(0, timer.gpuFrameTimeCounter.lastSecAverage * 1e-6) : 0),
     preset: (low) => { scene.shadowsEnabled = !low; engine.setHardwareScalingLevel(low ? 1 / 0.75 : 1); },
   };
 }
 
-function buildSky(scene: Scene): void {
+type RGB = [number, number, number];
+/** `haze` tints the sky and the distance. Night stays readable: moonlight, not blackness. */
+const MOODS: Record<Time, { sky: number; up: RGB; down: RGB; sun: number; light: RGB; haze: RGB; fog: number }> = {
+  day: { sky: 1.05, up: [0.62, 0.66, 0.76], down: [0.56, 0.45, 0.33], sun: 1.15, light: [1, 0.82, 0.58], haze: [1, 1, 1], fog: 0.0085 },
+  dusk: { sky: 0.85, up: [0.62, 0.5, 0.62], down: [0.48, 0.38, 0.36], sun: 0.95, light: [1, 0.62, 0.38], haze: [0.93, 0.76, 0.84], fog: 0.0095 },
+  night: { sky: 1, up: [0.4, 0.5, 0.72], down: [0.26, 0.28, 0.36], sun: 0.62, light: [0.6, 0.74, 1], haze: [0.2, 0.29, 0.5], fog: 0.012 },
+};
+const AIR: Record<Weather, { sun: number; tint: RGB; fog: number }> = { clear: { sun: 1, tint: [1, 1, 1], fog: 0 }, dust: { sun: 0.6, tint: [0.95, 0.9, 0.84], fog: 0.024 }, rain: { sun: 0.45, tint: [0.62, 0.72, 0.86], fog: 0.016 } };
+
+function buildSky(scene: Scene): Mesh {
   // A dome with a warm band at the horizon and a soft glow around the sun.
   const P: number[] = [], C: number[] = [], I: number[] = [], rows = 16, cols = 40;
   for (let r = 0; r <= rows; r++) for (let c = 0; c <= cols; c++) {
@@ -151,6 +183,7 @@ function buildSky(scene: Scene): void {
   dome.applyFog = false;
   dome.alwaysSelectAsActiveMesh = true;
   dome.freezeNormals();
+  return dome;
 }
 
 export function toMesh(name: string, scene: Scene, P: ArrayLike<number>, N: ArrayLike<number> | null, C: ArrayLike<number> | null, I: ArrayLike<number>, uv?: ArrayLike<number>): Mesh {
@@ -172,8 +205,48 @@ const PALETTE: Record<Mat, [number, number, number]> = {
   wood: [0.47, 0.33, 0.21], metal: [0.47, 0.44, 0.4], canvas: [0.72, 0.62, 0.45], rubble: [0.58, 0.49, 0.38], dark: [0.17, 0.15, 0.14],
 };
 
-/** Every brush in one mesh and one draw call. Colours vary per block; faces darken towards the ground. */
-export function buildLevelMesh(stage: Stage, brushes: Brush[]): Mesh {
+/** Metres along the side of a chunk; how far scenery and solid things are drawn on Low; how far shadows are thrown. */
+const CHUNK = 50, SCENERY = 120, SHADE = 80;
+interface Chunk { mesh: Mesh; x: number; z: number; r: number; scenery: boolean; shade: boolean }
+/** A level as drawn: a small one in a single mesh, a big one in chunks that are skipped when out of view or, for scenery on Low, far off. */
+export class LevelView {
+  private readonly stage: Stage;
+  private readonly material: StandardMaterial;
+  private readonly chunks: Chunk[] = [];
+  private readonly big: boolean;
+  constructor(stage: Stage, brushes: Brush[]) {
+    this.stage = stage;
+    const m = this.material = new StandardMaterial('level', stage.scene);
+    m.diffuseTexture = stage.tile;
+    m.specularColor = Color3.Black();
+    this.big = brushes.length > 1200;
+    const groups = new Map<string, Brush[]>();
+    for (const b of brushes) {
+      const key = !this.big || b.hx > CHUNK || b.hz > CHUNK ? 'all' : `${Math.floor(b.x / CHUNK)},${Math.floor(b.z / CHUNK)},${b.solid}`;
+      const g = groups.get(key); if (g) g.push(b); else groups.set(key, [b]);
+    }
+    for (const [key, list] of groups) {
+      const mesh = buildLevelMesh(stage, list, m), box = mesh.getBoundingInfo().boundingSphere;
+      if (key !== 'all') mesh.alwaysSelectAsActiveMesh = false;
+      this.chunks.push({ mesh, x: box.centerWorld.x, z: box.centerWorld.z, r: key === 'all' ? 1e9 : box.radiusWorld, scenery: key.endsWith('false'), shade: true });
+    }
+  }
+  update(x: number, z: number, low: boolean): void {
+    if (!this.big) return;
+    for (const c of this.chunks) {
+      const d = Math.hypot(c.x - x, c.z - z) - c.r, on = !low || !c.scenery || d < SCENERY, shade = d < SHADE;
+      if (c.mesh.isEnabled() !== on) c.mesh.setEnabled(on);
+      if (shade !== c.shade) { c.shade = shade; if (shade) this.stage.shadows.addShadowCaster(c.mesh, false); else this.stage.shadows.removeShadowCaster(c.mesh, false); }
+    }
+  }
+  dispose(): void {
+    for (const c of this.chunks) { this.stage.shadows.removeShadowCaster(c.mesh, false); c.mesh.dispose(); }
+    this.material.dispose();
+  }
+}
+
+/** Brushes in one mesh and one draw call. Colours vary per block; faces darken towards the ground. */
+function buildLevelMesh(stage: Stage, brushes: Brush[], m: StandardMaterial): Mesh {
   const P: number[] = [], N: number[] = [], C: number[] = [], U: number[] = [], I: number[] = [];
   brushes.forEach((b, id) => {
     const base = PALETTE[b.mat], r = Math.sin(id * 91.7) * 0.5 + 0.5, k = 0.95 + r * 0.1 + b.tint * 0.6;
@@ -205,9 +278,6 @@ export function buildLevelMesh(stage: Stage, brushes: Brush[]): Mesh {
     }
   });
   const mesh = toMesh('level', stage.scene, P, N, C, I, U);
-  const m = new StandardMaterial('level', stage.scene);
-  m.diffuseTexture = stage.tile;
-  m.specularColor = Color3.Black();
   mesh.material = m;
   mesh.receiveShadows = true;
   mesh.alwaysSelectAsActiveMesh = true;

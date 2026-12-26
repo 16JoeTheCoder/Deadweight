@@ -156,3 +156,18 @@ test('every event arrives exactly once and in order, even with heavy loss', () =
   step(240);
   assert.deepEqual(events.slice(start).filter((e) => e.type === Ev.HIT).map((e) => e.bits), sent);
 });
+
+test('prediction and positions hold at the far corner of a 300 m leg', () => {
+  const field = (n: number) => Array.from({ length: n }, (_, i) => box('mud', -140 + (i % 20) * 14.7, 1, -140 + Math.floor(i / 20) * 14.7, 2, 2, 2));
+  const level: Level = { brushes: [box('sand', 0, -0.5, 0, 312, 1, 312), ...field(380), box('mud', 0, 3, 156, 312, 6, 1), box('mud', 156, 3, 0, 1, 6, 312)], anchors: [], spawn: { x: 149, y: 0.02, z: 149, yaw: 0 }, dummies: [] };
+  const w = new World(level), host = new ServerHost(w), link = new Loopback(0.05, 0.05);
+  host.join(link.server, 0, level.spawn);
+  const far = w.add(1, { x: -151, y: 0.02, z: 154, yaw: 0 }, Brains.still), c = new ClientSession(level, w.col, link.client), cmd = newCmd();
+  let t = 0, near = 1e9;
+  for (let i = 0; i < 900; i++) { near = Math.min(near, w.players[0].s.x); cmd.mz = Math.sin(i / 50) > 0 ? 1 : -1; cmd.mx = Math.sin(i / 31); cmd.yaw = i / 45; cmd.buttons = i % 47 < 3 ? Btn.JUMP : 0; c.tick(t, cmd); host.tick(t); t += TICK_SECONDS; }
+  assert.equal(c.corrections, 0);
+  assert.ok(near > 130, `came in to ${near}`);
+  c.interpolate(0.5);
+  const v = c.remotes.get(far.id)!.view;
+  assert.ok(Math.abs(v.x - far.s.x) < 0.01 && Math.abs(v.z - far.s.z) < 0.01, `${v.x} ${v.z}`);
+});

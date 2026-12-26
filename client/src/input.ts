@@ -28,6 +28,8 @@ export class Input {
   readonly canvas: HTMLCanvasElement;
   /** While set, the mouse moves this instead of the view (the command wheel). */
   onMove: ((dx: number, dy: number) => void) | null = null;
+  /** While set, so does the mouse wheel. */
+  onScroll: ((by: number) => void) | null = null;
   onLetGo: (a: Action) => void = () => {};
   private readonly down = new Set<Action>();
   /** Buttons tapped since the last tick, so quick presses are never lost. */
@@ -55,7 +57,7 @@ export class Input {
       this.yaw += e.movementX * k;
       this.pitch = clamp(this.pitch + e.movementY * k, -MOVE.pitchLimit, MOVE.pitchLimit);
     });
-    window.addEventListener('wheel', (e) => { if (this.active && e.target === canvas) this.slot = (this.slot + (e.deltaY > 0 ? 1 : WEAPONS.length - 1)) % WEAPONS.length; }, { passive: true });
+    window.addEventListener('wheel', (e) => { if (this.active && this.onScroll) this.onScroll(Math.sign(e.deltaY)); else if (this.active && e.target === canvas) this.slot = (this.slot + (e.deltaY > 0 ? 1 : WEAPONS.length - 1)) % WEAPONS.length; }, { passive: true });
     window.addEventListener('keydown', (e) => {
       if (!this.active || e.target instanceof HTMLInputElement) return;
       if (['Space', 'Tab', 'AltLeft'].includes(e.code)) e.preventDefault();
