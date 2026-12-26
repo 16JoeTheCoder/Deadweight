@@ -108,6 +108,9 @@ export class Game {
   readonly crates: CrateView;
   readonly garage: GarageUI;
   readonly recorder = new MomentRecorder();
+  private readonly recBuf = { t: 0, x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, yaw: 0, pitch: 0, speed: 0, hull: 1, fuel: 1, hp: 100, seat: 0, event: 0 };
+  private recWasAlive = true;
+  private recPrevSpeed = 0;
   private lastFound = 0;
   private col!: Collider;
   /** Third person when true. */
@@ -564,6 +567,19 @@ export class Game {
     this.drawHud(v, dt);
 
     const sp = Math.hypot(v.vx, v.vy, v.vz);
+    if (!this.held && this.mode === 'open' && this.session.ready) {
+      const tr = this.session.truck ?? this.session.trucks.find((q) => q.present);
+      const rb = this.recBuf;
+      rb.t = this.now; rb.x = v.x; rb.y = v.y; rb.z = v.z; rb.vx = v.vx; rb.vy = v.vy; rb.vz = v.vz;
+      rb.yaw = v.yaw; rb.pitch = v.pitch; rb.speed = sp; rb.hull = tr ? tr.hull : 1; rb.fuel = tr ? tr.fuel : 1;
+      rb.hp = this.session.s.alive ? 100 : 0; rb.seat = this.session.s.seat; rb.event = 0;
+      this.recorder.record(rb, dt);
+      if (this.recWasAlive && !this.session.s.alive) this.recorder.tag('down', 85, 'Robot down!', 'chase');
+      else if (!this.recWasAlive && this.session.s.alive) this.recorder.tag('rescue', 80, 'Back in the fight!', 'side');
+      if (ride && this.recPrevSpeed - sp > 9) this.recorder.tag('crash', 75, 'Heavy truck impact', 'dash');
+      this.recWasAlive = !!this.session.s.alive;
+      this.recPrevSpeed = sp;
+    }
     this.sound.listen(this.cam.x, this.cam.y, this.cam.z, this.cam.yaw); if (!this.held && this.mode) this.chatter.update(dt, this.session, this.cam);
     this.sound.loop('whoosh', clamp((sp - 9) / (ride ? 34 : 12), 0, 1) * (ride && !(place >= Seat.GUNNER) ? 0.18 : 0.35), 0.8 + sp * (ride ? 0.008 : 0.02));
     this.sound.loop('slide', v.move === Move.SLIDE ? 0.4 : 0);
