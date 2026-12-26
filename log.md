@@ -243,7 +243,7 @@ A separate reviewer went through the server. Fixed and tested: a malformed addre
 Resume from the first item not listed here.
 - 1 done: `npm run build` writes `client/dist/build.txt` (a hash of the sources), both room messages carry it, a page of another build shows "New version" and reloads once. The page itself is no longer cached at all.
 - 2 done: `server/src/store.ts` keeps a file per room (`server/data/` here, `$STATE_DIRECTORY` on the server). SIGTERM warns for 60 s, then every room is back under its code at the truck or in the lobby. Tested with a real SIGTERM in the middle of a leg and with SIGKILL. Only a hash of each seat's key is written.
-- Seen once: one of the seven server tests failed in the first whole run, name lost; 14 passes in two whole runs since, cause unknown.
+- A server test failed now and then: it walked a newcomer north on a random map, sometimes into a wall. It now tries all four sides; 54 of 54 since.
 - 3 done: `PLAYTEST.md` template.
 - 4 done: `H` shows round trip, share of lost pictures and corrections; `/health` adds `playing`, `roundTripMs` (worst line) and `correctionsPerMin` (the last full minute, all rooms together).
 - 5 done: `?perf=1` flies one leg on High and Low for 20 s each and shows one line to copy (`?perf=8`: 8 s each).

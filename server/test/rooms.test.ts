@@ -68,6 +68,13 @@ class Friend {
   close(): void { this.halt(); this.ws.close(); }
 }
 
+/** Goes somewhere when told to. Maps are random, so there may be a wall one way, but not on all four sides. */
+async function walks(f: Friend, what: string): Promise<void> {
+  let most = 0;
+  for (let i = 0; i < 4 && most < 2; i++) { const { x, z } = f.s!.s; f.cmd.yaw = (i * Math.PI) / 2; f.cmd.mz = 1; await wait(1000); most = Math.max(most, Math.hypot(f.s!.s.x - x, f.s!.s.z - z)); }
+  f.cmd.mz = 0; assert.ok(most > 2, `${what}: ${most.toFixed(1)} m`);
+}
+
 test('make, join by code, wrong code, names cleaned, only the host starts, ready first', async () => {
   const a = await new Friend('Ann').open(), b = await new Friend('Bo').open();
   a.say({ t: 'make', name: '  An<b>n  ' }); await until(() => !!a.room, 'room');
@@ -91,7 +98,7 @@ test('two friends on a leg: both drive a machine, one drops out and gets the sam
   b.say({ t: 'ready', on: true }); await until(() => !!a.room!.seats[1]?.ready, 'ready'); a.say({ t: 'start' }); await until(() => a.room!.phase === 'truck', 'truck');
   a.say({ t: 'drive', node: choices(a.room!.run!)[0].id }); await until(() => !!a.s?.ready && !!b.s?.ready && b.bodies[1] >= 0, 'both in');
   assert.notEqual(a.s!.id, b.s!.id); assert.equal(b.s!.id, b.bodies[1]); assert.ok(a.s!.road, 'the road is shown');
-  b.cmd.mz = 1; const z = b.s!.s.z, x = b.s!.s.x; await wait(1200); assert.ok(Math.hypot(b.s!.s.z - z, b.s!.s.x - x) > 2, 'walked'); b.cmd.mz = 0;
+  await walks(b, 'walked');
   await wait(500); a.s!.interpolate(1); const seen = a.s!.remotes.get(b.s!.id)!.view; assert.ok(Math.hypot(seen.x - b.s!.s.x, seen.z - b.s!.s.z) < 1.5, 'seen where they are');
   const id = b.s!.id, key = b.key; b.close(); await until(() => a.bodies[1] === -1 && !a.room!.seats[1]!.here, 'gone');
   const c = await new Friend('Dov').open(); c.say({ t: 'join', name: 'Dov', code: a.code, key }); await until(() => !!c.s?.ready, 'back'); assert.equal(c.seat, 1); assert.equal(c.s!.id, id);
@@ -108,7 +115,7 @@ test('the host leaves mid-fight and in the truck: the room goes on, and somebody
   a.say({ t: 'leave' }); await until(() => b.room!.host === 1 && !b.room!.seats[0], 'new host in the truck'); assert.equal(b.room!.phase, 'truck');
   b.say({ t: 'drive', node: choices(b.room!.run!)[0].id }); await until(() => !!b.s?.ready, 'the new host drives');
   const c = await new Friend('Newcomer').open(); c.say({ t: 'join', name: 'New', code }); await until(() => !!c.s?.ready && b.bodies[c.seat] >= 0, 'in the fight');
-  assert.notEqual(c.s!.id, b.s!.id); const { x, z } = c.s!.s; c.cmd.mz = 1; await wait(1200); assert.ok(Math.hypot(c.s!.s.x - x, c.s!.s.z - z) > 2, 'walks'); c.cmd.mz = 0;
+  assert.notEqual(c.s!.id, b.s!.id); await walks(c, 'walks');
   b.say({ t: 'leave' }); await until(() => c.room!.host === c.seat, 'host again'); const d = c.down; await wait(500); assert.ok(c.down > d + 1000, 'the fight goes on');
   // Everybody gone: the code still works.
   c.close(); await wait(300); const e = await new Friend('Late').open(); e.say({ t: 'join', name: 'Late', code }); await until(() => !!e.s?.ready, 'still there'); e.close();
@@ -116,7 +123,7 @@ test('the host leaves mid-fight and in the truck: the room goes on, and somebody
 test('a second page takes over a seat while the old line is still open, and can walk', async () => {
   const a = await new Friend('Twice').open(); a.say({ t: 'make', name: 'T' }); await until(() => !!a.code, 'code'); a.say({ t: 'mode', mode: 'holdout' }); a.say({ t: 'start' }); await until(() => !!a.s?.ready, 'in'); await wait(2500);
   const id = a.s!.id, b = await new Friend('Twice').open(); b.say({ t: 'join', name: 'T', code: a.code, key: a.key }); await until(() => !!b.s?.ready, 'taken over'); assert.equal(b.s!.id, id);
-  await wait(300); const { x, z } = b.s!.s; b.cmd.mz = 1; await wait(1200); assert.ok(Math.hypot(b.s!.s.x - x, b.s!.s.z - z) > 2, 'the server listens'); b.close();
+  await wait(300); await walks(b, 'the server listens'); b.close();
 });
 test('broken requests and downloads do no harm', async () => {
   const raw = (text: string) => new Promise<void>((ok) => { const s = connect(PORT, '127.0.0.1', () => s.write(text)); s.on('error', () => ok()); s.on('close', () => ok()); setTimeout(() => { s.destroy(); ok(); }, 150); });
