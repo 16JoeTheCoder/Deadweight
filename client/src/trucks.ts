@@ -17,6 +17,7 @@ import { Cell, type Effects } from './fx';
 import { buildPickup, type Pickup } from './pickup';
 import { air } from './scenery-material';
 import type { Stage } from './stage';
+import { makeRng } from '@shared/gen/kit';
 
 /** How somebody sits: the truck's axes, which way the seat faces, and what the driver's limbs hold on to. */
 export interface Riding {
@@ -35,29 +36,33 @@ const TINTS: [number, number, number][] = [
 
 /** Procedural spiderweb crack & bullet-hole glass overlays, created once. */
 function makeGlassMat(stage: Stage, holed: boolean): StandardMaterial {
-  const tex = new DynamicTexture(holed ? 'glassHole' : 'glassCrack', { width: 128, height: 128 }, stage.scene, false);
-  const g = tex.getContext() as unknown as CanvasRenderingContext2D;
-  g.clearRect(0, 0, 128, 128);
-  g.fillStyle = holed ? 'rgba(210,224,230,0.22)' : 'rgba(210,224,230,0.14)';
-  g.fillRect(0, 0, 128, 128);
-  const cx = 64, cy = 62;
-  g.strokeStyle = 'rgba(245,250,255,0.85)'; g.lineWidth = holed ? 2 : 1.5;
-  for (let i = 0; i < (holed ? 16 : 11); i++) {
-    const a = (i / (holed ? 16 : 11)) * Math.PI * 2 + (i % 3) * 0.15;
-    g.beginPath(); g.moveTo(cx + Math.cos(a) * (holed ? 12 : 2), cy + Math.sin(a) * (holed ? 12 : 2));
-    g.lineTo(cx + Math.cos(a + 0.08) * 32, cy + Math.sin(a + 0.08) * 32);
-    g.lineTo(cx + Math.cos(a - 0.06) * 60, cy + Math.sin(a - 0.06) * 60);
-    g.stroke();
-  }
-  for (const r of holed ? [16, 28, 42] : [14, 30]) {
-    g.beginPath(); g.arc(cx, cy, r, 0, Math.PI * 2); g.stroke();
-  }
+  const W = 1024, H = 512, tex = new DynamicTexture(holed ? 'glassHole' : 'glassCrack', { width: W, height: H }, stage.scene, true);
+  const g = tex.getContext() as unknown as CanvasRenderingContext2D, rnd = makeRng(holed ? 11 : 5).f;
+  g.clearRect(0, 0, W, H);
+  g.fillStyle = 'rgba(205,220,226,0.06)'; g.fillRect(0, 0, W, H);
+  g.lineJoin = g.lineCap = 'round';
+  // One blow: long hairlines that wander and fork, short rings only close in, and glass gone white where it was struck.
+  const blow = (cx: number, cy: number, size: number, rays: number): void => {
+    const ends: number[][] = [];
+    const ray = (x: number, y: number, a: number, len: number, wide: number): void => {
+      const pts = [[x, y]]; let far = 0;
+      while (far < len) { const st = 8 + rnd() * 26; a += (rnd() - 0.5) * 0.24; x += Math.cos(a) * st; y += Math.sin(a) * st; far += st; pts.push([x, y]); if (wide > 0.7 && rnd() < 0.1) ray(x, y, a + (rnd() < 0.5 ? 1 : -1) * (0.3 + rnd() * 0.5), (len - far) * 0.6, wide * 0.7); }
+      for (const [o, w, c] of [[1.2, wide, 'rgba(20,28,32,0.34)'], [0, wide, 'rgba(240,248,250,0.62)']] as [number, number, string][]) { g.strokeStyle = c; g.lineWidth = w; g.beginPath(); pts.forEach(([px, py], i) => (i ? g.lineTo(px + o, py + o) : g.moveTo(px + o, py + o))); g.stroke(); }
+    };
+    for (let i = 0; i < rays; i++) { const a = (i / rays) * Math.PI * 2 + (rnd() - 0.5) * 0.5; ends.push([a]); ray(cx + Math.cos(a) * size * 0.1, cy + Math.sin(a) * size * 0.1, a, size * (0.7 + rnd() * rnd() * 3.4), 0.8 + rnd() * 0.8); }
+    for (const r of [0.2, 0.34, 0.55]) for (let i = 0; i < rays; i++) { if (rnd() < r) continue; const a = ends[i][0], e = ends[(i + 1) % rays][0] + (i === rays - 1 ? Math.PI * 2 : 0), q = size * r * (0.85 + rnd() * 0.3); g.strokeStyle = 'rgba(235,244,247,0.4)'; g.lineWidth = 0.9; g.beginPath(); g.moveTo(cx + Math.cos(a) * q, cy + Math.sin(a) * q); g.lineTo(cx + Math.cos(e) * q * 0.96, cy + Math.sin(e) * q * 0.96); g.stroke(); }
+    const f = g.createRadialGradient(cx, cy, 0, cx, cy, size * 0.3); f.addColorStop(0, 'rgba(235,242,245,0.75)'); f.addColorStop(0.4, 'rgba(225,235,240,0.28)'); f.addColorStop(1, 'rgba(225,235,240,0)');
+    g.fillStyle = f; g.beginPath(); g.arc(cx, cy, size * 0.3, 0, Math.PI * 2); g.fill();
+  };
+  blow(W * 0.66, H * 0.42, 95, 15);
   if (holed) {
-    g.globalCompositeOperation = 'destination-out';
-    g.beginPath(); g.arc(cx, cy, 13, 0, Math.PI * 2); g.fill();
-    g.globalCompositeOperation = 'source-over';
+    blow(W * 0.3, H * 0.72, 80, 13); blow(W * 0.84, H * 0.74, 60, 11);
+    // Struck through: a small hole with a ragged edge.
+    g.globalCompositeOperation = 'destination-out'; g.beginPath();
+    for (let i = 0; i < 14; i++) { const a = (i / 14) * Math.PI * 2, r = 15 + rnd() * 12; g.lineTo(W * 0.66 + Math.cos(a) * r, H * 0.42 + Math.sin(a) * r); }
+    g.fill(); g.globalCompositeOperation = 'source-over';
   }
-  tex.hasAlpha = true; tex.update(false);
+  tex.hasAlpha = true; tex.anisotropicFilteringLevel = 4; tex.update(false);
   const m = new StandardMaterial(holed ? 'glassHoleMat' : 'glassCrackMat', stage.scene);
   m.diffuseTexture = tex; m.useAlphaFromDiffuseTexture = true; m.backFaceCulling = false;
   m.emissiveColor = new Color3(0.18, 0.2, 0.22); m.specularColor = new Color3(0.5, 0.5, 0.5);
@@ -198,15 +203,16 @@ export class Trucks {
     }
     if (!this.mirrorTex) {
       const cam = new FreeCamera('mirrorCam', Vector3.Zero(), scene);
-      cam.inputs.clear(); cam.fov = 0.38; cam.minZ = 0.2; cam.maxZ = 420; cam.layerMask = 0x1; cam.rotationQuaternion = Quaternion.Identity();
-      const tex = new RenderTargetTexture('mirrorRTT', { width: 256, height: 64 }, scene, false, true);
+      cam.inputs.clear(); cam.fov = 0.4; cam.minZ = 0.1; cam.maxZ = 420; cam.layerMask = 0x1; cam.rotationQuaternion = Quaternion.Identity();
+      const tex = new RenderTargetTexture('mirrorRTT', { width: 640, height: 160 }, scene, false, true);
       tex.activeCamera = cam; tex.refreshRate = 2; tex.renderParticles = false; tex.renderList = null;
       this.mirrorCam = cam; this.mirrorTex = tex;
     }
     if (!scene.customRenderTargets.includes(this.mirrorTex)) scene.customRenderTargets.push(this.mirrorTex);
     const mat = t.look.mirror;
     if (mat.emissiveTexture !== this.mirrorTex) { mat.emissiveTexture = this.mirrorTex; mat.emissiveColor.set(0, 0, 0); }
-    onTruck(v.now, v.axes, 0, 1.88 * TRUCK_SCALE + MODEL_Y, -0.88 * TRUCK_SCALE + MODEL_Z, this.mirrorCam!.position);
+    // From above the tailgate, so the people on the bed are not in the way.
+    onTruck(v.now, v.axes, 0, 1.5 * TRUCK_SCALE + MODEL_Y, -2.7 * TRUCK_SCALE + MODEL_Z, this.mirrorCam!.position);
     t.riding.q.multiplyToRef(rearQ, this.mirrorCam!.rotationQuaternion!);
   }
   /** Before anybody is drawn. `me` is whose eyes these are. */

@@ -73,7 +73,7 @@ export type Control =
   | { k: 'teleport'; x: number; y: number; z: number; /** Bring the crew. */ all?: boolean }
   | { k: 'net'; rttMs: number; lossPct: number }
   /** For tests: an ultimate in hand, a core at our feet, a broken part (0 to 8) on the nearest truck, some of the dead `far` metres ahead (or in a ring of `spread`), no more of them by themselves. */
-  | { k: 'give'; ult?: number; core?: number; part?: number; dead?: number; kind?: number; far?: number; spread?: number; calm?: boolean; power?: number }
+  | { k: 'give'; ult?: number; core?: number; part?: number; dead?: number; kind?: number; far?: number; spread?: number; calm?: boolean; power?: number; glass?: number }
   | { k: 'tune'; group: string; key: string; value: number };
 
 const round = (n: number) => +n.toFixed(3);
@@ -223,7 +223,7 @@ export class Match {
         w.mechanics ??= new Mechanics(w, 1);
         if (m.ult !== undefined) { s.powerId = m.ult; s.powerCd = 0; s.powerFeed = 0; s.power = m.power ?? 100; }
         if (m.core !== undefined) u.dropCore(s.x + sy * 2, s.y, s.z + cy * 2, m.core);
-        if (m.part !== undefined) { const v = w.fleet.list.filter((q) => q.live).sort((a, b) => Math.hypot(a.s[T.X] - s.x, a.s[T.Z] - s.z) - Math.hypot(b.s[T.X] - s.x, b.s[T.Z] - s.z))[0]; if (v) w.fleet.setPart(v, m.part, 1); }
+        if (m.part !== undefined || m.glass) { const v = w.fleet.list.filter((q) => q.live).sort((a, b) => Math.hypot(a.s[T.X] - s.x, a.s[T.Z] - s.z) - Math.hypot(b.s[T.X] - s.x, b.s[T.Z] - s.z))[0]; if (v && m.part !== undefined) w.fleet.setPart(v, m.part, 1); if (v && m.glass) for (let i = 0; i < 6; i++) w.fleet.breakPane(v, i, m.glass); }
         if (m.dead || m.calm) {
           const h = w.horde ??= new Horde(w, 7), far = m.far ?? 20, wide = m.spread ?? 5;
           if (m.calm) { h.directorOn = false; h.clear(); }

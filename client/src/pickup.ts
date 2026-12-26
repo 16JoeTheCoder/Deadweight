@@ -203,8 +203,14 @@ export function buildPickup(stage: Stage, tint: V = [0.29, 0.41, 0.4]): Pickup {
   // Inside rear mirror glass: UV-flipped left-to-right so a backwards camera reflects like a real mirror.
   const mirrorMat = new StandardMaterial('mirror', stage.scene);
   mirrorMat.disableLighting = true; mirrorMat.diffuseColor = Color3.Black(); mirrorMat.specularColor = Color3.Black(); mirrorMat.emissiveColor = new Color3(0.32, 0.36, 0.4); mirrorMat.fogEnabled = false;
-  const mir = toMesh('mirror', stage.scene, [-0.115 * K, 1.6125 * K, 0.386 * K, -0.115 * K, 1.6675 * K, 0.386 * K, 0.115 * K, 1.6675 * K, 0.386 * K, 0.115 * K, 1.6125 * K, 0.386 * K], [0, 0, -1, 0, 0, -1, 0, 0, -1, 0, 0, -1], null, [0, 2, 1, 0, 3, 2], [1, 0, 1, 1, 0, 1, 0, 0]);
+  const mir = toMesh('mirror', stage.scene, [-0.115 * K, 1.6125 * K, 0.386 * K, -0.115 * K, 1.6675 * K, 0.386 * K, 0.115 * K, 1.6675 * K, 0.386 * K, 0.115 * K, 1.6125 * K, 0.386 * K], [0, 0, -1, 0, 0, -1, 0, 0, -1, 0, 0, -1], null, [0, 2, 1, 0, 3, 2], [0.75, 0.25, 0.75, 0.75, 0.25, 0.75, 0.25, 0.25]);
   mir.material = mirrorMat; mir.parent = root; mir.applyFog = false; mir.layerMask = 0x2; parts.mirror = mir; tris += 2;
+  // The door mirrors look into the same picture, further out to each side, and go with their door.
+  for (const s of [-1, 1]) {
+    const at = (x: number, y: number): V => [s * x * K, y * K, 0.7935 * K], q = [at(1.139, 1.144), at(1.139, 1.356), at(1.001, 1.356), at(1.001, 1.144)], u = 0.5 - s * 0.31, w = 0.5 - s * 0.145;
+    const g = toMesh(s < 0 ? 'mirrorL' : 'mirrorR', stage.scene, q.flat(), [0, 0, -1, 0, 0, -1, 0, 0, -1, 0, 0, -1], null, s < 0 ? [0, 2, 1, 0, 3, 2] : [0, 1, 2, 0, 2, 3], [u, 0, u, 1, w, 1, w, 0]);
+    g.material = mirrorMat; g.parent = parts[s < 0 ? 'doorL' : 'doorR']; g.applyFog = false; g.layerMask = 0x2; tris += 2;
+  }
   // Pedals, gear lever and handbrake swing about their own feet.
   const lever = (name: string, at: V, f: Forge): void => { done(name, f).position.set(at[0] * K, at[1] * K, at[2] * K); };
   for (const [name, x, w] of [['clutch', X - 0.14, 0.055], ['brake', X, 0.075], ['gas', X + 0.14, 0.05]] as [string, number, number][]) { const g = new Forge(); g.tube([0, 0, 0], [0, -0.24, -0.12], 0.009, 0.009, 6, BARE); g.box([0, -0.25, -0.13], [w, 0.075, 0.018], RUBBER, -0.6); for (const e of [-0.022, 0, 0.022]) g.block([0, -0.25 + e * 0.82 + 0.006, -0.139 - e * 0.55], [w * 0.4, 0, 0], [0, 0.003, 0], [0, 0, 0.003], TRIM); lever(name, [x, 0.86, 0.77], g); }
