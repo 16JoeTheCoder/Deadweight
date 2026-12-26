@@ -4,7 +4,7 @@
 import { isHead } from './arsenal.ts';
 import { FUEL_PUMP_S } from './battery.ts';
 import { Errands } from './errands.ts';
-import { awaits, catchUp, handOver, patchUp, takeWheel } from './crew.ts';
+import { ahead, awaits, catchUp, handOver, patchUp, takeWheel } from './crew.ts';
 import { Ev, FULL_BODY_MASK, Move, Note, placeOf } from './contracts.ts';
 import { Pilot, boardTruck, rideShoot, type PilotRole } from './driver.ts';
 import { CHUNK } from './frame.ts';
@@ -309,7 +309,7 @@ export class OpenTrip {
     let best: Vehicle | null = null;
     for (const id of this.friendlyIds) {
       const v = this.w.fleet.list[id];
-      if (v && v.live && !v.s[T.DEAD] && (!best || v.s[T.Z] > best.s[T.Z])) best = v;
+      if (v && v.live && !v.s[T.DEAD] && ahead(v, best)) best = v;
     }
     return best;
   }

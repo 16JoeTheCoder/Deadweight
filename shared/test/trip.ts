@@ -10,9 +10,10 @@ import { World } from '../world.ts';
 
 export interface Trip { won: boolean; why: string; km: number; minutes: number; wall: number; fuel: number; power: number; parts: number; gaveUp: number; resumes: number; idle: number; tick: number; log: string[] }
 /** `limit`: minutes of game time; `idle` is the longest it stood still, in seconds, `tick` the mean cost of one in ms. */
+/** At Medium, as the game starts; on Hard raiders alone stop about one machine crew in four on the Open Road. */
 export function playTrip(dead: boolean, track: TrackId, seed: number, limit = 40, say: (s: string) => void = () => {}): Trip {
   const spec = { seed, trucks: 1, length: 'short' as const, trip: true, dead, track };
-  const land = new Land(), w = new World(levelOf('open', undefined, spec), land), open = new Open(w, land, spec), trip = (open.trip ?? open.dead)!;
+  const land = new Land(), w = new World(levelOf('open', undefined, spec), land), open = (w.difficulty = 'medium', new Open(w, land, spec)), trip = (open.trip ?? open.dead)!;
   const log: string[] = [], note = (s: string): void => { const l = `${(w.tick / 3600).toFixed(1)}m ${(z() / 1000).toFixed(2)}km ${s}`; log.push(l); say(l); };
   const z = (): number => v().s[T.Z] + w.originZ * CHUNK, v = () => {
     // The one they are in: a crew that loses its truck goes on in a raider's.
