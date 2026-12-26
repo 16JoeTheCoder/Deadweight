@@ -47,6 +47,33 @@ export function fuelStation(at: At, s: number, z: number): void {
   for (const y of [5.8, 6.5, 7.2]) sign.deco('dark', 0, y, 0, 1.9, 0.35, 0.36);
 }
 
+/** Power station behind the houses of a town: a yard of transformers, a hut, a flood light, and the cradle its battery stands by (`POWER_OFF`). `z` is the free way in from the road. */
+export function powerStation(at: At, s: number, z: number): void {
+  const cradle = at(s * 41.6, z, 0.8);
+  cradle.put('metal', 0, 0, 0, 0.9, 0.9, 1.5, { tint: -0.1 });
+  cradle.deco('dark', -s * 0.46, 0.3, 0, 0.06, 0.4, 0.9);
+  for (const dz of [-9, 0, 9]) {
+    const k = at(s * 50, z + dz, 1.6);
+    k.put('metal', 0, 0, 0, 2.6, 2.7, 2.4, { tint: -0.12 });
+    for (const x of [-1.42, 1.42]) k.deco('metal', x, 0.4, 0, 0.18, 1.8, 2.1, { tint: -0.3 });
+    for (const q of [-0.7, 0, 0.7]) k.put('metal', q, 2.7, 0, 0.16, 1.1, 0.16, { tint: 0.2 });
+  }
+  // The bus bar that ties them together.
+  at(s * 50, z, 9).put('metal', 0, 3.8, 0, 0.2, 0.16, 21, { tint: 0.1 });
+  block(at(s * 46, z + 20, 4), s, 6, 7, 1, 'concrete', -0.05);
+  // Fence: back and both ends, open to the road.
+  for (const dz of [-15, 26]) at(s * 49, z + dz, 5).put('metal', 0, 0, 0, 14, 2.4, 0.12, { tint: -0.25 });
+  at(s * 56, z + 5.5, 1).put('metal', 0, 0, 0, 0.12, 2.4, 41, { tint: -0.25 });
+  const light = at(s * 43, z - 13, 0.6);
+  light.put('metal', 0, 0, 0, 0.4, 9, 0.4, { tint: -0.2 });
+  light.put('metal', 0, 9, 0, 0.7, 0.8, 2.2, { tint: 0.25 });
+  // By the road: a tall board with a bolt on it.
+  const sign = at(s * 9.4, z - 7, 0.5);
+  sign.put('metal', 0, 0, 0, 0.3, 6.6, 0.3, { tint: -0.2 });
+  sign.put('plaster', 0, 5, 0, 2.2, 2.6, 0.26, { tint: 0.3 });
+  sign.deco('dark', -0.2, 6.35, 0, 0.42, 0.95, 0.32); sign.deco('dark', 0.05, 6.1, 0, 0.9, 0.3, 0.32); sign.deco('dark', 0.25, 5.3, 0, 0.42, 0.95, 0.32);
+}
+
 /** A plain building with a parapet, windows and a door on the face towards the road (`s` is which side it stands on). */
 function block(k: Kit, s: number, w: number, d: number, floors: number, mat: Mat, tint: number): void {
   const h = floors * 3.2 + 0.4, x = -s * (w / 2 + 0.03);

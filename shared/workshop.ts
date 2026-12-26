@@ -25,7 +25,9 @@ export const WORKSHOP = {
   loud: 3, draw: 0.13, more: 0.2,
 };
 /** What `Ev.RIG` tells of (`other` is the truck, `bits` this, `value` the mount or a size). */
-export const Rig = { FITTED: 0, TAKEN: 1, GUN: 2, FLAME: 3, HARPOON: 4, MINE: 5, BOOM: 6, MORTAR: 7, SAW: 8, SMOKE: 9, RADIO: 10, FOUND: 11 } as const;
+export const Rig = { FITTED: 0, TAKEN: 1, GUN: 2, FLAME: 3, HARPOON: 4, MINE: 5, BOOM: 6, MORTAR: 7, SAW: 8, SMOKE: 9, RADIO: 10, FOUND: 11,
+  /** The heavy battery: `value` hands on it now (`other` is its number); in the truck, `value` scrap with it. */
+  LIFTED: 12, POWERED: 13 } as const;
 
 /** A part in a crate: on the ground, or in somebody's arms (`by`, else -1). `price`: what a garage wants for it. */
 export interface Crate { id: number; live: boolean; up: number; x: number; y: number; z: number; by: number; price: number; changed: number }

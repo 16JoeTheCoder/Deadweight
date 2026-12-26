@@ -236,7 +236,7 @@ function cleanTruck(t: unknown): SavedTruck | null {
   const trophies = num(o.trophies, 0, LOOK_MOST[Look.TROPHY]) ? Math.floor(o.trophies) : looks[Look.TROPHY];
   looks[Look.TROPHY] = trophies;
   const radio = num(o.radio, 0, 3) ? Math.floor(o.radio) : 0;
-  return { live: o.live, kind: o.kind, fuel: o.fuel, hull: o.hull, belt: o.belt, armOwner: o.armOwner, wear: [...o.wear], glass: [...o.glass], dents: o.dents.map((d) => [...d]), kit, looks, habits, trophies, radio };
+  return { live: o.live, kind: o.kind, fuel: o.fuel, hull: o.hull, belt: o.belt, armOwner: o.armOwner, wear: [...o.wear], glass: [...o.glass], dents: o.dents.map((d) => [...d]), kit, looks, habits, trophies, radio, ...(num(o.charge, 0, 1) ? { charge: o.charge } : {}) };
 }
 const isRunLength = (v: unknown): v is OpenCheckpoint['length'] => v === 'short' || v === 'long' || v === 'story' || v === 'haul';
 function cleanOpen(o: unknown): OpenCheckpoint | undefined {

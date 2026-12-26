@@ -3,7 +3,9 @@
 // driver fatigue heat (warns at 6 min), telegraphed set pieces (bridge collapse, waterfall, stampede,
 // tanker chain, dark tunnel), rescue-first crew bots, and Home Gate Holdout with Landslide!
 import { Ev, FULL_BODY_MASK, Move, Note, placeOf } from './contracts.ts';
+import { FUEL_PUMP_S } from './battery.ts';
 import { Crew } from './crew.ts';
+import { Errands } from './errands.ts';
 import { CHUNK } from './frame.ts';
 import type { Highway } from './gen/highway.ts';
 import { networkOf, type RoadNetwork, type TripLength } from './gen/network.ts';
@@ -28,8 +30,9 @@ export const TruckUp = {
 
 /** Seconds at the wheel before driver heat warns (~6 min). */
 export const DRIVER_HEAT_WARN = 360;
-/** Seconds to pump a full tank at a Dead Road fuel station (loud!). */
-export const FUEL_PUMP_S = 25;
+export { FUEL_PUMP_S };
+/** What a trader's can holds, of a tank. */
+export const CAN = 0.3;
 /** Seconds to set a nest alight. */
 export const NEST_S = 6;
 
@@ -56,13 +59,14 @@ export class DeadRoad {
   readonly driverHeat = new Float32Array(64);
   /** Fuel pumping progress at current fuel stop (0..FUEL_PUMP_S). */
   pumpT = 0;
-  /** Seconds a nest has been burning; and whether a machine at the wheel should pull up here for fuel. */
-  private burnT = 0; private thirsty = false;
+  /** Seconds a nest has been burning; nothing else. */
+  private burnT = 0;
   /** Last saved Save v4 checkpoint. */
   checkpoint: OpenCheckpoint;
   onCheckpoint: (cp: OpenCheckpoint) => void = () => {};
 
   readonly crew: Crew;
+  readonly errands: Errands;
   private readonly visited = new Set<number>();
   private readonly setPieceTriggered = new Set<number>();
   private readonly crateStops = new Set<number>();
@@ -108,6 +112,7 @@ export class DeadRoad {
     }
 
     this.crew = new Crew(w, land, road, this.horde, this.friendlyIds);
+    this.errands = this.crew.errands = new Errands(w, land, road, this.network);
     if (opts.bots !== false) this.crew.fill();
     this.view.phase = RoadPhase.SNEAK;
   }
@@ -228,7 +233,7 @@ export class DeadRoad {
     this.holdElapsed = 0;
     this.resumeTimer = -1;
     this.view.phase = RoadPhase.SNEAK;
-    w.pods?.reset();
+    w.pods?.reset(); this.errands?.reset();
   }
 
   tick(): void {
@@ -262,8 +267,9 @@ export class DeadRoad {
     } else {
       this.resumeTimer = -1;
     }
-    this.crew.hold = this.view.phase === RoadPhase.HOLD || this.thirsty;
+    this.crew.hold = this.view.phase === RoadPhase.HOLD;
     this.crew.tick();
+    if (this.view.phase < RoadPhase.HOLD) this.errands.tick(lead, this.crew.bots, refZ, !!lead && w.tick % 15 === 0 && this.horde.list.some((q) => q.live && Math.hypot(q.x - lead.s[T.X], q.z - lead.s[T.Z]) < 30)); else this.errands.limit = Infinity;
 
     // 3. Stops (loud 25 s fuel pumping, shops/garages, flesh nests, town checkpoints, Home Gate finale).
     if (this.view.phase < RoadPhase.WON) this.checkStops(refX, refZ, lead);
@@ -289,7 +295,6 @@ export class DeadRoad {
     const halted = !!lead && speed < 2.5, ws = this.w.workshop;
     if (ws) ws.open.clear();
     let pumpingNow = false, burning = false;
-    this.thirsty = false;
     for (let i = 0; i < this.network.stops.length; i++) {
       const stop = this.network.stops[i];
       const dz = stop.z - refZ;
@@ -319,18 +324,19 @@ export class DeadRoad {
 
       if (this.visited.has(stop.id)) continue;
 
-      if (stop.kind === 'fuel' && lead && lead.s[T.FUEL] < 0.45 && Math.abs(dz) < 40) this.thirsty = true;
       if (stop.kind === 'fuel' && halted && Math.abs(dz) < 48 && Math.abs(refX - stop.x) < 55) {
         // Loud 25 s fuel pumping draws horde streams!
         pumpingNow = true;
         this.pumpT += DT;
         this.horde.intensity = 1.0;
         this.horde.phase = 'peak';
-        if (this.pumpT >= FUEL_PUMP_S) {
-          for (const id of this.friendlyIds) {
-            const v = this.w.fleet.list[id];
-            if (v && v.live && !v.s[T.DEAD]) { v.s[T.FUEL] = 1; v.changed = this.w.tick; }
-          }
+        // It runs in bit by bit: who has to leave early keeps what is in.
+        let full = true;
+        for (const id of this.friendlyIds) {
+          const v = this.w.fleet.list[id];
+          if (v && v.live && !v.s[T.DEAD]) { v.s[T.FUEL] = Math.min(1, v.s[T.FUEL] + DT / FUEL_PUMP_S); if (v.s[T.FUEL] < 1) full = false; if (this.w.tick % 30 === 0) v.changed = this.w.tick; }
+        }
+        if (full) {
           this.pumpT = 0;
           this.visited.add(stop.id);
           this.saveHere(stop.z, stop.chunk, stop.id);
@@ -342,7 +348,7 @@ export class DeadRoad {
           for (const id of this.friendlyIds) {
             const v = this.w.fleet.list[id];
             if (!v || !v.live || v.s[T.DEAD]) continue;
-            v.s[T.FUEL] = 1; v.s[T.ENGINE] = Math.max(0, v.s[T.ENGINE] - 0.6); v.s[T.RADIATOR] = Math.max(0, v.s[T.RADIATOR] - 0.6);
+            v.s[T.FUEL] = Math.min(1, v.s[T.FUEL] + CAN); v.s[T.ENGINE] = Math.max(0, v.s[T.ENGINE] - 0.6); v.s[T.RADIATOR] = Math.max(0, v.s[T.RADIATOR] - 0.6);
             for (let k = 0; k < 4; k++) v.s[W0 + k * WN + TW.FLAT] = Math.max(0, v.s[W0 + k * WN + TW.FLAT] - 0.6);
             v.hull = Math.min(1, v.hull + 0.5); v.changed = this.w.tick;
           }

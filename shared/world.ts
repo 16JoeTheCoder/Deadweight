@@ -13,6 +13,7 @@ import { POD, PODS, type Pods } from './pods.ts';
 import { Mechanics } from './mechanics.ts';
 import { Ultimates } from './ultimates.ts';
 import type { Workshop } from './workshop.ts';
+import type { Batteries } from './battery.ts';
 import { T, type Ride } from './truck.ts';
 import { Collider, newTrace, type Level } from './collide.ts';
 import { Targets, bodyHit, castBody, muzzleOrigin } from './aim.ts';
@@ -182,6 +183,7 @@ export class World implements PlayerEnv {
   mechanics: Mechanics | null = null;
   /** Slice 12: truck upgrades, crates, mines, smoke, radio, and habits. */
   workshop: Workshop | null = null;
+  batteries: Batteries | null = null;
   private actor!: Player;
   private rewind = 0;
   /** The same without a limit: only for the seat a player sits in, which is nobody else's business. */
@@ -216,7 +218,7 @@ export class World implements PlayerEnv {
     this.fleet.shift(dx, dz);
     this.horde?.shift(dx, dz);
     this.ultimates?.shift(dx, dz);
-    this.workshop?.shift(dx, dz);
+    this.workshop?.shift(dx, dz); this.batteries?.shift(dx, dz);
     this.seenFor = -1;
     for (const f of this.onShift) f(dx, dz);
   }
@@ -803,6 +805,7 @@ export class World implements PlayerEnv {
       // Trucks stand where this player saw them, for their feet as for their eyes.
       fleet.pose(p.s.seat && placeOf(p.s.seat) === 0 ? 0 : this.rewind);
     }
+    if (p.s.haul) { if (this.batteries) this.batteries.before(p, cmd); else p.s.haul = 0; }
     stepPlayer(p.s, cmd, this);
     this.col.skip = -1;
     if (this.rewind) fleet.pose(0);
@@ -860,6 +863,7 @@ export class World implements PlayerEnv {
     this.ultimates?.tick();
     this.mechanics?.tick();
     this.workshop?.tick();
+    this.batteries?.tick();
     this.record();
     this.tick++;
   }

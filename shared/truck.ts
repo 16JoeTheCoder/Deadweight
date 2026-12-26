@@ -20,6 +20,8 @@ const names = [
   'LOAD', 'BOOST', 'COOL', 'PLATE', 'TREAD', 'BANK', 'PULLS', 'SPARE',
   // Seconds of the overclock's burst already used; how much more a raider's engine revs and pulls than ours (Slice 16).
   'BURST', 'TUNE',
+  // The battery under the bonnet (1 full): flat, it pulls less and will not overclock.
+  'CHARGE',
 ] as const;
 const WHEEL = [
   // How far up the spring is pressed and how fast, spin, how far the tyre is wrung lengthways and sideways.
@@ -62,15 +64,21 @@ export const TRUCK = {
   brake: [5800, 3900], hand: 6400, /** Steering: most, and sideways pull it allows at speed (m/s²). */ lock: 0.66, pull: 8.6,
   /** Air (½ρCdA) and rolling. */
   air: 0.54, roll: 0.012,
-  /** Litres; at full power 1 litre lasts about 90 s, so a tank is about 45 minutes of hard driving. */
+  /** A tank is about 11 km of hard driving: stations stand 6 to 8 km apart (network.ts). */
   tank: 1,
 } as const;
 /** Newton metres by revolutions a minute: a tired engine with little to spare. */
 const TORQUE = [[0, 0], [500, 60], [900, 205], [1200, 260], [1800, 297], [2800, 312], [3800, 290], [4600, 250], [5200, 210], [5700, 0]] as const;
 /** Seconds the overclock lets it rev past its limit, how far, and how much sooner than that the time comes back. */
 export const BURST = { secs: 6, over: 1.2, pull: 1.28, back: 1 / 3 } as const;
+/** An empty tank does not end a run: on the last fumes it crawls on to the next pumps. */
+/** However much is wrong with it at once, an engine that runs revs and pulls this much: enough for any hill of the road, slowly. */
+export const LIMP = { limit: 0.42, pull: 0.5 } as const;
+export const FUMES = { limit: 0.56, pull: 0.5 } as const;
+/** Seconds a charge lasts with the engine running. */
+export const CHARGE_S = 12 * 60;
 /** Where the engine runs out of revs now: a hurt one sooner, a raider's later, an overclocked one later still. */
-export const limitOf = (s: ArrayLike<number>, burst = false): number => TRUCK.limit * (1 - 0.6 * s[T.ENGINE]) * (1 + s[T.TUNE]) * (burst ? BURST.over : 1);
+export const limitOf = (s: ArrayLike<number>, burst = false): number => TRUCK.limit * Math.max(LIMP.limit, (1 - 0.6 * s[T.ENGINE]) * (s[T.FUEL] > 0 ? 1 : FUMES.limit)) * (1 + s[T.TUNE]) * (burst ? BURST.over : 1);
 function torque(rpm: number): number {
   for (let i = 1; i < TORQUE.length; i++) if (rpm <= TORQUE[i][0]) { const a = TORQUE[i - 1], b = TORQUE[i]; return a[1] + ((b[1] - a[1]) * (rpm - a[0])) / (b[0] - a[0]); }
   return 0;
@@ -102,10 +110,12 @@ export const rpmOf = (s: TruckState): number => s[T.REV] * RPM;
 export function newTruck(x = 0, y = 0, z = 0, yaw = 0): TruckState {
   const s = new Float32Array(TRUCK_SIZE);
   s[T.X] = x; s[T.Y] = y + TRUCK.stand; s[T.Z] = z; s[T.QY] = Math.sin(yaw / 2); s[T.QW] = Math.cos(yaw / 2);
-  s[T.GEAR] = Gear.N; s[T.REV] = TRUCK.idle / RPM; s[T.TEMP] = 70; s[T.OIL] = 1; s[T.FUEL] = 1; s[T.CLUTCH] = 1;
+  s[T.GEAR] = Gear.N; s[T.REV] = TRUCK.idle / RPM; s[T.TEMP] = 70; s[T.OIL] = 1; s[T.FUEL] = 1; s[T.CLUTCH] = 1; s[T.CHARGE] = 1;
   for (let i = 0; i < 4; i++) s[W0 + i * WN] = 0.13 * S;
   return s;
 }
+/** Metres a second over the ground, whichever way. */
+export const truckSpeed = (s: ArrayLike<number>): number => Math.hypot(s[T.VX], s[T.VZ]);
 /** The body's own axes in the frame: right, up, ahead. */
 export const newAxes = (): Float64Array => new Float64Array(9);
 export function axesOf(s: ArrayLike<number>, o: Float64Array): Float64Array {
@@ -163,7 +173,7 @@ export function stepTruck(s: TruckState, d: Drive, env: TruckEnv): void {
   const rpm = rpmOf(s), health = 1 - s[T.ENGINE];
   if (s[T.STALL]) {
     // Hold the pedal and it turns over; a hurt engine takes longer.
-    if (gas > 0.3 && !dead && s[T.FUEL] > 0 && s[T.ENGINE] < 1) s[T.CRANK] += DT; else s[T.CRANK] = 0;
+    if (gas > 0.3 && !dead && s[T.ENGINE] < 1) s[T.CRANK] += DT; else s[T.CRANK] = 0;
     s[T.REV] = s[T.CRANK] > 0 ? (190 + 40 * Math.sin(s[T.CRANK] * 22)) / RPM : s[T.REV] * 0.9;
     if (s[T.CRANK] > 0.8 + 2.6 * s[T.ENGINE]) { s[T.STALL] = 0; s[T.CRANK] = 0; s[T.REV] = 1100 / RPM; s[T.CLUTCH] = 0; }
   }
@@ -193,10 +203,10 @@ export function stepTruck(s: TruckState, d: Drive, env: TruckEnv): void {
   for (let i = 0; i < HULL.length; i++) at(s, A, HULL[i], OLD, i * 3);
 
   const mass = K.mass + s[T.LOAD] + 75 * s[T.CLING], soft = (1 + s[T.CLING] * 0.12);
-  const ocOn = Boolean(d.oc) && s[T.OC] > 0 && !dead && !s[T.STALL] && s[T.FUEL] > 0;
+  const ocOn = Boolean(d.oc) && s[T.OC] > 0 && !dead && !s[T.STALL] && s[T.FUEL] > 0 && s[T.CHARGE] > 0;
   if (ocOn) s[T.OC] = Math.max(0, s[T.OC] - (0.14 / (1 + s[T.BANK])) * DT);
   // The charge is what it pulls with; past the limit it revs only for a burst, whatever is left in the bank.
-  const burst = ocOn && s[T.BURST] < BURST.secs, limit = limitOf(s, burst), wild = (ocOn ? BURST.over : 1) * (1 + s[T.TUNE]), pull = (ocOn ? BURST.pull : 1) * (1 + s[T.TUNE]) * (1 + s[T.BOOST]) * (0.35 + 0.65 * health);
+  const burst = ocOn && s[T.BURST] < BURST.secs, limit = limitOf(s, burst), wild = (ocOn ? BURST.over : 1) * (1 + s[T.TUNE]), pull = (ocOn ? BURST.pull : 1) * (1 + s[T.TUNE]) * (1 + s[T.BOOST]) * Math.max(LIMP.pull, (0.35 + 0.65 * health) * (s[T.FUEL] > 0 ? 1 : FUMES.pull) * (s[T.CHARGE] > 0 ? 1 : 0.82));
   s[T.BURST] = ocOn ? Math.min(BURST.secs, s[T.BURST] + DT) : Math.max(0, s[T.BURST] - BURST.back * DT);
   for (let n = 0; n < SUB; n++) {
     axesOf(s, A);
@@ -205,7 +215,7 @@ export function stepTruck(s: TruckState, d: Drive, env: TruckEnv): void {
     const w = s[T.REV], shaft = ((s[W0 + TW.SPIN] + s[W0 + WN + TW.SPIN]) * 0.5 * K.front4 + (s[W0 + 2 * WN + TW.SPIN] + s[W0 + 3 * WN + TW.SPIN]) * 0.5 * (1 - K.front4)) * ratio;
     let push = 0;
     if (!s[T.STALL]) {
-      const r = w * RPM, run = s[T.FUEL] > 0 && !dead && s[T.ENGINE] < 1;
+      const r = w * RPM, run = !dead && s[T.ENGINE] < 1;
       const feed = run ? Math.max(s[T.SHIFT] > 0 ? 0 : s[T.GAS], clamp((K.idle - r) / 260, 0, 0.55)) : 0;
       push = (r > limit ? 0 : torque(Math.min(r / wild, K.limit)) * pull * feed) - (19 + 0.018 * r) * (run ? 1 : 2.5);
     }
@@ -287,7 +297,7 @@ export function stepTruck(s: TruckState, d: Drive, env: TruckEnv): void {
       tx += (ry * A[5] - rz * A[4]) * up; ty += (rz * A[3] - rx * A[5]) * up; tz += (rx * A[4] - ry * A[3]) * up;
       // ---- spin: driven, braked, dragged
       let spin = s[spinAt] + ((drive[i] - fl * R) / K.spin) * H;
-      const stop = ((brake * K.brake[i >> 1] + (i > 1 ? d.hand * K.hand : 0) + load * K.roll * DRAG[i] * R * (1 + 5 * s[o + TW.FLAT])) / K.spin) * H;
+      const stop = ((brake * K.brake[i >> 1] + (i > 1 ? d.hand * K.hand : 0) + load * K.roll * DRAG[i] * R * (1 + 3 * s[o + TW.FLAT])) / K.spin) * H;
       spin = spin > stop ? spin - stop : spin < -stop ? spin + stop : 0;
       s[spinAt] = spin;
     }
@@ -414,13 +424,14 @@ function wearAndTear(s: TruckState, dead: boolean, ocOn = false): void {
   const cool = (0.35 + 0.65 * wind) * (1 - 0.93 * s[T.RADIATOR]) * (1 + s[T.COOL]), open = clamp((s[T.TEMP] - 78) / 14, 0.08, 1);
   s[T.TEMP] += ((on ? 0.55 + 3.1 * work * (1 + s[T.LOAD] / 4200) + strain * 1.3 + (ocOn ? 3.4 : 0) : 0) - cool * open * (s[T.TEMP] - 28) * 0.055 - (s[T.TEMP] - 28) * 0.0022) * DT;
   if (on) {
-    s[T.FUEL] = Math.max(0, s[T.FUEL] - ((0.00006 + 0.00038 * work + strain * 0.00028) * (ocOn ? 2 : 1) * DT) / (1 + s[T.SPARE]));
+    s[T.FUEL] = Math.max(0, s[T.FUEL] - ((0.0003 + 0.0021 * work + strain * 0.0012) * (ocOn ? 2 : 1) * DT) / (1 + s[T.SPARE]));
     s[T.OIL] = Math.max(0, s[T.OIL] - s[T.SUMP] * 0.015 * DT);
     if (strain > 0.25) s[T.ENGINE] = Math.min(1, s[T.ENGINE] + strain * 0.0012 * DT);
     if (r > TRUCK.breaks) s[T.ENGINE] = Math.min(1, s[T.ENGINE] + (r - TRUCK.breaks) * (ocOn ? 0.00018 : 0.00011) * DT);
     if (s[T.TEMP] > (ocOn ? 112 : 118)) s[T.ENGINE] = Math.min(1, s[T.ENGINE] + (s[T.TEMP] - (ocOn ? 112 : 118)) * 0.0018 * DT);
     if (s[T.OIL] < 0.25) s[T.ENGINE] = Math.min(1, s[T.ENGINE] + (0.25 - s[T.OIL]) * 0.1 * (r / 3000) * DT);
-    if (s[T.ENGINE] >= 1 || s[T.FUEL] <= 0) { s[T.STALL] = 1; s[T.CRANK] = 0; }
+    s[T.CHARGE] = Math.max(0, s[T.CHARGE] - DT / CHARGE_S);
+    if (s[T.ENGINE] >= 1) { s[T.STALL] = 1; s[T.CRANK] = 0; }
   }
   s[T.FUEL] = Math.max(0, s[T.FUEL] - (s[T.TANK] * 0.004 * DT) / (1 + s[T.SPARE]));
 }

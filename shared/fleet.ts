@@ -206,7 +206,7 @@ export class Fleet implements TruckEnv {
       else if (!d || (!d.brain && w.tick - v.driven > 15) || (d.brain && v.driven !== w.tick)) {
         v.drive.gas = v.drive.steer = 0; v.drive.brake = s[T.GEAR] === Gear.N ? 0 : 0.28; v.drive.gear = s[T.GEAR] === Gear.N ? Gear.N : s[T.GEAR]; v.drive.hand = 0;
         const slow = Math.abs(speedOf(s)) < 3;
-        if (slow) { v.drive.gear = Gear.N; v.drive.hand = v.drive.brake = 1; }
+        if (slow) { v.drive.gear = Gear.N; v.drive.hand = v.drive.brake = this.leanedOn(v) ? 0.04 : 1; }
         const speed = Math.hypot(s[T.VX], s[T.VY], s[T.VZ]) + Math.hypot(s[T.WX], s[T.WY], s[T.WZ]);
         if (speed > 0.02) v.moved = w.tick;
         // At rest it sleeps until something touches it.
@@ -443,6 +443,12 @@ export class Fleet implements TruckEnv {
     this.hurtPart(v, what, what >= 5 ? d / 55 : d / TOUGH[what]);
     this.weaken(v, d / 5000);
     void by;
+  }
+
+  /** Somebody at the wheel of another one is up against it and wants past: an empty one gives way, or it would wedge them in for good. */
+  private leanedOn(v: Vehicle): boolean {
+    for (const o of this.list) if (o !== v && o.live && o.seats[Seat.DRIVER] >= 0 && Math.abs(o.drive.gas) > 0.3 && Math.hypot(o.s[T.X] - v.s[T.X], o.s[T.Z] - v.s[T.Z]) < 5.5 * TRUCK_SCALE && Math.abs(o.s[T.Y] - v.s[T.Y]) < 3) return true;
+    return false;
   }
 
   // ---------------------------------------------------------------- in, out, and hands on it

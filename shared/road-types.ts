@@ -40,6 +40,8 @@ export interface SavedTruck {
   habits?: number[];
   trophies?: number;
   radio?: number;
+  /** Slice 16: what is left in its battery (1 full). */
+  charge?: number;
 }
 /** Persisted Open Road / Dead Road / Long Haul trip checkpoint (Save version 6). */
 export interface OpenCheckpoint {

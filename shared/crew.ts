@@ -2,6 +2,7 @@
 import { isHead } from './arsenal.ts';
 import { Broke, Btn, Ev, LimbBit, placeOf, truckOf } from './contracts.ts';
 import { Pilot, boardTruck } from './driver.ts';
+import type { Errands } from './errands.ts';
 import type { Vehicle } from './fleet.ts';
 import type { Highway } from './gen/highway.ts';
 import { ZKind, ZState, type Horde } from './horde.ts';
@@ -76,6 +77,7 @@ export class Crew {
   readonly bots: Mate[] = [];
   /** Set to stop where they are (a gate to hold). */
   hold = false;
+  errands: Errands | null = null;
   private readonly w: World; private readonly land: Land; private readonly road: Highway; private readonly horde: Horde; private readonly ids: number[];
   constructor(w: World, land: Land, road: Highway, horde: Horde, ids: number[]) { this.w = w; this.land = land; this.road = road; this.horde = horde; this.ids = ids; }
 
@@ -124,14 +126,15 @@ export class Crew {
       return;
     }
     if (p.s.pinned > 0) { if (w.tick % 10 === 0) cmd.buttons |= Btn.JUMP; return; }
+    if (w.batteries?.assist(p) || this.errands?.assist(p)) return;
     const v = p.s.seat ? w.fleet.of(p) : null;
     if (v && placeOf(p.s.seat) === Seat.DRIVER) {
       const lead = this.lead(), behind = lead && lead.id !== v.id;
-      b.pilot.role = behind ? 'convoy' : this.hold || awaits(w, v) ? 'stop' : 'road';
+      b.pilot.role = behind ? 'convoy' : this.hold || awaits(w, v) || (this.errands?.limit ?? 1) <= 0 ? 'stop' : 'road';
       if (behind) b.pilot.target = lead.id;
       // Into a pack with a worn radiator: slow enough that bodies cost it nothing.
       const worn = w.fleet.state(v, Broke.RADIATOR) > 0.5 && this.packAhead(v);
-      b.pilot.speed = behind ? 27 : worn ? 11.5 : 24;
+      b.pilot.speed = behind ? 27 : Math.min(worn ? 11.5 : 24, this.errands?.limit ?? 24);
       b.pilot.step(p, v, w, cmd);
       return;
     }

@@ -405,7 +405,8 @@ export class LongHaul implements Boss {
       if (this.w.tick % 540 === 0) { this.from = e; this.owed = 5; }
       if (this.pump < PUMP_S) return;
       this.pump = 0;
-      v.s[T.FUEL] = 1; v.changed = this.w.tick;
+      // No power stations on this road: the pumps charge the battery too.
+      v.s[T.FUEL] = 1; v.s[T.CHARGE] = 1; v.changed = this.w.tick;
       this.taken.add(e.i);
       this.note(Note.FUEL, 1);
       if (!this.weekly) this.onCheckpoint(this.captureCheckpoint());
@@ -417,6 +418,7 @@ export class LongHaul implements Boss {
     this.taken.add(e.i);
     if (loot === 'battery') {
       for (const p of this.w.players) if (p.team === 0 && p.s.alive) p.s.power = 100;
+      v.s[T.CHARGE] = 1; v.changed = this.w.tick;
       this.note(Note.CELL, 1);
     } else {
       // (A note's number goes no higher than 31.)

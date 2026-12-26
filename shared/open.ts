@@ -20,6 +20,7 @@ import { Stream } from './stream.ts';
 import { Ultimates } from './ultimates.ts';
 import { Up, packUp, starter } from './upgrades.ts';
 import { Workshop } from './workshop.ts';
+import { Batteries } from './battery.ts';
 import { Broke, Ev, LimbBit, Move } from './contracts.ts';
 import { DT, dayCycle } from './tuning.ts';
 import type { Player, World } from './world.ts';
@@ -129,6 +130,7 @@ export class Open {
       w.pods = new Pods(w, friendlyIds, purse, (x, z) => land.height(x, z), spec.seed);
       const ws = w.workshop = new Workshop(w, friendlyIds, purse, (x, z) => land.height(x, z), spec.seed);
       ws.seen = [...(spec.blueprints ?? [])];
+      w.batteries = new Batteries(w, friendlyIds, purse, (x, z) => land.height(x, z));
       if (!spec.checkpoint) {
         // Every new run starts with a bare truck regardless of blueprints; leg 0 starts with 1 Spare Engine Parts kit beside it.
         for (const id of friendlyIds) { const v = w.fleet.list[id]; if (v) { v.kit.fill(0); ws.fit(v); } }

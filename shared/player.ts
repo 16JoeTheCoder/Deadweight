@@ -7,7 +7,7 @@ import { newAim, solveAim, type Target, type Targets } from './aim.ts';
 import { LEAN, eyeX, eyeZ, isLow, legCount, limbPoint, nearLimb } from './poses.ts';
 import { Arm, Chest, JUNK, Leg, gait, hands, hasArm, hasChest, hasLeg, kick as kick0 } from './junk.ts';
 import { CRADLE, SPOTS, Seat, fires, type Ride } from './truck.ts';
-import { AIM, BODY, COMBAT, COVER, DT, GEAR, GRAPPLE, GUN, HEAD, MAGNET, MANTLE, MOVE, POWER, SLIDE, WALL, WEAPONS, type WeaponDef } from './tuning.ts';
+import { CARRY, AIM, BODY, COMBAT, COVER, DT, GEAR, GRAPPLE, GUN, HEAD, MAGNET, MANTLE, MOVE, POWER, SLIDE, WALL, WEAPONS, type WeaponDef } from './tuning.ts';
 
 const makeState = () => ({
   /** Feet position. */
@@ -69,6 +69,8 @@ const makeState = () => ({
   load: 0,
   /** How far a slow use of the interact key has come (0 to 1). */
   useT: 0,
+  /** The heavy battery: 0 not carrying, 1 alone, 2 with somebody at the other end. Where they are and how they move, and how well the two pull together (0 to 1). */
+  haul: 0, hx: 0, hz: 0, hvx: 0, hvz: 0, hk: 0,
   // Magnet.
   charge: MAGNET.charge, chargeWait: 0, magHeld: -1, recalling: 0,
   // Decided by the server only.
@@ -120,7 +122,7 @@ export function copyState(to: PlayerState, from: PlayerState): void {
   to.sinceShot = from.sinceShot; to.kickCd = from.kickCd; to.act = from.act; to.actT = from.actT; to.trig = from.trig; to.spray = from.spray; to.heat0 = from.heat0;
   to.heat1 = from.heat1; to.heat2 = from.heat2; to.hot = from.hot; to.jam = from.jam; to.armHurt = from.armHurt; to.legHurt = from.legHurt; to.torsoHurt = from.torsoHurt;
   to.fluid = from.fluid; to.power = from.power; to.cover = from.cover; to.peek = from.peek; to.lean = from.lean;
-  to.cnx = from.cnx; to.cnz = from.cnz; to.cside = from.cside; to.csh = from.csh; to.cup = from.cup; to.cgx = from.cgx; to.cgz = from.cgz; to.cgt = from.cgt; to.scd = from.scd; to.load = from.load; to.useT = from.useT; to.charge = from.charge;
+  to.cnx = from.cnx; to.cnz = from.cnz; to.cside = from.cside; to.csh = from.csh; to.cup = from.cup; to.cgx = from.cgx; to.cgz = from.cgz; to.cgt = from.cgt; to.scd = from.scd; to.load = from.load; to.useT = from.useT; to.haul = from.haul; to.hx = from.hx; to.hz = from.hz; to.hvx = from.hvx; to.hvz = from.hvz; to.hk = from.hk; to.charge = from.charge;
   to.chargeWait = from.chargeWait; to.magHeld = from.magHeld; to.recalling = from.recalling; to.alive = from.alive; to.respawnT = from.respawnT; to.pinned = from.pinned; to.struggle = from.struggle; to.pinGrace = from.pinGrace; to.sacHold = from.sacHold; to.powerId = from.powerId; to.powerCd = from.powerCd; to.powerFeed = from.powerFeed; to.titanT = from.titanT; to.chainT = from.chainT; to.prev = from.prev; to.rng = from.rng;
   to.mask = from.mask; to.parts = from.parts; to.gear = from.gear; to.on = from.on; to.offer = from.offer; to.seat = from.seat; to.foreign = from.foreign; to.from0 = from.from0; to.from1 = from.from1; to.junk = from.junk;
 }
@@ -142,7 +144,7 @@ export function roundState(s: PlayerState): void {
   s.sinceShot = f(s.sinceShot); s.kickCd = f(s.kickCd); s.act = f(s.act); s.actT = f(s.actT); s.trig = f(s.trig); s.spray = f(s.spray); s.heat0 = f(s.heat0);
   s.heat1 = f(s.heat1); s.heat2 = f(s.heat2); s.hot = f(s.hot); s.jam = f(s.jam); s.armHurt = f(s.armHurt); s.legHurt = f(s.legHurt); s.torsoHurt = f(s.torsoHurt);
   s.fluid = f(s.fluid); s.power = f(s.power); s.cover = f(s.cover); s.peek = f(s.peek); s.lean = f(s.lean);
-  s.cnx = f(s.cnx); s.cnz = f(s.cnz); s.cside = f(s.cside); s.csh = f(s.csh); s.cup = f(s.cup); s.cgx = f(s.cgx); s.cgz = f(s.cgz); s.cgt = f(s.cgt); s.scd = f(s.scd); s.load = f(s.load); s.useT = f(s.useT); s.charge = f(s.charge);
+  s.cnx = f(s.cnx); s.cnz = f(s.cnz); s.cside = f(s.cside); s.csh = f(s.csh); s.cup = f(s.cup); s.cgx = f(s.cgx); s.cgz = f(s.cgz); s.cgt = f(s.cgt); s.scd = f(s.scd); s.load = f(s.load); s.useT = f(s.useT); s.haul = f(s.haul); s.hx = f(s.hx); s.hz = f(s.hz); s.hvx = f(s.hvx); s.hvz = f(s.hvz); s.hk = f(s.hk); s.charge = f(s.charge);
   s.chargeWait = f(s.chargeWait); s.magHeld = f(s.magHeld); s.recalling = f(s.recalling); s.alive = f(s.alive); s.respawnT = f(s.respawnT); s.pinned = f(s.pinned); s.struggle = f(s.struggle); s.pinGrace = f(s.pinGrace); s.sacHold = f(s.sacHold); s.powerId = f(s.powerId); s.powerCd = f(s.powerCd); s.powerFeed = f(s.powerFeed); s.titanT = f(s.titanT); s.chainT = f(s.chainT);
 }
 
@@ -302,6 +304,15 @@ function move(s: PlayerState, c: Cmd, env: PlayerEnv): void {
   // Shut down: the machine sits there until somebody helps.
   if (machine(env.team) && isDown(s)) { c = idle(c); pressed = 0; s.recalling = 0; s.magHeld = -1; }
   if (c.op === Op.LIGHT) s.gear ^= DARK;
+  // One hand is on the battery and both feet stay on the ground.
+  if (s.haul) {
+    const b = c.buttons & ~HEAVY, { mx, mz } = c;
+    c = idle(c); c.buttons = b; c.mx = mx; c.mz = mz; pressed &= ~HEAVY;
+    s.hx += s.hvx * DT; s.hz += s.hvz * DT;
+    if (s.cover) leaveCover(s, env);
+    s.cgt = 0; s.recalling = 0; s.magHeld = -1;
+    if (s.rope !== Rope.IDLE) s.rope = Rope.IDLE;
+  }
   weapons(s, c, pressed, env);
   // Jumping off the rope uses up the key press.
   if (grapple(s, c, pressed, env)) pressed &= ~Btn.JUMP;
@@ -334,6 +345,27 @@ export const faint = (s: PlayerState): number => clamp(1 - s.fluid / BODY.low, 0
 const pace = (s: PlayerState): number => (1 - BODY.limp * s.legHurt) * (1 - 0.2 * s.torsoHurt) * (1 - 0.35 * faint(s)) / (1 + s.load / 150);
 const sprintOf = (s: PlayerState): number => MOVE.sprintSpeed * (s.gear & Upgrade.ACTUATORS ? GEAR.sprint : 1);
 const sound = (s: PlayerState): boolean => s.legHurt < 0.67;
+
+/** What nobody does with an end of the heavy battery in the hand. */
+const HEAVY = Btn.JUMP | Btn.SPRINT | Btn.SLIDE | Btn.GRAPPLE | Btn.MAGNET | Btn.COVER;
+/** How fast a carrier may walk that way. Alone hardly at all; two who want the same soon walk briskly, two who do not get nowhere. */
+function haulage(s: PlayerState, wx: number, wz: number, moving: boolean): number {
+  if (s.haul < 2) { s.hk = 0; return CARRY.alone; }
+  const v = Math.hypot(s.hvx, s.hvz), along = moving && v > 0.15 ? (wx * s.hvx + wz * s.hvz) / v : 0, sure = Math.min(1, v / 1.1);
+  const want = s.haul > 2 ? CARRY.against : along >= 0 ? lerp(CARRY.start, 1, along * sure) : lerp(CARRY.start, CARRY.against, -along * sure);
+  s.hk += clamp(want - s.hk, -CARRY.lapse * DT, CARRY.gather * DT);
+  return CARRY.together * s.hk;
+}
+/** The battery between them: too far apart it pulls them together, too near it keeps them off. */
+function tether(s: PlayerState): void {
+  if (s.haul < 2) return;
+  const dx = s.hx - s.x, dz = s.hz - s.z, d = Math.hypot(dx, dz);
+  if (d < 0.05) return;
+  const off = d - CARRY.span, over = Math.abs(off) - CARRY.slack;
+  if (over <= 0) return;
+  const nx = dx / d, nz = dz / d, sign = Math.sign(off), near = ((s.vx - s.hvx) * nx + (s.vz - s.hvz) * nz) * sign, want = Math.min(CARRY.tug, over * 4);
+  if (near < want) { const k = (want - near) * 0.4 * sign; s.vx += nx * k; s.vz += nz * k; }
+}
 
 /** The battery runs down only through what costs effort, never through moving about. */
 function drain(s: PlayerState, env: PlayerEnv): void {
@@ -685,6 +717,7 @@ function movement(s: PlayerState, c: Cmd, pressed: number, env: PlayerEnv): void
     let cap = legs === 0 ? MOVE.crawlSpeed : s.crouched ? MOVE.crouchSpeed : sprint ? sprintOf(s) : lerp(MOVE.walkSpeed, MOVE.adsSpeed, s.ads);
     if (legs === 1) cap *= MOVE.oneLegSpeed;
     cap *= pace(s);
+    if (s.haul) cap = Math.min(cap, haulage(s, wl > 0 ? wx / wl : 0, wl > 0 ? wz / wl : 0, moving));
     const wheel = s.junk !== 0 && hasLeg(s.junk, s.mask, Leg.WHEEL);
     if (s.junk) cap *= gait(s.junk, s.mask, c.seq, moving ? s.gnx * wx + s.gnz * wz : 0);
     if (moving) {
@@ -693,6 +726,7 @@ function movement(s: PlayerState, c: Cmd, pressed: number, env: PlayerEnv): void
       s.vx += dx * k;
       s.vz += dz * k;
     } else friction(s, MOVE.groundFriction * (wheel ? JUNK.wheelGrip : 1) * DT);
+    if (s.haul) tether(s);
     // On solid ground: a climb left over from the rope is done.
     if (s.rope === Rope.IDLE) s.rt = 0;
     integrate(s, env, 1);
@@ -1339,7 +1373,7 @@ function breakOff(s: PlayerState, env: PlayerEnv): void {
 const shellsLeft = (left: number, tail: number, each: number): number => Math.max(0, Math.ceil((left - tail) / each - 1e-4));
 
 function weapons(s: PlayerState, c: Cmd, pressed: number, env: PlayerEnv): void {
-  const arms = armCount(s.mask), { guns, rules } = env;
+  const arms = armCount(s.mask) - (s.haul ? 1 : 0), { guns, rules } = env;
   let w = guns[s.weapon], bit = 1 << s.weapon;
   // The left arm is on the rope: the right hand can still shoot, but nothing that takes two hands goes on.
   const roped = s.rope !== Rope.IDLE, busy = roped || s.move === Move.MANTLE, lone = arms === 1 || roped;

@@ -3,11 +3,11 @@
 // home base gate, and out-of-date blocked forks). All solid, deterministic from the seed alone.
 import { DESERT, makeKit, makeRng, newOut, type Kit, type Tagged } from './kit.ts';
 import { bareTree, boulder, car, crates, jersey, palm, truck } from './props.ts';
-import { fuelStation, haulFurnish } from './haul-props.ts';
+import { fuelStation, haulFurnish, powerStation } from './haul-props.ts';
 import { regionAt } from './regions.ts';
 import { CHUNK } from '../frame.ts';
 import type { Highway } from './highway.ts';
-import { networkOf, type RoadFork, type RoadStop } from './network.ts';
+import { POWER_Z, networkOf, type RoadFork, type RoadStop } from './network.ts';
 import {
   PLACE_BY_KIND, detourForChunk, pickDistinctBuilding, placeForChunk, trackRegionAt,
   type DetourSite, type PlaceKind, type TrackId,
@@ -285,12 +285,14 @@ function buildStop(
             const w2 = r.cm(8, 12), d2 = r.cm(10, 15), h2 = r.cm(4.0, 8.2);
             const x2 = side * (42 + w2 * 0.5), z2 = z + r.cm(-5, 5);
             const v2 = pickDistinctBuilding(seed, z0 + z2, slot++, 8);
-            distinctBuilding(at(x2, z2, Math.max(w2, d2) * 0.35), track, v2, w2, h2, d2);
+            // The power station has that ground to itself.
+            if (!(second && stop.power === side)) distinctBuilding(at(x2, z2, Math.max(w2, d2) * 0.35), track, v2, w2, h2, d2);
           }
           if (r.chance(0.55)) crates(at(side * 13.5, z + 10, 0.8), 0, 0, r.int(1, 3));
           if (r.chance(0.45)) car(at(side * 10.2, z - 8, 1.2), 0, 0, 'z', true);
         }
       }
+      if (second && stop.power) powerStation(at, stop.power, POWER_Z);
       if (second) {
         const g = at(0, 114, 1);
         g.put('metal', -9.2, 0, 0, 0.8, 6.4, 0.8);
