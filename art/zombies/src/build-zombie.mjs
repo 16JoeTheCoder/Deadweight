@@ -155,8 +155,8 @@ for (const c of clips.filter((c) => ['lope', 'crawl', 'idle'].includes(c.name)))
   vat[c.name] = { start: row, frames: count, duration: c.duration }; row += count;
 }
 function poseFk(p) { const wq = [], wp = []; joints.forEach((_, j) => { const pa = parents[j], t = j === J.pelvis ? p.pelvis : restT[j]; if (pa < 0) { wq[j] = p.q[j]; wp[j] = t; } else { wq[j] = Q.mul(wq[pa], p.q[j]); wp[j] = V.add(wp[pa], Q.rot(wq[pa], t)); } }); return { wq, wp }; }
-fs.writeFileSync(`${OUT}/zombie-far.vat.bin`, Buffer.concat(baked));
-fs.writeFileSync(`${OUT}/zombie-far.vat.json`, JSON.stringify({ verts: nv, rows: row, scale: 1 / 8192, format: 'int16 xyz, row-major', clips: vat }));
+fs.writeFileSync(`${import.meta.dirname}/zombie-far.vat.bin`, Buffer.concat(baked));
+fs.writeFileSync(`${import.meta.dirname}/zombie-far.vat.json`, JSON.stringify({ verts: nv, rows: row, scale: 1 / 8192, format: 'int16 xyz, row-major', clips: vat }));
 report.vat = { verts: nv, frames: row, bytes: row * nv * 6 };
 report.clips = clips.map((c) => [c.name, c.frames, c.duration]);
 fs.writeFileSync(`${OUT}/zombie-report.json`, JSON.stringify(report, null, 1));
