@@ -129,8 +129,8 @@ export const STREAM = {
   "bytes": 272556
  },
  "shell-house": {
-  "file": "desert/shell-house.3491b865.glb",
-  "bytes": 194316
+  "file": "desert/shell-house.a5c495cc.glb",
+  "bytes": 317304
  },
  "barn": {
   "file": "europe/barn.92b81144.glb",
@@ -139,5 +139,21 @@ export const STREAM = {
  "brick-shop": {
   "file": "europe/brick-shop.8da11db2.glb",
   "bytes": 170204
+ },
+ "cafe": {
+  "file": "desert/cafe.febdb72b.glb",
+  "bytes": 192240
+ },
+ "depot": {
+  "file": "desert/depot.63d19cd6.glb",
+  "bytes": 281796
+ },
+ "terrace": {
+  "file": "europe/terrace.834a7853.glb",
+  "bytes": 300556
+ },
+ "mill": {
+  "file": "europe/mill.90a52f8a.glb",
+  "bytes": 224436
  }
 } as Record<string, { file: string; bytes: number }>;

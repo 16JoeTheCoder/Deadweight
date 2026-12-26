@@ -15,7 +15,7 @@ export type PropKind = 'gas-canopy' | 'price-board' | 'transformer' | 'battery-c
   | 'billboard' | 'pylon' | 'guardrail' | 'gantry' | 'pumpjack' | 'grain-silo' | 'road-shack' | 'dead-pump' | 'bus-shelter' | 'brick-stack' | 'stone-wall' | 'rail-signal'
   | HouseKind;
 /** Buildings beside the open road. */
-export type HouseKind = 'mud-house' | 'shop-row' | 'garage' | 'shell-house' | 'farmhouse' | 'barn' | 'brick-shop' | 'panel-block';
+export type HouseKind = 'mud-house' | 'shop-row' | 'garage' | 'shell-house' | 'farmhouse' | 'barn' | 'brick-shop' | 'panel-block' | 'cafe' | 'depot' | 'terrace' | 'mill';
 export type ArtName = HeroKind | PropKind;
 export interface ArtDef {
   pack: Pack;
@@ -73,6 +73,10 @@ export const ART: Record<ArtName, ArtDef> = {
   barn: { pack: 'europe', solid: [['wood', 0, -1.4, 0, 10.4, 6.4, 15], ['metal', 0, 5, 0, 8.6, 1.3, 15.8], ['metal', 0, 6.3, 0, 4.8, 1.2, 15.8], ['metal', 0, 7.5, 0, 1.6, 0.9, 15.8], ['wood', -6.6, -0.4, 6.4, 1.3, 1.6, 4]] },
   'brick-shop': { pack: 'europe', solid: [['rubble', 0, -1.4, 0, 8.4, 7.8, 10.1], ['dark', 0, 6.4, 0, 6.4, 1.2, 10.3], ['dark', 0, 7.6, 0, 2.8, 1.1, 10.3], ...[-4.6, 4.6].map((z): Block => ['rubble', 0.5, 7.6, z, 1.5, 2.6, 0.65])] },
   'panel-block': { pack: 'europe', solid: [['concrete', 0, -1.5, 0, 10, 11, 16.2], ['concrete', 1.5, 9.5, 0, 3.2, 1.6, 3.4], ...[-3.1, 3.1].map((z): Block => ['concrete', -5.65, 3, z, 1.4, 3.9, 2.7])] },
+  cafe: { pack: 'desert', solid: [['plaster', 0.35, -1.4, 0, 7, 5.2, 12.8], ['wood', -4.75, 2.7, 0, 3.6, 0.5, 13], ['metal', -2.7, 3.8, 0, 0.3, 1.9, 5.6], ['metal', 1.8, 3.8, -3.2, 1.4, 1.8, 1.4], ...[-5.8, 5.8].map((z): Block => ['wood', -6.4, -0.6, z, 0.3, 3.4, 0.3])] },
+  depot: { pack: 'desert', solid: [['metal', 0.6, -1.5, 0, 9.9, 7, 17.8], ['concrete', -5.6, -1.5, 0, 2.6, 2.5, 17], ['metal', 0.6, 5.5, 0, 6.4, 0.8, 18.4], ['metal', 0.6, 6.3, 0, 2.6, 0.7, 18.4]] },
+  terrace: { pack: 'europe', solid: [['plaster', 0, -1.4, 0, 8, 7.2, 15], ['dark', 0, 5.8, 0, 6.2, 1.3, 15.2], ['dark', 0, 7.1, 0, 2.8, 1.4, 15.2]] },
+  mill: { pack: 'europe', solid: [['rubble', 0, -1.5, 0, 12.2, 7.3, 18], ['dark', 0, 5.8, 0, 12, 2.1, 17.4], ['rubble', 4, 7.9, -8, 1.8, 7.4, 1.8]] },
 };
 
 /** Stands a model here: its boxes for the rules, under a tag the screen knows it by. `half` turns it round, so that its x always points away from the road. */
@@ -135,8 +139,8 @@ export function dressChunk(road: Highway, index: number, at: (off: number, z: nu
 }
 
 /** The houses of each country, and half their depth (from the road) and half their length (along it), yard included. */
-const HOUSES: Record<TrackId, readonly HouseKind[]> = { desert: ['mud-house', 'shop-row', 'shell-house', 'garage'], europe: ['farmhouse', 'brick-shop', 'barn', 'panel-block'] };
-const ROOM: Record<HouseKind, readonly [number, number]> = { 'mud-house': [6.5, 6.5], 'shop-row': [6, 7], garage: [6.5, 7], 'shell-house': [5.5, 6], farmhouse: [6, 7], barn: [7.5, 8.5], 'brick-shop': [6, 6], 'panel-block': [7, 9] };
+const HOUSES: Record<TrackId, readonly HouseKind[]> = { desert: ['mud-house', 'cafe', 'shell-house', 'shop-row', 'depot', 'garage'], europe: ['farmhouse', 'brick-shop', 'barn', 'terrace', 'mill', 'panel-block'] };
+const ROOM: Record<HouseKind, readonly [number, number]> = { 'mud-house': [6.5, 6.5], 'shop-row': [6, 7], garage: [6.5, 7], 'shell-house': [5.5, 6], farmhouse: [6, 7], barn: [7.5, 8.5], 'brick-shop': [6, 6], 'panel-block': [7, 9], cafe: [7, 7], depot: [7.2, 9.5], terrace: [6.2, 8], mill: [8.6, 9.5] };
 /** Buildings beside an ordinary stretch: a hamlet, a pair or one alone, fronts to the road. `clear` says whether a place is free, level and off every road. */
 export function houseChunk(road: Highway, index: number, at: (off: number, z: number, size: number) => Kit, clear: (off: number, z: number, halfX: number, halfZ: number) => boolean): void {
   const r = makeRng((Math.imul(road.seed ^ 0x3b0d, 52361) + Math.imul(index, 74797)) >>> 0), list = HOUSES[road.track], roll = r.cm(0, 1), n = roll < 0.4 ? 3 : roll < 0.75 ? 2 : roll < 0.95 ? 1 : 0;
