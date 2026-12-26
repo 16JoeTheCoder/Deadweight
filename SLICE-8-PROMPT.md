@@ -65,3 +65,35 @@ Rebase under loss; 30 km with no drift; chunk sets identical on client and serve
 
 ## Finish
 Update `log.md`, `decision.md` and `SETUP.md` (agentic deployment for Cloudflare and Firebase, plus the Lighthouse room server). Push `slice-8`, open a ready pull request, do not merge or deploy. End with plain text: what is new, the controls, five things to try first, and a ready-to-paste deployment prompt.
+
+# Slice 8 amendment: manual truck (overrides SLICE-8-PROMPT.md where they differ)
+
+Save this at the end of SLICE-8-PROMPT.md and track it in log.md. If any of the truck is already built, revise it rather than building a second one.
+
+## Vehicle state (add to item 5)
+- Gears R, N, 1-5, engine RPM, engine temperature, oil, clutch wear, stalled flag. Deterministic, in `shared/`, replayed in driver prediction.
+- Automatic clutch, no clutch key. Shift near the shift light. Upshifting too early lugs the engine and can stall it. Downshifting too far over-revs and damages it.
+- Hard shifts wear the clutch. A worn clutch slips: revs climb, little push.
+- After a stall, hold W to crank (longer if the engine is damaged).
+
+## Controls
+- Driver only: W throttle, S brake, A/D steer, Q shift down, E shift up, Space handbrake. Reverse: Q down through N to R, or hold S 0.5 s at a standstill.
+- Separate driving key table with its own conflict check. Do not merge into the on-foot keys (existing saves would push Q/E onto Y/U).
+- The command carries the wanted gear and handbrake in a seat byte, flagged by the last spare command bit, so shifts survive packet loss.
+
+## Damage and repair (add to item 11)
+- Parts: engine, radiator, oil, clutch, fuel tank, four tyres. Radiator damage overheats; oil loss damages the engine.
+- A rider repairs only what their seat can reach (hold X).
+
+## Cockpit and glass (add to item 10)
+- First-person cockpit; the wheel turns with steering; rear mirror (low resolution, High only).
+- Dashboard: rev counter with shift light, gear, speed, fuel, temperature, oil, clutch lamp, engine diagram.
+- Windows crack, hole and break, decided by the server. A broken side window leaves a real opening (zombies will reach through it in Slice 9).
+
+## Trucks per squad (replaces "two pickups")
+- 1-4 players: one truck. 5-6 players: two. Bots fill empty seats.
+- If the only truck is destroyed, resume at the last checkpoint.
+- Add a test option that forces two trucks, so truck loss can be tested in two windows.
+
+## Tests
+Gear, stall and clutch behaviour deterministic on replay; shifting correct at 100 ms and 5% loss; old key saves load without rebinding.

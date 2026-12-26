@@ -256,3 +256,12 @@ Resume from the first item not listed here.
 - 10 done: people have their own strength (`COMBAT.human`): any rifle headshot kills, two or three body hits kill, one hit ruins an arm or leg but leaves it on; blasts, kicks and the hook still take limbs. Only heavies have plates that stop anything. A hit makes a person stagger and throws the gun off; never a machine or a player. Enemies shoot at a machine's body, limbs and head about 60/35/5 (measured on hits: 61/27/12).
 - Balance for item 10, measured with two new tools, `shared/test/legs.ts` (machines play whole legs, loud) and `shared/test/waves.ts` (whole skirmishes). Frail people alone made machines win every leg, so there are more of them (15 instead of 8 to 10, waves of 6 to 18) and they aim better, and the squad's aim went from 1.35 to 1. Now act 1: 27 of 48 won (56%), act 2: 16 of 48 (33%), skirmish 11 of 24. Before item 10 the same tool gave 17 of 20, 4 of 20 and 6 of 16.
 - 11 done: six orders. Attack looks at what you point at: an enemy (half shoot, half go round), a doorway (line up on both sides, then in), a wall too high to climb (up by rope or stairs), else charge. Fetch sends the nearest free machine for the nearest head, loose part (thrown to your feet) or loot. Doorways come from the generators, so breach works on the road; the hand-made compound of Skirmish has none marked and gets a charge instead. The old order numbers still work.
+
+## Slice 8 amendment (26 Dec 2026)
+Josef's manual truck amendment stands at the end of `SLICE-8-PROMPT.md` and wins where the two differ. None of the truck was built when it came. To tick off while building Slice 8:
+- [ ] item 5: gears R N 1-5, revs, temperature, oil, clutch wear, stall; in `shared/`, replayed in the driver's prediction
+- [ ] controls: Q/E shift, Space handbrake, S held 0.5 s for reverse; a driving key table of its own; wanted gear and handbrake in a seat byte behind the last spare command bit
+- [ ] item 11: engine, radiator, oil, clutch, tank, four tyres; repair only what the seat reaches
+- [ ] item 10: cockpit, turning wheel, mirror on High, full dashboard; glass that cracks, holes and breaks on the server, broken side windows really open
+- [ ] one truck for 1-4 players, two for 5-6, bots in empty seats, back to the last checkpoint when the only one is lost, a test option that forces two
+- [ ] tests: same on replay; shifts right at 100 ms and 5% loss; old key saves load unchanged
