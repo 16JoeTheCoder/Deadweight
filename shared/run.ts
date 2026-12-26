@@ -1,5 +1,6 @@
 // The road trip between legs: route map, crew, truck work, radio events, contracts, nicknames, saves and small unlocks.
 // Pure functions over `RunState`: the page keeps the state, the server only ever sees the setup of one leg.
+import { isLook, lookFor } from './looks.ts';
 import { FULL_BODY_MASK, LimbBit, Upgrade, bitIndex } from './contracts.ts';
 import { makeRng, type Rng } from './gen/kit.ts';
 import type { LegKind } from './gen/leg.ts';
@@ -48,7 +49,7 @@ export function makeRoute(seed: number): RouteNode[] {
   return nodes;
 }
 
-const body = (slot: number, chassis: ChassisKind): CrewBody => ({ slot, name: NAMES[slot], chassis, mask: FULL_BODY_MASK, parts: 0, power: 100, gear: 0, limbs: [slot, slot, slot, slot], state: 'body' });
+const body = (slot: number, chassis: ChassisKind): CrewBody => ({ slot, name: NAMES[slot], chassis, mask: FULL_BODY_MASK, parts: 0, power: 100, gear: 0, limbs: [slot, slot, slot, slot], state: 'body', look: lookFor(NAMES[slot]) });
 /** Things a finished run may open for the next: small, and never needed. */
 export const UNLOCKS: Record<string, { text: string; from: string }> = {
   scrap: { text: 'Start with 20 scrap', from: 'Finish two legs in one run' },
@@ -59,7 +60,7 @@ export const UNLOCKS: Record<string, { text: string; from: string }> = {
 export function newRun(seed: number, unlocks: readonly string[], many = CREW): RunState {
   const has = (u: string) => unlocks.includes(u);
   return {
-    version: 1, seed, route: makeRoute(seed), node: -1, done: [], heat: 0, scrap: has('scrap') ? 30 : 10, fuel: 2, parts: [], upgrades: has('optics') ? [Upgrade.OPTICS] : [], chassis: has('scout') ? ['standard', 'scout'] : ['standard'],
+    version: 2, seed, route: makeRoute(seed), node: -1, done: [], heat: 0, scrap: has('scrap') ? 30 : 10, fuel: 2, parts: [], upgrades: has('optics') ? [Upgrade.OPTICS] : [], chassis: has('scout') ? ['standard', 'scout'] : ['standard'],
     crew: NAMES.slice(0, many).map((_, i) => body(i, i === 1 ? 'heavy' : i === 4 ? 'scout' : 'standard')), contract: null,
     stats: { kills: 0, limbsLost: 0, limbsLent: 0, headsCarried: 0, spotted: 0, legs: 0, dronesDown: 0, seconds: 0 }, nicknames: {}, phase: 'truck', won: false,
   };
@@ -123,7 +124,7 @@ export function rebuild(r: RunState, slot: number, chassis: ChassisKind): boolea
   const c = crewOf(r, slot), i = r.chassis.indexOf(chassis);
   if (c?.state !== 'head' || i < 0) return false;
   r.chassis.splice(i, 1);
-  Object.assign(c, body(slot, chassis), { name: c.name, gear: c.gear & Upgrade.OPTICS });
+  Object.assign(c, body(slot, chassis), { name: c.name, look: c.look, gear: c.gear & Upgrade.OPTICS });
   return true;
 }
 /** A plain new body from scrap, when no spare is left. */
@@ -226,15 +227,17 @@ export function load(text: string): RunState | null {
   try {
     const r = JSON.parse(text) as RunState, list = (v: unknown, ok: (x: never) => boolean): boolean => Array.isArray(v) && v.length < 300 && (v as never[]).every(ok);
     const kind = (x: unknown) => x === 'standard' || x === 'heavy' || x === 'scout';
-    if (r?.version !== 1 || !num(r.seed, 0, 0xffffffff) || !num(r.heat, 0, 100) || !num(r.scrap, 0, 1e6) || !num(r.fuel, 0, 9)) return null;
+    // Version 1 had no looks: everybody gets the one their name gives.
+    if ((r as { version: number } | null)?.version === 1) { r.version = 2; if (Array.isArray(r.crew)) for (const c of r.crew) c.look = lookFor(String(c.name)); }
+    if (r?.version !== 2 || !num(r.seed, 0, 0xffffffff) || !num(r.heat, 0, 100) || !num(r.scrap, 0, 1e6) || !num(r.fuel, 0, 9)) return null;
     const route = makeRoute(r.seed), node = (n: unknown) => num(n, 0, route.length - 1) && Number.isInteger(n);
     if (!(r.node === -1 || node(r.node)) || !list(r.done, node) || !list(r.parts, (n) => num(n, 0, PARTS.length - 1) && Number.isInteger(n)) || !list(r.upgrades, (n) => n === 1 || n === 2 || n === 4) || !list(r.chassis, kind)) return null;
-    if (!Array.isArray(r.crew) || r.crew.length < CREW || r.crew.length > MOST || !r.crew.every((c, i) => c.slot === i && kind(c.chassis) && num(c.mask, 0, FULL_BODY_MASK) && [c.mask, c.parts, c.gear].every(Number.isInteger) && num(c.parts, 0, 0xffffff) && num(c.power, 0, 100) && num(c.gear, 0, 7) && ['body', 'head', 'lost'].includes(c.state) && Array.isArray(c.limbs) && c.limbs.length === 4 && c.limbs.every((o) => num(o, 0, r.crew.length - 1) && Number.isInteger(o)))) return null;
+    if (!Array.isArray(r.crew) || r.crew.length < CREW || r.crew.length > MOST || !r.crew.every((c, i) => c.slot === i && kind(c.chassis) && num(c.mask, 0, FULL_BODY_MASK) && [c.mask, c.parts, c.gear].every(Number.isInteger) && num(c.parts, 0, 0xffffff) && num(c.power, 0, 100) && num(c.gear, 0, 7) && isLook(c.look) && ['body', 'head', 'lost'].includes(c.state) && Array.isArray(c.limbs) && c.limbs.length === 4 && c.limbs.every((o) => num(o, 0, r.crew.length - 1) && Number.isInteger(o)))) return null;
     const fresh = newRun(r.seed, []), stats = { ...fresh.stats };
     for (const k of Object.keys(stats) as (keyof typeof stats)[]) if (num(r.stats?.[k], 0, 1e9)) stats[k] = r.stats[k];
     const nicknames: Record<number, string> = {};
     for (let i = 0; i < r.crew.length; i++) if (typeof r.nicknames?.[i] === 'string') nicknames[i] = r.nicknames[i].slice(0, 24);
     // Quitting in the middle of a leg means starting that leg again.
-    return { ...fresh, route, node: r.node, done: r.done, heat: r.heat, scrap: r.scrap, fuel: r.fuel, parts: r.parts, upgrades: r.upgrades, chassis: r.chassis, crew: r.crew.map((c, i) => ({ ...body(i, c.chassis), mask: c.mask, parts: c.parts, power: c.power, gear: c.gear, limbs: c.limbs, state: c.state })), contract: typeof r.contract === 'string' && Object.hasOwn(CONTRACTS, r.contract) ? r.contract : null, stats, nicknames, phase: r.phase === 'over' ? 'over' : 'truck', won: r.won === true };
+    return { ...fresh, route, node: r.node, done: r.done, heat: r.heat, scrap: r.scrap, fuel: r.fuel, parts: r.parts, upgrades: r.upgrades, chassis: r.chassis, crew: r.crew.map((c, i) => ({ ...body(i, c.chassis), mask: c.mask, parts: c.parts, power: c.power, gear: c.gear, limbs: c.limbs, state: c.state, look: c.look })), contract: typeof r.contract === 'string' && Object.hasOwn(CONTRACTS, r.contract) ? r.contract : null, stats, nicknames, phase: r.phase === 'over' ? 'over' : 'truck', won: r.won === true };
   } catch { return null; }
 }

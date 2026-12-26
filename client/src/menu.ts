@@ -126,7 +126,7 @@ export class Menu {
       return;
     }
     const crew = runs.run?.crew ?? newRun(1, []).crew, nick = runs.run?.nicknames ?? {};
-    this.game.lineup.show(crew.filter((c) => c.slot === 0 || c.state === 'body').map((c) => (c.slot ? { name: nick[c.slot] ?? c.name, bot: true, mask: c.mask } : { name: settings.name, you: true, mask: c.state === 'body' ? c.mask : undefined })));
+    this.game.lineup.show(crew.filter((c) => c.slot === 0 || c.state === 'body').map((c) => (c.slot ? { name: nick[c.slot] ?? c.name, bot: true, mask: c.mask, look: c.look } : { name: settings.name, you: true, mask: c.state === 'body' ? c.mask : undefined, look: c.look })));
   }
   play(mode?: Mode): void {
     this.scene(false);

@@ -1,11 +1,12 @@
 // The squad behind the start menu, side by side with their names over them: you in front, friends and machines beside you.
 import { FULL_BODY_MASK } from '@shared/contracts';
 import { newView, type View } from '@shared/net';
+import { lookFor } from '@shared/looks';
 import type { Game } from './game';
 import { icon, safe } from './icons';
 import { Soldier } from './soldier';
 
-export interface Member { name: string; you?: boolean; bot?: boolean; ready?: boolean; mask?: number; weapon?: number }
+export interface Member { name: string; you?: boolean; bot?: boolean; ready?: boolean; mask?: number; weapon?: number; look?: number }
 /** Sideways and back, in the order the places fill up. */
 const PLACES = [[0, 0.75], [-1.02, 0.15], [1.02, 0.15], [-1.95, -0.45], [1.95, -0.45], [0.52, -0.9]];
 
@@ -37,6 +38,7 @@ export class Lineup {
       v.x = at.x + c * side + s * on; v.y = at.y; v.z = at.z - s * side + c * on;
       // Turned a little inwards, guns low, nobody quite in step.
       v.yaw = at.yaw + 0.42 - side * 0.1; v.pitch = 0.5 + Math.sin(this.t * 0.7 + i * 1.9) * 0.02; v.sprintT = 1; v.mask = m.mask ?? FULL_BODY_MASK; v.weapon = m.weapon ?? 0;
+      b.body.skin.wear(m.look ?? lookFor(m.name || 'Tin'));
       b.body.update(v, dt * (0.9 + i * 0.05));
       const key = `${m.name}|${m.you}|${m.bot}|${m.ready}`;
       if (key !== b.key) { b.key = key; b.tag.className = m.you ? 'you' : m.bot ? 'bot' : ''; b.tag.innerHTML = `${m.bot ? '' : icon('people')}<b>${safe(m.name || 'You')}</b>${m.ready ? icon('ready', 'ok') : ''}`; }

@@ -29,12 +29,12 @@ class Builder {
         const q = (k / n) * Math.PI * 2, cx = Math.cos(q) * r, sx = Math.sin(q) * r;
         this.put(at[0] + ux * cx + vx * sx, at[1] + uy * cx + vy * sx, at[2] + uz * cx + vz * sx, nx, ny, nz, c);
       }
-      this.idx.push(base, base + 1, base + 2, base, base + 2, base + 3);
+      this.idx.push(base, base + 2, base + 1, base, base + 3, base + 2);
     }
     for (const [at, r, s] of [[a, ra, -1], [b, rb, 1]] as [V, number, number][]) {
       const base = this.pos.length / 3;
       for (let i = 0; i < n; i++) { const q = (i / n) * Math.PI * 2, cx = Math.cos(q) * r, sx = Math.sin(q) * r; this.put(at[0] + ux * cx + vx * sx, at[1] + uy * cx + vy * sx, at[2] + uz * cx + vz * sx, d[0] * s, d[1] * s, d[2] * s, c); }
-      for (let i = 1; i < n - 1; i++) this.idx.push(base, s < 0 ? base + i + 1 : base + i, s < 0 ? base + i : base + i + 1);
+      for (let i = 1; i < n - 1; i++) this.idx.push(base, s < 0 ? base + i : base + i + 1, s < 0 ? base + i + 1 : base + i);
     }
   }
   private put(x: number, y: number, z: number, nx: number, ny: number, nz: number, c: V): void { this.pos.push(x, y, z); this.nor.push(nx, ny, nz); this.col.push(c[0], c[1], c[2], 1); }

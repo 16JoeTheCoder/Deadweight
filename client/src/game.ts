@@ -1,6 +1,8 @@
 // Ties a client session to the screen: a local server in a worker, one player, and everything drawn from views.
 import type { Mesh } from '@babylonjs/core/Meshes/mesh';
-import { SquadHud, nameCrew, nameFriends, nameOf } from './squad';
+import { wearCrew } from './looks';
+import { lookFor } from '@shared/looks';
+import { SquadHud, lookOfBody, nameCrew, nameFriends, nameOf } from './squad';
 import { RoadHud } from './roadview';
 import { Lineup } from './lineup';
 import type { Online } from './online';
@@ -38,7 +40,7 @@ import type { Hud } from './hud';
 import { cues } from './takes';
 import type { Input } from './input';
 import { keyName, ropeFor, settings } from './settings';
-import { Arms, GunRig, Models, Soldier } from './soldier';
+import { Arms, GunRig, Models, Soldier, looksFrom } from './soldier';
 import { CreateLineSystem } from '@babylonjs/core/Meshes/Builders/linesBuilder';
 import type { LinesMesh } from '@babylonjs/core/Meshes/linesMesh';
 import { propsOf } from './props';
@@ -140,6 +142,7 @@ export class Game {
     this.input = input;
     this.net = net;
     this.assets = assets;
+    looksFrom(lookOfBody);
     this.models = new Models(stage, assets);
     this.fx = new Effects(stage);
     this.gore = new Gore(stage, this.fx);
@@ -247,6 +250,7 @@ export class Game {
     const crew = trip?.road?.crew ?? (leg ? newRun(leg.seed, []).crew : []);
     // Bodies are numbered in the order they climb out; those lost for good are not there.
     nameCrew(leg ? [...crew.filter((c, i) => !i || c.state !== 'lost').map((c) => trip?.road?.nicknames[c.slot] ?? c.name)] : []);
+    wearCrew(leg ? crew.filter((c, i) => !i || c.state !== 'lost').map((c) => c.look ?? lookFor(c.name)) : []);
     this.road.reset(made ?? null, trip?.road?.mode ?? 'road', this.col);
     nameFriends(new Map());
     ropeFor(!trip?.online && mode === 'yard');
@@ -358,6 +362,7 @@ export class Game {
       if (this.bodyId >= 0) { this.stopCasting(this.me); this.me.dispose(); this.me = new Soldier(this.models, s.id, machine(s.team) ? 0 : 1, true); this.input.yaw = s.s.yaw; this.input.pitch = 0; this.message = ''; }
       this.bodyId = s.id;
     }
+    if (s.team === 0) { const look = lookOfBody(s.id); this.me.skin.wear(look); this.arms.skin.wear(look); }
     this.me.update(v, dt);
     for (const m of this.me.meshes) if (first) this.hidden.add(m); else this.hidden.delete(m);
     const mine = s.loadoutOf(s.id);
@@ -370,7 +375,7 @@ export class Game {
       let q = this.soldiers.get(id);
       if (!r.view.present) { if (q) { this.stopCasting(q); q.dispose(); this.soldiers.delete(id); } continue; }
       if (!q) { q = new Soldier(this.models, id, machine(r.view.team) ? 0 : 1); this.soldiers.set(id, q); }
-      q.equip(s.loadoutOf(id));
+      q.equip(s.loadoutOf(id)); if (r.view.team === 0) q.skin.wear(lookOfBody(id));
       q.update(r.view, dt);
       this.drawRope(q, r.view, false, dt);
     }
@@ -495,7 +500,7 @@ export class Game {
     if (!h) this.husks[this.husk] = h = { body: new Soldier(this.models, 200 + this.husk, 0), view: newView(200), t: 0 };
     this.husk = (this.husk + 1) % 4;
     Object.assign(h.view, v, { id: 200, x: e.x, y: e.y, z: e.z, yaw: e.yaw, mask: e.bits, alive: 0, move: Move.GROUND, rope: 0, cover: 0, peek: 0, lean: 0, act: 0, vx: 0, vz: 0, vy: 0, grounded: 1, on: 0, present: true });
-    h.body.equip(this.session.loadoutOf(e.who));
+    h.body.equip(this.session.loadoutOf(e.who)); if (v.team === 0) h.body.skin.wear(lookOfBody(e.who));
     h.body.stand(from);
     h.body.soak(this.gore.on);
     h.t = HUSK;

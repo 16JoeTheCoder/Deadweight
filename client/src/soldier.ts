@@ -20,6 +20,7 @@ import { newBeat, playTake } from './takes';
 import { CreateCylinderVertexData } from '@babylonjs/core/Meshes/Builders/cylinderBuilder';
 import type { Assets, Clip, MeshData } from './assets';
 import { Pose, qBasis, qEuler, qHand, qMul, qRot, type Q } from './pose';
+import { dressed, paintOf } from './looks';
 import { Ragdoll, type Shove } from './ragdoll';
 import { toMesh, type Stage } from './stage';
 
@@ -37,10 +38,11 @@ export class Models {
   readonly light: Mesh;
   readonly assets: Assets;
   readonly stage: Stage;
+  readonly make: (d: MeshData) => Mesh;
   constructor(stage: Stage, assets: Assets) {
     this.stage = stage;
     this.assets = assets;
-    const make = (d: MeshData): Mesh => {
+    const make = this.make = (d: MeshData): Mesh => {
       const v = new VertexData();
       v.positions = d.positions; v.normals = d.normals; v.colors = d.colors; v.indices = d.indices;
       if (d.joints && d.weights) { v.matricesIndices = d.joints; v.matricesWeights = d.weights; }
@@ -287,11 +289,14 @@ class Skin {
   readonly pose: Pose;
   private readonly skeleton: Skeleton;
   private shown = -1;
-  readonly data: MeshData;
+  data: MeshData;
+  private readonly plain: MeshData;
+  private look = -1;
+  private readonly models: Models;
 
   constructor(models: Models, name: string, kind: number, group: number) {
     const scene = models.stage.scene;
-    this.data = models.assets.bodies[kind];
+    this.data = this.plain = models.assets.bodies[kind]; this.models = models;
     this.root = new TransformNode(name, scene);
     this.root.rotationQuaternion = Quaternion.Identity();
     this.mesh = models.copy(models.bodies[kind], `${name}-body`, this.root);
@@ -326,17 +331,33 @@ class Skin {
     }
     this.mesh.setEnabled(mask !== 0);
   }
+  /** Put on somebody's paint and kit. */
+  wear(look: number): void {
+    if (look === this.look) return;
+    this.look = look;
+    const w = dressed(look, this.plain, this.pose.J, this.pose.bindP, this.models.make), was = this.mesh.geometry;
+    w.mesh.geometry!.applyToMesh(this.mesh);
+    if (was && !was.meshes.length) was.dispose();
+    this.data = w.data; this.shown = -1; this.worn = '';
+  }
+  /** Damaged parts glow red (on the workshop floor, not in a fight). */
+  glow = false;
   private worn = '';
   /** Borrowed limbs keep their owner's paint. */
   paint(v: View): void {
-    const key = v.foreign ? `${v.foreign}/${v.from0}/${v.from1}` : '';
+    const hurt = this.glow ? v.parts & 0xfff : 0, key = v.foreign || hurt ? `${v.foreign}/${v.from0}/${v.from1}/${hurt}` : '';
     if (key === this.worn) return;
     this.worn = key;
     // Until now the vertices were shared with everybody.
     this.mesh.makeGeometryUnique();
     const c = Float32Array.from(this.data.colors);
     for (let i = 0; i < 6; i++) {
-      if (!(v.foreign & (1 << i))) continue;
+      const h = (hurt >> (i * 2)) & 3, own = v.foreign & (1 << i) && this.look >= 0 ? paintOf(ownerLook(originOf(v, i, 0))) : null;
+      if (h || own) {
+        const [start, count] = this.data.ranges[i], red = h * 0.27;
+        for (let k = start; k < start + count; k++) { const o = this.data.indices[k] * 4, f = own ?? this.data.colors; c[o] = f[o] * (1 - red) + red * 1.7; for (let a = 1; a < 3; a++) c[o + a] = f[o + a] * (1 - red) + red * 0.06; }
+      }
+      if (own || !(v.foreign & (1 << i))) continue;
       const tint = PAINT[originOf(v, i, 0) % PAINT.length], [start, count] = this.data.ranges[i];
       for (let k = start; k < start + count; k++) { const o = this.data.indices[k] * 4; for (let a = 0; a < 3; a++) c[o + a] = this.data.colors[o + a] * tint[a]; }
     }
@@ -344,6 +365,9 @@ class Skin {
   }
   dispose(): void { this.skeleton.dispose(); this.mesh.dispose(); this.root.dispose(); }
 }
+/** Whose limb it was: the game knows who wears what. */
+let ownerLook: (id: number) => number = () => 0;
+export const looksFrom = (f: (id: number) => number): void => { ownerLook = f; };
 const PAINT = [[1.5, 0.75, 0.55], [0.6, 1, 1.5], [1.4, 1.25, 0.5], [0.7, 1.35, 0.7], [1.35, 0.7, 1.3], [1.6, 1.6, 1.6]];
 
 /** The grapple launcher strapped to a left forearm. */

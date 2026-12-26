@@ -4,6 +4,7 @@ import { Bark } from '@shared/ai';
 import { Phase } from '@shared/skirmish';
 import type { View } from '@shared/net';
 import { figure } from './figure';
+import { lookOf } from './looks';
 import { icon, safe, type Icon } from './icons';
 import { Wheel } from './wheel';
 
@@ -22,6 +23,8 @@ export const nameCrew = (names: string[]): void => { crew = names; };
 let friends = new Map<number, string>();
 export const nameFriends = (m: Map<number, string>): void => { friends = m; };
 export const nameOf = (id: number, team: number): string => friends.get(id) ?? (machine(team) ? crew[id] ?? MACHINES[id % MACHINES.length] : PEOPLE[id % PEOPLE.length]);
+/** Every machine on your side looks like its name; the others keep the factory's paint. */
+export const lookOfBody = (id: number): number => lookOf(id, (i) => MACHINES[i % MACHINES.length]);
 const SHOUTS: Record<number, string> = {
   [Bark.CONTACT]: 'Contact!', [Bark.LOST]: 'Lost them', [Bark.RELOAD]: 'Reloading!', [Bark.HURT]: 'I am hit!', [Bark.MAN_DOWN]: 'Man down!', [Bark.COVER_ME]: 'Moving, cover me!', [Bark.FLANKING]: 'Going around the side!',
   [Bark.PINNING]: 'Keeping their heads down!', [Bark.FALLING_BACK]: 'Fall back!', [Bark.HOLDING]: 'Holding here', [Bark.PUSHING]: 'Push up!', [Bark.BAITING]: 'Let them come', [Bark.NOISE]: 'I heard something', [Bark.LEADER_DOWN]: 'The boss is down!',

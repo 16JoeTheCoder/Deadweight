@@ -1,4 +1,5 @@
 // The run between legs: every map can be driven, the truck keeps its books, saves survive and bad ones are refused.
+import { pack, unpack } from '../looks.ts';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { FULL_BODY_MASK, LimbBit, Upgrade } from '../contracts.ts';
@@ -44,7 +45,19 @@ test('the run ends when no body is left and no head can have one', () => {
   const lose = (state: 'head' | 'lost', chassis: 'standard'[]) => { const r = run.newRun(3, []); r.chassis = [...chassis]; const n = run.choices(r)[0].id; run.depart(r); for (const c of r.crew) c.state = state; run.finishLeg(r, n, result(r)); return r.phase; };
   assert.equal(lose('head', ['standard']), 'truck'); assert.equal(lose('head', []), 'over'); assert.equal(lose('lost', ['standard']), 'over');
 });
-test('damaged, foreign and older saves are refused without throwing', () => {
+test('every robot has a look of its own; a version 1 save gets them and goes on', () => {
+  const r = run.newRun(5, [], 6), looks = r.crew.map((c) => unpack(c.look));
+  assert.equal(new Set(looks.map((l) => l.paint)).size, 6); assert.equal(new Set(looks.map((l) => l.number)).size, 6);
+  assert.deepEqual(run.newRun(99, [], 6).crew.map((c) => c.look), r.crew.map((c) => c.look));
+  for (const l of looks) assert.deepEqual(unpack(pack(l)), l);
+  r.scrap = 44; r.crew[2].mask = 0x3f;
+  const old = JSON.parse(run.save(r)); old.version = 1; for (const c of old.crew) delete c.look;
+  const now = run.load(JSON.stringify(old))!;
+  assert.equal(now.version, 2); assert.equal(now.scrap, 44); assert.equal(now.crew[2].mask, 0x3f); assert.deepEqual(now.crew.map((c) => c.look), r.crew.map((c) => c.look));
+  now.crew[1].look = r.crew[0].look; assert.equal(run.load(run.save(now))!.crew[1].look, r.crew[0].look, 'a changed look stays');
+  old.version = 2; assert.equal(run.load(JSON.stringify(old)), null);
+});
+test('damaged, foreign and broken saves are refused without throwing', () => {
   const good = JSON.parse(run.save(run.newRun(5, [])));
-  for (const bad of ['', '{', 'null', '[]', '{}', JSON.stringify({ ...good, version: 2 }), JSON.stringify({ ...good, crew: [] }), JSON.stringify({ ...good, heat: 'x' }), JSON.stringify({ ...good, parts: [99999] }), JSON.stringify({ ...good, node: 1.5 }), JSON.stringify({ ...good, done: null })]) assert.equal(run.load(bad), null, bad.slice(0, 40));
+  for (const bad of ['', '{', 'null', '[]', '{}', JSON.stringify({ ...good, version: 3 }), JSON.stringify({ ...good, crew: [] }), JSON.stringify({ ...good, heat: 'x' }), JSON.stringify({ ...good, parts: [99999] }), JSON.stringify({ ...good, node: 1.5 }), JSON.stringify({ ...good, done: null })]) assert.equal(run.load(bad), null, bad.slice(0, 40));
 });
