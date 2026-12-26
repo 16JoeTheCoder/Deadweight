@@ -427,3 +427,12 @@ Branch `slice-12` stacked on `quality-11`.
 - **Stage 2 (`s12-stage2`)**: Browser-local personal profile (`client/src/profile.ts`: blueprints, award wall, furthest leg per track) sent on room join (`blueprints` u32) to widen garage/crate offerings while every new run starts with a bare truck and fair `starter(leg, seed)` packs.
 - **Stage 3 (`s12-stage3`)**: 4 run lengths (`short` 3 legs, `long` 6 legs, `story` "The Road Home" 12 legs, `haul` plateau at 60 km and Last Base holdout + end at 100 km).
 - **Stage 4 (`s12-stage4`)**: Save v6 (`shared/run.ts`, `shared/saves.ts`, migrating v1–v5), HMAC-SHA256 signed envelopes with rotating keys (`server/src/sign.ts`, `$STATE_DIRECTORY/keys.json`), unverified badge on tampered/unsigned saves, 3 browser save slots with separate photo keys and JSON export/import (`client/src/menu.ts`), `reassignGroup()` for new groups, weekly road save refusal. Ready for PR on `quality-11`.
+
+## Quality pass 12 progress
+Branch `quality-12`, cut from `slice-12`. No new features.
+- **Defects fixed**:
+  - `client/src/game.ts` `syncGarage()` replaced hardcoded numeric truck-state indices and per-frame scratch allocation with a reused `Float32Array(TRUCK_SIZE)` populated via `T.*` enum constants.
+  - Added `'Roof platform'` to `SEAT_NAMES` (`client/src/game.ts`) so entering/swapping to `Seat.ROOF` (6) displays the seat name on screen.
+  - Added starting-leg selector button in `client/src/menu.ts` whenever `furthestLeg` > 0 so unlocked legs can be selected cleanly with starter packs.
+- **150 ms / 3% loss netcode check**: 2-player Dead Road drive with 8 mounted upgrades and roof-platform rider (`Seat.ROOF`) held `corr = 0` for both players with all 8 parts synced cleanly.
+- **Tests & build**: `npm run typecheck` clean, `npm run build` 40 MB, `slice12.test.ts` + `fleet.test.ts` + `rooms.test.ts` pass. Ready for PR on `slice-12`.
