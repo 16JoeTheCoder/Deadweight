@@ -217,6 +217,7 @@ export class DeadRoad {
     this.holdElapsed = 0;
     this.resumeTimer = -1;
     this.view.phase = RoadPhase.SNEAK;
+    w.pods?.reset();
   }
 
   tick(): void {
@@ -408,6 +409,7 @@ export class DeadRoad {
     this.checkpoints++;
     this.checkpoint = this.captureCheckpoint(worldZ, chunk, stopId);
     this.onCheckpoint(this.checkpoint);
+    this.w.pods?.checkpoint();
     this.note(Note.GO, stopId + 1);
   }
 

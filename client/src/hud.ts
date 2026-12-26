@@ -2,6 +2,7 @@
 import { figure } from './figure';
 import { icon, safe, ULT_ICONS, type Icon } from './icons';
 import { JobPanel } from './jobs';
+import { WeldPanel } from './weld';
 import { ACTIONS, ACTION_LIST, keyName, settings, type Action } from './settings';
 import { LOW_POWER } from '@shared/contracts';
 import { partState } from '@shared/player';
@@ -22,6 +23,7 @@ export class Hud {
   private upT = 0; private gearWas = ''; private autoT = 0; private toldAuto = false;
   private readonly pins: HTMLElement[] = [];
   readonly jobs: JobPanel;
+  readonly welder: WeldPanel;
   showInfo = false;
 
   constructor(root: HTMLElement) {
@@ -37,6 +39,7 @@ export class Hud {
     this.limbs = [...root.querySelectorAll<SVGPathElement>('.vitals path')];
     for (let i = 0; i < CORE_PINS; i++) { const pin = Object.assign(document.createElement('div'), { className: 'core', hidden: true }); root.append(pin); this.pins.push(pin); }
     this.jobs = new JobPanel(root);
+    this.welder = new WeldPanel(root);
   }
   private set(key: string, value: string, apply: (v: string) => void): void {
     if (this.cache.get(key) === value) return;

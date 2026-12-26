@@ -399,5 +399,17 @@ Quiet machine, 1920x1080, RTX 3060, 100 ms and 5% loss, 12 s of driving:
 Low hardly lightens the main thread; Slice 11 item 6 deals with it. The single worst frame falls in the first second of driving. Download 38 MB. All 32 test files pass one at a time.
 
 ### Passenger exit sync & hijacked raider truck fix
-- Fixed passenger corrections spiking on exit (`shared/fleet.ts` `leave()` now clears side doors first while moving, widens rear exit to `-3.7 * TRUCK_SCALE`, and lifts the roof fallback above the cab roof collider; `shared/horde.ts` grounds players dragged out and pinned by clinging zombies; `shared/open-trip.ts` promotes hijacked empty raider trucks to `friendlyIds` so crew bots continue driving if the lead truck wrecks).
+- Fixed passenger corrections spiking on exit (`shared/fleet.ts` `leave()` now clears side doors first while moving, widens rear exit to `-3.7 * TRUCK_SCALE`, and lifts the roof fallback above the cab roof collider; `shared/horde.ts` grounds players dragged & pinned by clinging zombies; `shared/open-trip.ts` promotes hijacked empty raider trucks to `friendlyIds` so crew bots continue driving if the lead truck wrecks).
 - Regression test in `shared/test/fleet.test.ts` passes (`corr` on moving passenger exit at 100 ms, 5% loss: 48 -> 1). Ready for PR into `main`.
+
+## Slice 11 progress (stress test, nobody sits out, new robots, awards & voices)
+Branch `slice-11` stacked on `quality-a`.
+- **Stage 1 (`s11-stage1`)**: Server stress test (`server/test/stress/run.ts`), dynamic room headroom admission (`server/src/headroom.ts`, CPU < 70% & free mem >= 300 MB from cgroup/`/proc/meminfo`), `CPUWeight=100` & `CPUQuota=160%` in `SETUP.md`, chunk furniture sliced ticking, and tick-rotated zombie thinking (`shared/horde.ts`). Quiet desktop baseline (12 × i5-10400F, 65 MB bare RSS, 0 rooms broke, worker heap cap 256 MB × 4 < 1500 MB `MemoryMax`):
+  - 1 room: p50 2.53 ms, p99 4.17 ms, rss 151 MB, heap 22 MB, 14.0 KB/s, max 727 B
+  - 2 rooms: p50 1.85 ms, p99 3.58 ms, rss 217 MB, heap 30 MB, 14.1 KB/s, max 741 B
+  - 3 rooms: p50 1.81 ms, p99 4.01 ms, rss 275 MB, heap 36 MB, 14.2 KB/s, max 790 B
+  - 4 rooms: p50 1.92 ms, p99 3.96 ms, rss 338 MB, heap 31 MB, 14.3 KB/s, max 757 B
+- **Stage 2 (`s11-stage2`)**: Nobody sits out (`shared/pods.ts`, `shared/junk.ts`, `shared/fleet.ts`, `shared/arsenal.ts`): 1.5 s countdown -> head pod rocket in truck frame -> dashboard cradle seats 7..12 (4-bit seat index), ultimate stays with head, 3 s friend weld with 1–5 limb picks or 20 s free junk auto-weld, 8 predicted junk parts with lucky server effects, two-heads-one-body shoulder socket, friend throw.
+- **Stage 3 (`s11-stage3`)**: New 3-LOD robots (`client/public/assets/body/robots.bin`, `client/src/robot-mesh.ts`, `client/src/robot-finish.ts`, `client/src/soldier.ts`, `client/src/looks.ts`, `client/src/gear.ts`) with finish shader, face/kit splicing, 10% LOD hysteresis, and screen-door dithered fade.
+- **Stage 4 (`s11-stage4`)**: 35 awards with saveable card (`shared/tally.ts`), Kokoro-82M Apache-2.0 talking robot voices (`client/public/assets/voice/`, `tools/voice/build.py`) with 6 personalities, optional typed messages (off by default). Production build 40 MB.
+- **Verification**: `npm run typecheck` clean; 33/33 Node test files (244/244 tests, `slice11.test.ts` 7/7, `nav.test.ts` 22/22 idle); 9/9 server tests (`headroom.test.ts` + `rooms.test.ts`, 6p/24-body `tickMs: 0.39`, `most: 931 B`, `13–14.6 KB/s`); Playwright High & Low `?mode=open&dead=1&perf=1` 0 console/page/shader errors, 61–132 draws. Ready for PR on `quality-a`.

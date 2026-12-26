@@ -186,7 +186,7 @@ function castCapsule(
   return clamp(tmpSeg.t, 0, 1) * maxT;
 }
 
-/** Lightweight flow field rebuilt incrementally (8 rows per tick, never stalls a tick). */
+/** Lightweight flow field rebuilt two rows a tick, so five times a second. */
 export class FlowField {
   readonly size = 24;
   readonly cell = 6;
@@ -202,14 +202,14 @@ export class FlowField {
     this.dirZ = new Float32Array(n);
   }
 
-  /** Step 8 rows per tick toward target (tx, tz), using collider checks for simple obstacle deflection. */
+  /** Two rows per tick toward target (tx, tz), using collider checks for simple obstacle deflection. */
   step(tx: number, tz: number, col: Collider): void {
     if (this.row === 0) {
       this.tx = tx; this.tz = tz;
       this.originX = Math.floor(tx / this.cell) * this.cell - (this.size * this.cell) * 0.5;
       this.originZ = Math.floor(tz / this.cell) * this.cell - (this.size * this.cell) * 0.5;
     }
-    const end = Math.min(this.size, this.row + 6);
+    const end = Math.min(this.size, this.row + 2);
     // Waist height above the ground there, or a hill would count as a wall.
     const land = col as Collider & { height?: (x: number, z: number) => number };
     const waist = (x: number, z: number): number => 1.1 + (land.height ? land.height(x, z) : 0);
@@ -338,6 +338,7 @@ export class Horde {
     const z = this.list.find((o) => !o.live);
     if (!z) return null;
     z.gen = (z.gen + 1) & 255;
+    this.prey[z.slot] = this.wheels[z.slot] = undefined;
     z.live = true;
     z.kind = kind;
     z.state = ZState.RUN;
@@ -411,7 +412,7 @@ export class Horde {
     this.runSeconds += DT;
     const histIdx = w.tick % HN;
 
-    // 1. Update flow field toward lead player/truck (incremental, 6 rows/tick).
+    // 1. Update flow field toward lead player/truck (two rows a tick).
     const lead = this.leadTarget();
     if (lead) this.flow.step(lead.x, lead.z, w.col);
 
@@ -720,13 +721,16 @@ export class Horde {
 
     // 8. Normal pursuit (RUN / CRAWL): pick nearest target, steer, check wall pile / truck cling / leap / melee / fusion.
     const def = ABOM_DEFS[z.kind];
-    const targetPlayer = this.nearestFriendly(z.x, z.z);
-    const targetTruck = this.nearestFriendlyTruck(z.x, z.z);
+    // Whom to go for is thought over every fourth tick, in turn by number and never by load; a choice that has died or sat down is dropped at once.
+    const think = (w.tick + z.slot) % 4 === 0;
+    let targetPlayer = this.prey[z.slot], targetTruck = this.wheels[z.slot];
+    if (think || targetPlayer === undefined || (targetPlayer && (!targetPlayer.s.alive || targetPlayer.s.move === Move.SEAT))) targetPlayer = this.prey[z.slot] = this.nearestFriendly(z.x, z.z);
+    if (think || targetTruck === undefined || (targetTruck && (!targetTruck.live || targetTruck.s[T.DEAD]))) targetTruck = this.wheels[z.slot] = this.nearestFriendlyTruck(z.x, z.z);
     const dPlayer = targetPlayer ? Math.hypot(targetPlayer.s.x - z.x, targetPlayer.s.z - z.z) : 1e9;
     const dTruck = targetTruck ? Math.hypot(targetTruck.s[T.X] - z.x, targetTruck.s[T.Z] - z.z) : 1e9;
     const near = Math.min(dPlayer, dTruck) < 42;
 
-    if (near || fullThink) {
+    if (think && (near || fullThink)) {
       // Grab loose robot head or part if passing right by one (runners only).
       if (z.kind === ZKind.RUNNER && (z.mask & (LimbBit.ARM_L | LimbBit.ARM_R))) {
         if (this.tryGrabLoose(z)) return;
@@ -846,6 +850,7 @@ export class Horde {
     z.x += mx; z.z += mz;
     z.y = this.groundY(z.x, z.z, z.y);
   }
+  private readonly prey: (Player | null | undefined)[] = Array(ZOMBIE_SLOTS).fill(undefined); private readonly wheels: (Vehicle | null | undefined)[] = Array(ZOMBIE_SLOTS).fill(undefined);
   private readonly wall = newTrace(); private readonly against = new Uint8Array(ZOMBIE_SLOTS);
 
   private groundY(x: number, z: number, curY: number): number {
@@ -1187,6 +1192,7 @@ export class Horde {
   blow(yaw: number, force: number): void { this.blowYaw = yaw; this.blowForce = force; }
   /** The number a hit goes out under: the slot, or a pile's after the last of them. 255 if it hit nothing. */
   get hitId(): number { return this.hit.pile ? ZOMBIE_SLOTS + this.hit.pile.id : this.hit.z ? this.hit.z.id - ZOMBIE_MIN : 255; }
+  get hitBody(): Zombie | null { return this.hit.pile ? null : this.hit.z; }
   takeHit(damage: number, by: number): void {
     const h = this.hit;
     if (this.bossHit) { this.bossHit = false; this.boss?.hurt(damage, by); return; }
@@ -1263,6 +1269,7 @@ export class Horde {
     z.live = false; z.state = ZState.DEAD; z.pinTarget = -1; z.clingTruck = -1; z.haulHead = -1; z.haulPart = -1;
     z.changed = this.w.tick;
     this.totalKilled++;
+    if (z.kind >= ZKind.YOKE && this.w.pods) { const p = this.w.byId(by); if (p) this.w.pods.prize(p, z.kind); }
     if (this.killMarks.length < 24) this.killMarks.push({ x: z.x, z: z.z, t: this.runSeconds });
     const back = this.blowForce ? this.blowYaw : z.yaw + Math.PI;
     this.w.event(Ev.ZDIE, by < 0 ? 255 : by, z.id - ZOMBIE_MIN, this.lastPart | (z.kind << 4), this.blowForce, z.x, z.y, z.z, back, 0);

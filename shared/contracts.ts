@@ -47,9 +47,9 @@ export const seated = (move: number): boolean => move === Move.SEAT;
 /** A body that shoots and is seen doing so, on foot or in a seat. */
 export const armed = (move: number): boolean => move < Move.HEAD || move === Move.SEAT;
 /** `PlayerState.seat`, and the byte on the wire: truck and place in it, plus one. */
-export const seatOf = (truck: number, place: number): number => 1 + truck * 8 + place;
-export const truckOf = (seat: number): number => (seat ? (seat - 1) >> 3 : -1);
-export const placeOf = (seat: number): number => (seat ? (seat - 1) & 7 : -1);
+export const seatOf = (truck: number, place: number): number => 1 + truck * 16 + place;
+export const truckOf = (seat: number): number => (seat ? (seat - 1) >> 4 : -1);
+export const placeOf = (seat: number): number => (seat ? (seat - 1) & 15 : -1);
 
 export const Btn = {
   JUMP: 1, SPRINT: 2, SLIDE: 4, FIRE: 8, ADS: 16, RELOAD: 32, GRAPPLE: 64, MAGNET: 128, KICK: 256,
@@ -169,6 +169,8 @@ export const Broke = { ENGINE: 0, RADIATOR: 1, SUMP: 2, CLUTCH: 3, TANK: 4, TYRE
 export const Note = {
   GO: 0, STEAL: 1, HOLD: 2, SEEN: 3, BLOWN: 4, DRESSED: 5, REINFORCED: 6, HUNTERS: 7, CHIEF: 8, WAVE: 9, GATE: 10, CELL: 11, SCRAP: 12, PART: 13, UPGRADE: 14, CHASSIS: 15,
   DRONE_DOWN: 16, CAMERA_DOWN: 17, WON: 18, LOST: 19, FUEL: 20,
+  /** At the end: `bits` has the award from bit 8 (see tally.ts); the number shown is `value` times `other`. */
+  AWARD: 21,
 } as const;
 /** Event types raised by predicted code: the owning client has already played them. */
 export const PREDICTED = new Uint8Array(256);

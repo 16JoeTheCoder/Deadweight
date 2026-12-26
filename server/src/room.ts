@@ -1,6 +1,6 @@
 // A room: up to six people, a code to get in, and whatever they are playing. Knows nothing of sockets or threads.
 import { createHash, randomBytes, randomInt } from 'node:crypto';
-import { ROOM, ROOM_MODES, cleanName, type FromRoom, type RoomMode, type RoomState, type Seat, type Start, type ToRoom } from '../../shared/lobby.ts';
+import { ROOM, ROOM_MODES, cleanName, cleanSay, type FromRoom, type RoomMode, type RoomState, type Seat, type Start, type ToRoom } from '../../shared/lobby.ts';
 import type { MatchOptions } from '../../shared/match.ts';
 import { answer, choices, depart, enlist, finishLeg, load, newRun, save, setupFor, work } from '../../shared/run.ts';
 import { trucksFor } from '../../shared/open.ts';
@@ -28,6 +28,7 @@ export class Room {
   readonly code: string;
   readonly seats: (Person | null)[] = Array(ROOM.most).fill(null);
   private host = 0;
+  private readonly spoke: number[] = [];
   private mode: RoomMode = 'road';
   private phase: RoomState['phase'] = 'lobby';
   private run: RunState | null = null;
@@ -46,7 +47,9 @@ export class Room {
   maker = '';
   private readonly begin: StartFight;
   private readonly clock: () => number;
-  constructor(code: string, begin: StartFight, clock: () => number = Date.now) { this.code = code; this.begin = begin; this.clock = clock; this.emptyAt = clock(); }
+  /** Whether the machine can carry one more fight. */
+  private readonly fits: () => boolean;
+  constructor(code: string, begin: StartFight, clock: () => number = Date.now, fits: () => boolean = () => true) { this.code = code; this.begin = begin; this.clock = clock; this.fits = fits; this.emptyAt = clock(); }
 
   get people(): number { return this.seats.filter((p) => p?.here).length; }
   /** For the disk. */
@@ -123,17 +126,21 @@ export class Room {
     if (!p) return;
     switch (m.t) {
       case 'name': p.name = cleanName(m.name); break;
+      // At most one a second from each; never kept.
+      case 'say': { const text = cleanSay(m.text), now = Date.now(); if (text && now - (this.spoke[i] ?? 0) > 1000) { this.spoke[i] = now; this.all({ t: 'say', seat: i, text }); } return; }
       case 'ready': p.ready = m.on === true; break;
       case 'mode': if (!first || this.phase !== 'lobby' || !ROOM_MODES.includes(m.mode)) return; this.mode = m.mode; break;
-      case 'start': if (!first || this.phase !== 'lobby' || this.seats.some((q, k) => q?.here && k !== i && !q.ready)) return; this.go(typeof m.save === 'string' && m.save.length < 20_000 ? m.save : ''); break;
+      case 'start': if (!first || this.phase !== 'lobby' || this.seats.some((q, k) => q?.here && k !== i && !q.ready)) return; if (!this.fitsIn()) break; this.go(typeof m.save === 'string' && m.save.length < 20_000 ? m.save : ''); break;
       case 'truck': if (this.phase !== 'truck' || !run || typeof m.op !== 'string' || !work(run, m.op, m.args)) return; break;
       case 'answer': { if (!first || this.phase !== 'truck' || !run || !this.may(m.node, true) || !Number.isInteger(m.choice)) return; const said = answer(run, m.node, m.choice); if (!said) return; this.news = said; break; }
-      case 'drive': if (!first || this.phase !== 'truck' || !this.may(m.node, false)) return; this.drive(m.node); break;
+      case 'drive': if (!first || this.phase !== 'truck' || !this.may(m.node, false)) return; if (!this.fitsIn()) break; this.drive(m.node); break;
       case 'lobby': if (!first || this.phase === 'lobby') return; this.stop(); this.phase = 'lobby'; this.run = null; for (const q of this.seats) if (q) q.ready = false; break;
       default: return;
     }
     this.tell();
   }
+  /** One fight in place of another costs nothing more. */
+  private fitsIn(): boolean { if (this.fight || this.fits()) return true; this.news = 'The server is busy. Try again in a minute'; return false; }
   private may(node: unknown, radio: boolean): node is number { return !!this.run && Number.isInteger(node) && choices(this.run).some((n) => n.id === node && (n.kind === 'radio') === radio); }
   /** The highest seat taken, so that everybody has a machine of their own number. */
   private get many(): number { return this.seats.reduce((n, p, i) => (p ? i + 1 : n), 0); }
@@ -207,8 +214,9 @@ export class Rooms {
   /** Told of every room that changed, and of every one that is gone. */
   onChange: (r: Room) => void = () => {};
   onGone: (r: Room) => void = () => {};
-  constructor(begin: StartFight, most: number) { this.begin = begin; this.most = most; }
-  private add(code: string): Room { const r = new Room(code, this.begin); r.onChange = () => { if (this.list.get(code) === r) this.onChange(r); }; this.list.set(code, r); return r; }
+  private readonly fits: () => boolean;
+  constructor(begin: StartFight, most: number, fits: () => boolean = () => true) { this.begin = begin; this.most = most; this.fits = fits; }
+  private add(code: string): Room { const r = new Room(code, this.begin, Date.now, this.fits); r.onChange = () => { if (this.list.get(code) === r) this.onChange(r); }; this.list.set(code, r); return r; }
   private drop(r: Room): void { r.close(); this.list.delete(r.code); this.onGone(r); }
   restore(code: string, s: Saved): boolean {
     if (this.list.size >= this.most || this.list.has(code)) return false;
@@ -222,7 +230,7 @@ export class Rooms {
     if (maker && all().filter((r) => r.maker === maker).length >= OWN) return null;
     // Full: only the room that has stood empty longest goes, and only if its people had time to come back.
     if (this.list.size >= this.most) drop(all().find(empty));
-    if (this.list.size >= this.most) return null;
+    if (this.list.size >= this.most || !this.fits()) return null;
     let code = '';
     do code = Array.from({ length: ROOM.code }, () => ROOM.letters[randomInt(ROOM.letters.length)]).join(''); while (this.list.has(code));
     const r = this.add(code);

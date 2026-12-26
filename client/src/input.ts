@@ -86,7 +86,7 @@ export class Input {
   clear(): void { this.onClear(); this.down.clear(); this.hands.down.clear(); this.tapped = 0; this.ops.length = 0; }
 
   private press(code: string): void {
-    if (this.answer && /^Digit[1-4]$/.test(code)) { this.answer(Number(code[5]) - 1); return; }
+    if (this.answer && /^Digit[1-5]$/.test(code)) { this.answer(Number(code[5]) - 1); return; }
     if (this.truck) for (const k of DRIVE_LIST) if (settings.drive[k] === code) { this.hands.press(k); return; }
     for (const a of ACTION_LIST) {
       if (settings.binds[a] !== code) continue;

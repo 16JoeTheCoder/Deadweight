@@ -1,20 +1,23 @@
 // The trucks of a world: who sits in them, what is broken, what they hit. Decided by the server; only the driver's own machine is
 // also run by the driver (see net.ts), from the same `stepTruck`.
+import { Stat } from './tally.ts';
 import { MOVER, type Mover } from './collide.ts';
 import { Broke, Ev, LimbBit, Move, Use, allied, machine, onFoot, placeOf, seatOf, truckOf, useOf, type Cmd } from './contracts.ts';
 import { PRESETS, STOCK, encode, loadout, type Loadout } from './gunsmith.ts';
 import { clamp } from './math.ts';
 import { isDown } from './player.ts';
 import {
-  BOXES, Gear, METAL, PANE, PLACES, Pane, REACH, SEATS, SHELL, Seat, T, TRUCK, TRUCK_SCALE, TRUCK_SIZE, TW, W0, WN, axesOf, driveOf, enters, newAxes, newDrive, newRide, newTruck, onTruck, push,
-  rideOf, speedOf, stepTruck, wheelX, wheelZ, type Drive, type Ride, type TruckEnv, type TruckState,
+  BOXES, CRADLE, Gear, METAL, PANE, PLACES, Pane, REACH, SEATS, SHELL, SPOTS, Seat, T, TRUCK, TRUCK_SCALE, TRUCK_SIZE, TW, W0, WN, axesOf, driveOf, enters, newAxes, newDrive, newRide, newTruck, onTruck, push,
+  rideOf, rpmOf, speedOf, stepTruck, wheelX, wheelZ, type Drive, type Ride, type TruckEnv, type TruckState,
 } from './truck.ts';
-import { DT, TICK_HZ } from './tuning.ts';
+import { DT, HEAD, TICK_HZ } from './tuning.ts';
 import type { Player, World } from './world.ts';
 
 /** Special Use.MEND part ids for plugging a robot's right arm into a dead engine, and taking it back. */
 /** And for pouring speed into the truck instead. */
 export const OVERCLOCK = 12;
+/** And for putting a head on the dashboard back on a body. */
+export const REBUILD = 13;
 export const ARM_IN = 10, ARM_OUT = 11;
 export const TRUCKS = 8, DENTS = 32;
 /** Past poses kept: place and turn. More than for bodies, so that a rider far away on a slow line still shoots from their own seat. */
@@ -44,6 +47,8 @@ export interface Vehicle {
   drive: Drive;
   /** Tick its driver last moved it, and when it last did anything at all. */
   driven: number; moved: number;
+  /** Tick a head on the dashboard last held the wheel. */
+  steered: number;
   /** 0 whole, 1 cracked, 2 holed, 3 gone. */
   glass: Uint8Array; paneHurt: Float64Array;
   dents: Dent[];
@@ -79,7 +84,7 @@ export class Fleet implements TruckEnv {
     let v = this.list.find((o) => !o.live);
     if (!v) {
       if (this.list.length >= TRUCKS) throw new Error('Too many trucks');
-      v = { id: this.list.length, live: true, kind, s: newTruck(), axes: newAxes(), seats: new Int16Array(SEATS).fill(-1), drive: newDrive(), driven: -99, moved: 0, glass: new Uint8Array(6), paneHurt: new Float64Array(6), dents: [], hull: 1, fire: 0, belt: MOUNT.guns[0].mag, heat: 0, put: null, changed: 0, touched: 0, hist: Array.from({ length: HN }, () => new Float64Array(HF)), armOwner: -1, fixing: -1, hurtAt: -99, hurt: 0 };
+      v = { id: this.list.length, live: true, kind, s: newTruck(), axes: newAxes(), seats: new Int16Array(SEATS).fill(-1), drive: newDrive(), driven: -99, moved: 0, steered: -999, glass: new Uint8Array(6), paneHurt: new Float64Array(6), dents: [], hull: 1, fire: 0, belt: MOUNT.guns[0].mag, heat: 0, put: null, changed: 0, touched: 0, hist: Array.from({ length: HN }, () => new Float64Array(HF)), armOwner: -1, fixing: -1, hurtAt: -99, hurt: 0 };
       this.list.push(v);
       this.movers.push({ on: true, x: 0, y: 0, z: 0, axes: newAxes(), col: SHELL, reach: REACH });
     }
@@ -135,12 +140,24 @@ export class Fleet implements TruckEnv {
   /** One command of whoever holds the wheel. */
   drive(p: Player, c: Cmd): void {
     const v = this.of(p);
-    if (!v || placeOf(p.s.seat) !== Seat.DRIVER) return;
+    if (!v) return;
+    if (placeOf(p.s.seat) >= CRADLE) { if (this.w.pods?.steers(p)) this.nod(v, c); return; }
+    if (placeOf(p.s.seat) !== Seat.DRIVER) return;
     const off = !p.s.alive || (machine(p.team) && (isDown(p.s) || !(p.s.mask & LimbBit.HEAD)));
     driveOf(c, v.s, v.drive);
     if (off) { v.drive.gas = v.drive.brake = v.drive.steer = 0; }
     this.run(v);
     v.driven = this.w.tick;
+  }
+  /** A head has no hands: it leans on the wheel, which jerks about, and now and then on the horn. */
+  private nod(v: Vehicle, c: Cmd): void {
+    const { drive: d, s } = v, t = this.w.tick, jerk = Math.sin(t * 0.061) * Math.sin(t * 0.023 + 1) * 0.55 + (t % 170 < 14 ? (t % 340 < 170 ? 0.7 : -0.7) : 0), fast = speedOf(s);
+    d.gas = Math.max(0, c.mz) * 0.6; d.brake = Math.max(0, -c.mz); d.steer = clamp(c.mx * 0.8 + jerk, -1, 1); d.hand = 0; d.oc = 0;
+    d.gear = c.mz < 0 && fast < 1 ? Gear.R : c.mz > 0 && s[T.GEAR] < Gear.FIRST ? Gear.FIRST : s[T.GEAR];
+    if (d.gear === Gear.R && c.mz < 0) { d.gas = 0.5; d.brake = 0; }
+    else if (d.gear >= Gear.FIRST && rpmOf(s) > 3600) d.gear = Math.min(Gear.TOP, d.gear + 1); else if (d.gear > Gear.FIRST && rpmOf(s) < 1300) d.gear--;
+    v.steered = t;
+    if (t % 420 === 0) { this.w.event(Ev.EMOTE, 255, v.id, 5, 0, s[T.X], s[T.Y] + 1, s[T.Z], 0, 0); this.w.noise(s[T.X], s[T.Y], s[T.Z], 60, -1); }
   }
   private run(v: Vehicle): void {
     const { col } = this.w;
@@ -170,7 +187,8 @@ export class Fleet implements TruckEnv {
       if (!v.live) continue;
       const d = this.driver(v), { s } = v;
       // A driver whose words are late catches up later; one who is gone lets it roll out.
-      if (!d || (!d.brain && w.tick - v.driven > 15) || (d.brain && v.driven !== w.tick)) {
+      if (!d && w.tick - v.steered < 15) { v.moved = w.tick; this.run(v); }
+      else if (!d || (!d.brain && w.tick - v.driven > 15) || (d.brain && v.driven !== w.tick)) {
         v.drive.gas = v.drive.steer = 0; v.drive.brake = 0; v.drive.gear = s[T.GEAR] === Gear.N ? Gear.N : s[T.GEAR]; v.drive.hand = 0;
         const slow = Math.abs(speedOf(s)) < 3;
         if (slow) { v.drive.gear = Gear.N; v.drive.hand = v.drive.brake = 1; }
@@ -189,14 +207,18 @@ export class Fleet implements TruckEnv {
   }
   /** Bodies in the seats go where the truck is now. */
   private seatAll(v: Vehicle): void {
+    if (this.w.pods?.down.size) for (const p of this.w.players) if (p.s.seat && placeOf(p.s.seat) >= CRADLE && truckOf(p.s.seat) === v.id) this.sitIn(p, v, placeOf(p.s.seat));
     for (let k = 0; k < SEATS; k++) {
       const p = v.seats[k] >= 0 ? this.w.byId(v.seats[k]) : undefined;
       if (!p) { v.seats[k] = -1; continue; }
       if (p.s.seat !== seatOf(v.id, k)) { v.seats[k] = -1; continue; }
-      const r = rideOf(v.s, v.axes, k, this.seen, p.s.yaw), f = Math.fround;
-      this.pull(v, r);
-      p.s.x = f(r.x); p.s.y = f(r.y - PLACES[k].eye); p.s.z = f(r.z); p.s.vx = f(r.vx); p.s.vy = f(r.vy); p.s.vz = f(r.vz);
+      this.sitIn(p, v, k);
     }
+  }
+  private sitIn(p: Player, v: Vehicle, k: number): void {
+    const r = rideOf(v.s, v.axes, k, this.seen, p.s.yaw), f = Math.fround;
+    this.pull(v, r);
+    p.s.x = f(r.x); p.s.y = f(r.y - SPOTS[k].eye); p.s.z = f(r.z); p.s.vx = f(r.vx); p.s.vy = f(r.vy); p.s.vz = f(r.vz);
   }
   remember(): void { const k = this.w.tick % HN; for (const v of this.list) if (v.live) this.record(v, k); }
 
@@ -337,7 +359,7 @@ export class Fleet implements TruckEnv {
   wreck(v: Vehicle, by: number): void {
     const { s } = v, { w } = this;
     if (s[T.DEAD]) return;
-    for (const id of [...v.seats]) { const p = id >= 0 ? w.byId(id) : undefined; if (p) this.leave(p, true); }
+    for (const p of w.players) if (p.s.seat && truckOf(p.s.seat) === v.id) this.leave(p, true);
     if (v.armOwner >= 0) { v.armOwner = -1; }
     s[T.DEAD] = 1; s[T.STALL] = 1; s[T.ENGINE] = 1; v.hull = 0; v.fire = 0;
     v.changed = v.touched = v.moved = w.tick;
@@ -424,8 +446,9 @@ export class Fleet implements TruckEnv {
     }
     v.changed = w.tick;
     if (silent) return;
-    s.move = Move.AIR; s.grounded = 0; s.height = 1.9; s.eye = 1.68;
-    const f = Math.fround, d = PLACES[seat], a = axesOf(v.s, ax), h = s.height / 2;
+    const head = s.mask === LimbBit.HEAD;
+    s.move = head ? Move.HEAD : Move.AIR; s.grounded = 0; s.height = head ? HEAD.height : 1.9; s.eye = head ? HEAD.eye : 1.68;
+    const f = Math.fround, d = SPOTS[seat], a = axesOf(v.s, ax), h = Math.max(0.4, s.height / 2);
     // The own side first, then the others, then on top. At speed, clear the sides first so rewound poses never clip behind the tailgate.
     const K = TRUCK_SCALE, moving = Math.abs(speedOf(v.s)) > 1;
     const sides: readonly (readonly [number, number])[] = [[-1.7 * K, -0.3 * K], [1.7 * K, -0.3 * K], [-1.7 * K, -2 * K], [1.7 * K, -2 * K]];
@@ -462,9 +485,12 @@ export class Fleet implements TruckEnv {
     if (!this.list.length || !s.alive) return 0;
     if (own) {
       const seat = placeOf(s.seat), fast = Math.hypot(own.s[T.VX], own.s[T.VZ]);
+      if (seat >= CRADLE) return 0;
       let hold = 0;
       if (keep >= 0 && REACHES[seat].includes(keep) && this.state(own, keep) > 0) hold = useOf(Use.MEND, keep);
       else for (const k of REACHES[seat]) if (this.state(own, k) > 0.12) { hold = useOf(Use.MEND, k); break; }
+      // A friend on the dashboard comes before all that can wait.
+      if ((!hold || this.state(own, (hold >> 4) & 63) < 0.6) && this.w.pods?.waiting(own)) hold = useOf(Use.MEND, REBUILD, this.w.pods.price);
       if (!hold && seat <= Seat.PASSENGER && fast < STILL && machine(p.team)) {
         if (own.armOwner === p.id) hold = useOf(Use.MEND, ARM_OUT);
         else if (own.armOwner < 0 && own.s[T.ENGINE] >= SEIZED && (s.mask & LimbBit.ARM_R)) hold = useOf(Use.MEND, ARM_IN);
@@ -484,14 +510,15 @@ export class Fleet implements TruckEnv {
       if (fast > SLOW || v.seats.some((id) => { const o = id >= 0 ? this.w.byId(id) : undefined; return o && !allied(o.team, p.team); })) continue;
       let seat = -1, best = 1.7 * TRUCK_SCALE, part = -1, near = 1.5 * TRUCK_SCALE;
       for (let k = 0; k < SEATS; k++) { const q = PLACES[k], d = Math.hypot(q.doorX - lx, q.doorZ - lz) + (k === Seat.REAR ? 0.2 : 0); if (v.seats[k] < 0 && d < best) { best = d; seat = k; } }
-      if (fast < STILL) {
+      if (fast < SLOW && lz > -1.2 * TRUCK_SCALE && Math.abs(lx) < 2.4 && this.w.pods?.waiting(v)) part = REBUILD;
+      else if (fast < STILL) {
         if (machine(p.team) && Math.hypot(AT[0][0] - lx, AT[0][1] - lz) < 2.2) {
           if (v.armOwner === p.id) part = ARM_OUT;
           else if (v.armOwner < 0 && v.s[T.ENGINE] >= SEIZED && (s.mask & LimbBit.ARM_R)) part = ARM_IN;
         }
         if (part < 0) for (let k = 0; k < AT.length; k++) { const d = Math.hypot(AT[k][0] - lx, AT[k][1] - lz) - 0.6; if (d < near && this.state(v, k) > (k === keep ? 0 : 0.12)) { near = d; part = k; } }
       }
-      const tap = seat < 0 ? 0 : useOf(Use.SEAT, seatOf(v.id, seat) - 1) | 1 << 15, hold = part < 0 ? 0 : useOf(Use.MEND, part);
+      const tap = seat < 0 ? 0 : useOf(Use.SEAT, seatOf(v.id, seat) - 1) | 1 << 15, hold = part < 0 ? 0 : useOf(Use.MEND, part, part === REBUILD ? this.w.pods!.price : 0);
       if (tap || hold) return (tap | (hold << 16)) >>> 0;
     }
     return 0;
@@ -527,7 +554,8 @@ export class Fleet implements TruckEnv {
     // A press while working puts the tools down.
     if (jobs?.jobs.has(p.id)) { if (held && p.held < 0) { jobs.stop(p.id); p.held = 1; s.offer = 0; } else if (!held) p.held = -1; s.useT = 0; return true; }
     if (!held) {
-      if (p.held < 0.3 && tap && v) { if (s.seat) this.leave(p); else this.enter(p, v, (tap >> 4) & 7); }
+      if (p.wantParts) { if (v && (hold >> 4 & 63) === REBUILD && (hold & 15) === Use.MEND) w.pods?.chosen(v, p.wantParts, p.id); p.wantParts = 0; }
+      if (p.held < 0.3 && tap && v) { if (s.seat) this.leave(p); else this.enter(p, v, (tap >> 4) & 15); }
       p.using = 0; s.useT = 0;
       return true;
     }
@@ -536,6 +564,11 @@ export class Fleet implements TruckEnv {
     const kind = hold & 15, id = (hold >> 4) & 63, was = s.offer, keep = kind === Use.MEND ? id : -1;
     if (w.tick % 6 === 0 && this.choices(p, keep) !== was) { const c = this.choices(p, keep); if ((c >>> 16 & 15) !== kind) { p.using = RIDING; s.offer = c; s.useT = 0; p.held = 0.3; return true; } s.offer = c; }
     if (kind === Use.MEND) {
+      if (id === REBUILD) {
+        s.useT = Math.fround(w.pods?.work(v, p.wantParts) ?? 0);
+        if (s.useT >= 1) { w.tally?.add(p.id, Stat.SAVED); p.using = RIDING; p.held = 1; s.offer = 0; s.useT = 0; p.wantParts = 0; }
+        return true;
+      }
       // People mend by hand and head: the key only starts the job.
       if (jobs && id < ARM_IN || id === OVERCLOCK) { if (jobs?.start(p, v, id === OVERCLOCK ? 'overclock' : 'repair', id === OVERCLOCK ? 0 : id, w.tick)) { p.held = 0; s.offer = 0; } else { p.using = RIDING; } return true; }
       if (id === ARM_IN || id === ARM_OUT) {

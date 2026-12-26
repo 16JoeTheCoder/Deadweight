@@ -17,18 +17,21 @@ export type ToRoom =
   | { t: 'make'; name: string; build?: string } | { t: 'join'; name: string; code: string; key?: string; build?: string }
   | { t: 'name'; name: string } | { t: 'ready'; on: boolean } | { t: 'mode'; mode: RoomMode } | { t: 'start'; save?: string }
   | { t: 'truck'; op: string; args: unknown[] } | { t: 'drive'; node: number } | { t: 'answer'; node: number; choice: number }
-  | { t: 'lobby' } | { t: 'leave' } | /** `fixes`: times this screen had to be put right since the last one. */
+  | { t: 'lobby' } | { t: 'leave' } | { t: 'say'; text: string } | /** `fixes`: times this screen had to be put right since the last one. */
   { t: 'ping'; at: number; fixes?: number };
 export type FromRoom =
   | { t: 'seat'; seat: number; key: string; code: string } | { t: 'room'; room: RoomState } | { t: 'start'; start: Start }
   /** Which body each seat drives, by number; -1 for none. */
-  | { t: 'who'; bodies: number[] }
+  | { t: 'who'; bodies: number[] } | { t: 'say'; seat: number; text: string }
   | { t: 'over'; result: LegResult | null; won: boolean; wave: number; progress: number }
   /** The server goes down for a moment, and comes back with the same rooms. */
   | { t: 'restart'; seconds: number }
   /** `old`: the page is of another build and has to be loaded again. */
-  | { t: 'no'; why: 'code' | 'full' | 'busy' | 'slow' | 'old' } | { t: 'pong'; at: number };
+  | { t: 'no'; why: 'code' | 'full' | 'busy' | 'load' | 'slow' | 'old' } | { t: 'pong'; at: number };
 
+/** Longest typed message; what is left of one after cleaning. */
+export const SAY = 80;
+export const cleanSay = (s: unknown): string => (typeof s === 'string' ? s.normalize('NFC').replace(/[\p{C}\p{Zl}\p{Zp}]/gu, ' ').replace(/\s+/g, ' ').trim().slice(0, SAY) : '');
 /** Letters, digits and a few marks; one line, no longer than fits over a head. */
 export const cleanName = (s: unknown): string => (typeof s === 'string' ? s.normalize('NFC').replace(/[^\p{L}\p{N} _.'-]/gu, '').replace(/\s+/g, ' ').trim().slice(0, ROOM.name) : '') || 'Player';
 export const cleanCode = (s: unknown): string => (typeof s === 'string' ? s.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, ROOM.code) : '');

@@ -2,6 +2,7 @@
 // Fair RTT timing (elapsed = cmdTick - issuedTick - min(15, rttTicks + queueTicks)),
 // perfect (< 1.5 s, shrinking per step) = full step + streak bonus, slow = half step, wrong = spark + 1 s lockout.
 // Two mechanics working on the same truck repair at ~1.7x one mechanic (0.85x each, not 2.0x).
+import { Stat } from './tally.ts';
 import { Broke, Ev, LOW_POWER, LimbBit, Move } from './contracts.ts';
 import { clamp, nextSeed, rand } from './math.ts';
 import { PACK, TASK, presentQuestion, type QuestionRow } from './questions.ts';
@@ -104,6 +105,7 @@ export class Mechanics {
     if (choice !== q.answer) {
       // Wrong answer: spark damages mechanic's arm slightly & triggers 1 s lockout!
       job.streak = 0;
+      this.w.tally?.add(p.id, Stat.WRONG);
       job.lockout = WRONG_LOCKOUT_S;
       this.w.damage(p, p.id, LimbBit.ARM_R, 8, p.s.x, p.s.y + 1.2, p.s.z, 0, 0.2, 0, 0);
       this.nextQuestion(job, cmdTick);
@@ -112,6 +114,7 @@ export class Mechanics {
 
     const perfect = elapsedTicks <= limitTicks;
     job.streak = perfect ? job.streak + 1 : 0;
+    this.w.tally?.add(p.id, Stat.RIGHT); if (perfect) this.w.tally?.add(p.id, Stat.PERFECT);
     const streakBonus = job.streak >= 3 ? 1.15 : 1.0;
     // Two mechanics together repair at ~1.7x one mechanic (0.85x per mechanic)!
     const coopScale = job.kind === 'repair' && this.workersOn(v.id) >= 2 ? 0.85 : 1.0;
