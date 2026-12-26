@@ -8,24 +8,25 @@ import { icon, safe, type Icon } from './icons';
 import type { LegResult, RoadSetup } from '@shared/road-types';
 import { newRun } from '@shared/run';
 import { Marks } from './marks';
+import { Wheel } from './wheel';
 import { LinkKind, Nav } from '@shared/nav';
 import { Phase } from '@shared/skirmish';
 import { Color3 } from '@babylonjs/core/Maths/math.color';
 import { Quaternion, Vector3 } from '@babylonjs/core/Maths/math.vector';
 import { Matrix } from '@babylonjs/core/Maths/math';
 import { SceneInstrumentation } from '@babylonjs/core/Instrumentation/sceneInstrumentation';
-import { lineOfFire, newAim, shoulder, solveAim } from '@shared/aim';
+import { handOf, lineOfFire, newAim, shoulder, solveAim } from '@shared/aim';
 import { Bullets } from '@shared/bullets';
 import { Collider, newTrace, type Level, type Mat } from '@shared/collide';
 import { legOf, levelOf, type LegSpec, tune, type DummyKind, type Mode } from '@shared/match';
 import { Act, Btn, DARK, Ev, Kit, Upgrade, FULL_BODY_MASK, LimbBit, MOVE_NAMES, Move, Op, PartMode, Rope, Use, isPlate, type GameEvent, machine, allied } from '@shared/contracts';
 import { clamp, lerp, smooth, wrapAngle } from '@shared/math';
 import { ClientSession, newView, type View } from '@shared/net';
-import { aimPitch, aimYaw, ammoOf, faint, findHook, isDown, newHook, partState, wallSide } from '@shared/player';
+import { aimPitch, aimYaw, ammoOf, faint, findCover, findHook, isDown, newHook, newSpot, partState, wallSide } from '@shared/player';
 import { eyeX, eyeZ } from '@shared/poses';
 import { newCmd } from '@shared/world';
 import { HostLink } from './link';
-import { DT, FOES, GRAPPLE, GUN, type WeaponDef } from '@shared/tuning';
+import { COVER, DT, FOES, GRAPPLE, GUN, type WeaponDef } from '@shared/tuning';
 import { loadout } from '@shared/gunsmith';
 import type { Assets } from './assets';
 import { Sound, surfaceSound } from './audio';
@@ -123,6 +124,8 @@ export class Game {
   readonly lineup = new Lineup(this);
   /** A leg is over; said a moment after it ends. */
   onLeg: (r: LegResult) => void = () => {};
+  /** A skirmish played alone is over: held or not, and the last wave. */
+  onStand: (won: boolean, wave: number) => void = () => {};
   trip: Trip | undefined;
   /** Bodies whose head went its own way: they fall and stay for a while. The same few are used again and again. */
   private readonly husks: { body: Soldier; view: View; t: number }[] = [];
@@ -146,25 +149,24 @@ export class Game {
     useDrawList(stage.scene, this.hidden);
     this.perf = new SceneInstrumentation(stage.scene);
     this.perf.captureFrameTime = true;
+    const ring = (w: Wheel): void => { input.onMove = (x, y) => w.point(x, y); input.onScroll = (by) => w.cycle(by); };
     input.onAction = (a) => {
       if (a === 'camera') this.third = !this.third;
       else if (a === 'help') hud.toggleHelp();
-      else if (a === 'light') { const d = this.session.guns[this.session.s.weapon]; if (d.laser || d.light) { input.op(Op.LIGHT); this.sound.play('dry_fire', 0.3, 1.5); } else this.say('No light on this gun'); }
       else if (this.squad.open && a.startsWith('weapon')) this.squad.choose(a === 'weapon1' ? 1 : a === 'weapon2' ? 2 : 0);
       else if (a === 'command' && this.squad.on && this.bare) input.op(Op.TAKE_OVER);
-      else if (a === 'command') { if (this.squad.on && this.session.self.alive) { this.squad.show(this.now); input.onMove = (x, y) => this.squad.point(x, y); input.onScroll = (by) => this.squad.cycle(by); } }
+      else if (a === 'command') { if (this.squad.on && this.session.self.alive) { this.closeWheels(); this.squad.show(this.now); ring(this.squad.wheel); } }
       else if (a === 'map') this.road.showMap();
       else if (a === 'interact') { if (this.squad.on && !this.session.self.alive) input.op(Op.TAKE_OVER); }
-      else if (a === 'emote') { input.op(Op.EMOTE_1 + this.emote); this.emote = (this.emote + 1) % 4; }
-      else if (a === 'ping') input.op(Op.PING);
-      else if (a === 'sentry') { if (this.session.s.mask & LimbBit.ARM_R) input.op(Op.SENTRY); else this.say(`Hold ${keyName(settings.binds.magnet)}`); }
-      else if (a === 'head') { if (this.session.s.mask & LimbBit.HEAD) input.op(Op.THROW_HEAD); else this.say(`Hold ${keyName(settings.binds.magnet)}`); }
-      else if (a === 'reset' && this.bare) input.op(Op.GIVE_UP);
-      else if (a === 'reset' && this.mode === 'skirmish') { if (this.squad.phase >= Phase.WON) this.start('skirmish'); }
-      else if (a === 'reset' && this.mode !== 'road' && !this.online) this.link.control({ k: 'respawn' });
-      else if (a === 'spawn' && this.mode === 'sandbox') this.addDummy();
+      else if (a === 'ping' && this.session.self.alive && !this.squad.open) this.askAt = performance.now();
     };
     input.onLetGo = (a) => {
+      if (a === 'ping' && this.askAt) {
+        const up = this.wheel.open;
+        this.askAt = 0;
+        input.onMove = input.onScroll = null;
+        if (up) { this.wheel.close(); this.bodyDo(this.wheel.inner, this.wheel.pick); } else input.op(Op.PING);
+      }
       if (a !== 'command' || !this.squad.open) return;
       input.onMove = input.onScroll = null;
       const s = this.session.s, m = this.squad.mark, at = solveAim(s, s.yaw, s.pitch, this.col, this.session.see(), newAim()), who = at.who >= 0 ? this.viewOf(at.who) : undefined;
@@ -174,10 +176,39 @@ export class Game {
       m.x = at.x; m.y = at.y; m.z = at.z; m.t = 6;
       this.squad.say(o.text, false, o.icon);
     };
+    input.onClear = () => this.closeWheels();
     // Something to look at behind the start menu.
     this.start('range');
     this.mode = null;
   }
+
+  /** What your own body can do, on one key. */
+  private readonly wheel = new Wheel(document.querySelector('#hud')!);
+  /** When the key went down (0 when it is up): a tap points things out, a hold opens the ring. */
+  private askAt = 0;
+  private closeWheels(): void { this.askAt = 0; this.wheel.close(); this.squad.close(); this.input.onMove = this.input.onScroll = null; }
+  private bodyWheel(): void {
+    const s = this.session.s, d = this.session.guns[s.weapon];
+    if (this.bare || !machine(this.session.team)) return;
+    this.wheel.show([
+      { icon: 'turret', text: s.mask & LimbBit.ARM_R ? 'Plant turret' : 'Turret is out' }, { icon: 'light', text: d.laser || d.light ? 'Light' : 'No light', off: !d.laser && !d.light },
+      { icon: 'hand', text: 'Gestures', more: [{ icon: 'five', text: 'High five' }, { icon: 'salute', text: 'Salute' }, { icon: 'hand', text: 'Wave' }, { icon: 'shrug', text: 'Shrug' }] }, { icon: 'head', text: s.mask & LimbBit.HEAD ? 'Throw head' : 'Head is out' },
+    ], 'Body');
+    this.input.onMove = (x, y) => this.wheel.point(x, y); this.input.onScroll = (by) => this.wheel.cycle(by);
+  }
+  /** One slice of that ring, or of the gestures inside it. */
+  private bodyDo(inner: number, pick: number): void {
+    const { input } = this, s = this.session.s, back = `Hold ${keyName(settings.binds.magnet)} to call it back`;
+    if (pick < 0) return;
+    if (inner >= 0 || pick === 2) { input.op(Op.EMOTE_1 + (inner >= 0 ? this.emote = pick : this.emote)); this.boomFor = 1.9; }
+    else if (pick === 0) { if (s.mask & LimbBit.ARM_R) input.op(Op.SENTRY); else this.say(back); }
+    else if (pick === 3) { if (s.mask & LimbBit.HEAD) input.op(Op.THROW_HEAD); else this.say(back); }
+    else { const d = this.session.guns[s.weapon]; if (d.laser || d.light) { input.op(Op.LIGHT); this.sound.play('dry_fire', 0.3, 1.5); } }
+  }
+  /** Only the head is left: holding interact, with nothing to use, ends it. */
+  private giveUp = 0;
+  /** Back where the level starts; for practice. */
+  toStart(): void { this.link.control({ k: 'respawn' }); }
 
   /** Load a level fresh: new world, new server, new client. */
   private gen = 0;
@@ -208,7 +239,7 @@ export class Game {
     this.mode = mode;
     this.trip = trip;
     this.squad.reset(mode === 'skirmish' || mode === 'road');
-    this.input.onMove = this.input.onScroll = null;
+    this.closeWheels();
     this.level = level;
     this.col = this.gore.col = new Collider(level.brushes);
     const crew = trip?.road?.crew ?? (leg ? newRun(leg.seed, []).crew : []);
@@ -254,7 +285,8 @@ export class Game {
   tick(): void {
     const t0 = performance.now();
     this.input.fill(this.cmd);
-    if (this.third) this.cmd.buttons |= Btn.THIRD;
+    // Behind cover one always looks over the shoulder.
+    if (this.third || this.session.s.cover || this.session.s.cgt > 0) this.cmd.buttons |= Btn.THIRD;
     this.session.tick(this.now, this.cmd);
     this.now += DT;
     this.simMs = lerp(this.simMs, performance.now() - t0, 0.05);
@@ -419,7 +451,7 @@ export class Game {
     c.y = v.y + eye;
     c.z = eyeZ(v);
     if (this.boom > 0.01) {
-      shoulder(this.col, c.x, c.y, c.z, c.yaw, c.pitch, this.boom, v.ads, c);
+      shoulder(this.col, c.x, c.y, c.z, c.yaw, c.pitch, this.boom, v.ads, c, lerp(handOf(was), handOf(s), alpha), COVER.lift * lerp(was.cup, s.cup, alpha));
     }
     // Bob and landing dip belong to the head; from the shoulder they would pull the crosshair off the shot.
     c.y += (bob - this.dip) * own;
@@ -750,13 +782,17 @@ export class Game {
       case Ev.DRY: snd.play('dry_fire', 0.5, 1, at, 10); break;
       case Ev.JAM: snd.play('dry_fire', 0.7, 0.8, at, 14); snd.play('bolt', 0.25, 1.6, at, 12); if (mine) this.say(`Jammed. Tap ${keyName(settings.binds.reload)} to clear`); break;
       case Ev.OVERHEAT: snd.play('whoosh', 0.5, 0.5, at, 14); if (mine) this.say('Barrel too hot, let it cool'); break;
+      case Ev.COVER:
+        if (e.value === 1) { body?.thump(); snd.play('land', 0.45, 1.25, at, 14); this.fx.puff(e.x, e.y + 0.7, e.z, 0.22, 4, 0.2); if (mine) this.shake += 0.25; }
+        else snd.play('footstep_sand', 0.4, e.value ? 0.8 : 1.1, at, 12);
+        break;
       case Ev.SWITCH: snd.play('switch', 0.4, 1, at, 10); break;
       case Ev.KICK: body?.kick(); snd.play('kick', 0.5, 1, at, 15); if (mine) this.shake += 0.4; break;
       case Ev.DEATH: this.gore.bleedOut(body?.human ?? false, e.x, e.y, e.z, body?.human ? 0.95 : 0.7); if (mine) this.say('You are down'); break;
       case Ev.DOWN: snd.play('switch', 0.7, 0.4, at, 25); if (mine) this.say('Shut down. A teammate can start you again'); break;
       case Ev.REPAIR: snd.play('reload_in', 0.8, 0.8, at, 20); if (body) body.soak(false); this.clearLimbs(e.who, body); if (mine) this.say('Repaired'); break;
       case Ev.BARK: { if (e.who === this.session.id) break; const far = Math.hypot(e.x - this.cam.x, e.z - this.cam.z); this.squad.bark(e, view, this.session.team, far); if (view && allied(view.team, this.session.team)) snd.play('switch', 0.25, 1.9); break; }
-      case Ev.MODE: this.squad.mode(e); if (e.value === Phase.FIGHT && e.other > 0 && this.waveSeen !== e.bits) { this.waveSeen = e.bits; this.say(`Wave ${e.bits}`); } break;
+      case Ev.MODE: this.squad.mode(e); if (e.value >= Phase.WON && this.mode === 'skirmish' && !this.online) { const { gen } = this, won = e.value === Phase.WON, wave = e.bits; setTimeout(() => { if (gen === this.gen && this.mode) this.onStand(won, wave); }, 2600); } if (e.value === Phase.FIGHT && e.other > 0 && this.waveSeen !== e.bits) { this.waveSeen = e.bits; this.say(`Wave ${e.bits}`); } break;
       case Ev.SPAWN:
         this.clearLimbs(e.who, body);
         body?.soak(false);
@@ -772,14 +808,13 @@ export class Game {
   private condition(v: View): string {
     const s = this.session.s, lines: string[] = [];
     if (!v.alive) return '';
-    if (this.bare) return s.on >= 256 ? 'Looking through a camera' : v.move === Move.CARRIED ? 'In the bag' : `Only your head is left. A friend can carry it to the locker\n${this.squad.on ? `${keyName(settings.binds.command)}: take over another machine, ` : ''}${keyName(settings.binds.reset)}: give up`;
+    if (this.bare) return s.on >= 256 ? 'Looking through a camera' : v.move === Move.CARRIED ? 'In the bag' : `Only your head is left. A friend can carry it to the locker\n${this.squad.on ? `${keyName(settings.binds.command)}: take over another machine, ` : ''}hold ${keyName(settings.binds.interact)}: give up`;
     if (s.power < 40) lines.push(`Battery ${Math.ceil(s.power)}%`);
     if (s.load > 50) lines.push('Carrying a body: slow, no grapple'); else for (const r of this.session.remotes.values()) if (r.view.move === Move.CARRIED && (r.view.on & 63) - 1 === this.session.id) { lines.push('Carrying heads'); break; }
     if (isDown(s)) lines.push(s.fluid <= 0 ? 'Out of fluid: shut down' : 'Out of power: shut down');
     else if (s.fluid < 0.995) lines.push(`Fluid ${Math.ceil(s.fluid * 100)}%`);
     if (s.recalling && this.drowned) lines.push('Your magnet is jammed. Find the man with the antennas');
     if (s.legHurt >= 0.67) lines.push('Leg damaged: no sprint');
-    if (s.cover && s.peek === 0) lines.push(`In cover: hold ${keyName(settings.binds.aim)} to ${s.cover === 1 ? 'look over' : 'lean out'}`);
     return lines.join('\n');
   }
   /** What interact would do, in words. */
@@ -802,9 +837,10 @@ export class Game {
     }
   }
   private emote = 0;
+  private readonly spot = newSpot(); private spotted = false; private spotAt = 0;
   private get drowned(): boolean { const v = this.session.self; for (const r of this.session.remotes.values()) if (r.view.present && r.view.alive && r.view.gear & Kit.JAMMER && !allied(r.view.team, this.session.team) && Math.hypot(r.view.x - v.x, r.view.z - v.z) < FOES.jam) return true; return false; }
   private waveSeen = 0;
-  private say(text: string): void { this.message = text; this.messageT = 3; }
+  say(text: string, seconds = 3): void { this.message = text; this.messageT = seconds; }
 
   private drawHud(v: View, dt: number): void {
     const s = this.session.s, c = this.session, cam = this.stage.camera, e = this.stage.engine;
@@ -826,22 +862,29 @@ export class Game {
     this.hud.hook(x, y, hook, this.hookAt.who >= 0);
     // In third person the gun may be behind cover the camera sees past: mark where the round really stops.
     let stop = false;
-    if (v.alive && s.cam > 0.5) {
+    if (v.alive && s.cam > 0.5 && !(s.cover && s.peek < COVER.fire)) {
       const seen = c.see();
       solveAim(s, aimYaw(s), aimPitch(s), this.col, seen, this.aimAt);
       stop = lineOfFire(s, this.aimAt, this.col, seen, this.stopAt) < 1 && this.project(this.stopAt);
     }
+    // Where a press would take you: only looked for a few times a second.
+    if ((this.spotAt -= dt) <= 0) { this.spotAt = 0.1; this.spotted = v.alive === 1 && !s.cover && s.cgt <= 0 && s.grounded === 1 && v.move === Move.GROUND && v.ads < 0.1 && (v.mask & (LimbBit.LEG_L | LimbBit.LEG_R)) !== 0 && findCover(s, this.col, this.cmd.mx, this.cmd.mz, this.spot); }
+    const here = this.spotted && this.project({ x: this.spot.x - this.spot.nx * COVER.gap, y: this.spot.y + (this.spot.kind === 1 ? 1 : 1.3), z: this.spot.z - this.spot.nz * COVER.gap });
+    this.hud.cover(this.onScreen.x, this.onScreen.y, here, this.spot.near);
+    if (this.askAt && !this.wheel.open && performance.now() - this.askAt > 200) this.bodyWheel();
+    this.wheel.update(dt); this.squad.wheel.update(dt);
+    if (this.bare && this.input.active && this.input.holding('interact') && !(s.offer & 15)) { if (this.giveUp < 1 && (this.giveUp += dt / 1.5) >= 1) this.input.op(Op.GIVE_UP); } else this.giveUp = 0;
     this.marks.update(dt, (id) => this.viewOf(id), (p) => (this.project(p) ? this.onScreen : null));
     this.hud.blocked(this.onScreen.x, this.onScreen.y, stop);
     if (this.squad.on) {
       const at = (p: { x: number; y: number; z: number }) => (this.project(p) ? this.onScreen : null);
       if (c.road && this.road.on) this.road.update(dt, c.road, v, this.cam, at, this.views(), c.team, settings.graphics === 'low');
-      this.squad.update(dt, this.views(), c.team, (p) => (this.project(p) ? this.onScreen : null), (o) => Math.hypot(o.x - v.x, o.z - v.z), !v.alive, keyName(settings.binds.interact), keyName(settings.binds.reset));
+      this.squad.update(dt, this.views(), c.team, (p) => (this.project(p) ? this.onScreen : null), (o) => Math.hypot(o.x - v.x, o.z - v.z), !v.alive, keyName(settings.binds.interact));
     }
     this.hud.update(dt, {
       parts: v.parts, body: this.condition(v), worn: v.alive ? Math.min(1, Math.max(faint(s), s.torsoHurt * 0.7, partState(v.parts, 0) / 3)) : 0, charge: s.charge, mask: v.mask, ammo: ammoOf(s), gun: w, scope: first && w.zoom < 0.6 && v.ads > 0.86, dot: first && w.zoom >= 0.6 && v.ads > 0.8 && this.arms.gun.glass.some((m) => m.isEnabled()), busy: v.act ? (v.act >= Act.CLEAR ? 'Clearing jam' : 'Reloading') : v.jam ? 'Jammed' : s.hot & (1 << v.weapon) ? 'Overheated' : v.heat > 0.7 ? 'Barrel hot' : '', gap: clamp(spread * px * 0.75, 3, 80),
-      aiming: (v.ads > 0.6 && !this.third) || !v.alive, message: this.messageT > 0 ? this.message : '',
-      note: c.waiting ? 'Guns at the locker' : '', ask: v.alive ? this.offer() : '',
+      aiming: (v.ads > 0.6 && this.boom < 0.35) || !v.alive, message: this.messageT > 0 ? this.message : '',
+      note: c.waiting ? 'Guns at the locker' : '', ask: this.giveUp > 0 ? `<span><kbd>${safe(keyName(settings.binds.interact))}</kbd>${icon('lost')}<b>Give up</b><i class="hold" style="--v:${this.giveUp.toFixed(2)}"></i></span>` : v.alive ? this.offer() : '',
       info: this.hud.showInfo ? `${Math.round(e.getFps())} fps  cpu ${this.frameMs.toFixed(1)} ms  gpu ${this.stage.gpuMs().toFixed(1)} ms  sim ${this.link.tickMs.toFixed(2)} ms (${this.link.tickWorst.toFixed(1)})${this.online ? `  round trip ${this.online.ping} ms` : ''}  draws ${this.draws()}\n${MOVE_NAMES[v.move]}  ${Math.hypot(v.vx, v.vz).toFixed(1)} m/s\nlost ${(c.loss * 100).toFixed(1)}%  corrections ${c.corrections} (worst ${c.worst.toFixed(2)} m)` : '',
     });
   }

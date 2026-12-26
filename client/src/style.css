@@ -55,6 +55,8 @@ canvas { display: block; width: 100%; height: 100%; outline: none; }
 .yard { left: 50%; bottom: 26px; transform: translateX(-50%); display: grid; grid-template-columns: auto 90px auto 70px auto 150px; gap: 6px 10px; font-size: 15px; align-items: baseline; }
 .yard span { opacity: .75; font-size: 13px; }
 .yard b { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.spot { margin: -11px; font-size: 22px; line-height: 1; color: #ffe2a8; filter: drop-shadow(0 0 2px #000c); opacity: .9; } .spot.near { opacity: .45; }
+.wheel .off { opacity: .35; }
 .hook.foe { border-color: #ff6a3d; border-radius: 50%; }
 .scope { inset: 0; }
 .scope::before { content: ''; position: absolute; inset: 0; backdrop-filter: blur(14px) brightness(.72); -webkit-mask: radial-gradient(circle at center, #0000 42.5vh, #000 44vh); mask: radial-gradient(circle at center, #0000 42.5vh, #000 44vh); }

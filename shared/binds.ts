@@ -19,3 +19,14 @@ export function mergeBinds<A extends string>(defaults: Record<A, string>, saved:
   }
   return out;
 }
+
+/** Version of the default keys. 1: cover on T, one key for everything the body can do, fewer keys altogether. */
+export const BINDS = 1;
+/** Actions whose key moved, and which take it now from whatever else had it. */
+const MOVED = ['cover', 'camera', 'ping'];
+/** Saved keys from before the current set: those that moved start over, everything else stays as the player had it. */
+export function upgradeBinds(saved: Record<string, unknown>, version: number, defaults: Record<string, string>): Record<string, unknown> {
+  if (version >= BINDS) return saved;
+  const taken = MOVED.map((a) => defaults[a]);
+  return { ...Object.fromEntries(Object.entries(saved).filter(([a, k]) => a in defaults && !taken.includes(k as string))), ...Object.fromEntries(MOVED.filter((a) => a in defaults).map((a) => [a, defaults[a]])) };
+}

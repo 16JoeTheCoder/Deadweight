@@ -53,7 +53,7 @@ const PACK = new Set(['.html', '.js', '.css', '.json', '.svg', '.bin', '.glb']);
 const http = createServer((q, a) => {
   let path = '/';
   try { path = decodeURIComponent(new URL(q.url ?? '/', 'http://x').pathname); } catch { a.writeHead(400).end(); return; }
-  if (path === '/health') { a.writeHead(200, { 'content-type': 'application/json', 'access-control-allow-origin': '*' }).end(JSON.stringify({ rooms: rooms.list.size, playing: [...rooms.list.values()].filter((r) => r.playing).length, people: [...rooms.list.values()].reduce((n, r) => n + r.people, 0), tickMs: +load.ms.toFixed(2), worstMs: +load.worst.toFixed(1), roundTripMs: Math.round(Math.max(0, ...trips.values())), correctionsPerMin: fixes[1], memoryMb: Math.round(process.memoryUsage().rss / 1e6) })); return; }
+  if (path === '/health') { a.writeHead(200, { 'content-type': 'application/json', 'access-control-allow-origin': '*' }).end(JSON.stringify({ rooms: rooms.list.size, playing: [...rooms.list.values()].filter((r) => r.playing && r.people).length, people: [...rooms.list.values()].reduce((n, r) => n + r.people, 0), tickMs: +load.ms.toFixed(2), worstMs: +load.worst.toFixed(1), roundTripMs: Math.round(Math.max(0, ...trips.values())), correctionsPerMin: fixes[1], memoryMb: Math.round(process.memoryUsage().rss / 1e6) })); return; }
   if (q.method !== 'GET' && q.method !== 'HEAD') { a.writeHead(405).end(); return; }
   const file = normalize(join(SITE, path.endsWith('/') ? `${path}index.html` : path));
   if (path.includes('\0') || !file.startsWith(SITE + sep) || !existsSync(file) || !statSync(file).isFile()) { a.writeHead(404, { 'content-type': 'text/plain' }).end('Not here'); return; }

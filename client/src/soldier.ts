@@ -7,10 +7,10 @@ import { SubMesh } from '@babylonjs/core/Meshes/subMesh';
 import { TransformNode } from '@babylonjs/core/Meshes/transformNode';
 import { VertexData } from '@babylonjs/core/Meshes/mesh.vertexData';
 import { originOf, Act, FULL_BODY_MASK, LimbBit, isPlate, Move, Rope, bitIndex } from '@shared/contracts';
-import { LEAN } from '@shared/poses';
+import { LEAN, bodyYaw } from '@shared/poses';
 import { clamp, smooth, wrapAngle } from '@shared/math';
 import { legCount } from '@shared/player';
-import { GUN, type WeaponDef } from '@shared/tuning';
+import { COVER, GUN, type WeaponDef } from '@shared/tuning';
 import { STOCK_LOADOUT, type GunPoints, type Loadout } from '@shared/gunsmith';
 import { Armoury, GROUPS, type Group } from './guns';
 import type { View } from '@shared/net';
@@ -444,7 +444,29 @@ export class Soldier {
     this.hvz += (dz * c + dx * s) * power;
   }
 
+  /** Back onto a wall: the hips give and the spine rocks. */
+  thump(): void { this.landDip = 0.1; this.hvz -= 2.2; this.hvx += 0.8; }
+  /** In cover: how much the wall decides where the body faces (0 to 1), which way that is, and the side step's own speed. */
+  private hug = 0; private hugYaw = 0; private stepWas = 0;
+  /** What the head has to turn to look where the player looks. */
+  private glance = 0;
   update(v: View, dt: number): void {
+    // Hidden, a body stands with its back quarter to the wall; the rest of the figure follows from that.
+    const { yaw, vx, vz } = v, tucked = { yaw, cover: v.cover, peek: 0, cnx: v.cnx, cnz: v.cnz, cside: v.cside };
+    if (v.cover) { const to = bodyYaw(tucked); this.hugYaw = this.hug < 0.02 ? to : this.hugYaw + wrapAngle(to - this.hugYaw) * ease(9, dt); }
+    this.hug += ((v.cover ? 1 : 0) - this.hug) * ease(v.cover ? 13 : 9, dt);
+    if (!v.cover && this.hug < 0.01) this.hug = 0;
+    const hidden = this.hug * (1 - smooth(v.peek)), step = v.lean * LEAN * 0.45, side = dt > 0 ? clamp((step - this.stepWas) / dt, -3, 3) : 0;
+    this.stepWas = step;
+    if (hidden > 0 && v.alive) v.yaw = yaw + wrapAngle(this.hugYaw - yaw) * hidden;
+    // Stepping out is walked, not slid.
+    v.vx -= v.cnz * side; v.vz += v.cnx * side;
+    const look = clamp(wrapAngle(yaw - v.yaw), -1.9, 1.9);
+    this.glance += (look * hidden - this.glance) * ease(12, dt);
+    this.draw(v, dt, hidden);
+    v.yaw = yaw; v.vx = vx; v.vz = vz;
+  }
+  private draw(v: View, dt: number, hidden: number): void {
     const { pose } = this.skin, { J } = pose, c = this.clips;
     const sin = Math.sin(v.yaw), cos = Math.cos(v.yaw);
     const lx = v.vx * cos - v.vz * sin, lz = v.vz * cos + v.vx * sin;
@@ -518,8 +540,14 @@ export class Soldier {
     pose.turn(J.spine_03, pitch * 0.3 + this.hz * 0.4, twist * 0.33, -this.hx * 0.4);
     pose.turn(J.neck_01, pitch * 0.2, -blade, 0);
     // Out of cover the spine bends over the stepping leg; ducked, everything folds under a metre.
-    if (v.lean) { const b = -v.lean * 0.2; pose.turn(J.spine_01, 0, 0, b); pose.turn(J.spine_02, 0, 0, b); pose.turn(J.spine_03, 0, 0, b * 0.6); pose.turn(J.neck_01, 0, 0, -b * 1.4); }
+    if (v.lean && v.peek) { const b = -v.lean * 0.2 * v.peek; pose.turn(J.spine_01, 0, 0, b); pose.turn(J.spine_02, 0, 0, b); pose.turn(J.spine_03, 0, 0, b * 0.6); pose.turn(J.neck_01, 0, 0, -b * 1.4); }
     this.tuck += ((v.cover === 1 && v.crouched && !v.peek ? 1 : 0) - this.tuck) * ease(14, dt);
+    if (hidden > 0.01) {
+      // Weight back on the wall, chest open to the way it will come out, head round to look; at an edge the head cranes out a little.
+      const edge = v.cover === 2 ? clamp(-v.lean / COVER.tuck, -1, 1) : 0, turn = this.glance;
+      pose.turn(J.spine_01, -0.07 * hidden, turn * 0.1, 0); pose.turn(J.spine_02, -0.05 * hidden, turn * 0.12, 0); pose.turn(J.spine_03, 0, turn * 0.13, 0);
+      pose.turn(J.neck_01, 0.05 * hidden, turn * 0.25, -edge * v.cside * 0.05); pose.turn(J.Head, 0, turn * 0.3, -edge * 0.12 * hidden);
+    }
     if (this.tuck > 0.01) { pose.pelvis[1] -= 0.12 * this.tuck; pose.turn(J.spine_01, 0.25 * this.tuck, 0, 0); pose.turn(J.neck_01, -0.2 * this.tuck, 0, 0); }
     if (armed && long && v.ads > 0.01) pose.turn(J.Head, 0.06 * v.ads, 0, -0.16 * v.ads);
     if (crawl > 0.01) pose.pelvis[1] += (0.2 - pose.pelvis[1]) * crawl;
@@ -538,7 +566,7 @@ export class Soldier {
     this.roll += (roll - this.roll) * ease(9, dt);
     const root = this.skin.root;
     const step = v.lean * LEAN * 0.45;
-    root.position.set(v.x + cos * step, v.y, v.z - sin * step);
+    root.position.set(v.x - v.cnz * step, v.y, v.z + v.cnx * step);
     qEuler(tmpQ, state === S.hang ? clamp(lz * 0.03, -0.35, 0.35) : 0, v.yaw, this.roll);
     root.rotationQuaternion!.set(tmpQ[0], tmpQ[1], tmpQ[2], tmpQ[3]);
 
@@ -549,7 +577,7 @@ export class Soldier {
       this.gun.held();
       this.gun.show(v.weapon, armed);
       this.gun.follow(v, dt);
-      if (armed) this.holdGun(v, long, useLeft);
+      if (armed) this.holdGun(v, long, useLeft, hidden);
       if (v.alive) this.hadGun = armed;
     }
     if (useLeft && v.alive) this.reachRope(v, sin, cos);
@@ -611,7 +639,7 @@ export class Soldier {
     pose.reach(J.thigh_r, J.calf_r, J.foot_r, pose.n, f[3], f[4], f[5], 0.1, 0.1, 1, null);
   }
 
-  private holdGun(v: View, long: boolean, useLeft: boolean): void {
+  private holdGun(v: View, long: boolean, useLeft: boolean, hidden: number): void {
     const { pose } = this.skin, { J, wp } = pose, at = this.gun.at;
     // Shoulder pocket for long guns, arms out in front of the neck for the pistol.
     const sh = J.upperarm_r * 3, nk = J.neck_01 * 3;
@@ -621,6 +649,8 @@ export class Soldier {
     const kick = Math.exp(-this.gun.shot * 16);
     h0.z -= 0.035 * kick; h0.pitch -= 0.05 * kick;
     if (v.sprintT > 0) mixHold(h0, long ? CARRY_LONG : CARRY_PISTOL, smooth(v.sprintT));
+    // Behind cover the muzzle points up, close to the chest.
+    if (hidden > 0.01 && !v.act) mixHold(h0, long ? READY_LONG : READY_PISTOL, smooth(hidden));
     this.gun.lean(h0);
     h0.y -= 0.07 * this.gun.work;
     if (v.switchT > 0) { const t = 1 - Math.abs(v.switchT / GUN.switchTime - 0.5) * 2; mixHold(h0, scratch(0.02, -0.4, 0.16, 1, -0.4, 0), smooth(t)); }
@@ -694,6 +724,8 @@ const STUMP: Record<number, [string, string]> = {
   [LimbBit.HEAD]: ['neck_01', 'Head'], [LimbBit.ARM_L]: ['upperarm_l', 'lowerarm_l'], [LimbBit.ARM_R]: ['upperarm_r', 'lowerarm_r'], [LimbBit.LEG_L]: ['thigh_l', 'calf_l'], [LimbBit.LEG_R]: ['thigh_r', 'calf_r'],
 };
 // High-ready: barrel up, stock low against the chest, muzzle clear of friends.
+/** High ready: in cover. */
+const READY_LONG = hold(-0.1, -0.2, 0.17, -1.1, 0.25, -0.1), READY_PISTOL = hold(-0.03, -0.1, 0.22, -1.15, 0.1, 0);
 const CARRY_LONG = hold(-0.13, -0.14, 0.14, -1.02, 0.12, -0.12), CARRY_PISTOL = hold(-0.02, -0.12, 0.24, -0.95, 0.05, 0);
 
 // ---------------------------------------------------------------- first person

@@ -82,6 +82,8 @@ export async function photograph(game: Game, ask: string): Promise<void> {
     const straight = way.flatMap((p, k) => { const q = way[k + 1]; return q && k && Math.hypot(q.x - p.x, q.z - p.z) > 20 && Math.min(Math.abs(q.x - p.x), Math.abs(q.z - p.z)) < 1 ? [[p, q]] : []; });
     const [p, q] = straight[(leg + high * 2) % straight.length] ?? [way[0], way[1]];
     const yaw = Math.atan2(q.x - p.x, q.z - p.z);
+    // The menu may have put its squad there meanwhile.
+    game.orbit = null; game.lineup.hide();
     game.fly = { x: p.x + (high ? 0 : Math.cos(yaw) * 1.5), y: high ? 8.5 : 1.7, z: p.z - (high ? 0 : Math.sin(yaw) * 1.5), yaw: yaw + (high ? 0.35 : 0), pitch: high ? 0.3 : 0 };
     await settled(game);
     game.frame(1 / 60); shots.push(game.input.canvas.toDataURL('image/png'));

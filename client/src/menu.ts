@@ -13,7 +13,7 @@ import { choices, depart, finishLeg, newRun, setupFor } from '@shared/run';
 import type { LegResult, RoadMode } from '@shared/road-types';
 import { STOCK_LOADOUT, decode, partOf, type Build } from '@shared/gunsmith';
 import { PARTS } from '@shared/parts';
-import { NAME, ACTIONS, ACTION_LIST, GRAPPLE_STOCK, bind, canBind, keyName, resetBinds, save, settings, type Action } from './settings';
+import { NAME, ACTIONS, ACTION_LIST, newKeys, toldKeys, GRAPPLE_STOCK, bind, canBind, keyName, resetBinds, save, settings, type Action } from './settings';
 
 /** What there is to play. The road comes first and largest; the last three are for practice. */
 /** Roadsides wide enough for the squad to stand abreast. */
@@ -73,6 +73,7 @@ export class Menu {
     this.truck.onGuns = () => { this.truck.hide(); void game.sound.start(); this.bench.owned = new Set([...STOCK_LOADOUT.builds.flatMap(partsIn), ...settings.loadout.flatMap((c) => { const b = decode(c); return b ? partsIn(b) : []; }), ...((this.online.room?.run ?? runs.run)?.parts ?? [])]); this.bench.show(); };
     this.truck.sound = (n) => { void game.sound.start().then(() => game.sound.play(n as never, 0.5)); };
     game.onLeg = (r) => this.over(r);
+    game.onStand = (won, wave) => { this.stop(); this.end.show(won, won ? 'Held' : 'Overrun', [['wave', wave, 'Waves']], [['again', 'Again', () => this.play('skirmish')], ['leave', 'Menu', () => this.show('start')]]); };
     window.addEventListener('keydown', (e) => {
       if (this.catching) { e.preventDefault(); e.stopImmediatePropagation(); this.caught(e.code); return; }
       if (this.truck.open || this.end.open) { if (e.code === 'Escape' && !e.repeat && this.truck.open) this.truck.onLeave(); return; }
@@ -136,6 +137,7 @@ export class Menu {
     this.game.input.canvas.focus();
     this.game.input.lock();
     void this.game.sound.start();
+    if (newKeys) { this.game.say(`Some keys are new. ${keyName(settings.binds.cover)}: cover. Hold ${keyName(settings.binds.ping)}: turret, head, light, gestures. ${keyName(settings.binds.help)}: all keys`, 9); toldKeys(); }
   }
   private back(): void {
     if (this.view === 'settings') this.show(this.game.mode ? 'pause' : 'start');
@@ -316,6 +318,7 @@ export class Menu {
       if (game.online) { if (this.online.first) list.append(pick('', 'back', 'End for all', '', () => this.online.say({ t: 'lobby' }))); }
       else if (this.leg >= 0) list.append(pick('', 'road', 'Back to the truck', '', () => this.toTruck()));
       else list.append(pick('', 'again', 'Restart', '', () => { if (game.trip?.road) this.single(game.trip.road.mode); else this.play(game.mode!); }));
+      if (game.mode !== 'road' && game.mode !== 'skirmish' && !game.online) list.append(pick('', 'back', 'Back to start', '', () => { game.toStart(); this.play(); }));
       if (game.mode !== 'road') list.append(pick('', 'guns', 'Guns', '', () => this.smith()));
       list.append(pick('', 'settings', 'Settings', '', () => this.show('settings')), game.online ? pick('', 'leave', 'Leave room', '', () => { this.online.leave(); this.home2(); }) : pick('', 'leave', 'Menu', '', leave));
       box.append(list);
@@ -381,13 +384,13 @@ export class Menu {
 
   private sandbox(): HTMLElement {
     const p = el('div', 'panel'), g = this.game;
-    p.append(el('h2', '', 'Sandbox'), el('p', '', `Dummies appear where you are looking. ${keyName(settings.binds.spawn)} adds one of the chosen kind while playing.`));
+    p.append(el('h2', '', 'Sandbox'), el('p', '', `Dummies appear where you are looking. `.trim()));
     // The world stands still behind the menu, so let it take one step to show the change.
     const later = () => void g.link.step().then(() => { g.session.poll(); if (this.open) this.render(); });
     const kinds: [DummyKind, string][] = [['still', 'Still'], ['walking', 'Walking'], ['armoured', 'Armoured'], ['friend', 'Friendly machine']];
     for (const [k, name] of kinds) {
       const row = el('div', 'row');
-      row.append(button(`Add ${name.toLowerCase()}`, () => { g.dummyKind = k; g.addDummy(); later(); }), el('span', '', g.dummyKind === k ? `chosen for ${keyName(settings.binds.spawn)}` : ''));
+      row.append(button(`Add ${name.toLowerCase()}`, () => { g.dummyKind = k; g.addDummy(); later(); }));
       p.append(row);
     }
     p.append(toggle('Dummies shoot', g.session.rules.shoot, (v) => { g.session.rules.shoot = v; g.link.control({ k: 'rules', rules: { shoot: v } }); }));
