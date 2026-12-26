@@ -253,7 +253,8 @@ export function radiationAt(track: TrackId, seed: number, worldX: number, worldZ
   const r = makeRng(((seed ^ Math.imul(cell + 7, 1597334677)) >>> 0));
   const cz = cell * 280 + 80 + r.f() * 120;
   const cx = (r.f() - 0.5) * 40;
-  const d = Math.hypot(worldX - cx, worldZ - cz);
+  const dx = worldX - cx, dz = worldZ - cz;
+  const d = Math.sqrt(dx * dx + dz * dz);
   return d < 55 ? Math.max(0, 1 - d / 55) : 0;
 }
 

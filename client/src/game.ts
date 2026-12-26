@@ -554,7 +554,7 @@ export class Game {
     this.warn(dt);
     this.stage.follow(this.cam.x, this.cam.z);
     this.view?.update(this.cam.x, this.cam.z, settings.graphics === 'low');
-    this.ground?.update(this.stage.camera.position.x, this.stage.camera.position.y, this.stage.camera.position.z, settings.graphics === 'low');
+    this.ground?.update(this.stage.camera.position.x, this.stage.camera.position.y, this.stage.camera.position.z, settings.graphics === 'low', false, Math.cos(this.cam.yaw));
     this.haulView?.update(dt, this.session);
     if (this.mode === 'open' && !this.haulView && (this.session.road?.phase ?? 0) >= RoadPhase.WON && this.ended < 3 && (this.ended += dt) >= 3) this.onTripOver(this.session.road!.phase === RoadPhase.WON, (this.session.s.z + this.session.originZ * CHUNK) / 1000, this.session.serverTick / 60);
     this.drawBeams(first);
@@ -1274,7 +1274,7 @@ export class Game {
       aiming: (v.ads > 0.6 && this.boom < 0.35) || !v.alive || !!drive, message: this.messageT > 0 ? this.message : '',
       note: c.waiting ? 'Guns at the locker' : '', ask: s.pinned > 0 ? `<span><kbd>${safe(keyName(settings.binds.jump))}</kbd>${icon('lost')}<b>Tap: struggle (${s.pinned})</b><i class="hold" style="--v:${s.struggle.toFixed(2)}"></i></span><span><kbd>${safe(keyName(settings.binds.magnet))}</kbd>${icon('arm')}<b>Hold: sacrifice arm</b><i class="hold" style="--v:${s.sacHold.toFixed(2)}"></i></span>` : this.giveUp > 0 ? `<span><kbd>${safe(keyName(settings.binds.interact))}</kbd>${icon('lost')}<b>Give up</b><i class="hold" style="--v:${this.giveUp.toFixed(2)}"></i></span>` : v.alive ? this.offer() : '',
       askLow: s.seat !== 0, askDim: s.seat !== 0 && this.askT > 4, drive,
-      info: this.hud.showInfo ? `${Math.round(e.getFps())} fps  cpu ${this.frameMs.toFixed(1)} ms  gpu ${this.stage.gpuMs().toFixed(1)} ms  sim ${this.link.tickMs.toFixed(2)} ms (${this.link.tickWorst.toFixed(1)})${this.online ? `  round trip ${this.online.ping} ms` : ''}  draws ${this.draws()}\n${MOVE_NAMES[v.move]}  ${Math.hypot(v.vx, v.vz).toFixed(1)} m/s\nlost ${(c.loss * 100).toFixed(1)}%  corrections ${c.corrections} (worst ${c.worst.toFixed(2)} m)` : '',
+      info: this.hud.showInfo ? `${Math.round(e.getFps())} fps  cpu ${this.frameMs.toFixed(1)} ms  gpu ${this.stage.gpuMs().toFixed(1)} ms  sim ${this.link.tickMs.toFixed(2)} ms (${this.link.tickWorst.toFixed(1)})${this.online ? `  round trip ${this.online.ping} ms` : ''}  draws ${this.draws()}  tex ${this.textureMemoryMb()} MB\n${MOVE_NAMES[v.move]}  ${Math.hypot(v.vx, v.vz).toFixed(1)} m/s\nlost ${(c.loss * 100).toFixed(1)}%  corrections ${c.corrections} (worst ${c.worst.toFixed(2)} m)` : '',
     });
   }
   private *views(): Iterable<View> { for (const r of this.session.remotes.values()) if (r.view.present) yield r.view; }
@@ -1335,6 +1335,7 @@ export class Game {
     this.onScreen.x = (hookV.x * 0.5 + 0.5) * innerWidth; this.onScreen.y = (0.5 - hookV.y * 0.5) * innerHeight;
     return hookV.z > 0 && hookV.z < 1;
   }
+  textureMemoryMb(): number { return this.ground?.streamer.textureMemoryMb ?? 0; }
   draws(): number { return this.perf.drawCallsCounter.current; }
   aim(): { yaw: number; pitch: number } { return { yaw: aimYaw(this.session.s), pitch: aimPitch(this.session.s) }; }
 }

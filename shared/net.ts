@@ -342,10 +342,12 @@ export class ServerHost {
     const bodies = b.at, beat = (w.tick / NET.snapshotEvery) & 1, start = c.turn;
     let cut = -1;
     b.u8(0);
+    const NEAR2 = NEAR * NEAR;
     for (let far = 0; far < 2; far++) for (let k = 0; k < n; k++) {
       const i = (start + k) % n, p = w.players[i];
       if (p === c.player) continue;
-      const away = Math.hypot(p.s.x - me.x, p.s.z - me.z) > NEAR;
+      const px = p.s.x - me.x, pz = p.s.z - me.z;
+      const away = px * px + pz * pz > NEAR2;
       if (away !== (far === 1) || (away && (p.id & 1) !== beat)) continue;
       if (b.at > MAX_SNAPSHOT - 46) { if (cut < 0) cut = i; continue; }
       writeRemote(b, p); b.bytes[bodies]++;
@@ -427,24 +429,26 @@ export class ServerHost {
   /** Compact zombie & pile section (~6 B per zombie, ~10 B per pile; near at 15 Hz on alternating beats, far at 5 Hz). */
   private writeHorde(b: Buf, c: Client, h: Horde, beat: number): void {
     const { world: w } = this, me = c.player.s;
-    const anyLive = h.aliveCount > 0 || h.piles.some((p) => p.live || w.tick - p.changed <= 20);
+    let anyLive = h.aliveCount > 0;
+    if (!anyLive) for (let i = 0; i < MAX_PILES; i++) { const p = h.piles[i]; if (p.live || w.tick - p.changed <= 20) { anyLive = true; break; } }
     if (!anyLive) return;
     // 10-byte live bitmask (80 slots)
     for (let byte = 0; byte < 10; byte++) {
       let mask = 0;
-      for (let bit = 0; bit < 8; bit++) if (h.list[byte * 8 + bit].live) mask |= 1 << bit;
+      const base = byte * 8;
+      for (let bit = 0; bit < 8; bit++) if (h.list[base + bit].live) mask |= 1 << bit;
       b.u8(mask);
     }
     const zAt = b.at;
     b.u8(0);
     const farPhase = Math.floor(w.tick / NET.snapshotEvery) % 6;
-    const ax = b.ax, ay = b.ay, az = b.az;
+    const ax = b.ax, ay = b.ay, az = b.az, mx = me.x, mz = me.z;
     for (let i = 0; i < ZOMBIE_SLOTS && b.at < MAX_SNAPSHOT - 26; i++) {
       const z = h.list[i];
       if (!z.live) continue;
-      const d = Math.hypot(z.x - me.x, z.z - me.z);
-      if (d > 158) continue;
-      const near = d <= 48;
+      const rx = z.x - mx, rz = z.z - mz, d2 = rx * rx + rz * rz;
+      if (d2 > 24964) continue; // 158²
+      const near = d2 <= 2304; // 48²
       if (near ? ((i & 1) !== beat && w.tick - z.changed > 4) : ((i % 6) !== farPhase && w.tick - z.changed > 4)) continue;
       const high = z.state === ZState.LEAP || z.state === ZState.CLIMB || z.state === ZState.CLING || z.kind === ZKind.PICKER;
       const maskOff = z.mask !== 0x3f;
@@ -487,7 +491,9 @@ export class ServerHost {
     const count = b.at;
     b.u8(0);
     for (const v of fleet.list) {
-      if (!v.live || Math.hypot(v.s[T.X] - me.x, v.s[T.Z] - me.z) > 500) continue;
+      if (!v.live) continue;
+      const vx = v.s[T.X] - me.x, vz = v.s[T.Z] - me.z;
+      if (vx * vx + vz * vz > 250000) continue; // 500²
       // News of its parts goes out for a while after each change, and now and then in any case.
       writeTruck(b, v, w.tick - v.changed < 8 || (w.tick / NET.snapshotEvery + v.id * 2) % 12 === 0, !!w.workshop?.open.has(v.id));
       b.bytes[count]++;

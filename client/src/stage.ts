@@ -56,6 +56,16 @@ export interface Stage {
   gpuMs(): number;
   /** High is everything; low drops shadows and renders at three quarters of the size. */
   preset(low: boolean): void;
+  /** True when `?webgpu=1` was requested and a WebGPU adapter is available (WebGL2 remains default). */
+  webgpuFlag: boolean;
+}
+
+/** Probe WebGPU availability behind `?webgpu=1`; WebGL2 remains default until verified faster & identical on target GPUs. */
+export async function probeWebGpu(): Promise<boolean> {
+  if (typeof navigator === 'undefined') return false;
+  const gpu = (navigator as unknown as { gpu?: { requestAdapter(): Promise<unknown> } }).gpu;
+  if (!gpu) return false;
+  try { return Boolean(await gpu.requestAdapter()); } catch { return false; }
 }
 
 // Babylon always ships its contact-hardening (PCSS) shadow functions with the shadow code. We never use them, and
@@ -141,10 +151,12 @@ export function createStage(canvas: HTMLCanvasElement): Stage {
   scene.onBeforeRenderObservable.add(() => { air.time = (air.time + Math.min(0.1, engine.getDeltaTime() / 1000)) % 3600; });
   let timer: EngineInstrumentation | null = null;
   if (engine.getCaps().timerQuery) { timer = new EngineInstrumentation(engine); timer.captureGPUFrameTime = true; }
-  return { engine, scene, camera, shadows, flash, ember, solid, bloody, oily, gun, glass: glassMaterial(scene), tile, world, spark, tex,
+  const webgpuFlag = typeof location !== 'undefined' && new URLSearchParams(location.search).get('webgpu') === '1';
+  const TEXEL_STEP = (86 / 2048) * 192; // Exact shadow-map texel multiple (~8.0625 m) prevents shadow-edge swimming.
+  return { engine, scene, camera, shadows, flash, ember, solid, bloody, oily, gun, glass: glassMaterial(scene), tile, world, spark, tex, webgpuFlag,
     follow: (x, z) => {
-      // In steps, so the edges of shadows do not crawl.
-      const nx = Math.round(x / 8) * 8, nz = Math.round(z / 8) * 8;
+      // Snap in exact shadow-texel steps so shadow edges never crawl as the truck moves.
+      const nx = Math.round(x / TEXEL_STEP) * TEXEL_STEP, nz = Math.round(z / TEXEL_STEP) * TEXEL_STEP;
       if (nx === at[0] && nz === at[1]) return;
       at[0] = nx; at[1] = nz;
       sun.position.set(nx - SUN.x * 70, -SUN.y * 70, nz - SUN.z * 70);
