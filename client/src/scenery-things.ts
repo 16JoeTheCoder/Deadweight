@@ -148,7 +148,7 @@ const container: Draw = (p, a, parts, d) => {
 const jersey: Draw = (p, _a, _, d) => {
   const s = p.main, c = mix(GREY, [0.7, 0.67, 0.6], d.f());
   s.ou = d.in(0, 9); s.paint(c, L.concrete, { under: L.stained, blend: d.in(0.35, 0.65) });
-  s.push(0, 0, 0, Math.PI / 2).press([[-0.35, 0], [0.35, 0], [0.35, 0.1], [0.2, 0.36], [0.155, 1.06], [0.13, 1.1], [-0.13, 1.1], [-0.155, 1.06], [-0.2, 0.36], [-0.35, 0.1]], 2.6).pop();
+  s.press([[-0.35, 0], [0.35, 0], [0.35, 0.1], [0.2, 0.36], [0.155, 1.06], [0.13, 1.1], [-0.13, 1.1], [-0.155, 1.06], [-0.2, 0.36], [-0.35, 0.1]], 2.6);
   if (d.chance(0.45)) { s.paint(d.chance(0.5) ? [0.72, 0.55, 0.2] : [0.68, 0.66, 0.6], L.paint, { under: L.concrete, blend: 0.45 }); for (const e of [-1, 1]) for (let i = -2; i <= 2; i++) s.face(...slant(i * 0.52, e)); }
   s.paint(STEEL, L.rusty); for (const x of [-0.7, 0.7]) s.rod([x, 1.08, -0.05], [x, 1.16, 0], 0.012, 4).rod([x, 1.16, 0], [x, 1.08, 0.06], 0.012, 4);
 };
@@ -249,13 +249,14 @@ const pole: Draw = (p, a, _, d) => {
   for (const x of [-0.95, 0.95]) p.poles.push(at(a, x, h - 0.24, 0));
 };
 
-/** How far rock is pushed out at a point: ledges, cracks and swells. Gentle where a hand can reach, bolder above. */
+/** Broken rock: blocks of uneven size, each standing out or back a little, with swells over them. */
+const cellAt = (i: number, j: number, k: number): number => { const h = Math.imul(i, 374761393) ^ Math.imul(j, 668265263) ^ Math.imul(k, 1440662683), q = Math.imul(h ^ (h >>> 13), 1274126177); return ((q ^ (q >>> 16)) >>> 0) / 4294967296; };
+/** How far rock is pushed out at a point. Within a hand's width where one can be touched from the ground, by `bold` times more above. */
 export function crumple(ground: number, bold: number): (x: number, y: number, z: number) => number {
-  const wave = (x: number, y: number, z: number) => Math.sin(x * 1.13 + Math.sin(z * 0.81 + y * 0.6) * 1.7) * Math.cos(z * 1.21 + Math.sin(x * 0.67 - y * 0.4) * 1.5);
   return (x, y, z) => {
-    const t = Math.min(1, Math.max(0, (y - ground - 2.4) / 2.2)), ledge = Math.sin(y * 3.1 + Math.sin(x * 0.4 + z * 0.33) * 1.6), fine = wave(x * 1.9, y * 1.9, z * 1.9);
-    const crack = Math.max(0, Math.abs(Math.sin((x + z) * 0.55 + Math.sin(y * 0.5) * 0.6)) ** 0.3 - 0.4);
-    return (wave(x, y, z) * 0.06 + ledge * 0.05 + fine * 0.035) * (1 + t * bold) + (crack - 0.45) * 0.12 * (1 + t * bold * 1.4);
+    const t = Math.min(1, Math.max(0, (y - ground - 2.3) / 1.8)), wx = x + Math.sin(z * 0.7 + y * 0.5) * 0.5, wz = z + Math.sin(x * 0.8 - y * 0.6) * 0.5, wy = y + Math.sin(x * 0.35 + z * 0.4) * 0.7;
+    const big = cellAt(Math.floor(wx / 2.7), Math.floor(wy / 1.9), Math.floor(wz / 2.7)), fine = cellAt(Math.floor(wx / 1.1), Math.floor(wy / 0.75), Math.floor(wz / 1.1)), swell = Math.sin(x * 0.43 + Math.sin(z * 0.31) * 2) * Math.cos(z * 0.37 + y * 0.2);
+    return (big - 0.5) * (0.14 + t * bold * 0.6) + (fine - 0.5) * (0.1 + t * bold * 0.16) + swell * (0.03 + t * bold * 0.3) - t * bold * 0.1;
   };
 }
 export const stone = (act: 1 | 2): RGB => (act === 1 ? [0.67, 0.5, 0.35] : [0.47, 0.43, 0.38]);
@@ -264,8 +265,8 @@ export function scree(s: Shape, x: number, y: number, z: number, r: number, n: n
   for (let i = 0; i < n; i++) { const a = d.f() * 6.28, k = r * d.in(0.75, 1.25), w = d.in(0.06, big) * d.in(0.5, 1); s.paint(dim(c, d.in(0.75, 1.12)), layer, { kind: Kind.plain }).push(x + Math.sin(a) * k, y - w * 0.22, z + Math.cos(a) * k, d.f() * 6, d.in(-0.3, 0.3)).lump(0, 0, 0, w * 1.5, w * 0.9, w * 1.2, w * 0.8, w * 0.35, () => 0).pop(); }
 }
 const boulder: Draw = (p, a, parts, d) => {
-  const s = p.main, w = a.w, c = dim(stone(p.act), d.in(0.88, 1.08)), k = crumple(a.y - 9, 0.35); void parts;
-  s.paint(c, p.act === 1 ? L.cliff : L.rock, { kind: Kind.rock, under: L.rock, blend: 0.5, span: 3.6 }).lump(0, -0.05, 0, w + 0.06, w * 0.78 + 0.05, w * 0.85 + 0.06, w / 6, w * 0.3, (x, y, z) => k(x * 1.7, y * 1.7, z * 1.7) * 0.8 + 0.04);
+  const s = p.main, w = a.w, c = dim(stone(p.act), d.in(0.88, 1.08)), k = crumple(99, 0); void parts;
+  s.paint(c, L.rock, { kind: Kind.plain, under: L.cliff, blend: p.act === 1 ? 0.42 : 0.1, span: 3.4 }).lump(0, -0.05, 0, w + 0.06, w * 0.78 + 0.05, w * 0.85 + 0.06, w / 7, w * 0.24, (x, y, z) => k(x * 1.6, y * 1.6, z * 1.6) * 0.95 + 0.04, false, 0.6);
   // A second stone leaning in breaks the outline.
   s.push(w * 0.32 * (d.chance(0.5) ? 1 : -1), -0.06, w * 0.24, d.in(0, 3), 0.12).lump(0, 0, 0, w * 0.6, w * d.in(0.3, 0.52), w * 0.55, w / 6, w * 0.17, (x, y, z) => k(x * 2, y * 2, z * 2) * 0.6).pop();
   scree(p.small, 0, 0, 0, w * 0.72, 7, c, d);

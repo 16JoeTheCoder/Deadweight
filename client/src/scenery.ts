@@ -9,7 +9,7 @@ import type { Scene } from '@babylonjs/core/scene';
 import type { Brush } from '@shared/collide';
 import type { Art, Tagged } from '@shared/gen/kit';
 import { bakeAir, type Lamp } from './scenery-air';
-import { blind, cliff, drawBrush, drawOpening, dress, jagged, razor, skinFor, skinOf, washing, Where } from './scenery-houses';
+import { blind, cliff, drawBrush, drawOpening, dress, jagged, razor, talus, skinFor, skinOf, washing, Where } from './scenery-houses';
 import { drift, horizon, landmark, Map2, rows, scrub, sign, soil, tale, TALE_COUNT } from './scenery-land';
 import { air, Kind, L } from './scenery-material';
 import { Dice, seedOf, Shape, type P3 } from './scenery-shape';
@@ -63,7 +63,8 @@ export function build(scene: Scene, input: readonly Brush[], mats: { world: Stan
     if (kind === 'road' && b.min[1] > -0.1 && b.max[1] < 0.3) continue;
     if (kind === 'far') { fars.push(b); continue; }
     const rocky = b.mat === (act === 1 ? 'mud' : 'rubble'), thick = Math.min(b.hx, b.hz) > 0.45;
-    if ((kind === 'rock' || kind === 'edge' || (made && !a && b.y < 0)) && rocky && thick) { cliff(s, b, act, kind === 'edge' ? 1.15 : 0.95); continue; }
+    if ((kind === 'rock' || kind === 'edge' || (made && !a && b.y < 0)) && rocky && thick) { cliff(s, b, act, kind === 'edge' ? 1.05 : 0.8); if (b.min[1] > 2 && b.axes[4] > 0.99) talus(p.small, b, act, d); continue; }
+    if (kind === 'bank' && b.mat !== 'concrete') { cliff(s, b, act, 0.7); continue; }
     if (kind === 'edge' && b.mat === 'dark') { razor(p.small, b); continue; }
     if (kind === 'garden' && b.max[1] < 0.1) continue;
     drawBrush(s, b, skinFor(b, act), w);

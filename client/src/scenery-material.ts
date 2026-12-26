@@ -23,7 +23,7 @@ export const Kind = { wall: 0, ground: 1, leaf: 2, glow: 3, glass: 4, rock: 5, g
 type V3 = [number, number, number];
 /** Everything the air is made of at a moment: written by the stage, read by every material here. */
 export const air = {
-  haze: [0.86, 0.72, 0.54] as V3, zenith: [0.36, 0.53, 0.74] as V3, glow: [0.5, 0.4, 0.25] as V3, sun: [0.62, 0.5, -0.6] as V3, dust: [0.8, 0.66, 0.47] as V3, road: [0.33, 0.32, 0.31] as V3,
+  haze: [0.86, 0.72, 0.54] as V3, zenith: [0.36, 0.53, 0.74] as V3, glow: [0.5, 0.4, 0.25] as V3, sun: [0.62, 0.5, -0.6] as V3, dust: [0.8, 0.66, 0.47] as V3, road: [0.375, 0.345, 0.305] as V3,
   lamp: [0, 0, 0] as V3, cool: [0, 0, 0] as V3, density: 0.005, clouds: 0.5, night: 0, shade: 1, time: 0, wind: 1,
   /** Corner and one over the size of the box the light in the air is known for, and of the map of roads and stains. */
   at: [0, 0, 0] as V3, size: [1, 1, 1] as V3, map: [0, 0, 1] as V3,
@@ -55,7 +55,9 @@ vec3 P=vPositionW,N0=normalW,tint=vColor.rgb;
 vec3 px=dFdx(P),py=dFdy(P),r1=cross(py,N0),r2=cross(N0,px);float det=dot(px,r1);float inv=sign(det)/max(abs(det),1e-12);
 #define GRAD(s) ((dFdx(s)*r1+dFdy(s)*r2)*inv)
 vec3 U=GRAD(vTuv.x),V=GRAD(vTuv.y);U/=max(length(U),1e-6);V/=max(length(V),1e-6);
-vec4 n1=texture(noiseMap,(P.xz+P.y*vec2(.73,.41))*.041),n2=texture(noiseMap,(P.xz+P.y*vec2(.61,-.83))*.29);
+// Turned off the grid of the town, or straight edges in the noise would line up with its walls.
+vec2 W1=mat2(.857,.515,-.515,.857)*(P.xz+P.y*vec2(.73,.41)),W2=mat2(.622,-.783,.783,.622)*(P.xz+P.y*vec2(.61,-.83));
+vec4 n1=texture(noiseMap,W1*.041),n2=texture(noiseMap,W2*.29);
 vec3 col=tint;vec3 nm=vec3(0.,0.,.62);vec3 glowing=vec3(0.);float cut=1.;
 if(kind==1){
   vec4 s=texture(splatMap,(P.xz-uMap.xy)*uMap.z);
@@ -64,7 +66,7 @@ if(kind==1){
   road*=1.-smoothstep(.55,.7,n1.a*.7+n2.r*.3+(1.-s.r)*.2)*.85*uMap.w;
   vec2 g=vTuv;
   vec3 a=texture(surfMap,vec3(g,la)).rgb*2.318,b=texture(surfMap,vec3(g*1.5,lb)).rgb*2.318;
-  a=mix(a,texture(surfMap,vec3(g.yx*.27+.37,la)).rgb*2.318,.45);
+  a=mix(vec3(1.),mix(a,texture(surfMap,vec3(g.yx*.27+.37,la)).rgb*2.318,.45),.72);
   vec3 na=texture(bumpMap,vec3(g,la)).rgb,nb=texture(bumpMap,vec3(g*1.5,lb)).rgb;
   float dry=smoothstep(.3,.7,n1.r);
   col=mix(tint*a*mix(.93,1.07,n1.g),tint*vec3(.84,.8,.76)*b,wb);
@@ -82,7 +84,7 @@ else if(kind==3){float dim=vSurf.w>.5?.12:.6;col=tint*dim;glowing=tint*mix(.04,v
 else if(kind==4){float f=pow(1.-max(dot(viewDirectionW,normalW),0.),3.);vec3 r=reflect(-viewDirectionW,normalize(normalW+vec3(n1.r-.5,n2.r-.5,n1.g-.5)*.12));
   glowing=skyAt(vec3(r.x,abs(r.y),r.z))*(.12+.6*f)*mix(.35,1.,airHere.g);col=mix(tint,uDust*.5,smoothstep(.45,.8,n2.b)*.4);shine=vec3(.7);gloss=90.;}
 else{
-  vec3 ca=texture(surfMap,vec3(vTuv,la)).rgb*2.318;
+  vec3 ca=mix(vec3(1.),texture(surfMap,vec3(vTuv,la)).rgb*2.318,BITE[int(la)]);
   vec3 na=texture(bumpMap,vec3(vTuv,la)).rgb;nm=na;
   col=tint*ca*mix(.9,1.1,n1.b);
   float upright=1.-abs(N0.y);
@@ -113,7 +115,7 @@ else{
 }
 #ifndef SCENERYSLIM
 vec2 t=(nm.xy-.5)*2.;
-if(kind<3||kind==5||kind==6||kind==8){float flat1=clamp(1.3-length(vEyePosition.xyz-P)*.011,.25,1.);if(kind!=7)normalW=normalize(normalW+(U*t.x-V*t.y)*(kind==6?.45:1.05)*flat1);}
+if(kind<3||kind==5||kind==6||kind==8){float flat1=clamp(1.3-length(vEyePosition.xyz-P)*.011,.25,1.);if(kind!=7)normalW=normalize(normalW+(U*t.x-V*t.y)*(kind==6?.45:kind==1?.72:1.05)*flat1);}
 #endif
 if(kind==2&&dot(normalW,viewDirectionW)<0.)normalW=-normalW;
 baseColor.rgb=col*cut;
@@ -181,12 +183,13 @@ c+=uGlow.rgb*(smoothstep(.99955,.9998,s)*2.2+pow(s,900.)*.8);c+=(fract(sin(dot(g
       CUSTOM_FRAGMENT_BEFORE_FRAGCOLOR: `int k=int(vSurf.x*255.+.5);float r=length(vTuv),night=uZenith.w;
 if(k==1){float g=max(0.,1.-r);color=vec4(vColor.rgb*(g*g*.55+pow(g,8.)*.9)*night,0.);}
 else if(k==2){float n=texture(noiseMap,vec2(vTuv.x*.16+vSurf.z,vTuv.y*.14-uTime.x*.55)).b;float f=smoothstep(.0,.5,(1.-abs(vTuv.x)*(1.3+vTuv.y))*(1.-max(vTuv.y,0.))*(1.+vTuv.y*.9)+n-.85);color=vec4(mix(vec3(1.,.32,.06),vec3(1.,.82,.4),f)*f*mix(.75,1.,night),f*.2);}
-else if(k==3||k==6){float n=texture(noiseMap,vTuv*.13+vSurf.zw).b;float a=smoothstep(1.,.2,r+(n-.5)*.9)*vFade*vColor.a;vec3 c=mix(vColor.rgb,uHaze.rgb*.8,k==6?.55:.35)*mix(.22,1.,1.-night);if(k==6)a*=smoothstep(1.1,.2,r);color=vec4(c*a,a);}
+else if(k==3||k==6){float n=texture(noiseMap,vTuv*.13+vSurf.zw).b;float a=smoothstep(1.,.2,r+(n-.5)*.9)*vFade*vColor.a;vec3 c=mix(vColor.rgb,uHaze.rgb*.8,k==6?.3:.35)*mix(.22,1.,1.-night);if(k==6)a*=smoothstep(1.1,.2,r);color=vec4(c*a,a);}
 else if(k==4){float a=smoothstep(1.,.1,r)*vFade*.5;color=vec4(uDust*a*mix(.25,1.,1.-night),a*.6);}
 else{float n=texture(noiseMap,vTuv*vec2(.22,.1)+vSurf.zw-uTime.x*.02).b;float a=smoothstep(1.,.1,r+(n-.5)*.8)*vFade*.16;color=vec4(uHaze.rgb*a,a);}`,
     };
     return {
       CUSTOM_FRAGMENT_DEFINITIONS: `${DECLARE}uniform highp sampler2DArray surfMap;uniform highp sampler2DArray bumpMap;uniform sampler2D noiseMap;uniform sampler2D splatMap;varying vec4 vSurf;varying vec4 vEdge;varying vec2 vTuv;
+const float BITE[18]=float[18](.8,.42,.75,.9,.8,.75,.75,.9,.85,.9,.8,1.,.85,.9,.9,.85,.9,.7);
 const vec3 NATURE[18]=vec3[18](${NATURE.map((c) => `vec3(${c.map((v) => (v / 255).toFixed(3)).join()})`).join()});${AIR}${SKY}`,
       CUSTOM_FRAGMENT_UPDATE_DIFFUSE: `float gloss=10.;vec3 shine=vec3(0.);${SAMPLE_AIR}${WORLD}`,
       '!float glossiness=vSpecularColor\\.a;': 'float glossiness=gloss;', '!vec3 specularColor=vSpecularColor\\.rgb;': 'vec3 specularColor=shine;',

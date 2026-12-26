@@ -169,9 +169,9 @@ export function createStage(canvas: HTMLCanvasElement): Stage {
 type RGB = [number, number, number];
 /** The light and the air of a time of day. Night stays readable: moonlight, not blackness. */
 const MOODS: Record<Time, { sky: number; up: RGB; down: RGB; sun: number; light: RGB; haze: RGB; zenith: RGB; glow: RGB; dust: RGB; night: number; fog: number; exposure: number; contrast: number }> = {
-  day: { sky: 0.92, up: [0.62, 0.7, 0.86], down: [0.5, 0.4, 0.3], sun: 1.75, light: [1, 0.86, 0.66], haze: [0.82, 0.75, 0.64], zenith: [0.25, 0.43, 0.68], glow: [0.6, 0.45, 0.26], dust: [0.78, 0.64, 0.46], night: 0, fog: 0.0019, exposure: 1.02, contrast: 1.2 },
-  dusk: { sky: 0.72, up: [0.6, 0.54, 0.74], down: [0.46, 0.34, 0.32], sun: 1.5, light: [1, 0.55, 0.28], haze: [0.86, 0.55, 0.4], zenith: [0.25, 0.27, 0.46], glow: [0.75, 0.36, 0.12], dust: [0.72, 0.55, 0.42], night: 0.7, fog: 0.0026, exposure: 1, contrast: 1.22 },
-  night: { sky: 0.62, up: [0.34, 0.46, 0.76], down: [0.2, 0.22, 0.32], sun: 0.62, light: [0.55, 0.7, 1], haze: [0.115, 0.155, 0.235], zenith: [0.025, 0.045, 0.1], glow: [0.1, 0.14, 0.22], dust: [0.6, 0.56, 0.5], night: 1, fog: 0.0032, exposure: 1.12, contrast: 1.14 },
+  day: { sky: 1.12, up: [0.66, 0.7, 0.8], down: [0.56, 0.46, 0.35], sun: 1.75, light: [1, 0.86, 0.66], haze: [0.82, 0.75, 0.64], zenith: [0.25, 0.43, 0.68], glow: [0.6, 0.45, 0.26], dust: [0.78, 0.64, 0.46], night: 0, fog: 0.0019, exposure: 1.02, contrast: 1.1 },
+  dusk: { sky: 0.9, up: [0.62, 0.55, 0.7], down: [0.46, 0.34, 0.32], sun: 1.5, light: [1, 0.55, 0.28], haze: [0.86, 0.55, 0.4], zenith: [0.25, 0.27, 0.46], glow: [0.75, 0.36, 0.12], dust: [0.72, 0.55, 0.42], night: 0.7, fog: 0.0026, exposure: 1.02, contrast: 1.12 },
+  night: { sky: 1.02, up: [0.4, 0.5, 0.72], down: [0.27, 0.29, 0.36], sun: 0.95, light: [0.58, 0.72, 1], haze: [0.15, 0.2, 0.29], zenith: [0.035, 0.06, 0.125], glow: [0.1, 0.14, 0.22], dust: [0.6, 0.56, 0.5], night: 1, fog: 0.0032, exposure: 1.12, contrast: 1.14 },
 };
 const AIR: Record<Weather, { sun: number; tint: RGB; fog: number; veil: number; clouds: number; wind: number; contrast: number }> = {
   clear: { sun: 1, tint: [1, 1, 1], fog: 0, veil: 0, clouds: 0.55, wind: 0.8, contrast: 1 },
@@ -187,7 +187,7 @@ function buildStars(scene: Scene): Mesh {
   for (let i = 0; i < 420; i++) {
     const az = i * 2.39996, y = 0.12 + 0.88 * (Math.abs(Math.sin(i * 78.233) * 43758.5) % 1), r = Math.sqrt(1 - y * y), at = P.length / 3, b = Math.abs(Math.sin(i * 12.99) * 917) % 1, s = 0.16 + 0.34 * b * b, k = 0.45 + 0.55 * b;
     const n = [Math.sin(az) * r, y, Math.cos(az) * r], a = [Math.cos(az), 0, -Math.sin(az)], u = [n[1] * a[2], n[2] * a[0] - n[0] * a[2], -n[1] * a[0]];
-    for (const [p, q] of [[-1, 0], [0, 1], [1, 0], [0, -1]]) { for (let c = 0; c < 3; c++) P.push(n[c] * 190 + (a[c] * p + u[c] * q) * s); C.push(k, k, Math.min(1, k * 1.12), 1); }
+    for (const [p, q] of [[-1, 0], [0, 1], [1, 0], [0, -1]]) { for (let c = 0; c < 3; c++) P.push((n[c] * 190 + (a[c] * p + u[c] * q) * s) * 7); C.push(k, k, Math.min(1, k * 1.12), 1); }
     I.push(at, at + 1, at + 2, at, at + 2, at + 3);
   }
   const mesh = toMesh('stars', scene, P, null, C, I), m = new StandardMaterial('stars', scene);
@@ -196,8 +196,9 @@ function buildStars(scene: Scene): Mesh {
   return mesh;
 }
 
+/** Wider than the furthest hills: it is drawn in no set order and must lose to them by depth. */
 function buildSky(scene: Scene, tex: Textures): Mesh {
-  const dome = CreateSphere('sky', { diameter: 400, segments: 6 }, scene);
+  const dome = CreateSphere('sky', { diameter: 3000, segments: 6 }, scene);
   dome.material = skyMaterial(scene, tex);
   dome.infiniteDistance = true; dome.applyFog = false; dome.isPickable = false; dome.alwaysSelectAsActiveMesh = true;
   return dome;

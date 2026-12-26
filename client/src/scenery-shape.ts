@@ -188,9 +188,9 @@ export class Shape {
   }
   /**
    * A lump: a box standing on y with its corners rounded and its faces pushed about by `push`, which gets a point of the world and says how far out it goes.
-   * One skin without seams, so the light runs over it.
+   * One skin without seams, so the light runs over it; `facet` turns it towards flat, broken planes.
    */
-  lump(x: number, y: number, z: number, w: number, h: number, d: number, cell: number, round: number, push: (x: number, y: number, z: number) => number, bottom = false): this {
+  lump(x: number, y: number, z: number, w: number, h: number, d: number, cell: number, round: number, push: (x: number, y: number, z: number) => number, bottom = false, facet = 0): this {
     const half = [w / 2, h / 2, d / 2], n = half.map((e) => Math.max(1, Math.min(28, Math.round((e * 2) / cell)))), cy = y + h / 2, ids = new Map<number, number>(), pos: number[] = [];
     const nv = 2 * ((n[0] + 1) * (n[1] + 1) + (n[1] + 1) * (n[2] + 1) + (n[0] + 1) * (n[2] + 1)), acc = new Float32Array(nv * 3);
     // Corners are shared through their place on the grid; each face still needs its own pattern, so a corner is kept once per side it is seen from.
@@ -224,6 +224,15 @@ export class Shape {
       o = a === 0 ? this.v(px, py, pz, acc[t * 3] / l, acc[t * 3 + 1] / l, acc[t * 3 + 2] / l, g[2], -g[1]) : a === 1 ? this.v(px, py, pz, acc[t * 3] / l, acc[t * 3 + 1] / l, acc[t * 3 + 2] / l, g[0], g[2]) : this.v(px, py, pz, acc[t * 3] / l, acc[t * 3 + 1] / l, acc[t * 3 + 2] / l, g[0], -g[1]);
       made.set(key, o); return o;
     };
+    if (facet) {
+      for (const [p, q, r, s, a] of faces) {
+        const e = [pos[r * 3] - pos[p * 3], pos[r * 3 + 1] - pos[p * 3 + 1], pos[r * 3 + 2] - pos[p * 3 + 2]], f = [pos[s * 3] - pos[q * 3], pos[s * 3 + 1] - pos[q * 3 + 1], pos[s * 3 + 2] - pos[q * 3 + 2]];
+        let nx = e[1] * f[2] - e[2] * f[1], ny = e[2] * f[0] - e[0] * f[2], nz = e[0] * f[1] - e[1] * f[0]; const l = Math.hypot(nx, ny, nz) || 1; nx /= l; ny /= l; nz /= l;
+        const o = [p, q, r, s].map((t) => { const m = Math.hypot(acc[t * 3], acc[t * 3 + 1], acc[t * 3 + 2]) || 1, x = pos[t * 3], y = pos[t * 3 + 1], z = pos[t * 3 + 2], g = this.world(x, y, z), k = 1 - facet; return this.v(x, y, z, nx * facet + (acc[t * 3] / m) * k, ny * facet + (acc[t * 3 + 1] / m) * k, nz * facet + (acc[t * 3 + 2] / m) * k, a === 0 ? g[2] : g[0], a === 1 ? g[2] : -g[1]); });
+        this.quadI(o[0], o[1], o[2], o[3]);
+      }
+      return this;
+    }
     for (const [p, q, r, s, a] of faces) this.quadI(corner(p, a), corner(q, a), corner(r, a), corner(s, a));
     return this;
   }

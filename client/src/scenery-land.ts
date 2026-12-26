@@ -146,8 +146,8 @@ export function horizon(s: Shape, sparks: Spark[], act: 1 | 2, place: string, cx
       if (last) for (let j = 0; j < 3; j++) s.quadI(last[j], rows[j], rows[j + 1], last[j + 1], true); last = rows;
     }
   };
-  if (wild) { ridge(900, 20, 95, [0.42, 0.36, 0.36], 0.84, 0); ridge(640, 8, 62, [0.5, 0.36, 0.27], 0.68, 1); ridge(400, 1, place === 'wadi' ? 44 : 22, [0.6, 0.44, 0.31], 0.44, place === 'wadi' ? 1 : 0); }
-  else { ridge(900, 14, 60, [0.34, 0.36, 0.38], 0.86, 0); ridge(520, 2, 16, [0.34, 0.33, 0.29], 0.64, 0); }
+  if (wild) { ridge(900, 30, 215, [0.4, 0.36, 0.38], 0.82, 0); ridge(640, 8, 118, [0.5, 0.36, 0.27], 0.66, 1); ridge(400, 1, place === 'wadi' ? 62 : 34, [0.6, 0.44, 0.31], 0.44, place === 'wadi' ? 1 : 0); }
+  else { ridge(900, 20, 130, [0.34, 0.36, 0.38], 0.84, 0); ridge(520, 2, 16, [0.34, 0.33, 0.29], 0.64, 0); }
   const slab = (x: number, z: number, w: number, h: number, l: number, share: number, c: RGB, windows: number) => {
     const yaw = Math.atan2(cx - x, cz - z); s.push(x, -1, z, yaw);
     const wall = (a: P3, b: P3, k: number) => { s.paint(dim(c, k), L.rock, { kind: Kind.far }); const v = (p: P3, y: number) => s.v(p[0], y, p[2], 0, 0, 1, 0, 0, share); s.quadI(v(a, 0), v(b, 0), v(b, h), v(a, h), true); };
@@ -157,14 +157,14 @@ export function horizon(s: Shape, sparks: Spark[], act: 1 | 2, place: string, cx
     s.pop();
   };
   const town = wild ? 42 : 150, arc = wild ? 0.7 : 6.283, from = d.f() * 6.28;
-  for (let i = 0; i < town; i++) { const a = from + d.f() * arc, R = d.in(wild ? 230 : 205, wild ? 400 : 470), k = (R - 200) / 270, w = d.in(9, 24); slab(cx + Math.sin(a) * R, cz + Math.cos(a) * R, w, wild ? d.in(4, 11) : d.pick([7, 10.5, 14, 17.5, 21, 31]) * d.in(0.85, 1.1), d.in(8, 16), 0.3 + 0.32 * Math.max(0, k), wild ? dim([0.68, 0.54, 0.39], d.in(0.8, 1.1)) : mix(dim([0.5, 0.47, 0.43], d.in(0.75, 1.15)), [0.46, 0.33, 0.27], d.f() * 0.6), d.chance(0.35) ? d.int(1, 3) : 0); }
+  for (let i = 0; i < town; i++) { const a = from + d.f() * arc, R = d.in(wild ? 230 : 205, wild ? 400 : 470), k = (R - 200) / 270, w = d.in(9, 24); slab(cx + Math.sin(a) * R, cz + Math.cos(a) * R, w, wild ? d.in(4, 11) : d.pick([7, 10.5, 14, 17.5, 21, 31, 42]) * d.in(0.85, 1.1), d.in(8, 16), 0.3 + 0.32 * Math.max(0, k), wild ? dim([0.68, 0.54, 0.39], d.in(0.8, 1.1)) : mix(dim([0.5, 0.47, 0.43], d.in(0.75, 1.15)), [0.46, 0.33, 0.27], d.f() * 0.6), d.chance(0.35) ? d.int(1, 3) : 0); }
   // Pylons walk off towards the hills.
   for (const side of [0, 1]) {
     const a = from + 2.2 + side * 2.4, ux = Math.sin(a), uz = Math.cos(a), px = Math.sin(a + 1.2), pz = Math.cos(a + 1.2); let prev: P3[] | null = null;
     for (let i = -2; i < 6; i++) { const x = cx + ux * 235 + px * i * 85, z = cz + uz * 235 + pz * i * 85, share = Math.min(0.8, 0.3 + Math.hypot(x - cx, z - cz) / 1100); far([0.3, 0.28, 0.27], share); const e = (y: number, o: number): P3 => [x + ux * o, y, z + uz * o], v = (q: P3) => q, bar = (p: P3, q: P3, r: number) => { const n = s.count; s.rod(v(p), v(q), r, 3); s.share(n, share); }; bar(e(0, -3), e(24, -0.6), 0.16); bar(e(0, 3), e(24, 0.6), 0.16); bar(e(24, -0.6), e(31, 0), 0.13); bar(e(24, 0.6), e(31, 0), 0.13); for (let y = 4; y < 24; y += 5) { const o = 3 - (y / 24) * 2.4, u = 3 - ((y + 5) / 24) * 2.4; bar(e(y, -o), e(y + 5, u), 0.08); bar(e(y, o), e(y + 5, -u), 0.08); } for (const y of [21, 26]) bar(e(y, -5.4), e(y, 5.4), 0.11); const tips = [e(21, -5.2), e(21, 5.2), e(26, -5.2), e(26, 5.2)]; if (prev) tips.forEach((t, j) => { const n = s.count; s.cable(prev![j], t, 5, 0.05, 6); s.share(n, share); }); prev = tips; }
   }
   // Something burns out there.
-  for (let i = 0; i < (wild ? 2 : 4); i++) { const a = from + 1 + i * d.in(1.2, 2), R = d.in(260, 420), x = cx + Math.sin(a) * R, z = cz + Math.cos(a) * R; let r = 5, y = 4, ox = 0; for (let j = 0; j < 11; j++) { sparks.push({ x: x + ox, y, z: z + ox * 0.4, size: r, kind: 'plume', c: [0.13 + j * 0.02, 0.125 + j * 0.019, 0.12 + j * 0.018], a: 0.62 - j * 0.045 }); y += r * 0.95; ox += r * 0.42 + j * 0.8; r *= 1.17; } }
+  for (let i = 0; i < (wild ? 2 : 4); i++) { const a = from + 1 + i * d.in(1.2, 2), R = d.in(260, 420), x = cx + Math.sin(a) * R, z = cz + Math.cos(a) * R; let r = 5, y = 4, ox = 0; for (let j = 0; j < 20; j++) { sparks.push({ x: x + ox, y, z: z + ox * 0.4, size: r * 1.25, kind: 'plume', c: [0.1 + j * 0.008, 0.1 + j * 0.008, 0.1 + j * 0.008], a: 0.55 - j * 0.025 }); y += r * 0.6; ox += r * 0.2 + j * 0.5; r *= 1.1; } }
   // The land between, with a hole where the level lies.
   soil(s, act); s.ou = s.ov = 0;
   const rings = [148, 260, 420, 700, 1250], N = 40, ids = rings.map((R, j) => Array.from({ length: N + 1 }, (_v, i) => { const a = (i / N) * Math.PI * 2, q = j ? 1 : 1 / Math.max(Math.abs(Math.sin(a)), Math.abs(Math.cos(a))), x = Math.sin(a) * R * q, z = Math.cos(a) * R * q; return s.v(x, j ? -0.3 - j * 0.4 : -0.05, z, 0, 1, 0, x, z); }));

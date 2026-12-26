@@ -58,7 +58,7 @@ export function skinFor(b: Tagged, act: 1 | 2): Skin {
   switch (b.mat) {
     case 'mud': return { c: dim([0.7, 0.55, 0.4], k), layer: L.mud, under: L.bricky, blend: 0.36 };
     case 'plaster': return b.tint > 0.4 ? { c: [0.55, 0.95, 0.8], layer: L.concrete, under: 0, blend: 0, kind: Kind.glow } : { c: dim([0.8, 0.72, 0.58], k), layer: L.plaster, under: L.bricky, blend: 0.4 };
-    case 'concrete': return a?.kind === 'house' && b.hy < 0.2 ? { c: act === 1 ? [0.6, 0.5, 0.38] : [0.47, 0.44, 0.4], layer: act === 1 ? L.mud : L.concrete, under: L.dirt, blend: 0.4 } : { c: mix(dim([0.68, 0.63, 0.55], k), act === 1 ? [0.7, 0.58, 0.43] : [0.58, 0.57, 0.55], 0.3), layer: L.concrete, under: L.stained, blend: 0.5 };
+    case 'concrete': return a?.kind === 'house' && b.hy < 0.2 ? { c: act === 1 ? [0.6, 0.5, 0.38] : [0.47, 0.44, 0.4], layer: act === 1 ? L.mud : L.concrete, under: L.dirt, blend: 0.4 } : { c: mix(dim([0.68, 0.63, 0.55], k), act === 1 ? [0.7, 0.58, 0.43] : [0.58, 0.57, 0.55], 0.3), layer: b.hy < 0.3 && b.hx * b.hz > 1 ? L.stained : L.concrete, under: b.hy < 0.3 ? L.cracked : L.stained, blend: 0.42 };
     case 'wood': return { c: dim([0.52, 0.39, 0.27], k), layer: L.planks, under: L.dirt, blend: 0.22 };
     case 'metal': return Math.min(b.hx, b.hz) > 0.6 || (b.hy < 0.13 && Math.max(b.hx, b.hz) > 1.5) ? { c: dim([0.5, 0.48, 0.44], k), layer: L.sheet, under: L.rusty, blend: 0.4, kind: Kind.gloss } : { c: dim([0.46, 0.44, 0.4], k), layer: L.concrete, under: L.rusty, blend: 0.45, kind: Kind.gloss };
     case 'canvas': return { c: dim([0.56, 0.5, 0.36], k), layer: L.cloth, under: L.stained, blend: 0.3 };
@@ -254,19 +254,37 @@ export function dress(p: Place, a: Art, w: Where, act: 1 | 2, hooks: P3[]): void
 
 /** Broken tops and iron rods on walls that shells have opened. */
 export function jagged(p: Place, b: Tagged, k: Skin, d: Dice): void {
-  const s = p.main, along = b.hx > b.hz, l = Math.max(b.hx, b.hz), t = Math.min(b.hx, b.hz), y = b.max[1], low = y - b.min[1] < 2;
-  s.paint(dim(k.c, 0.9), k.under === L.stained ? L.brick : k.under, { under: L.dirt, blend: 0.3 });
-  for (let x = -l; x < l - 0.12;) { const w = Math.min(l - x, d.in(0.18, 0.65)), h = low ? d.in(0, 0.09) : d.in(0, 0.5) * (d.chance(0.3) ? 0.2 : 1); if (h > 0.02) { const c = x + w / 2; s.box(b.x + (along ? c : 0), y, b.z + (along ? 0 : c), along ? w : t * 1.96, h, along ? t * 1.96 : w, 8); } x += w; }
-  if (!low) { s.paint(RUST, L.rusty); for (let i = d.int(1, 3); i > 0; i--) { const x = d.in(-l, l) * 0.9, g: P3 = [b.x + (along ? x : 0), y - 0.1, b.z + (along ? 0 : x)], e: P3 = [g[0] + d.in(-0.15, 0.15), y + d.in(0.5, 0.9), g[2] + d.in(-0.15, 0.15)]; s.rod(g, e, 0.011, 4).rod(e, [e[0] + d.in(-0.3, 0.3), e[1] + d.in(-0.1, 0.25), e[2] + d.in(-0.3, 0.3)], 0.011, 4); } }
+  const s = p.main, along = b.hx > b.hz, l = Math.max(b.hx, b.hz), t = Math.min(b.hx, b.hz), y = b.max[1], low = y - b.min[1] < 2, most = low ? 0.08 : 0.75;
+  // One ragged line from end to end: high shoulders, sudden drops, never even.
+  const line: [number, number][] = [[-l, low ? 0.02 : d.in(0, 0.5)]]; let h = line[0][1];
+  for (let x = -l; x < l - 0.15;) { x = Math.min(l, x + d.in(0.12, 0.42)); h = d.chance(0.22) ? d.in(0, most) : Math.max(0.01, Math.min(most, h + d.in(-0.16, 0.14) * (low ? 0.3 : 1))); line.push([x, h]); }
+  s.push(b.x, y - 0.01, b.z, along ? 0 : -Math.PI / 2).paint(dim(k.c, 0.92), k.layer, { under: k.under, blend: Math.min(0.7, k.blend + 0.25) });
+  for (let i = 1; i < line.length; i++) {
+    const [x0, h0] = line[i - 1], [x1, h1] = line[i]; s.ou = b.x + b.z; s.ov = -y;
+    s.face([x0, 0, t], [x1, 0, t], [x1, h1, t], [x0, h0, t]); s.face([x1, 0, -t], [x0, 0, -t], [x0, h0, -t], [x1, h1, -t]);
+  }
+  s.paint(dim(k.c, 0.8), k.under === L.stained ? L.debris : k.under, { under: L.dirt, blend: 0.4 }); for (let i = 1; i < line.length; i++) s.face([line[i - 1][0], line[i - 1][1], t], [line[i][0], line[i][1], t], [line[i][0], line[i][1], -t], [line[i - 1][0], line[i - 1][1], -t]);
+  const e = line[line.length - 1]; s.face([l, 0, t], [l, 0, -t], [l, e[1], -t], [l, e[1], t]); s.face([-l, 0, -t], [-l, 0, t], [-l, line[0][1], t], [-l, line[0][1], -t]);
+  s.pop();
+  if (!low) { s.paint(RUST, L.rusty); for (let i = d.int(0, 3); i > 0; i--) { const x = d.in(-l, l) * 0.9, g: P3 = [b.x + (along ? x : 0), y - 0.1, b.z + (along ? 0 : x)], q: P3 = [g[0] + d.in(-0.15, 0.15), y + d.in(0.5, 0.9), g[2] + d.in(-0.15, 0.15)]; s.rod(g, q, 0.011, 4).rod(q, [q[0] + d.in(-0.3, 0.3), q[1] + d.in(-0.1, 0.25), q[2] + d.in(-0.3, 0.3)], 0.011, 4); } }
 }
 
 /** Rock faces: one skin per box, overlapping its neighbours a little so that no joint shows. */
 export function cliff(s: Shape, b: Tagged, act: 1 | 2, cell = 1): void {
-  const c = dim(stone(act), 1 + b.tint * 0.4), big = b.hx * b.hz > 9, far = b.art?.kind !== 'rock', k = crumple(b.min[1] < 0.5 ? 0 : -9, far ? 1.6 : 0.5), over = big ? 0.35 : 0.1;
-  s.paint(c, act === 1 ? L.cliff : L.rock, { kind: Kind.rock, under: L.rock, blend: 0.44 }).pushAxes(b.x, b.y, b.z, b.axes);
-  const flat = b.axes[4] > 0.99, top = b.max[1];
-  s.lump(0, -b.hy - 0.06, 0, b.hx * 2 + (b.hx > b.hz ? over : 0.06), b.hy * 2 + 0.08, b.hz * 2 + (b.hz >= b.hx ? over : 0.06), big ? cell : 0.55, big ? 0.55 : Math.min(b.hx, b.hz) * 0.5, (x, y, z) => k(x, y, z) * (flat && !far && y > top - 0.12 ? 0.25 : 1), b.min[1] > 0.3);
+  const kind = b.art?.kind, c = dim(stone(act), 1 + b.tint * 0.4), big = b.hx * b.hz > 9, far = kind !== 'rock' && kind !== 'bank', k = crumple(b.min[1] < 0.5 ? 0 : -9, kind === 'bank' ? 0 : far ? 1.25 : 0.55), over = big ? 0.35 : 0.1, flat = b.axes[4] > 0.99, top = b.max[1];
+  if (kind === 'bank') s.paint(act === 1 ? [0.66, 0.51, 0.36] : [0.5, 0.45, 0.39], L.dirt, { kind: Kind.rock, under: L.debris, blend: 0.5 }); else s.paint(c, act === 1 ? L.cliff : L.rock, { kind: Kind.rock, under: L.rock, blend: 0.44 });
+  s.pushAxes(b.x, b.y, b.z, b.axes);
+  // Upper boxes reach down into the one below, so that no light shows under them.
+  const deep = b.min[1] > 0.3 && flat ? 0.7 : 0.06;
+  s.lump(0, -b.hy - deep, 0, b.hx * 2 + (b.hx > b.hz ? over : 0.06), b.hy * 2 + deep + 0.02, b.hz * 2 + (b.hz >= b.hx ? over : 0.06), big ? cell : 0.55, big ? 0.35 : Math.min(b.hx, b.hz) * 0.4, (x, y, z) => k(x, y, z) * (kind === 'bank' || (flat && !far && y > top - 0.12) ? 0.4 : 1), b.min[1] > 0.3, 0.38);
   s.pop();
+}
+/** What has fallen on a ledge hides the seam between two boxes of rock. */
+export function talus(s: Shape, b: Tagged, act: 1 | 2, d: Dice): void {
+  const c = dim(stone(act), 0.95), y = b.min[1];
+  for (const [nx, nz, l, o] of [[1, 0, b.hz, b.hx], [-1, 0, b.hz, b.hx], [0, 1, b.hx, b.hz], [0, -1, b.hx, b.hz]]) for (let t = -l; t < l; t += d.in(0.5, 1.5)) {
+    const r = d.in(0.12, 0.42), q = o + d.in(-0.1, 0.3); s.paint(dim(c, d.in(0.8, 1.1)), act === 1 ? L.cliff : L.rock, { kind: Kind.rock, under: L.rock, blend: 0.5 }).push(b.x + nx * q + nz * t, y - r * 0.25, b.z + nz * q - nx * t, d.f() * 6, d.in(-0.4, 0.4)).lump(0, 0, 0, r * 2, r * 1.3, r * 1.7, r, r * 0.4, () => 0, false, 0.7).pop();
+  }
 }
 /** Loops of razor wire along a wall's top. */
 export function razor(s: Shape, b: Tagged): void {
