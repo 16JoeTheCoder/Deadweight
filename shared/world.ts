@@ -6,6 +6,7 @@ import {
 import { Arsenal, isHead } from './arsenal.ts';
 import { Foes } from './foes.ts';
 import { Fleet } from './fleet.ts';
+import { Horde } from './horde.ts';
 import type { Ride } from './truck.ts';
 import { Collider, newTrace, type Level } from './collide.ts';
 import { Targets, bodyHit, castBody } from './aim.ts';
@@ -156,6 +157,8 @@ export class World implements PlayerEnv {
   readonly paths = new PathDesk();
   readonly foes = new Foes(this);
   readonly fleet: Fleet;
+  /** Slice 9: zombie & abomination crowd simulation (active in Dead Road & zombie mixer modes). */
+  horde: Horde | null = null;
   private actor!: Player;
   private rewind = 0;
   /** The same without a limit: only for the seat a player sits in, which is nobody else's business. */
@@ -188,6 +191,7 @@ export class World implements PlayerEnv {
     for (const n of this.noises) shiftSpot(n, dx, dz);
     for (const r of this.foes.rockets) shiftSpot(r, dx, dz);
     this.fleet.shift(dx, dz);
+    this.horde?.shift(dx, dz);
     this.seenFor = -1;
     for (const f of this.onShift) f(dx, dz);
   }
@@ -468,6 +472,16 @@ export class World implements PlayerEnv {
     if (this.arsenal.targets.length) {
       const got = this.arsenal.struck(team, px, py, pz, dx * maxT, dy * maxT, dz * maxT);
       if (got && got.t * maxT < best) { const t = got.t * maxT; this.arsenal.hurt(got.q, owner, w.damage, px + dx * t, py + dy * t, pz + dz * t, Math.atan2(dx, dz)); return true; }
+    }
+    if (this.horde) {
+      const zt = this.horde.struck(px, py, pz, dx * maxT, dy * maxT, dz * maxT, this.catchUp);
+      const zDist = zt * maxT;
+      // Shots aimed at a pile on a pinned teammate hit the pinning zombies first!
+      const saveAlly = !!v && v.s.pinned > 0 && allied(team, v.team);
+      if (zt <= 1 && (zDist < best || (saveAlly && zDist < best + 0.85))) {
+        this.horde.takeHit(w.damage, owner);
+        return true;
+      }
     }
     if (this.extra) {
       const t = this.extra.struck(team, px, py, pz, dx * maxT, dy * maxT, dz * maxT) * maxT;
@@ -763,6 +777,7 @@ export class World implements PlayerEnv {
     this.foes.step();
     this.extra?.step();
     if (this.level.resupply) for (const p of this.players) if (p.s.alive && this.atLocker(p)) this.resupply(p);
+    this.horde?.tick();
     this.record();
     this.tick++;
   }

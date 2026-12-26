@@ -20,6 +20,7 @@ import { Stream } from '@shared/stream';
 import { Broke, placeOf, armed as onDuty } from '@shared/contracts';
 import { PLACES, Seat, TRUCK, gearName } from '@shared/truck';
 import { Ground } from './ground';
+import { Crowd } from './crowd';
 import { Trucks, type Riding } from './trucks';
 import { Color3 } from '@babylonjs/core/Maths/math.color';
 import { Quaternion, Vector3 } from '@babylonjs/core/Maths/math.vector';
@@ -86,6 +87,7 @@ export class Game {
   /** The open road: its ground as the rules know it, what builds it, and how it is drawn. */
   private land: Land | null = null; private stream: Stream | null = null; private ground: Ground | null = null;
   readonly trucks: Trucks;
+  readonly crowd: Crowd;
   private col!: Collider;
   /** Third person when true. */
   third = false;
@@ -161,6 +163,7 @@ export class Game {
     this.gore = new Gore(stage, this.fx);
     this.rockets = new RocketsView(this.fx, this.sound);
     this.trucks = new Trucks(stage, this.fx, this.sound);
+    this.crowd = new Crowd(stage, this.fx);
     this.road = new RoadHud(document.querySelector('#hud')!, this.models, this.fx);
     this.roadmap = new RoadMap(document.querySelector('#hud')!);
     this.link.onResult = (q) => { const { gen } = this; setTimeout(() => { if (gen === this.gen) this.onLeg(q); }, 2600); };
@@ -248,7 +251,7 @@ export class Game {
     this.acc = 0;
     this.message = '';
     const { net } = this, leg = mode === 'road' ? trip?.leg ?? net.leg ?? { seed: 1, node: 0, kind: 'town' as const, act: 1 as const } : undefined, open = mode === 'open' ? trip?.open ?? net.open ?? { seed: 1 + Math.floor(Math.random() * 1e6), trucks: 1, length: 'short', trip: true } : undefined, level = levelOf(mode, leg, open);
-    this.trucks.clear(); this.ground?.dispose(); this.ground = null; this.land = null; this.stream = null; this.input.drive(null); this.roadmap.hide();
+    this.trucks.clear(); this.crowd.clear(); this.ground?.dispose(); this.ground = null; this.land = null; this.stream = null; this.input.drive(null); this.roadmap.hide();
     if (level !== this.level) {
       this.view?.dispose();
       this.view = open ? null : new LevelView(this.stage, [...level.brushes, ...propsOf(level)]);
@@ -289,7 +292,7 @@ export class Game {
   /** The open road's frame was moved: everything that is only drawn goes along. */
   private shift(dx: number, dz: number): void {
     if (!this.land) return;
-    this.land.origin(this.session.originX, this.session.originZ); this.ground!.moved(); this.trucks.shift(dx, dz);
+    this.land.origin(this.session.originX, this.session.originZ); this.ground!.moved(); this.trucks.shift(dx, dz); this.crowd.shift(dx, dz);
     this.fx.move(dx, dz); this.gore.move(dx, dz); this.marks.move(dx, dz); this.rockets.move(dx, dz); Ragdoll.move(dx, dz);
     for (const l of this.loose.values()) { l.x += dx; l.z += dz; }
     for (const p of [...this.tails.values(), ...this.lastHook.values(), ...this.husks.map((h) => h.view), this.cam]) { p.x += dx; p.z += dz; }
@@ -382,8 +385,9 @@ export class Game {
     const away = v.alive === 1 && machine(s.team) && !(v.mask & LimbBit.HEAD);
     v.yaw = away ? s.s.faceYaw : this.input.yaw;
     v.pitch = away ? 0 : this.input.pitch;
-    this.trucks.floorAt = (x, z) => (this.land ? this.land.height(x, z) : 0);
+    this.trucks.floorAt = this.crowd.floorAt = (x, z) => (this.land ? this.land.height(x, z) : 0);
     this.trucks.update(s, this.cam, v, (this.cmd.drive & 8) !== 0, dt, this.held && !this.online, settings.graphics === 'high' && !this.third && !this.orbit && !this.fly, settings.graphics === 'low');
+    this.crowd.update(s, dt);
     const ride = this.trucks.riding(v);
     this.turnWith(v, ride);
     this.moveCamera(v, alpha, dt, ride);
@@ -1083,7 +1087,7 @@ export class Game {
     this.hud.update(dt, {
       parts: v.parts, body: this.condition(v), worn: v.alive ? Math.min(1, Math.max(faint(s), s.torsoHurt * 0.7, partState(v.parts, 0) / 3)) : 0, charge: s.charge, mask: v.mask, ammo: ammoOf(s), gun: w, scope: first && w.zoom < 0.6 && v.ads > 0.86, dot: first && w.zoom >= 0.6 && v.ads > 0.8 && this.arms.gun.glass.some((m) => m.isEnabled()), busy: v.act ? (v.act >= Act.CLEAR ? 'Clearing jam' : 'Reloading') : v.jam ? 'Jammed' : s.hot & (1 << v.weapon) ? 'Overheated' : v.heat > 0.7 ? 'Barrel hot' : '', gap: clamp(spread * px * 0.75, 3, 80),
       aiming: (v.ads > 0.6 && this.boom < 0.35) || !v.alive || !!drive, message: this.messageT > 0 ? this.message : '',
-      note: c.waiting ? 'Guns at the locker' : '', ask: this.giveUp > 0 ? `<span><kbd>${safe(keyName(settings.binds.interact))}</kbd>${icon('lost')}<b>Give up</b><i class="hold" style="--v:${this.giveUp.toFixed(2)}"></i></span>` : v.alive ? this.offer() : '',
+      note: c.waiting ? 'Guns at the locker' : '', ask: s.pinned > 0 ? `<span><kbd>${safe(keyName(settings.binds.jump))}</kbd>${icon('lost')}<b>Tap: struggle (${s.pinned})</b><i class="hold" style="--v:${s.struggle.toFixed(2)}"></i></span><span><kbd>${safe(keyName(settings.binds.magnet))}</kbd>${icon('arm')}<b>Hold: sacrifice arm</b><i class="hold" style="--v:${s.sacHold.toFixed(2)}"></i></span>` : this.giveUp > 0 ? `<span><kbd>${safe(keyName(settings.binds.interact))}</kbd>${icon('lost')}<b>Give up</b><i class="hold" style="--v:${this.giveUp.toFixed(2)}"></i></span>` : v.alive ? this.offer() : '',
       askLow: s.seat !== 0, askDim: s.seat !== 0 && this.askT > 4, drive,
       info: this.hud.showInfo ? `${Math.round(e.getFps())} fps  cpu ${this.frameMs.toFixed(1)} ms  gpu ${this.stage.gpuMs().toFixed(1)} ms  sim ${this.link.tickMs.toFixed(2)} ms (${this.link.tickWorst.toFixed(1)})${this.online ? `  round trip ${this.online.ping} ms` : ''}  draws ${this.draws()}\n${MOVE_NAMES[v.move]}  ${Math.hypot(v.vx, v.vz).toFixed(1)} m/s\nlost ${(c.loss * 100).toFixed(1)}%  corrections ${c.corrections} (worst ${c.worst.toFixed(2)} m)` : '',
     });

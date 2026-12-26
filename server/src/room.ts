@@ -63,7 +63,7 @@ export class Room {
     const now = this.clock(), run = s.run ? load(s.run) : null;
     s.seats.forEach((p, i) => { this.seats[i] = p && typeof p.lock === 'string' && /^[0-9a-f]{64}$/.test(p.lock) ? { name: cleanName(p.name), ready: false, here: false, lock: p.lock, line: null, away: now } : null; });
     this.mode = s.mode; this.host = Number.isInteger(s.host) && this.seats[s.host] ? s.host : 0; this.emptyAt = now;
-    if (run && (s.mode === 'open' || s.mode === 'open-long') && run.open) {
+    if (run && (s.mode === 'open' || s.mode === 'open-long' || s.mode === 'dead' || s.mode === 'dead-long') && run.open) {
       this.run = run; this.before = save(run); this.phase = 'lobby';
       this.news = s.cut ? 'The server was restarted. Ready to resume at the last checkpoint' : String(s.news ?? '').slice(0, 200);
     } else if (run?.phase === 'truck') {
@@ -140,13 +140,14 @@ export class Room {
 
   private go(saved: string): void {
     const seed = randomInt(1, 0xffffffff), many = Math.max(ROOM.fill, this.many);
-    if (this.mode === 'open' || this.mode === 'open-long') {
+    if (this.mode === 'open' || this.mode === 'open-long' || this.mode === 'dead' || this.mode === 'dead-long') {
       const restored = this.run?.open ? this.run : load(saved);
-      const length = this.mode === 'open-long' ? 'long' : 'short';
+      const length = this.mode === 'open-long' || this.mode === 'dead-long' ? 'long' : 'short';
+      const dead = this.mode === 'dead' || this.mode === 'dead-long';
       const run = restored?.open ? restored : newRun(seed, [], many);
       this.run = run; this.before = save(run);
       const trucks = trucksFor(this.people || this.many);
-      this.launch({ mode: 'open', seed: run.seed, open: { seed: run.seed, trucks, length, trip: true, checkpoint: run.open } });
+      this.launch({ mode: 'open', seed: run.seed, open: { seed: run.seed, trucks, length, trip: true, dead, checkpoint: run.open } });
       return;
     }
     if (this.mode === 'road') { this.run = load(saved); if (this.run?.phase !== 'truck') this.run = null; this.run ??= newRun(seed, []); enlist(this.run, this.many); this.news = ''; this.phase = 'truck'; return; }

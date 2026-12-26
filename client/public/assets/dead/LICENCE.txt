@@ -1,0 +1,6 @@
+Deadweight — Dead Road Assets Licence Notes
+============================================
+
+- Runner base rig & skeleton: derived from Quaternius Universal Animation / Zombie skeleton (CC0 1.0 Public Domain).
+- Runner, Yoke, Trawler, and Landslide geometry, baked vertex animation (VAT), and pose clips: generated procedurally at build time via art/zombies/src/ using sculta-3d (build-time tool only; generated meshes/clips carry no GPL runtime code).
+- Audio cues reuse the game's synthesized / CC0 sound pack (client/public/assets/sfx/).

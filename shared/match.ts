@@ -15,6 +15,7 @@ import { makeLeg, type Leg, type LegKind } from './gen/leg.ts';
 import { Loopback, ServerHost, type Client, type Transport } from './net.ts';
 import type { Rules } from './player.ts';
 import { Land } from './land.ts';
+import { Horde } from './horde.ts';
 import { Open, openLevel, type OpenSpec } from './open.ts';
 import { DT, TICK_HZ, TUNING } from './tuning.ts';
 import { Brains, World, type Player } from './world.ts';
@@ -54,6 +55,8 @@ export interface MatchOptions {
   road?: RoadSetup;
   /** Played on a server: nobody sits at the controls until `attach`. */
   online?: boolean;
+  /** Slice 9: zombie mixer on Holdout / Road legs. */
+  zombies?: boolean;
   rules: Partial<Rules>;
   /** Numbers of `TUNING` that differ from the shipped ones. */
   tuning: Record<string, Record<string, number>>;
@@ -100,6 +103,8 @@ export class Match {
     if (land) this.open = new Open(w, land, o.open!);
     this.host = new ServerHost(w);
     if (this.open?.trip) this.host.road = this.open.trip.view;
+    else if (this.open?.dead) this.host.road = this.open.dead.view;
+    else if (o.zombies && !w.horde) w.horde = new Horde(w, o.seed ?? 7);
     this.link = new Loopback(o.rttMs / 2000, o.lossPct / 100);
     const me = o.online ? w.add(0, level.spawn) : this.host.join(this.link.server, 0, level.spawn);
     if (o.bots) for (let i = 0; i < o.bots; i++) w.add(i % 2 ? 1 : 2, { x: -8 + (i % 8) * 2.6, y: 0, z: -7 + (i % 3) * 3 + (i >> 3) * 5, yaw: 0 }, endless);
