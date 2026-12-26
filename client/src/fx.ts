@@ -238,6 +238,24 @@ export class Effects {
     if (laser && q.used < q.cap) q.put(q.used++, px, py, pz, ax * s * 0.4, 0, az * s * 0.4, ny * az * s * 0.4, (nz * ax - nx * az) * s * 0.4, -ny * ax * s * 0.4, Cell.GLOW, 1, 0.7, 0.6, 1);
   }
 
+  /** One headlamp: a bright glass, a faint cone in the dust and patches of light on the road ahead. Part of the glow batch; `floor` tells how high the ground is. */
+  headlamp(x: number, y: number, z: number, dx: number, dy: number, dz: number, k: number, floor: (x: number, y: number, z: number) => number, simple: boolean): void {
+    const q = this.glow, l = Math.hypot(dx, dz) || 1, fx = dx / l, fz = dz / l;
+    // The glass, turned to the eye, seen from in front only.
+    const e = this.stage.camera.position, ex = e.x - x, ey = e.y - y, ez = e.z - z, el = Math.hypot(ex, ey, ez) || 1, eh = Math.hypot(ex, ez) || 1, see = (ex * dx + ey * dy + ez * dz) / el;
+    if (see > 0 && q.used + 1 < q.cap) for (const [s, a] of simple ? [[0.34, 1]] : [[0.2, 1], [0.85, 0.35]]) {
+      const ax = (ez / eh) * s, az = (-ex / eh) * s;
+      q.put(q.used++, x + dx * 0.16 + (ex / el) * 0.2, y + dy * 0.16 + (ey / el) * 0.2, z + dz * 0.16 + (ez / el) * 0.2, ax, 0, az, (-ey * ex / (el * eh)) * s, (eh / el) * s, (-ey * ez / (el * eh)) * s, Cell.GLOW, 1, 0.95, 0.8, Math.min(1, see * 1.6) * a * k);
+    }
+    if (!simple) for (let i = 1; i <= 2; i++) { const r = i * 5; this.streakQuad(q, x + dx * r, y + dy * r, z + dz * r, dx, dy, dz, r, 0.2 + r * 0.12, Cell.GLOW, 1, 0.92, 0.74, 0.05 * k); }
+    for (let i = 0; i < (simple ? 1 : 3) && q.used < q.cap; i++) {
+      const r = simple ? 13 : 7 + i * 6.5, w = simple ? 4.5 : 2.6 + i * 1.5, long = simple ? 11 : 6 + i * 3.5, px = x + fx * r, pz = z + fz * r, py = floor(px, y + 1.5, pz);
+      if (!(Math.abs(py - y) < 4)) continue;
+      const rise = Math.max(-0.5, Math.min(0.5, (floor(px + fx * 2, y + 2, pz + fz * 2) - py) / 2)) || 0;
+      q.put(q.used++, px, py + 0.06, pz, fz * w, 0, -fx * w, fx * long, rise * long, fz * long, Cell.GLOW, 1, 0.9, 0.7, (simple ? 0.26 : 0.24 - i * 0.04) * k);
+    }
+  }
+
   /** Air rushing past at speed: thin pale streaks around the view, along the direction of travel. */
   rush(vx: number, vy: number, vz: number, amount: number): void {
     const c = this.stage.camera.position, v = Math.hypot(vx, vy, vz) || 1, dx = vx / v, dy = vy / v, dz = vz / v;

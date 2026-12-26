@@ -28,6 +28,7 @@ export const lookOfBody = (id: number): number => lookOf(id, (i) => MACHINES[i %
 const SHOUTS: Record<number, string> = {
   [Bark.CONTACT]: 'Contact!', [Bark.LOST]: 'Lost them', [Bark.RELOAD]: 'Reloading!', [Bark.HURT]: 'I am hit!', [Bark.MAN_DOWN]: 'Man down!', [Bark.COVER_ME]: 'Moving, cover me!', [Bark.FLANKING]: 'Going around the side!',
   [Bark.PINNING]: 'Keeping their heads down!', [Bark.FALLING_BACK]: 'Fall back!', [Bark.HOLDING]: 'Holding here', [Bark.PUSHING]: 'Push up!', [Bark.BAITING]: 'Let them come', [Bark.NOISE]: 'I heard something', [Bark.LEADER_DOWN]: 'The boss is down!',
+  [Bark.LEFT]: 'Left!', [Bark.RIGHT]: 'Right!', [Bark.TO_TRUCK]: 'Back to the truck!', [Bark.DROP_IT]: 'Drop and shoot!',
   [Bark.ROGER]: 'On it', [Bark.ARRIVED]: 'In position', [Bark.CANNOT]: 'Cannot get there', [Bark.RECOVERING]: 'Getting my parts back', [Bark.GOT_ONE]: 'Got one', [Bark.HELPING]: 'Coming to you',
 };
 /** Three tempers, by body: sure of itself, never satisfied, and a man of few words. */
@@ -99,6 +100,8 @@ export class SquadHud {
     this.lines.push({ el: e, t: 4 });
     if (this.lines.length > 3) this.lines.shift()!.el.remove();
   }
+  /** What one calls out oneself, over the heavy battery. */
+  own(what: number): void { const t = SHOUTS[what]; if (t) this.say(t); }
   bark(e: GameEvent, v: View | undefined, team: number, far: number): void {
     const text = SHOUTS[e.bits];
     if (!text || !v) return;

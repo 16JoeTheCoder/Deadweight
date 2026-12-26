@@ -347,11 +347,13 @@ export class FarLayer {
   /** Tint the horizon ring and atmospheric blend on landmarks to match current region haze. */
   setHaze(r: number, g: number, b: number): void {
     this.horizonMat.emissiveColor.set(r, g, b);
+    // By night they sink into it as well: nothing far away glows.
+    const day = Math.min(1, Math.max(0, (r + g + b) / 3 - 0.18) / 0.35);
     // Keep landmarks slightly darker than sky haze so silhouettes stay crisp and readable.
     this.landmarkMat.emissiveColor.set(
-      0.35 + r * 0.55,
-      0.35 + g * 0.55,
-      0.38 + b * 0.52,
+      0.35 * day + r * 0.55,
+      0.35 * day + g * 0.55,
+      0.38 * day + b * 0.52,
     );
   }
 

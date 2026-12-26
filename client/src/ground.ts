@@ -65,7 +65,9 @@ export class Ground {
     this.streamer.update(wz, 2.0);
     const tm = trackRegionMix(this.road.track, this.road.seed, wz);
     const hz = mix(tm.a.haze, tm.b.haze, tm.k);
-    this.far.setHaze(hz[0], hz[1], hz[2]);
+    // A region's haze is its colour by day; in the dark everything far away takes that of the air.
+    const dark = Math.min(1, air.night), h = air.haze;
+    this.far.setHaze(hz[0] + (h[0] - hz[0]) * dark, hz[1] + (h[1] - hz[1]) * dark, hz[2] + (h[2] - hz[2]) * dark);
     if (Math.abs(here - this.landmarkChunk) >= 8) {
       this.landmarkChunk = here;
       this.refreshLandmarks(here);

@@ -17,6 +17,7 @@ import { Phase } from '@shared/skirmish';
 import { Land } from '@shared/land';
 import { START, type OpenSpec } from '@shared/open';
 import { Stream } from '@shared/stream';
+import { Bark } from '@shared/ai';
 import { Note, Broke, placeOf, armed as onDuty } from '@shared/contracts';
 import type { Award } from './awards';
 import { Chatter } from './chatter';
@@ -65,6 +66,7 @@ import { propsOf } from './props';
 import { RocketsView } from './rockets';
 import { PODS } from '@shared/pods';
 import { PodsView, junkVeil } from './pods';
+import { HeavyBatteries } from './battery-view';
 import { CrateView } from './crate-view';
 import { GarageUI } from './garage';
 import { loadProfile, recordBlueprint } from './profile';
@@ -108,6 +110,7 @@ export class Game {
   readonly crowd: Crowd;
   readonly ultFx: UltFx;
   readonly crates: CrateView;
+  readonly batteries: HeavyBatteries;
   readonly garage: GarageUI;
   readonly recorder = new MomentRecorder();
   private readonly recBuf = { t: 0, x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, yaw: 0, pitch: 0, speed: 0, hull: 1, fuel: 1, hp: 100, seat: 0, event: 0 };
@@ -200,7 +203,7 @@ export class Game {
     this.rockets = new RocketsView(this.fx, this.sound);
     this.pods = new PodsView(this.stage, this.fx, this.sound);
     this.trucks = new Trucks(stage, this.fx, this.sound);
-    this.crates = new CrateView(stage);
+    this.crates = new CrateView(stage); this.batteries = new HeavyBatteries(stage);
     this.garage = new GarageUI({
       onMove: (from, to) => this.input.op(Op.FIT_MOVE, from | (to << 4)),
       onLook: (kind, val) => this.input.op(Op.LOOK, kind | (val << 3)),
@@ -569,6 +572,8 @@ export class Game {
     const heldCrate = s.crates.find((c) => c.live && c.by === s.id);
     this.trucks.update(s, this.cam, v, (this.cmd.drive & 8) !== 0, dt, this.held && !this.online, settings.graphics === 'high' && !this.third && !this.orbit && !this.fly, settings.graphics === 'low', heldCrate?.up ?? 0);
     this.crates.update(s.crates, s.mines, this.held && !this.online ? 0 : dt);
+    this.batteries.update(s.batteries, this.bodyAt);
+    this.me.grip = this.batteries.grip(s.id); this.arms.hauls = s.s.haul > 0;
     if (s.found !== this.lastFound) { this.lastFound = s.found; if (s.found) recordBlueprint(s.found); }
     if (this.garage.isOpen) {
       const gt = s.truck ?? s.trucks.find((q) => q.present && q.garageOpen);
@@ -614,7 +619,7 @@ export class Game {
       if (!q) { q = new Soldier(this.models, id, machine(r.view.team) ? 0 : 1); this.soldiers.set(id, q); }
       q.setHostile(!allied(r.view.team, s.team));
       q.equip(s.loadoutOf(id)); if (r.view.team === 0) q.skin.wear(lookOfBody(id));
-      q.veil = junkVeil(r.view.junk);
+      q.veil = junkVeil(r.view.junk); q.grip = this.batteries.grip(id);
       const every = this.paceOf(r.view); q.ride = this.trucks.riding(r.view); q.glide(r.view, dt, every); q.skin.root.scaling.setAll(ultFx.size(id));
       this.offstage(q, r.view, every);
       this.drawRope(q, r.view, false, dt);
@@ -644,6 +649,7 @@ export class Game {
     this.haulView?.update(dt, this.session);
     if (this.mode === 'open' && !this.haulView && (this.session.road?.phase ?? 0) >= RoadPhase.WON && this.ended < 3 && (this.ended += dt) >= 3) this.onTripOver(this.session.road!.phase === RoadPhase.WON, (this.session.s.z + this.session.originZ * CHUNK) / 1000, this.session.serverTick / 60);
     this.drawBeams(first);
+    this.trucks.lamps(this.session, this.cam, settings.graphics === 'low');
     if (this.navShown) this.showNav(); else if (this.navLines.length) this.hideNav();
     if (v.alive && !this.held && !ride) { const go = Math.hypot(v.vx, v.vy, v.vz); if (go > 15) this.fx.rush(v.vx, v.vy, v.vz, clamp((go - 15) / 18, 0, 1)); }
     this.trails();
@@ -673,6 +679,8 @@ export class Game {
   }
   private beep = 0;
   private readonly glints = new Map<number, number>();
+  /** Where a body is drawn this frame. */
+  private readonly bodyAt = (id: number): View | undefined => (id === this.session.id ? this.session.self : this.session.remotes.get(id)?.view);
   /** Signs worth a second look: a scope glinting before it fires, and a machine beeping for help. */
   private warn(dt: number): void {
     const c = this.cam, me = this.session.self;
@@ -1190,7 +1198,7 @@ export class Game {
       case Ev.DEATH: this.gore.death(body?.human ?? false, e.x, e.y, e.z); if (mine) this.say('You are down'); break;
       case Ev.DOWN: snd.play('switch', 0.7, 0.4, at, 25); if (mine) this.say('Shut down. A teammate can start you again'); break;
       case Ev.REPAIR: snd.play('reload_in', 0.8, 0.8, at, 20); if (body) body.soak(false); this.clearLimbs(e.who, body); if (mine) this.say('Repaired'); break;
-      case Ev.BARK: { if (e.who === this.session.id) break; const far = Math.hypot(e.x - this.cam.x, e.z - this.cam.z); this.squad.bark(e, view, this.session.team, far); if (view && allied(view.team, this.session.team)) snd.play('switch', 0.25, 1.9); break; }
+      case Ev.BARK: { if (e.who === this.session.id) { if (e.bits >= Bark.LEFT && e.bits <= Bark.DROP_IT) this.squad.own(e.bits); break; } const far = Math.hypot(e.x - this.cam.x, e.z - this.cam.z); this.squad.bark(e, view, this.session.team, far); if (view && allied(view.team, this.session.team)) snd.play('switch', 0.25, 1.9); break; }
       case Ev.MODE: this.squad.mode(e); if (e.value >= Phase.WON && this.mode === 'skirmish' && !this.online) { const { gen } = this, won = e.value === Phase.WON, wave = e.bits; setTimeout(() => { if (gen === this.gen && this.mode) this.onStand(won, wave); }, 2600); } if (e.value === Phase.FIGHT && e.other > 0 && this.waveSeen !== e.bits) { this.waveSeen = e.bits; this.say(`Wave ${e.bits}`); } break;
       case Ev.SEAT:
         snd.play('bolt', 0.7, e.value ? 0.55 : 0.5, at, 20); snd.play('land', 0.35, 0.8, at, 16);
@@ -1224,6 +1232,8 @@ export class Game {
         const rig = this.trucks.rigOf(e.other);
         if (e.bits === Rig.FITTED) { rig?.flash(e.value); rig?.weldSparks(e.value, this.fx); snd.play('impact_metal', 0.85, 0.7, e, 35); snd.play('reload_in', 0.7, 0.8, e, 25); if (mine) this.say('Part bolted on'); }
         else if (e.bits === Rig.TAKEN) { snd.play('switch', 0.6, 0.9, e, 18); if (mine) { recordBlueprint(1 << (e.value & 63)); this.say(`Carrying ${upName(e.value)}`); } }
+        else if (e.bits === Rig.LIFTED) { snd.play(e.value ? 'reload_in' : 'impact_metal', 0.7, e.value ? 0.55 : 0.5, e, 24); }
+        else if (e.bits === Rig.POWERED) { snd.play('reload_in', 1, 0.5, e, 40); snd.play('ult_ice', 0.5, 0.7, e, 40); this.fx.spark(e.x, e.y + 0.6, e.z, 22); this.say(`Battery in  +${e.value}`); }
         else if (e.bits === Rig.BOOM) { this.fx.puff(e.x, e.y + 0.5, e.z, Math.max(1.2, e.value * 0.35), 14, 2.5); this.fx.spark(e.x, e.y + 0.5, e.z, 18); snd.play('shotgun_mid', 1, 0.38, e, 90); snd.play('kick', 0.9, 0.4, e, 90); }
         else if (e.bits === Rig.FLAME) { rig?.flameJet(this.fx, e.value); snd.play('whoosh', 0.5, 0.65, e, 35); }
         else if (e.bits === Rig.SMOKE) { rig?.smokeBurst(this.fx, 14); snd.play('whoosh', 0.7, 0.5, e, 40); }
@@ -1274,6 +1284,8 @@ export class Game {
       case Use.DROP: return line('drop', this.level.open ? 'Throw' : 'Put down');
       case Use.TAKE: {
         if (id === 2) return line('repair', 'Take crate', true);
+        if (s.haul) return `${line(id === 5 ? 'power' : 'drop', id === 5 ? 'Load' : 'Let go')}${this.teamwork()}`;
+        if (id === 3) return line('cell', 'Lift');
         if (id !== 1) return line('cell', 'Take');
         const core = this.session.cores.find((k) => Math.hypot(k.x - s.x, k.z - s.z) < 3);
         return line(ULT_ICONS[core?.ultId ?? 0] ?? 'cell', 'Take core', true);
@@ -1283,6 +1295,13 @@ export class Game {
       case Use.DRESS: return line('uniform', 'Wear');
       default: return '';
     }
+  }
+  /** Over the heavy battery: how well the two of them pull together, and which way the other one goes. */
+  private teamwork(): string {
+    const s = this.session.s;
+    if (s.haul < 2) return `<span class="team">${icon('people')}<b>1/2</b></span>`;
+    const v = Math.hypot(s.hvx, s.hvz), turn = Math.round((Math.atan2(s.hvx, s.hvz) - this.input.yaw) / 0.4) * 0.4, k = Math.round(s.hk * 10) / 10;
+    return `<span class="team${s.haul > 2 ? ' bad' : ''}">${icon('people')}${v > 0.4 ? `<i class="way" style="transform:rotate(${turn.toFixed(1)}rad)"></i>` : ''}<i class="hold" style="--v:${k}"></i></span>`;
   }
   /** A tap and a hold on the same key, both told. */
   private truckOffer(): string {
@@ -1358,7 +1377,7 @@ export class Game {
     const t = c.driving && v.alive === 1 ? c.truck : null;
     const rev = t ? t.now[TRUCK_POSE.REV] : 0, stick = !!t && !settings.autoGears && !t.stall && t.gear >= Gear.FIRST && this.cmd.mz > 0;
     const drive = t ? {
-      gear: gearName(t.gear), kmh: Math.round(Math.hypot(t.now[TRUCK_POSE.VX], t.now[TRUCK_POSE.VX + 2]) * 3.6), fuel: t.fuel,
+      gear: gearName(t.gear), kmh: Math.round(Math.hypot(t.now[TRUCK_POSE.VX], t.now[TRUCK_POSE.VX + 2]) * 3.6), fuel: t.fuel, cell: t.charge,
       stall: t.stall, up: stick && t.gear < Gear.TOP && rev > TRUCK.light - 350, lug: stick && t.gear > Gear.FIRST && rev < 1400, hand: (this.cmd.drive & 8) !== 0,
       hot: t.temp > 108 || t.radiator > 0.33, oil: t.oil < 0.3 || t.sump > 0.33, worn: t.wear > 0.5, flat: t.flat.some((f) => f > 0.33), hurt: t.engine > 0.33 || t.hull < 0.45,
     } : null;
