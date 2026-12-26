@@ -1,6 +1,6 @@
 // A room: up to six people, a code to get in, and whatever they are playing. Knows nothing of sockets or threads.
 import { createHash, randomBytes, randomInt } from 'node:crypto';
-import { ROOM, ROOM_MODES, cleanName, type FromRoom, type RoomMode, type RoomState, type Seat, type Start, type ToRoom } from '../../shared/lobby.ts';
+import { ROOM, ROOM_MODES, cleanName, cleanSay, type FromRoom, type RoomMode, type RoomState, type Seat, type Start, type ToRoom } from '../../shared/lobby.ts';
 import type { MatchOptions } from '../../shared/match.ts';
 import { answer, choices, depart, enlist, finishLeg, load, newRun, save, setupFor, work } from '../../shared/run.ts';
 import { trucksFor } from '../../shared/open.ts';
@@ -28,6 +28,7 @@ export class Room {
   readonly code: string;
   readonly seats: (Person | null)[] = Array(ROOM.most).fill(null);
   private host = 0;
+  private readonly spoke: number[] = [];
   private mode: RoomMode = 'road';
   private phase: RoomState['phase'] = 'lobby';
   private run: RunState | null = null;
@@ -125,6 +126,8 @@ export class Room {
     if (!p) return;
     switch (m.t) {
       case 'name': p.name = cleanName(m.name); break;
+      // At most one a second from each; never kept.
+      case 'say': { const text = cleanSay(m.text), now = Date.now(); if (text && now - (this.spoke[i] ?? 0) > 1000) { this.spoke[i] = now; this.all({ t: 'say', seat: i, text }); } return; }
       case 'ready': p.ready = m.on === true; break;
       case 'mode': if (!first || this.phase !== 'lobby' || !ROOM_MODES.includes(m.mode)) return; this.mode = m.mode; break;
       case 'start': if (!first || this.phase !== 'lobby' || this.seats.some((q, k) => q?.here && k !== i && !q.ready)) return; if (!this.fitsIn()) break; this.go(typeof m.save === 'string' && m.save.length < 20_000 ? m.save : ''); break;

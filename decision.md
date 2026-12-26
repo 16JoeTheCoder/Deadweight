@@ -221,3 +221,20 @@ Items 4 (reloads, jams, heat) and 5 (recoil, high-ready run) landed in one commi
 - **Mirrors share one picture** drawn from above the tailgate; three cameras would have cost three times as much.
 - **No hit-stop, only the caster's own camera moves.** Soft flashes is a switch in the menu.
 - **Long Haul, left out on purpose** because each needs its own rules, not only its own look: flooded road, dam, runway, hospital, racing the train, ravine collapse, trader, stranded robot, rival convoy, broken drone, wrong-map fork, sealed bunker, robot workshop, gamble shrine, armoured train, abandoned tank. The sandstorm horde and the burning wheel are one encounter. A "city" is a 640 m town.
+
+# Decisions: Slice 11
+
+- **Nobody is out of the game.** On the open road a ruined body lets its head go: 1.5 s of beeping, a pod to the nearest truck, a cradle on the dashboard. There one can look, point things out and lean on the wheel. A friend welds a body (10 scrap, 5 more each time, three sound parts); without that, junk parts are on after 20 s. Whoever has a core keeps it, since the core stays with the head.
+- **A pod is a move in the frame of the truck it goes to** (`shared/pods.ts`). It reuses the fields of a mantle and "carrier 63", because `Move` is full; body number 62 is never given out for that reason.
+- **Junk is one number** (`shared/junk.ts`, 12 bits, sent only when worn) read by the same code on both ends, so arms, legs and chests that misbehave are predicted without corrections.
+- **Six cradles, so a seat is now 4 bits of place** (it was 3).
+- **Order of the interact key:** rebuilding a head comes before mending a dent and overclocking, since a friend without a body matters more than a scratch.
+- **While welding, 1 to 5 choose which limbs get the sound parts**; the weld waits, all but done, until the key is let go. This stands in for the separate full-screen repair screen of the prompt: it is the same choice of six slots, but it works on a moving truck as well and shows the real head and sparks.
+- **The Long Haul still ends when the last truck is lost**, because it is scored by distance.
+- **People on foot more than 260 m from every truck are put back in one** (found in the playtest: somebody walked off the land).
+- **Rooms are let in by how much time is left, not by number.** `ROOMS` is only the cap (`server/src/main.ts`).
+- **The dead think in turn** (three groups, less often when far), by tick number, so a replay stays the same.
+- **Awards** (`shared/tally.ts`): 35, from what the server counted; the claim on each is measured against a good run of the same length, people choose before machines, no two the same. Sent as news, so rooms and single player share one path.
+- **Voices** speak on the page alone. Pings are sent anyway; call-outs are made from what each page sees, because left and right differ from seat to seat, and this costs no bytes.
+- **Typed messages** are off by default, on Enter when switched on, 80 letters, one a second, never stored.
+
