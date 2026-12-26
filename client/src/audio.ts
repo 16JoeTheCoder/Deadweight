@@ -17,6 +17,9 @@ export class Sound {
   private lx = 0; private ly = 0; private lz = 0; private rx = 1; private rz = 0;
   private voices = 0;
   volume = 0.7;
+  /** For the voices (see voice.ts). */
+  get context(): AudioContext | null { return this.ctx ?? null; }
+  get talk(): AudioNode | null { return this.ctx ? this.others : null; }
 
   /** Browsers only allow sound after a click, so this runs from the first one. */
   async start(): Promise<void> {

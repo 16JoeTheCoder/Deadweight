@@ -3,6 +3,7 @@ import { legOf } from '@shared/match';
 import { GRAPPLE } from '@shared/tuning';
 import { awardCards } from './awards';
 import { Bench } from './bench';
+import { Chat } from './chat';
 import type { Game, Mode, DummyKind } from './game';
 import { icon, logo, safe, type Icon } from './icons';
 import * as runs from './runs';
@@ -67,6 +68,7 @@ export class Menu {
 
   constructor(game: Game) {
     this.game = game;
+    this.chat = new Chat(game.input);
     document.body.append(this.root);
     this.bench = new Bench(game);
     this.bench.onClose = () => { this.bench.hide(); if (this.bench.owned) this.toTruck(); else this.show(game.mode ? 'pause' : 'start'); };
@@ -197,6 +199,8 @@ export class Menu {
     };
     o.fixes = () => (this.game.online ? this.game.session.corrections : 0);
     o.onStart = (s) => this.begin(s);
+    this.chat.can = () => !!this.game.online; this.chat.onSend = (text) => o.say({ t: 'say', text });
+    o.onSay = (seat, text) => { const who = o.room?.seats[seat]; if (settings.chat && who) this.game.squad.say(`${who.name}: ${text}`); };
     o.onOver = (m) => { this.ended = { m, image: this.game.postcard() }; };
     o.onRoom = () => {
       const { room } = o;
@@ -327,6 +331,7 @@ export class Menu {
     this.play();
   }
   /** Distance and best, from the last Long Haul to end. */
+  private readonly chat: Chat;
   private hauled: [Icon, string, string][] = [];
   /** One leg for its own sake. */
   private single(mode: RoadMode): void {
@@ -462,6 +467,8 @@ export class Menu {
       slider('Mouse sensitivity', settings.sensitivity, 0.1, 4, 0.05, (v) => { settings.sensitivity = v; save(); }, (v) => v.toFixed(2)),
       toggle('High graphics', settings.graphics === 'high', (v) => { settings.graphics = v ? 'high' : 'low'; save(); this.game.applySettings(); }),
       toggle('Gore', settings.gore, (v) => { settings.gore = v; save(); this.game.applySettings(); }),
+      toggle('Robot voices', settings.voices, (v) => { settings.voices = v; save(); this.game.applySettings(); }),
+      toggle('Typed messages (Enter)', settings.chat, (v) => { settings.chat = v; save(); }),
       toggle('Soft flashes', settings.reduceFlashes, (v) => { settings.reduceFlashes = v; save(); }),
       toggle('Damage to you', settings.hurt, (v) => { settings.hurt = v; save(); this.game.applySettings(); }),
       toggle('Gun jams', settings.jams, (v) => { settings.jams = v; save(); this.game.applySettings(); }),

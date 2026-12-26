@@ -297,3 +297,5 @@ body:has(.job:not([hidden])) .power { opacity: .35; } body:has(.job:not([hidden]
 .award b { font-size: 18px; line-height: 1.15; color: var(--cream); } .award.mine b { font-size: 24px; }
 .award span { font-size: 14px; font-weight: 700; color: var(--cream); } .award small { font-size: 13px; color: var(--dust); }
 .endcard .award button { margin-top: 8px; padding: 8px 10px; display: flex; align-items: center; gap: 8px; font-size: 15px; font-weight: 700; color: var(--cream); background: var(--seam); }
+.chatline { position: absolute; left: 24px; bottom: 210px; width: 320px; box-sizing: border-box; padding: 8px 10px; border: 0; font: 600 16px inherit; color: var(--cream); background: #17110bee; box-shadow: inset 0 0 0 2px var(--amber); pointer-events: auto; }
+.chatline[hidden] { display: none; }

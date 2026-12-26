@@ -1,7 +1,7 @@
 // A dressed, animated body: one skinned mesh, its own pose, and a gun held by IK.
 import { Bone } from '@babylonjs/core/Bones/bone';
 import { Skeleton } from '@babylonjs/core/Bones/skeleton';
-import { Matrix, Quaternion } from '@babylonjs/core/Maths/math.vector';
+import { Matrix, Quaternion, type Vector3 } from '@babylonjs/core/Maths/math.vector';
 import { Mesh } from '@babylonjs/core/Meshes/mesh';
 import { SubMesh } from '@babylonjs/core/Meshes/subMesh';
 import { TransformNode } from '@babylonjs/core/Meshes/transformNode';
@@ -16,6 +16,7 @@ import { clamp, smooth, wrapAngle } from '@shared/math';
 import { legCount } from '@shared/player';
 import { COVER, GUN, type WeaponDef } from '@shared/tuning';
 import { STOCK_LOADOUT, type GunPoints, type Loadout } from '@shared/gunsmith';
+import { lookFor } from '@shared/looks';
 import { Armoury, GROUPS, type Group } from './guns';
 import type { View } from '@shared/net';
 import { GearRig } from './gear';
@@ -23,7 +24,9 @@ import { newBeat, playTake } from './takes';
 import { CreateCylinderVertexData } from '@babylonjs/core/Meshes/Builders/cylinderBuilder';
 import type { Assets, Clip, MeshData } from './assets';
 import { Pose, qBasis, qEuler, qHand, qMul, qRot, type Q } from './pose';
-import { dressed, paintOf } from './looks';
+import { dressed, painted, type Worn } from './looks';
+import { fades, finishes } from './robot-finish';
+import { settings } from './settings';
 import { Ragdoll, type Shove } from './ragdoll';
 import { toMesh, type Stage } from './stage';
 
@@ -31,7 +34,7 @@ const q4 = [0, 0, 0, 1], tmpQ4 = (q: Quaternion): number[] => { q4[0] = q.x; q4[
 
 /** Shared GPU geometry, made once. */
 export class Models {
-  readonly bodies: Mesh[];
+  readonly human: Mesh;
   readonly armoury: Armoury;
   readonly launcher: Mesh;
   readonly hook: Mesh;
@@ -41,6 +44,8 @@ export class Models {
   readonly light: Mesh;
   readonly assets: Assets;
   readonly stage: Stage;
+  /** Every body there is, for the level of detail each is drawn at. */
+  readonly skins = new Set<Skin>();
   readonly make: (d: MeshData) => Mesh;
   constructor(stage: Stage, assets: Assets) {
     this.stage = stage;
@@ -54,7 +59,7 @@ export class Models {
       m.setEnabled(false);
       return m;
     };
-    this.bodies = assets.bodies.map(make);
+    this.human = make(assets.human);
     this.launcher = make(assets.launcher);
     this.hook = make(assets.hook);
     const tube = (name: string, r: number, long: number, color: number[]): Mesh => {
@@ -67,10 +72,20 @@ export class Models {
     this.barrel = tube('barrel', 0.0125, 1, [1, 0.32, 0.06, 1]);
     this.light = tube('light', 0.0026, 1, [1, 1, 1, 1]);
     this.armoury = new Armoury(stage.scene, assets.parts);
+    stage.scene.onBeforeRenderObservable.add(() => {
+      const dt = Math.min(0.1, stage.engine.getDeltaTime() / 1000), { position, fov } = stage.camera, low = settings.graphics === 'low';
+      // A scope brings things closer, and then they need their detail.
+      for (const s of this.skins) s.detail(position, fov / 1.1, low, dt);
+    });
     // Compile the variants first needed mid-fight now, so nothing hitches or blinks later.
     this.hook.receiveShadows = true;
-    for (const m of [stage.solid, stage.bloody, stage.oily]) void m.forceCompilationAsync(this.hook);
+    const { dry, wet } = finishes(stage);
+    for (const m of [stage.solid, stage.bloody, stage.oily, dry, wet]) void m.forceCompilationAsync(this.hook);
     void stage.ember.forceCompilationAsync(this.barrel);
+    // A robot that is only ever here: what bodies need, changes of level and wounds included, so that nobody blinks.
+    const warm = this.copy(dressed(NOBODY, settings.graphics === 'low' ? 1 : 0, assets.robots, JOINTS(assets.rig.joints), make).mesh, 'warm', null);
+    warm.setEnabled(false); warm.numBoneInfluencers = 1; warm.receiveShadows = true; warm.skeleton = bones('warm', this);
+    for (const m of Object.values(finishes(stage))) void m.forceCompilationAsync(warm);
   }
   copy(from: Mesh, name: string, parent: TransformNode | null): Mesh {
     const m = new Mesh(name, this.stage.scene);
@@ -286,6 +301,15 @@ const OVER_PALM = [0.12, -1, 0.1], OVER_FINGERS = [0.9, -0.05, 0.42], palm3 = [0
 const ROPE_PALM = [0.95, 0, 0.3], ROPE_PALM_FP = [0.95, -0.2, 0.2], dir3 = [0, 0, 0];
 const setHold = (h: Hold) => Object.assign(h0, h);
 
+/** Metres at which a robot goes to the next coarser level: near, mid, far. Low starts at mid. */
+const CUTS = [9, 28], LOW_CUTS = [0, 8];
+/** Seconds one level takes to give way to the next. */
+const FADE = 0.25;
+/** What leaves with a limb: a lent arm comes with its plates. */
+const TAKES: number[][] = [[0], [1], [2, 6, 10], [3, 7, 11], [4], [5]];
+/** Worn until the game says who this is. */
+const NOBODY = lookFor('Tin');
+
 /** Mesh, skeleton and segment visibility, common to the full body and the first-person arms. */
 class Skin {
   readonly root: TransformNode;
@@ -293,22 +317,33 @@ class Skin {
   readonly pose: Pose;
   private readonly skeleton: Skeleton;
   private shown = -1;
+  private mask = FULL_BODY_MASK;
   data: MeshData;
-  private readonly plain: MeshData;
-  private look = -1;
+  private look = NOBODY;
   private readonly models: Models;
+  private readonly robot: boolean;
+  private level: number;
+  /** The level being left, drawn while the new one dithers in over it. */
+  private ghost: Mesh | null = null;
+  private ghostData: MeshData | null = null;
+  private fade = 1;
+  private seen = false;
+  private wet = false;
 
   constructor(models: Models, name: string, kind: number, group: number) {
     const scene = models.stage.scene;
-    this.data = this.plain = models.assets.bodies[kind]; this.models = models;
+    this.models = models; this.robot = kind === 0; this.level = settings.graphics === 'low' ? 1 : 0;
+    this.data = models.assets.human;
     this.root = new TransformNode(name, scene);
     this.root.rotationQuaternion = Quaternion.Identity();
-    this.mesh = models.copy(models.bodies[kind], `${name}-body`, this.root);
+    const first = this.robot ? this.outfit(this.level) : null;
+    if (first) this.data = first.data;
+    this.mesh = models.copy(first ? first.mesh : models.human, `${name}-body`, this.root);
     this.mesh.renderingGroupId = group;
-    this.mesh.numBoneInfluencers = 4;
+    // A robot's parts ride one bone each.
+    this.mesh.numBoneInfluencers = this.robot ? 1 : 4;
     this.pose = new Pose(models.assets.rig);
-    this.skeleton = new Skeleton(name, name, scene);
-    for (const j of models.assets.rig.joints) new Bone(j, this.skeleton, null, Matrix.Identity());
+    this.skeleton = bones(name, models);
     // Our own solver supplies the matrices; Babylon only uploads them.
     const n = this.pose.n;
     (this.skeleton as unknown as { _computeTransformMatrices(t: Float32Array): void })._computeTransformMatrices = (t) => {
@@ -316,67 +351,150 @@ class Skin {
       for (let k = 0; k < 16; k++) t[n * 16 + k] = k % 5 === 0 ? 1 : 0;
     };
     this.mesh.skeleton = this.skeleton;
+    if (this.robot) {
+      this.paintFinish();
+      models.skins.add(this);
+    }
   }
   upload(): void {
     this.skeleton._markAsDirty();
     this.skeleton.prepare(true);
   }
+  private outfit(level: number): { data: Worn; mesh: Mesh } {
+    const { assets, make } = this.models;
+    return dressed(this.look, level, assets.robots, JOINTS(assets.rig.joints), make);
+  }
   /** Draw only the parts in `mask`, using one draw call per unbroken run of parts. */
   setMask(mask: number): void {
+    this.mask = mask;
     if (mask === this.shown) return;
     this.shown = mask;
-    const { ranges } = this.data, verts = this.mesh.getTotalVertices();
-    this.mesh.subMeshes = [];
-    for (let i = 0; i < ranges.length; i++) {
-      if (!(mask & (1 << i))) continue;
-      const start = ranges[i][0];
-      while (i + 1 < ranges.length && mask & (1 << (i + 1))) i++;
-      new SubMesh(0, 0, verts, start, ranges[i][0] + ranges[i][1] - start, this.mesh);
-    }
-    this.mesh.setEnabled(mask !== 0);
+    cut(this.mesh, this.data, mask);
+    if (this.fade < 1) cut(this.ghost!, this.ghostData!, mask);
   }
   /** Put on somebody's paint and kit. */
   wear(look: number): void {
-    if (look === this.look) return;
+    if (look === this.look || !this.robot) return;
     this.look = look;
-    const w = dressed(look, this.plain, this.pose.J, this.pose.bindP, this.models.make), was = this.mesh.geometry;
+    this.change();
+  }
+  /** Take the geometry of the look and level there now are. */
+  private change(): void {
+    const w = this.outfit(this.level), was = this.mesh.geometry;
     w.mesh.geometry!.applyToMesh(this.mesh);
     if (was && !was.meshes.length) was.dispose();
-    this.data = w.data; this.shown = -1; this.worn = '';
+    this.data = w.data; this.shown = -1;
+    this.setMask(this.mask);
+    this.recolour();
+  }
+  /** Which level this distance asks for, with a margin either way so that nothing flickers at an edge. */
+  detail(eye: Vector3, scale: number, low: boolean, dt: number): void {
+    if (!this.root.isEnabled()) { this.seen = false; return; }
+    const p = this.root.position, d = Math.hypot(p.x - eye.x, p.y + 1 - eye.y, p.z - eye.z) * scale, cuts = low ? LOW_CUTS : CUTS, finest = low ? 1 : 0;
+    let level = Math.max(finest, this.level);
+    while (level < 2 && d > cuts[level] * 1.05) level++;
+    while (level > finest && d < cuts[level - 1] * 0.95) level--;
+    if (level !== this.level && (this.fade >= 1 || !this.seen)) {
+      this.level = level;
+      // Out of the picture until now: nothing to fade from.
+      if (this.seen) this.leaveGhost();
+      else if (this.fade < 1) { this.fade = 1; this.ghost?.setEnabled(false); this.paintFinish(); }
+      this.change();
+    }
+    this.seen = true;
+    if (this.fade >= 1) return;
+    this.fade = Math.min(1, this.fade + dt / FADE);
+    fades.set(this.mesh, this.fade); fades.set(this.ghost!, -this.fade);
+    if (this.fade >= 1) { this.ghost!.setEnabled(false); this.paintFinish(); }
+  }
+  private leaveGhost(): void {
+    const g = (this.ghost ??= this.models.copy(this.mesh, `${this.mesh.name}-ghost`, this.root)), was = g.geometry;
+    g.setEnabled(true);
+    g.renderingGroupId = this.mesh.renderingGroupId; g.layerMask = this.mesh.layerMask; g.numBoneInfluencers = 1; g.skeleton = this.skeleton; g.receiveShadows = this.mesh.receiveShadows;
+    this.mesh.geometry!.applyToMesh(g);
+    if (was && !was.meshes.length) was.dispose();
+    this.ghostData = this.data; this.fade = 0.001;
+    cut(g, this.data, this.mask);
+    this.paintFinish();
+  }
+  /** Wounded bodies stay soaked until they respawn. */
+  soak(on: boolean): void { this.wet = on; if (this.robot) this.paintFinish(); }
+  private paintFinish(): void {
+    const f = finishes(this.models.stage), fading = this.fade < 1;
+    this.mesh.material = fading ? (this.wet ? f.wetFade : f.dryFade) : this.wet ? f.wet : f.dry;
+    if (fading) this.ghost!.material = this.mesh.material;
   }
   /** Damaged parts glow red (on the workshop floor, not in a fight). */
   glow = false;
   /** Parts picked up on the screen, in amber. */
   marked = 0;
   private worn = '';
+  private foreign = 0;
+  private hurt = 0;
+  private picked = 0;
+  private readonly owners = [0, 0, 0, 0, 0, 0];
   /** Borrowed limbs keep their owner's paint. */
   paint(v: View): void {
     const hurt = this.glow ? v.parts & 0xfff : 0, key = v.foreign || hurt || this.marked ? `${v.foreign}/${v.from0}/${v.from1}/${hurt}/${this.marked}` : '';
     if (key === this.worn) return;
-    this.worn = key;
+    this.worn = key; this.foreign = v.foreign; this.hurt = hurt; this.picked = this.marked;
+    for (let i = 0; i < 6; i++) this.owners[i] = originOf(v, i, 0);
+    // Back to plain: the shared vertices do.
+    if (key) this.recolour(); else this.change();
+  }
+  private recolour(): void {
+    if (!this.worn) return;
     // Until now the vertices were shared with everybody.
     this.mesh.makeGeometryUnique();
-    const c = Float32Array.from(this.data.colors);
-    for (let i = 0; i < 6; i++) {
-      const h = (hurt >> (i * 2)) & 3, own = v.foreign & (1 << i) && this.look >= 0 ? paintOf(ownerLook(originOf(v, i, 0))) : null;
-      if (h || own) {
-        const [start, count] = this.data.ranges[i], red = h * 0.27;
-        for (let k = start; k < start + count; k++) { const o = this.data.indices[k] * 4, f = own ?? this.data.colors; c[o] = f[o] * (1 - red) + red * 1.7; for (let a = 1; a < 3; a++) c[o + a] = f[o + a] * (1 - red) + red * 0.06; }
-      }
-      if (this.marked & (1 << i)) { const [start, count] = this.data.ranges[i]; for (let k = start; k < start + count; k++) { const o = this.data.indices[k] * 4; c[o] = c[o] * 0.4 + 0.75; c[o + 1] = c[o + 1] * 0.4 + 0.48; c[o + 2] = c[o + 2] * 0.4 + 0.08; } }
-      if (own || !(v.foreign & (1 << i))) continue;
-      const tint = PAINT[originOf(v, i, 0) % PAINT.length], [start, count] = this.data.ranges[i];
-      for (let k = start; k < start + count; k++) { const o = this.data.indices[k] * 4; for (let a = 0; a < 3; a++) c[o + a] = this.data.colors[o + a] * tint[a]; }
-    }
-    this.mesh.setVerticesData('color', c, true);
+    this.mesh.setVerticesData('color', this.colours(this.data), true);
   }
-  dispose(): void { this.skeleton.dispose(); this.mesh.dispose(); this.root.dispose(); }
+  /** The vertex colours of `d` as this body is just now: lent, damaged or picked. */
+  private colours(d: MeshData): Float32Array {
+    if (!this.worn) return d.colors;
+    const c = Float32Array.from(d.colors);
+    const each = (part: number, f: (o: number) => void): void => { const [start, count] = d.ranges[part]; for (let k = start; k < start + count; k++) f(d.indices[k] * 4); };
+    for (let i = 0; i < 6; i++) if (this.robot && this.foreign & (1 << i)) {
+      const theirs = painted(d as Worn, ownerLook(this.owners[i]));
+      for (const part of TAKES[i]) each(part, (o) => { c[o] = theirs[o]; c[o + 1] = theirs[o + 1]; c[o + 2] = theirs[o + 2]; });
+    }
+    // Each corner is met several times over, so tints are worked from the colours before them, or they would deepen.
+    const under = this.hurt || this.picked ? Float32Array.from(c) : c;
+    for (let i = 0; i < 6; i++) {
+      const red = ((this.hurt >> (i * 2)) & 3) * 0.27;
+      if (red) each(i, (o) => { c[o] = under[o] * (1 - red) + red * 1.7; for (let a = 1; a < 3; a++) c[o + a] = under[o + a] * (1 - red) + red * 0.06; });
+      if (this.picked & (1 << i)) each(i, (o) => { c[o] = under[o] * 0.4 + 0.75; c[o + 1] = under[o + 1] * 0.4 + 0.48; c[o + 2] = under[o + 2] * 0.4 + 0.08; });
+    }
+    return c;
+  }
+  /** Geometry and colours to tear a part from: the finest there is, however far off the body stands. */
+  finest(): { d: MeshData; colors: Float32Array } {
+    const d = this.robot ? this.outfit(settings.graphics === 'low' ? 1 : 0).data : this.data;
+    return { d, colors: this.colours(d) };
+  }
+  dispose(): void { this.models.skins.delete(this); this.skeleton.dispose(); this.mesh.dispose(); this.ghost?.dispose(); this.root.dispose(); }
 }
+function bones(name: string, { stage, assets }: Models): Skeleton {
+  const s = new Skeleton(name, name, stage.scene);
+  for (const j of assets.rig.joints) new Bone(j, s, null, Matrix.Identity());
+  return s;
+}
+/** Draw only the parts in `mask`, one submesh per unbroken run of parts. */
+function cut(mesh: Mesh, { ranges }: MeshData, mask: number): void {
+  const verts = mesh.getTotalVertices();
+  mesh.subMeshes = [];
+  for (let i = 0; i < ranges.length; i++) {
+    if (!(mask & (1 << i))) continue;
+    const start = ranges[i][0];
+    while (i + 1 < ranges.length && mask & (1 << (i + 1))) i++;
+    new SubMesh(0, 0, verts, start, ranges[i][0] + ranges[i][1] - start, mesh);
+  }
+  mesh.setEnabled(mask !== 0);
+}
+let jointNames: Record<string, number> | null = null;
+const JOINTS = (names: string[]): Record<string, number> => (jointNames ??= Object.fromEntries(names.map((n, i) => [n, i])));
 /** Whose limb it was: the game knows who wears what. */
 let ownerLook: (id: number) => number = () => 0;
 export const looksFrom = (f: (id: number) => number): void => { ownerLook = f; };
-const PAINT = [[1.5, 0.75, 0.55], [0.6, 1, 1.5], [1.4, 1.25, 0.5], [0.7, 1.35, 0.7], [1.35, 0.7, 1.3], [1.6, 1.6, 1.6]];
-
 /** The grapple launcher strapped to a left forearm. */
 class Launcher {
   readonly mesh: Mesh;
@@ -384,6 +502,8 @@ class Launcher {
     this.mesh = models.copy(models.launcher, name, root);
     this.mesh.renderingGroupId = group;
     this.mesh.rotationQuaternion = Quaternion.Identity();
+    // Made for a thicker arm: drawn in until its straps sit on this one.
+    this.mesh.scaling.set(0.86, 0.86, 1);
   }
   /** Lay it along the solved forearm, on the outside. */
   update(pose: Pose, on: boolean): void {
@@ -467,7 +587,7 @@ export class Soldier {
     for (const m of this.gun.all) shadows.addShadowCaster(m, false);
   }
   /** Wounded bodies stay soaked until they respawn. */
-  soak(on: boolean): void { this.skin.mesh.material = !on ? this.stage.solid : this.human ? this.stage.bloody : this.stage.oily; }
+  soak(on: boolean): void { if (this.human) this.skin.mesh.material = on ? this.stage.bloody : this.stage.solid; else this.skin.soak(on); }
   /** Where a missing limb was, and which way it pointed. */
   stump(bit: number, at: { x: number; y: number; z: number }, dir: { x: number; y: number; z: number }): void {
     const [a, b] = STUMP[bit] ?? ['spine_03', 'neck_01'];
@@ -662,7 +782,7 @@ export class Soldier {
     this.act(v, dt);
     this.idle?.after(pose);
     if (this.rag) { this.rag.update(dt, v.x, v.y, v.z); this.rag.write(pose, tmpQ4(root.rotationQuaternion!), root.position.x, root.position.y, root.position.z); }
-    if (v.move === Move.HEAD || v.move === Move.CARRIED) this.loosely(v, raw, dt);
+    if (v.move === Move.HEAD || v.move === Move.CARRIED || v.mask === LimbBit.HEAD) this.loosely(v, raw, dt);
     this.skin.paint(v);
     const shown = v.mask & this.shownMask & ~this.veil;
     this.launcher?.update(pose, (shown & LimbBit.ARM_L) !== 0);
@@ -817,7 +937,7 @@ export class Soldier {
 
   /** Bake one part, as it is posed right now, into a free mesh centred on itself. */
   bake(bit: number, stage: Stage): Mesh {
-    const d = this.skin.data, [start, count] = d.ranges[bitIndex(bit)], M = new Float32Array((this.skin.pose.n + 1) * 16);
+    const { d, colors } = this.skin.finest(), [start, count] = d.ranges[bitIndex(bit)], M = new Float32Array((this.skin.pose.n + 1) * 16);
     this.skin.pose.write(M);
     const root = this.skin.root.computeWorldMatrix(true).m, map = new Map<number, number>();
     const P: number[] = [], N: number[] = [], C: number[] = [], I: number[] = [], c = [0, 0, 0];
@@ -842,7 +962,7 @@ export class Soldier {
           c[a] += q;
           N.push(n[0] * root[a] + n[1] * root[4 + a] + n[2] * root[8 + a]);
         }
-        C.push(d.colors[s * 4], d.colors[s * 4 + 1], d.colors[s * 4 + 2], 1);
+        C.push(colors[s * 4], colors[s * 4 + 1], colors[s * 4 + 2], colors[s * 4 + 3]);
       }
       I.push(t);
     }
@@ -850,7 +970,7 @@ export class Soldier {
     for (let a = 0; a < 3; a++) c[a] /= nv;
     for (let i = 0; i < P.length; i++) P[i] -= c[i % 3];
     const mesh = toMesh(`loose-${bit}`, stage.scene, P, N, C, I);
-    mesh.material = this.human ? stage.bloody : stage.oily;
+    mesh.material = this.human ? stage.bloody : finishes(stage).wet;
     mesh.receiveShadows = true;
     mesh.position.set(c[0], c[1], c[2]);
     mesh.rotationQuaternion = Quaternion.Identity();

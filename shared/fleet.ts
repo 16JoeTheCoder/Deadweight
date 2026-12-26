@@ -449,8 +449,13 @@ export class Fleet implements TruckEnv {
     const head = s.mask === LimbBit.HEAD;
     s.move = head ? Move.HEAD : Move.AIR; s.grounded = 0; s.height = head ? HEAD.height : 1.9; s.eye = head ? HEAD.eye : 1.68;
     const f = Math.fround, d = SPOTS[seat], a = axesOf(v.s, ax), h = Math.max(0.4, s.height / 2);
-    // The own side first, then the others, then on top.
-    const K = TRUCK_SCALE, ways: readonly (readonly [number, number])[] = [[d.doorX, d.doorZ], [-1.45 * K, -0.3 * K], [1.45 * K, -0.3 * K], [-1.45 * K, -2 * K], [1.45 * K, -2 * K], [0, -3.4 * K], [0, 3 * K]];
+    // The own side first, then the others, then on top. At speed, clear the sides first so rewound poses never clip behind the tailgate.
+    const K = TRUCK_SCALE, moving = Math.abs(speedOf(v.s)) > 1;
+    const sides: readonly (readonly [number, number])[] = [[-1.7 * K, -0.3 * K], [1.7 * K, -0.3 * K], [-1.7 * K, -2 * K], [1.7 * K, -2 * K]];
+    const door: readonly [number, number] = [Math.abs(d.doorX) > 0.5 ? Math.sign(d.doorX) * Math.max(Math.abs(d.doorX), 1.65 * K) : d.doorX, d.doorZ < -2.6 * K ? Math.min(d.doorZ, -3.7 * K) : d.doorZ];
+    const ways: readonly (readonly [number, number])[] = moving && Math.abs(d.doorX) < 1.1 * K
+      ? [...sides, door, [0, -3.7 * K], [0, 3.2 * K]]
+      : [door, ...sides, [0, -3.7 * K], [0, 3.2 * K]];
     w.col.skip = -1; this.pose(0);
     let ok = false;
     for (const [x, z] of ways) {
@@ -469,7 +474,7 @@ export class Fleet implements TruckEnv {
       s.x = f(spot.x); s.y = f(y + 0.6 - 4 * hitTrace.t + 0.02); s.z = f(spot.z); ok = true;
       break;
     }
-    if (!ok) { onTruck(v.s, a, 0, 1.3, -0.2, spot); s.x = f(spot.x); s.y = f(spot.y); s.z = f(spot.z); }
+    if (!ok) { onTruck(v.s, a, 0, 1.88 * K - TRUCK.stand, -0.2, spot); s.x = f(spot.x); s.y = f(spot.y); s.z = f(spot.z); }
     s.vx = f(v.s[T.VX] * (thrown ? 0.7 : 0.5)); s.vz = f(v.s[T.VZ] * (thrown ? 0.7 : 0.5)); s.vy = thrown ? 2 : 0;
     w.event(Ev.SEAT, p.id, v.id, 0, 0, s.x, s.y + 1, s.z, 0, 0);
   }

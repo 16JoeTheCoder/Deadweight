@@ -34,6 +34,8 @@ const defaults = () => ({
   /** Vertical field of view in degrees; the menu shows the horizontal angle. */
   fov: 63,
   sensitivity: 1,
+  /** Robots speak; typed messages in a room, on Enter. */
+  voices: true, chat: false,
   gore: true,
   hurt: true,
   jams: true,
