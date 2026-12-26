@@ -169,6 +169,8 @@ export const Broke = { ENGINE: 0, RADIATOR: 1, SUMP: 2, CLUTCH: 3, TANK: 4, TYRE
 export const Note = {
   GO: 0, STEAL: 1, HOLD: 2, SEEN: 3, BLOWN: 4, DRESSED: 5, REINFORCED: 6, HUNTERS: 7, CHIEF: 8, WAVE: 9, GATE: 10, CELL: 11, SCRAP: 12, PART: 13, UPGRADE: 14, CHASSIS: 15,
   DRONE_DOWN: 16, CAMERA_DOWN: 17, WON: 18, LOST: 19, FUEL: 20,
+  /** At the end: `bits` has the award from bit 8 (see tally.ts); the number shown is `value` times `other`. */
+  AWARD: 21,
 } as const;
 /** Event types raised by predicted code: the owning client has already played them. */
 export const PREDICTED = new Uint8Array(256);

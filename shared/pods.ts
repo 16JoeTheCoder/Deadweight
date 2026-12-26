@@ -1,5 +1,6 @@
 // Nobody sits out: a robot that is finished blows its head out in a small rocket pod, which comes down in a cradle on the truck's dashboard.
 // From there it is welded together again, by friends with scrap or, after a while, by the cradle itself out of junk.
+import { Stat } from './tally.ts';
 import { isHead, standing } from './arsenal.ts';
 import { Ev, FULL_BODY_MASK, LOW_POWER, LimbBit, Move, Note, allied, machine, placeOf, seatOf, truckOf, type Cmd } from './contracts.ts';
 import type { Vehicle } from './fleet.ts';
@@ -126,7 +127,7 @@ export class Pods {
     const { w } = this, s = p.s, v = s.mvx ? w.fleet.list[truckOf(s.mvx)] : null;
     s.on = 0; s.mt = 0;
     if (v?.live && !v.s[T.DEAD]) {
-      for (const o of w.players) if (o !== p && allied(o.team, p.team) && standing(o) && Math.hypot(o.s.x - s.x, o.s.y + 0.9 - s.y, o.s.z - s.z) < PODS.reach) d.caught = true;
+      for (const o of w.players) if (o !== p && allied(o.team, p.team) && standing(o) && Math.hypot(o.s.x - s.x, o.s.y + 0.9 - s.y, o.s.z - s.z) < PODS.reach) { if (!d.caught) w.tally?.add(o.id, Stat.CAUGHT); d.caught = true; }
       this.dock(p, s.mvx, d);
       if (d.caught) w.event(Ev.CARRY, p.id, p.id, 3, 1, s.x, s.y, s.z, 0, 0);
       return;
@@ -176,7 +177,7 @@ export class Pods {
     return 1;
   }
   /** The key was let go while choosing. */
-  chosen(v: Vehicle, want: number): void { const p = this.waiting(v); if (p && want & CHOOSING && this.down.get(p.id)!.work >= 1) this.rebuild(p, true, want); }
+  chosen(v: Vehicle, want: number, by: number): void { const p = this.waiting(v); if (p && want & CHOOSING && this.down.get(p.id)!.work >= 1) { this.w.tally?.add(by, Stat.SAVED); this.rebuild(p, true, want); } }
   /** A body again. `paid`: with scrap for sound parts, if there is any. */
   rebuild(p: Player, paid: boolean, want = 0): void {
     const { w, purse, bin } = this, s = p.s, d = this.down.get(p.id);
@@ -280,6 +281,7 @@ export class Pods {
   }
   /** Out of the arms and away, about fifteen metres. */
   throwOff(p: Player, o: Player): void {
+    this.w.tally?.add(p.id, Stat.THROWN);
     const s = o.s, f = Math.fround, sin = Math.sin(p.s.yaw), cos = Math.cos(p.s.yaw);
     s.x = f(s.x + sin * 0.5); s.z = f(s.z + cos * 0.5); s.y = f(p.s.y + 1.1);
     s.vx = f(p.s.vx + sin * PODS.throwOut); s.vz = f(p.s.vz + cos * PODS.throwOut); s.vy = PODS.throwUp; s.grounded = 0;

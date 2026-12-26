@@ -1,5 +1,6 @@
 // The trucks of a world: who sits in them, what is broken, what they hit. Decided by the server; only the driver's own machine is
 // also run by the driver (see net.ts), from the same `stepTruck`.
+import { Stat } from './tally.ts';
 import { MOVER, type Mover } from './collide.ts';
 import { Broke, Ev, LimbBit, Move, Use, allied, machine, onFoot, placeOf, seatOf, truckOf, useOf, type Cmd } from './contracts.ts';
 import { PRESETS, STOCK, encode, loadout, type Loadout } from './gunsmith.ts';
@@ -548,7 +549,7 @@ export class Fleet implements TruckEnv {
     // A press while working puts the tools down.
     if (jobs?.jobs.has(p.id)) { if (held && p.held < 0) { jobs.stop(p.id); p.held = 1; s.offer = 0; } else if (!held) p.held = -1; s.useT = 0; return true; }
     if (!held) {
-      if (p.wantParts) { if (v && (hold >> 4 & 63) === REBUILD && (hold & 15) === Use.MEND) w.pods?.chosen(v, p.wantParts); p.wantParts = 0; }
+      if (p.wantParts) { if (v && (hold >> 4 & 63) === REBUILD && (hold & 15) === Use.MEND) w.pods?.chosen(v, p.wantParts, p.id); p.wantParts = 0; }
       if (p.held < 0.3 && tap && v) { if (s.seat) this.leave(p); else this.enter(p, v, (tap >> 4) & 15); }
       p.using = 0; s.useT = 0;
       return true;
@@ -560,7 +561,7 @@ export class Fleet implements TruckEnv {
     if (kind === Use.MEND) {
       if (id === REBUILD) {
         s.useT = Math.fround(w.pods?.work(v, p.wantParts) ?? 0);
-        if (s.useT >= 1) { p.using = RIDING; p.held = 1; s.offer = 0; s.useT = 0; p.wantParts = 0; }
+        if (s.useT >= 1) { w.tally?.add(p.id, Stat.SAVED); p.using = RIDING; p.held = 1; s.offer = 0; s.useT = 0; p.wantParts = 0; }
         return true;
       }
       // People mend by hand and head: the key only starts the job.

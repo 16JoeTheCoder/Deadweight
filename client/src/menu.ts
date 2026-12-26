@@ -1,6 +1,7 @@
 // Start menu, pause menu, settings and the test-mode panels. Plain DOM over the canvas; nothing here touches the simulation.
 import { legOf } from '@shared/match';
 import { GRAPPLE } from '@shared/tuning';
+import { awardCards } from './awards';
 import { Bench } from './bench';
 import type { Game, Mode, DummyKind } from './game';
 import { icon, logo, safe, type Icon } from './icons';
@@ -84,8 +85,19 @@ export class Menu {
       try { far = Math.max(far, Number(localStorage.getItem(HAUL_BEST)) || 0); localStorage.setItem(HAUL_BEST, String(far)); } catch { /* private window */ }
       this.hauled = [['road', `${km.toFixed(1)} km`, 'Distance'], ['finale', `${far.toFixed(1)} km`, 'Best']];
       if (game.online) return;
-      this.stop();
-      this.end.show(false, 'Run over', this.hauled, [['again', 'Again', () => this.haul()], ['leave', 'Menu', () => this.show('start')]]);
+      void game.postcard().then((image) => {
+        const given = this.cards(image);
+        this.stop();
+        this.end.show(false, 'Run over', this.hauled, [['again', 'Again', () => this.haul()], ['leave', 'Menu', () => this.show('start')]], false, given);
+      });
+    };
+    game.onTripOver = (won, far, seconds) => {
+      if (game.online) return;
+      void game.postcard().then((image) => {
+        const given = this.cards(image);
+        this.stop();
+        this.end.show(won, won ? 'Home' : 'End of the road', [['road', `${far.toFixed(1)} km`, 'Distance'], ['clock', `${Math.floor(seconds / 60)}:${String(Math.floor(seconds % 60)).padStart(2, '0')}`, 'Time']], [['again', 'Again', () => this.again()], ['leave', 'Menu', () => this.show('start')]], false, given);
+      });
     };
     window.addEventListener('keydown', (e) => {
       if (this.catching) { e.preventDefault(); e.stopImmediatePropagation(); this.caught(e.code); return; }
@@ -238,18 +250,18 @@ export class Menu {
   /** The fight is over for everybody. */
   private after(m: Extract<FromRoom, { t: 'over' }>, image: Awaited<ReturnType<Game['postcard']>>, room: RoomState): void {
     // The room as it was at the end; by now it may have moved on.
-    const { run } = room, now = this.online.room;
+    const { run } = room, now = this.online.room, given = this.cards(image), lasted = Math.round(this.game.session.serverTick / 60);
     if (!now || now.phase === 'play') return;
     if (room.mode === 'haul' && this.hauled.length) {
       this.stop();
-      this.end.show(false, 'Run over', this.hauled, [['people', 'Room', () => { if (this.online.first) this.online.say({ t: 'lobby' }); this.home2(); }]]);
+      this.end.show(false, 'Run over', this.hauled, [['people', 'Room', () => { if (this.online.first) this.online.say({ t: 'lobby' }); this.home2(); }]], false, given);
       return;
     }
     if (run && run.node >= 0 && image) void runs.cards.add({ name: run.route[run.node].name, image });
     if (now.phase === 'truck') { this.toTruck(now.news); return; }
     this.stop();
-    const t = run?.stats.seconds ?? m.result?.seconds ?? 0, time = `${Math.floor(t / 60)}:${String(t % 60).padStart(2, '0')}`;
-    this.end.show(m.won, run ? (m.won ? 'Home' : 'End of the road') : m.won ? 'Got away' : m.wave ? 'Overrun' : 'All lost', [...(run ? [['road', run.stats.legs, 'Legs']] as [Icon, number, string][] : m.wave ? [['wave', m.wave, 'Waves']] as [Icon, number, string][] : []), ['foe', run?.stats.kills ?? m.result?.stats.kills ?? 0, 'Beaten'], ['clock', time, 'Time']], [['people', 'Room', () => this.home2()]], !!run);
+    const t = run?.stats.seconds ?? m.result?.seconds ?? lasted, time = `${Math.floor(t / 60)}:${String(t % 60).padStart(2, '0')}`;
+    this.end.show(m.won, run ? (m.won ? 'Home' : 'End of the road') : m.won ? 'Got away' : m.wave ? 'Overrun' : 'All lost', [...(run ? [['road', run.stats.legs, 'Legs']] as [Icon, number, string][] : m.wave ? [['wave', m.wave, 'Waves']] as [Icon, number, string][] : []), ['foe', run?.stats.kills ?? m.result?.stats.kills ?? 0, 'Beaten'], ['clock', time, 'Time']], [['people', 'Room', () => this.home2()]], !!run, given);
   }
   /** The room's code; a click copies it. */
   private code(pick: (cls: string, i: Icon, name: string, line: string, on: () => void) => HTMLButtonElement): HTMLButtonElement {
@@ -301,6 +313,14 @@ export class Menu {
     this.truck.hide();
     this.game.start('road', s); this.play();
   }
+  /** Down the open road, with raiders or the dead. */
+  private trip(length: 'short' | 'long', dead: boolean): void {
+    this.scene(false); this.leg = -1; this.again = () => this.trip(length, dead);
+    this.game.start('open', { open: { seed: 1 + Math.floor(Math.random() * 1e6), trucks: 1, length, trip: true, ...(dead ? { dead } : {}) } });
+    this.play();
+  }
+  private again: () => void = () => {};
+  private cards(image: Blob | null): HTMLElement | null { const l = [...this.game.awards]; return l.length ? awardCards(l, image) : null; }
   private haul(): void {
     this.scene(false); this.leg = -1;
     this.game.start('open', { open: { seed: 1 + Math.floor(Math.random() * 1e6), trucks: 1, length: 'long', trip: true, haul: true } });
@@ -372,10 +392,10 @@ export class Menu {
       if (r) { const b = pick('fresh', 'fresh', 'New run', '', () => { if (b.classList.contains('sure')) { runs.begin(); this.road(); } else { b.classList.add('sure'); b.querySelector('b')!.textContent = 'Drop this run?'; } }); modes.append(b); }
       modes.append(
         pick('open', 'road', 'The Long Haul', 'Endless road — 8 regions & Giant', () => this.haul()),
-        pick('open', 'foe', 'Dead road (30m)', 'Hordes, piles & abominations', () => { this.scene(false); this.leg = -1; this.game.start('open', { open: { seed: 1 + Math.floor(Math.random() * 1e6), trucks: 1, length: 'short', trip: true, dead: true } }); this.play(); }),
-        pick('open', 'foe', 'Dead road (60m)', 'Long dead haul — 30 km', () => { this.scene(false); this.leg = -1; this.game.start('open', { open: { seed: 1 + Math.floor(Math.random() * 1e6), trucks: 1, length: 'long', trip: true, dead: true } }); this.play(); }),
-        pick('open', 'road', 'Open road (30m)', 'Raiders — 15 km', () => { this.scene(false); this.leg = -1; this.game.start('open', { open: { seed: 1 + Math.floor(Math.random() * 1e6), trucks: 1, length: 'short', trip: true } }); this.play(); }),
-        pick('open', 'road', 'Open road (60m)', 'Raiders — 30 km', () => { this.scene(false); this.leg = -1; this.game.start('open', { open: { seed: 1 + Math.floor(Math.random() * 1e6), trucks: 1, length: 'long', trip: true } }); this.play(); }),
+        pick('open', 'foe', 'Dead road (30m)', 'Hordes, piles & abominations', () => this.trip('short', true)),
+        pick('open', 'foe', 'Dead road (60m)', 'Long dead haul — 30 km', () => this.trip('long', true)),
+        pick('open', 'road', 'Open road (30m)', 'Raiders — 15 km', () => this.trip('short', false)),
+        pick('open', 'road', 'Open road (60m)', 'Raiders — 30 km', () => this.trip('long', false)),
       );
       modes.append(pick('mode', 'extract', 'Extraction', 'Grab it, get out', () => this.single('extract')), pick('mode', 'holdout', 'Holdout', 'Last stand', () => this.single('holdout')), pick('mode', 'skirmish', 'Skirmish', 'Five waves', () => this.play('skirmish')));
       if (this.online.there) {

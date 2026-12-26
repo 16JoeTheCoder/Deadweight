@@ -1,3 +1,4 @@
+import { RoadPhase } from './road-types.ts';
 // One running game on the server side: level, world, host and the control messages a menu or a test may send.
 // The browser runs it in a worker (client/src/host.worker.ts); Node tests run it directly.
 import { standing } from './arsenal.ts';
@@ -73,7 +74,7 @@ export type Control =
   | { k: 'teleport'; x: number; y: number; z: number; /** Bring the crew. */ all?: boolean }
   | { k: 'net'; rttMs: number; lossPct: number }
   /** For tests: an ultimate in hand, a core at our feet, a broken part (0 to 8) on the nearest truck, some of the dead `far` metres ahead (or in a ring of `spread`), no more of them by themselves. */
-  | { k: 'give'; ult?: number; core?: number; part?: number; dead?: number; kind?: number; far?: number; spread?: number; calm?: boolean; power?: number; glass?: number; go?: number; giant?: number; /** Junk to wear (junk.ts), who goes down (-1: oneself), scrap. */ junk?: number; all?: boolean; down?: number[]; scrap?: number }
+  | { k: 'give'; ult?: number; core?: number; part?: number; dead?: number; kind?: number; far?: number; spread?: number; calm?: boolean; power?: number; glass?: number; go?: number; giant?: number; /** Junk to wear (junk.ts), who goes down (-1: oneself), scrap. */ junk?: number; all?: boolean; end?: boolean; down?: number[]; scrap?: number }
   | { k: 'tune'; group: string; key: string; value: number };
 
 const round = (n: number) => +n.toFixed(3);
@@ -226,6 +227,7 @@ export class Match {
         if (m.junk !== undefined) for (const p of w.players) if (p === me || (m.all && p.team === 0)) { p.s.junk = m.junk; w.refit(p); }
         const purse = this.open?.haul ?? this.open?.dead ?? this.open?.trip;
         if (m.scrap !== undefined && purse) purse.scrap = m.scrap;
+        if (m.end && purse) purse.view.phase = RoadPhase.WON;
         for (const id of m.down ?? []) { const p = id < 0 ? me : w.byId(id); if (p) w.kill(p, p.id); }
         if (m.core !== undefined) u.dropCore(s.x + sy * 2, s.y, s.z + cy * 2, m.core);
         if (m.part !== undefined || m.glass) { const v = w.fleet.list.filter((q) => q.live).sort((a, b) => Math.hypot(a.s[T.X] - s.x, a.s[T.Z] - s.z) - Math.hypot(b.s[T.X] - s.x, b.s[T.Z] - s.z))[0]; if (v && m.part !== undefined) w.fleet.setPart(v, m.part, 1); if (v && m.glass) for (let i = 0; i < 6; i++) w.fleet.breakPane(v, i, m.glass); }

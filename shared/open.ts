@@ -8,7 +8,8 @@ import { LongHaul } from './long-haul.ts';
 import { Mechanics } from './mechanics.ts';
 import { OpenTrip, trucksFor } from './open-trip.ts';
 import { Pods } from './pods.ts';
-import type { OpenCheckpoint } from './road-types.ts';
+import { RoadPhase, type OpenCheckpoint } from './road-types.ts';
+import { Tally } from './tally.ts';
 import { Stream } from './stream.ts';
 import { Ultimates } from './ultimates.ts';
 import { Move } from './contracts.ts';
@@ -81,8 +82,10 @@ export class Open {
       this.trip = spec.trip ? new OpenTrip(w, land, this.stream.road, length, friendlyIds, { checkpoint: spec.checkpoint }) : null;
     }
     const purse = this.trip ?? this.dead ?? this.haul;
+    if (purse) w.tally = new Tally(w);
     if (purse) w.pods = new Pods(w, friendlyIds, purse, (x, z) => land.height(x, z), spec.seed);
   }
+  private told = false;
   private readonly gone = new Set<number>();
   private readonly friendly: number[] = [];
   /** A new body stands beside the truck, never back at the start of the road; if the truck is driving, in it. */
@@ -131,6 +134,8 @@ export class Open {
     this.trip?.tick();
     this.dead?.tick();
     this.haul?.tick();
+    const { tally } = w, view = (this.trip ?? this.dead ?? this.haul)?.view;
+    if (tally && view && !this.told) { tally.tick(); if (view.phase >= RoadPhase.WON) { this.told = true; tally.tell(); } }
   }
   /** Somebody joining becomes one of the crew (their own machine again if it is still about); whoever leaves is carried on by a machine. */
   take(own: Player | null = null): Player | undefined { return this.trip ? this.trip.take(own) : (this.dead ?? this.haul)?.crew.take(own); }

@@ -17,7 +17,10 @@ import { Phase } from '@shared/skirmish';
 import { Land } from '@shared/land';
 import { START, type OpenSpec } from '@shared/open';
 import { Stream } from '@shared/stream';
-import { Broke, placeOf, armed as onDuty } from '@shared/contracts';
+import { Note, Broke, placeOf, armed as onDuty } from '@shared/contracts';
+import type { Award } from './awards';
+import { CHUNK } from '@shared/frame';
+import { RoadPhase } from '@shared/road-types';
 import { CRADLE, Gear, PLACES, SPOTS, Seat, TRUCK, gearName, onTruck } from '@shared/truck';
 import { OVERCLOCK, REBUILD } from '@shared/fleet';
 import { Ground } from './ground';
@@ -155,6 +158,11 @@ export class Game {
   onStand: (won: boolean, wave: number) => void = () => {};
   /** The Long Haul is over: kilometres run, and the best so far. */
   onHaulOver: (km: number, best: number) => void = () => {};
+  /** A trip down the open road came to its end, some moments ago. */
+  onTripOver: (won: boolean, km: number, seconds: number) => void = () => {};
+  /** What everybody gets for this run (told at its end). */
+  readonly awards: (Award & { id: number })[] = [];
+  private ended = 0;
   private haulView: HaulView | null = null;
   trip: Trip | undefined;
   /** Bodies whose head went its own way: they fall and stay for a while. The same few are used again and again. */
@@ -267,6 +275,7 @@ export class Game {
     this.acc = 0;
     this.message = '';
     const { net } = this, leg = mode === 'road' ? trip?.leg ?? net.leg ?? { seed: 1, node: 0, kind: 'town' as const, act: 1 as const } : undefined, open = mode === 'open' ? trip?.open ?? net.open ?? { seed: 1 + Math.floor(Math.random() * 1e6), trucks: 1, length: 'short', trip: true } : undefined, level = levelOf(mode, leg, open);
+    this.awards.length = 0; this.ended = 0;
     this.trucks.clear(); this.crowd.clear(); this.ultFx.clear(); this.haulView?.dispose(); this.haulView = null; this.ground?.dispose(); this.ground = null; this.land = null; this.stream = null; this.input.drive(null); this.roadmap.hide();
     if (level !== this.level) {
       this.view?.dispose();
@@ -487,6 +496,7 @@ export class Game {
     this.view?.update(this.cam.x, this.cam.z, settings.graphics === 'low');
     this.ground?.update(this.stage.camera.position.x, this.stage.camera.position.y, this.stage.camera.position.z, settings.graphics === 'low');
     this.haulView?.update(dt, this.session);
+    if (this.mode === 'open' && !this.haulView && (this.session.road?.phase ?? 0) >= RoadPhase.WON && this.ended < 3 && (this.ended += dt) >= 3) this.onTripOver(this.session.road!.phase === RoadPhase.WON, (this.session.s.z + this.session.originZ * CHUNK) / 1000, this.session.serverTick / 60);
     this.drawBeams(first);
     if (this.navShown) this.showNav(); else if (this.navLines.length) this.hideNav();
     if (v.alive && !this.held && !ride) { const go = Math.hypot(v.vx, v.vy, v.vz); if (go > 15) this.fx.rush(v.vx, v.vy, v.vz, clamp((go - 15) / 18, 0, 1)); }
@@ -902,7 +912,8 @@ export class Game {
         break;
       }
       case Ev.ROCKET: this.rockets.launch(e); break;
-      case Ev.NOTE: this.road.event(e); this.haulView?.event(e); snd.play(e.bits === 3 || e.bits === 4 || e.bits === 7 ? 'hitmarker' : 'switch', 0.6, e.bits === 3 || e.bits === 4 || e.bits === 7 ? 0.5 : 1.2, undefined); break;
+      case Ev.NOTE: if ((e.bits & 255) === Note.AWARD) { if (!this.awards.some((a) => a.id === e.who)) this.awards.push({ id: e.who, name: mine ? settings.name || 'You' : nameOf(e.who, 0), award: e.bits >> 8, n: e.value * (e.other || 1), mine }); break; }
+        this.road.event(e); this.haulView?.event(e); snd.play(e.bits === 3 || e.bits === 4 || e.bits === 7 ? 'hitmarker' : 'switch', 0.6, e.bits === 3 || e.bits === 4 || e.bits === 7 ? 0.5 : 1.2, undefined); break;
       case Ev.BLAST: { this.rockets.blast(e); const d = Math.hypot(e.x - this.cam.x, e.y - this.cam.y, e.z - this.cam.z); this.shake += clamp(1.6 - d / 12, 0, 1.4);
         for (const q of [this.me, ...this.soldiers.values()]) { const b = q.skin.root.position, x = b.x - e.x, y = b.y + 0.9 - e.y, z = b.z - e.z, l = Math.hypot(x, y, z) || 1; if (l < 6) q.struck(e.x, e.y, e.z, x / l * 0.8, y / l * 0.6 + 0.5, z / l * 0.8, 26 * (1 - l / 6)); }
         break; }

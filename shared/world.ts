@@ -1,4 +1,5 @@
 // The authoritative game: every player, bullet and loose limb. Only a server runs this.
+import type { Tally } from './tally.ts';
 import { PathDesk } from './nav.ts';
 import {
   Btn, Ev, FULL_BODY_MASK, onFoot, Op, placeOf, truckOf, Kit, LIMB_COUNT, LimbBit, Move, PARENT_LIMB, PartMode, Rope, Upgrade, upgradeOn, allied, bitIndex, isPlate, machine, originOf, setOrigin, type Cmd, type GameEvent,
@@ -170,6 +171,8 @@ export class World implements PlayerEnv {
   ultimates: Ultimates | null = null;
   /** Where heads fly home and get new bodies (the open road). */
   pods: Pods | null = null;
+  /** What everybody did, for the awards at the end of a run. */
+  tally: Tally | null = null;
   /** Slice 10: 2-mechanic quick-fire repair & overclock quiz jobs. */
   mechanics: Mechanics | null = null;
   private actor!: Player;
@@ -327,6 +330,7 @@ export class World implements PlayerEnv {
     const e = this.events[this.eventCount++ % EVENTS];
     e.type = type; e.tick = this.tick; e.who = who; e.other = other; e.bits = bits; e.value = value;
     e.x = x; e.y = y; e.z = z; e.yaw = yaw; e.pitch = pitch;
+    this.tally?.event(e);
     const loud = type === Ev.FIRE ? 0 : type === Ev.STEP ? (value > 6 ? 16 : value > 3 ? 7 : 0) : HEARD[type] ?? 0;
     if (loud) this.noise(x, y, z, loud, who);
   }
