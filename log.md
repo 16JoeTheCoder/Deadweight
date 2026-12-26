@@ -348,19 +348,32 @@ Breaks the game:
 - B5 fixed. Cores, feeding, repair answers and overclock could not be reached with any key; the question pack was never loaded in play.
 - B6 open. Long Haul: encounters, regions, places and the Giant are numbers only, nothing is drawn; bullets cannot hurt the Giant; its place is in the wrong coordinates after 1 km.
 - B7 fixed. Long Haul had no crew, and losing the truck did not end the run.
-- B8 fixed on the server, drawing under way. Shots at the dead gave no sign of a hit or a kill.
+- B8 fixed. Shots at the dead gave no sign of a hit or a kill.
 - B9 fixed. A core was lost with the torso and wiped when put back on one's feet.
-- B10 open. The dead walk through walls; Dead Road's garage upgrades and tanker cannot be reached; nests burn by driving past.
+- B10 walls, garage and nests fixed; the tanker is still only a rule. The dead walk through walls; Dead Road's garage upgrades and tanker cannot be reached; nests burn by driving past.
 
 Looks bad:
-- L1 under way. The dead are boxes, and dead on hills are drawn at the player's height.
-- L2 open. Side mirrors are blank; the rear mirror shows mostly the crew.
-- L3 open. A cracked windscreen is a flat white sheet over half the view [Long Haul, hit something at speed].
+- L1 fixed. The dead are boxes, and dead on hills are drawn at the player's height.
+- L2 fixed. Side mirrors are blank; the rear mirror shows mostly the crew.
+- L3 fixed. A cracked windscreen is a flat white sheet over half the view [Long Haul, hit something at speed].
 
 Feels bad:
 - F1 hint added. With gears by hand, holding W stays in first or second at 40 km/h until the engine boils.
-- F2 open. Few of the dead come near a moving truck.
-- F3 open. A runner within about 4 m of the truck's middle dies, even beside or behind it.
+- F2 fixed. Few of the dead come near a moving truck.
+- F3 fixed. A runner within about 4 m of the truck's middle dies, even beside or behind it.
 
 Reported and not so: brakes and handbrake that do nothing, and a Dead Road truck that never starts, were B1 and B3. By key: foot brake 41 to 6.5 km/h in 1.2 s; Dead Road alone starts and drives. The jump of z near 940 m is the origin moving (`shared/frame.ts`), not the picture.
 Not yet explained: one Long Haul run where the player on foot lost every limb within 10 s with nobody in view; one truck stuck at 0 km/h near z 329.
+
+### Ultimates, Gate 1
+Why Orbital Strike and Arc Blast pass: pictures of every phase from the side and from two windows on a 100 ms, 5% line (`PLAYTEST.md`), and these numbers at 1920×1080 on an RTX 3060:
+- Frame work with 24 dead: median 3.4 to 6.9 ms. Orbital worst 11.7 ms, Arc 11.1 to 12.7 ms once warm. The very first Arc of a page took 38 ms because the cab's shaders were built when a truck was first seen close; they and the first lost limb are now prepared while loading (14.8 ms with two builders busy on the same machine; measure again when it is quiet).
+- 24 deaths in one tick: 1.0 to 1.4 ms by steps, 0.9 ms for the events (each used to cost 1 to 2 ms).
+- Bodies: at most 0.3 cm per frame after 2 s; all 354 points checked within 2.8 cm of the ground, on the road and on a 0.32 slope.
+The other ten were caught in the same way from the side; all read at 30 m and none was cut.
+
+### The dead, drawn
+Real models, falls recorded at load, at most 6 bodies tumbling at once. Planted feet slip 6 to 7% of the running speed (armless 10%). 60 living, 40 bodies and 3 heaps: 6 draws, 0.2 ms median. Known: crawlers' hands slip; one clinging to a fast truck may trail it a little; a recorded fall can clip a wall.
+
+### Server
+Six people and 60 of the dead in one room: 0.31 ms a tick (99th 0.96, worst 2.5), 17.8 KB/s each, largest packet 1,133 bytes, on this machine. `ROOMS=2` in `SETUP.md` for the 2-core box.
