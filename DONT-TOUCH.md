@@ -2,7 +2,7 @@
 
 **AI agents: read this, do not edit or delete it.** Only Josef changes it (or asks a planning chat to). Day-to-day state goes in `log.md`, build choices in `decision.md`.
 
-Last updated: 26 Dec 2026 (Slices 7 and 8 rewritten after the first playtest; Slice 8 manual truck; Slices 9 to 15 added; tone line rewritten).
+Last updated: 26 Dec 2026 (Slices 8 to 10 built on branch `slice-7`; Slices 11 to 15 planned; tone line rewritten).
 
 **Reading order for agents:** where sections disagree, the later section wins. "Plan from 26 Dec" at the bottom overrides everything above it, including "Plan from 25 Dec evening". Do not read `HANDOFF.md`, `PLAN.md`, the Slice 2 to 6 prompts or `SLICE-7-8-IDEAS.md`: they are history.
 
@@ -166,7 +166,15 @@ Two-tab play (the worker host arrives in Slice 4); lobby and join by code; WebRT
 ## Plan from 26 Dec (agreed with Josef after his first playtest; overrides anything above)
 
 ### State
-`main` holds Slices 4 to 6 (pull requests 5, 6 and 7): part damage, smart AI and squads, the body-is-your-arsenal features, generated legs with Long Way Home, Extraction and Holdout, and rooms of up to 6 on Josef's own server (Tencent Lighthouse, WebSocket) instead of browser-to-browser WebRTC. 149 Node tests and 6 server tests pass. Nothing has been played on a real internet line yet.
+State on 26 Dec 2026, 07:00 UTC (from the build agents' reports; not yet played by people):
+- `main` holds Slices 4 to 7 (pull requests 5, 6, 7 and 10).
+- Slices 8, 9 and 10 are built but **not on `main` yet**: pull requests 11 to 13 were merged into the stacked branches, so all three now sit on branch `slice-7`. They reach `main` with one pull request from `slice-7` to `main`; its only conflict is `log.md` (keep both sections).
+- Reported by the build: typecheck clean, 36 simulation, 9 network and 8 server tests passing, a 2.17 ms average server tick with 24 bodies, a 39 MB build against the 40 MB limit.
+- Not yet measured: a zombie room on the real Lighthouse box. Keep `ROOMS=2` there until Slice 11's stress test says otherwise.
+- Slice 10 built all 12 ultimates in one go instead of perfecting two first; play Orbital Strike and Arc Blast before trusting the rest.
+- The 40 MB limit is nearly full before the new robot art and the Slice 13 maps: from Slice 11 on it counts the first download only, with the rest streamed (see Slice 13).
+
+**Next, in order:** merge `slice-7` into `main`; play Slices 8 to 10 with friends and write what breaks in `PLAYTEST.md`; then build Slice 11 (its stress test comes first), then 12 to 15.
 
 ### Agreed from the playtest
 - **Cover** is GTA-style on `T`: snap onto any wall angle, run to cover, slide along it, lean at edges, pop out, vault, with animations; the AI uses the same rule.
