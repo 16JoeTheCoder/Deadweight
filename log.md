@@ -239,3 +239,8 @@ A separate reviewer went through the server. Fixed and tested: a malformed addre
 - A weak graphics card, a phone hotspot, any browser but Chromium.
 - A whole run with friends played by hand.
 
+## Slice 7 progress
+Resume from the first item not listed here.
+- 1 done: `npm run build` writes `client/dist/build.txt` (a hash of the sources), both room messages carry it, a page of another build shows "New version" and reloads once. The page itself is no longer cached at all.
+- 2 done: `server/src/store.ts` keeps a file per room (`server/data/` here, `$STATE_DIRECTORY` on the server). SIGTERM warns for 60 s, then every room is back under its code at the truck or in the lobby. Tested with a real SIGTERM in the middle of a leg and with SIGKILL. Only a hash of each seat's key is written.
+- Seen once: one of the seven server tests failed in the first whole run, name lost; 14 passes in two whole runs since, cause unknown.

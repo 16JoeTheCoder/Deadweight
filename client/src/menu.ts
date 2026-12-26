@@ -39,7 +39,10 @@ const copy = async (s: string): Promise<boolean> => {
 /** Every part of a build, by number. */
 const partsIn = (b: Build): number[] => [PARTS.indexOf(partOf(b)), ...Object.values(b.on).flatMap(partsIn)];
 
-const NO: Record<string, string> = { code: 'No room with that code', full: 'That room is full', busy: 'The server is full', slow: 'Wait a minute', line: 'No connection' };
+const NO: Record<string, string> = { code: 'No room with that code', full: 'That room is full', busy: 'The server is full', slow: 'Wait a minute', line: 'No connection', old: 'The server is being updated. Try again in a minute' };
+/** When this tab was last loaded again for a new build, and the code it was after. */
+const AGAIN = 'deadweight.again';
+const again = (): { at: number; code: string } => { try { const a = JSON.parse(sessionStorage.getItem(AGAIN) ?? 'null'); return { at: Number(a?.at) || 0, code: String(a?.code ?? '') }; } catch { return { at: 0, code: '' }; } };
 
 export class Menu {
   private readonly root = el('div', 'menu');
@@ -63,7 +66,7 @@ export class Menu {
     document.body.append(this.root);
     this.bench = new Bench(game);
     this.bench.onClose = () => { this.bench.hide(); if (this.bench.owned) this.toTruck(); else this.show(game.mode ? 'pause' : 'start'); };
-    this.lineOut.innerHTML = `${icon('again')}Reconnecting`; this.lineOut.hidden = true; document.body.append(this.lineOut);
+    this.lineOut.hidden = true; this.lineOut.setAttribute('role', 'status'); setInterval(() => this.sign(), 1000); document.body.append(this.lineOut);
     this.together();
     this.truck.onDrive = (n) => { if (this.online.room) this.online.say({ t: 'drive', node: n }); else this.drive(n); };
     this.truck.onLeave = () => { this.truck.hide(); this.show('start'); };
@@ -154,12 +157,22 @@ export class Menu {
     const { online: o, truck } = this, alone = { act: truck.act, reply: truck.reply };
     const lobby = (): boolean => this.open && this.view === 'start';
     o.onNo = (why) => { this.say = NO[why] ?? ''; if (lobby()) { this.squad(); this.render(); } };
-    o.onGone = () => { this.say = NO.line; this.lineOut.hidden = true; this.home2(); };
+    o.onGone = () => { this.say = NO.line; this.home2(); };
+    o.onRestart = (n) => { this.back60 = performance.now() + n * 1000; this.sign(); };
+    o.onOld = (code) => {
+      this.home2();
+      // Once only: if the new page is not there yet, loading it again and again helps nobody.
+      if (Date.now() - again().at < 60_000) { this.say = NO.old; this.render(); return; }
+      try { sessionStorage.setItem(AGAIN, JSON.stringify({ at: Date.now(), code })); } catch { this.say = 'New version. Reload the page'; this.render(); return; }
+      this.root.replaceChildren(); this.loading = true; this.sign();
+      setTimeout(() => location.reload(), 1800);
+    };
     o.onStart = (s) => this.begin(s);
     o.onOver = (m) => { this.ended = { m, image: this.game.postcard() }; };
     o.onRoom = () => {
       const { room } = o;
-      this.lineOut.hidden = !o.lost;
+      if (o.lost) this.back60 = 0;
+      this.sign();
       if (!room) return;
       this.say = '';
       const names = room.seats.map((p) => (p?.here ? p.name : ''));
@@ -179,6 +192,15 @@ export class Menu {
     };
     this.alone = () => { truck.act = alone.act; truck.reply = alone.reply; truck.names = []; truck.drives = true; this.aboard = false; };
     void o.look().then((there) => { if (!there) return; if (o.old) o.join(settings.name, o.old); if (lobby()) this.render(); });
+  }
+  /** When the server goes down, by our clock; 0 when it does not. */
+  private back60 = 0; private loading = false;
+  /** The one line at the top about the line to the server. */
+  private sign(): void {
+    const { online: o } = this, left = Math.ceil((this.back60 - performance.now()) / 1000);
+    const text = this.loading ? 'New version, loading it' : o.lost ? 'Reconnecting' : o.room && left > 0 ? `Short restart in ${left} s. Your room stays` : '';
+    this.lineOut.hidden = !text;
+    if (text && this.lineOut.textContent !== text) this.lineOut.innerHTML = `${icon('again')}${text}`;
   }
   private alone: () => void = () => {};
   /** The truck has been shown since it was reached; after that it opens only when asked. */
@@ -338,7 +360,7 @@ export class Menu {
     if (paused && game.mode === 'sandbox') this.root.append(this.sandbox());
     if (paused || settings.name) box.querySelector<HTMLElement>('.go, .main')?.focus({ preventScroll: true });
   }
-  private typed = '';
+  private typed = Date.now() - again().at < 60_000 ? again().code : '';
   private smith(): void { this.root.hidden = true; void this.game.sound.start(); this.bench.owned = null; this.bench.show(); }
 
   private tuning(): HTMLElement {

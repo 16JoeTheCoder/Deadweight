@@ -12,7 +12,8 @@ export interface RoomState { code: string; mode: RoomMode; host: number; seats: 
 export interface Start { gen: number; mode: 'road' | 'skirmish'; seed: number; leg?: LegSpec; road?: RoadSetup }
 
 export type ToRoom =
-  | { t: 'make'; name: string } | { t: 'join'; name: string; code: string; key?: string }
+  /** `build`: which page is speaking; `dev` for one that was never built. */
+  | { t: 'make'; name: string; build?: string } | { t: 'join'; name: string; code: string; key?: string; build?: string }
   | { t: 'name'; name: string } | { t: 'ready'; on: boolean } | { t: 'mode'; mode: RoomMode } | { t: 'start'; save?: string }
   | { t: 'truck'; op: string; args: unknown[] } | { t: 'drive'; node: number } | { t: 'answer'; node: number; choice: number }
   | { t: 'lobby' } | { t: 'leave' } | { t: 'ping'; at: number };
@@ -21,7 +22,10 @@ export type FromRoom =
   /** Which body each seat drives, by number; -1 for none. */
   | { t: 'who'; bodies: number[] }
   | { t: 'over'; result: LegResult | null; won: boolean; wave: number; progress: number }
-  | { t: 'no'; why: 'code' | 'full' | 'busy' | 'slow' } | { t: 'pong'; at: number };
+  /** The server goes down for a moment, and comes back with the same rooms. */
+  | { t: 'restart'; seconds: number }
+  /** `old`: the page is of another build and has to be loaded again. */
+  | { t: 'no'; why: 'code' | 'full' | 'busy' | 'slow' | 'old' } | { t: 'pong'; at: number };
 
 /** Letters, digits and a few marks; one line, no longer than fits over a head. */
 export const cleanName = (s: unknown): string => (typeof s === 'string' ? s.normalize('NFC').replace(/[^\p{L}\p{N} _.'-]/gu, '').replace(/\s+/g, ' ').trim().slice(0, ROOM.name) : '') || 'Player';

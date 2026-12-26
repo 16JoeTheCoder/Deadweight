@@ -37,7 +37,7 @@ The simulation runs in a web worker. If a page policy (CSP) is ever added, it mu
 
 ### Room server (Tencent Lighthouse, 2 cores, 2 GB)
 
-One Node process: the page, the rooms, one thread per fight. It keeps nothing on disk, needs no database and no secrets. Measured on a desktop: about 100 MB and 10 to 25% of one core per fight, plus 100 MB for itself, so 4 rooms (24 players) are the default limit. The Lighthouse machine itself has not been measured yet. Pick a region close to the players: every 100 ms of distance is felt.
+One Node process: the page, the rooms, one thread per fight. It needs no database and no secrets. On disk it keeps one small file per room (code, names, the run, a hash of each seat's key; no addresses) so that rooms survive a restart: in `$STATE_DIRECTORY` under systemd, else in `server/data/`, or wherever `DATA` points. Measured on a desktop: about 100 MB and 10 to 25% of one core per fight, plus 100 MB for itself, so 4 rooms (24 players) are the default limit. The Lighthouse machine itself has not been measured yet. Pick a region close to the players: every 100 ms of distance is felt.
 
 Needed: SSH access as a user with sudo, ports 80 and 443 open **in the Lighthouse firewall as well as on the machine**, Node 22.18 or newer. For `https` a domain with an A record to the machine. In mainland China regions a domain must have an ICP filing; Hong Kong, Singapore and others need none.
 
@@ -61,6 +61,9 @@ Restart=always
 RestartSec=2
 MemoryMax=1500M
 NoNewPrivileges=yes
+StateDirectory=deadweight
+StateDirectoryMode=0700
+TimeoutStopSec=90
 ProtectSystem=strict
 ProtectHome=yes
 [Install]
@@ -81,13 +84,20 @@ Keep port 2567 closed in the firewall then (`HOST=127.0.0.1` closes it on the ma
 
 **Without a domain, to try it:** set `Environment=PORT=2567 ROOMS=4` (no `PROXY`, no `HOST`), open port 2567, and play at `http://<ip>:2567`. Names and codes then travel unencrypted.
 
-Settings: `PORT` (2567), `HOST` (all addresses), `ROOMS` (4), `PROXY=1` (behind a proxy only), `ORIGIN=https://<your-domain>` (refuse pages from elsewhere), `SITE` (another folder to hand out).
+Settings: `PORT` (2567), `HOST` (all addresses), `ROOMS` (4), `PROXY=1` (behind a proxy only), `ORIGIN=https://<your-domain>` (refuse pages from elsewhere), `SITE` (another folder to hand out), `DATA` (folder for the rooms), `NOTICE` (seconds of warning before a restart, 60; keep `TimeoutStopSec` above it).
 
-Update: `cd /opt/deadweight && sudo git pull --ff-only && sudo npm ci && sudo npm run build && sudo systemctl restart deadweight`. A restart ends the fights in progress; the host's browser still holds the run from the last truck and offers `Continue` in a new room.
+Update. It first waits until nobody is in the middle of a leg, for 10 minutes at most; the restart then warns every room for 60 s and brings all of them back at the truck under the same codes. A leg cut short starts again from the last truck. Pages of the old build are told to load again by themselves.
+
+```bash
+for i in $(seq 60); do curl -sf http://127.0.0.1:2567/health | grep -q '"playing":0' && break; sleep 10; done
+cd /opt/deadweight && sudo git pull --ff-only && sudo npm ci && sudo npm run build && sudo systemctl restart deadweight
+```
+
+A server set up before Slice 7 needs the three lines `StateDirectory=deadweight`, `StateDirectoryMode=0700` and `TimeoutStopSec=90` added under `[Service]` in `/etc/systemd/system/deadweight.service`, then `sudo systemctl daemon-reload`.
 
 Verify after deploy:
 1. `systemctl is-active deadweight` prints `active`.
-2. `curl -sf https://<your-domain>/health` returns JSON with `rooms`, `people`, `tickMs` and `memoryMb`.
+2. `curl -sf https://<your-domain>/health` returns JSON with `rooms`, `playing` (rooms in a fight), `people`, `tickMs` and `memoryMb`.
 3. `curl -sfI https://<your-domain>/` and `/assets/guns/parts.glb` return `200`.
 4. In a browser: `Create room` shows a code; a second browser on another network joins with it, readies up, and both see each other move. Zero console errors.
 5. During a full room `tickMs` stays under 4 and `worstMs` under 16. If not, lower `ROOMS`.
