@@ -521,25 +521,27 @@ export class Crowd {
     }
   }
 
-  /** The place of one body in a heap: prone ones reaching up the slope, some scrambling, three going over the top. */
+  /**
+   * The place of one body in a heap: rows laid up the slope like tiles, each over the feet of the row below, with more bodies
+   * packed beneath so that nothing shows through. A few scramble on top and three go over the edge.
+   */
   private heaped(p: Heap, id: number, b: number, n: number): void {
-    const u = frac(b * 0.618034 + id * 0.37), v = frac(b * 0.754878 + 0.13), s = frac(b * 0.569840 + 0.71), H = p.height, deep = 2.5;
-    const top = b >= n - 3, level = top ? 1 : (b / Math.max(1, n - 4)) ** 1.25;
-    const out = top ? 0.34 + u * 0.2 : 0.35 + Math.max(0, deep * (1 - level * 0.82) - 0.35) * (0.3 + 0.7 * u);
-    const across = top ? (b - n + 2) * 0.5 + (v - 0.5) * 0.2 : (v - 0.5) * (3.1 - 1.7 * level);
-    spot.climb = !top && s > 0.68;
-    const slope = Math.atan2(H, deep);
-    spot.x = p.x + p.nx * out - p.nz * across;
-    spot.z = p.z + p.nz * out + p.nx * across;
-    spot.yaw = Math.atan2(-p.nx, -p.nz) + (top ? (u - 0.5) * 0.4 : (frac(v * 7) - 0.5) * 1.8);
+    const u = frac(b * 0.618034 + id * 0.37), v = frac(b * 0.754878 + 0.13), s = frac(b * 0.56984 + 0.71), H = p.height, deep = Math.min(2.5, 1.1 + H * 0.45);
+    const top = b >= n - 3, slope = Math.atan2(H, deep), long = Math.hypot(H, deep), per = this.low ? 5 : 8, rows = Math.max(1, (n - 3) / per);
+    const row = Math.floor(b / per), k = b % per, under = k >= 5, up = Math.min(0.97, (row + 0.35 + (under ? 0.4 : 0) + u * 0.3) / rows);
+    const wide = (3.4 - 1.7 * up) * (under ? 0.7 : 1), in3 = under ? 0.42 : 0.1 + v * 0.08;
+    const across = top ? (b - n + 2) * 0.55 + (v - 0.5) * 0.2 : ((under ? (k - 5) / 2 : k / 4) - 0.5) * wide + (v - 0.5) * 0.25;
+    // Along the slope, then in from its face; the outer ones hang back so that the heap is round.
+    const round = Math.abs(across) * 0.22, out = top ? 0.34 + u * 0.2 : Math.max(0.3, deep * (1 - up) - Math.sin(slope) * (in3 + round) + 0.25);
+    spot.climb = !top && !under && s > 0.84 && row > 0;
+    spot.x = p.x + p.nx * out - p.nz * across; spot.z = p.z + p.nz * out + p.nx * across;
+    const cross = !top && !spot.climb && s < 0.22, turn = cross ? (v < 0.5 ? 1.3 : -1.3) : (frac(v * 7) - 0.5) * 0.9;
+    spot.yaw = Math.atan2(-p.nx, -p.nz) + (top ? (u - 0.5) * 0.4 : turn);
+    const y = Math.max(-0.05, up * long * Math.sin(slope) - Math.cos(slope) * (in3 + round));
     if (top) { spot.pitch = -1.2; spot.y = p.y + Math.max(0.2, H - 0.85); }
-    else if (spot.climb) { spot.pitch = 0.35 + u * 0.35; spot.y = p.y + Math.max(-0.35, level * (H - 0.2) - 1.05); }
-    else {
-      spot.pitch = -slope * (0.35 + 0.65 * frac(u * 5));
-      // Head up the slope; the legs stay out of the ground.
-      spot.y = p.y + Math.max(level * (H - 0.45), -Math.sin(spot.pitch) * 0.75);
-    }
-    spot.roll = top ? (v - 0.5) * 0.3 : (s - 0.34) * 1.1;
+    else if (spot.climb) { spot.pitch = 0.3 + u * 0.3; spot.y = p.y + Math.max(0, y - 0.35); }
+    else { spot.pitch = -slope * Math.cos(turn) * (row ? 0.9 + u * 0.2 : 0.35); spot.y = p.y + y; }
+    spot.roll = top ? (v - 0.5) * 0.3 : cross ? Math.sin(turn) * slope * 0.8 : (s - 0.5) * 0.5;
     spot.phase = u * 3 + this.time * (0.12 + 0.28 * v);
   }
 
@@ -563,7 +565,7 @@ export class Crowd {
       }
     }
   }
-  private count(h: Heap): number { return Math.min(this.low ? PILE_LOW : PILE_HIGH, Math.round(9 + h.height * 8)); }
+  private count(h: Heap): number { return Math.min(this.low ? PILE_LOW : PILE_HIGH, Math.round((this.low ? 5 : 8) * Math.max(1, Math.hypot(h.height, Math.min(2.5, 1.1 + h.height * 0.45)) / (this.low ? 1.35 : 0.95))) + 3); }
 
   /** A heap gives way: its bodies are thrown out from the wall. */
   private topple(h: Heap, id: number): void {

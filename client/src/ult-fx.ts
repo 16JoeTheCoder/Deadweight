@@ -196,14 +196,14 @@ export class UltFx {
           }
           break; }
         case Ult.ARC_BLAST: case Ult.RAIL_LANCE: {
-          const lance = u.id === Ult.RAIL_LANCE, burn = lance ? 0.35 : 0.55, open = ease(0, 0.05, h) * (1 - ease(burn * 0.55, burn, h)), g = this.dim ? 0.55 : 1, wide = (lance ? 1.5 : 3) * u.scale, cp = Math.cos(u.pitch), sx = Math.sin(u.yaw) * cp, sy = -Math.sin(u.pitch), sz = Math.cos(u.yaw) * cp, y = u.y + CHEST;
+          const lance = u.id === Ult.RAIL_LANCE, burn = lance ? 0.35 : 0.55, open = ease(0, 0.05, h) * (1 - ease(burn * 0.55, burn, h)), g = this.dim ? 0.55 : 1, wide = (lance ? 1.5 : 3) * u.scale, cp = Math.cos(u.pitch), sx = Math.sin(u.yaw) * cp, sy = -Math.sin(u.pitch), sz = Math.cos(u.yaw) * cp, y = u.y + CHEST, own = u.mine && Math.hypot(u.x - eye.x, u.z - eye.z) < 2, from = own ? 3.5 : 0, soft = own ? 0.6 : 1;
           u.cloth?.show(b.eye, c, 30, old, t, 2, 1);
           if (h >= burn) { u.tube?.mesh.setEnabled(false); u.glow?.mesh.setEnabled(false); break; }
-          if (u.tube) { this.aimTube(u.tube, u.x, y, u.z, u.yaw, u.pitch, u.reach, wide * open); u.tube.show(b.eye, c, u.reach * 0.6, 0.94, h, 26, 1.25 * g * open); }
-          if (u.glow) { this.aimTube(u.glow, u.x, y, u.z, u.yaw, u.pitch, u.reach, wide * 1.9 * open); u.glow.show(b.eye, c, u.reach * 0.3, 0.9, h, 14, 0.55 * g * open); }
+          if (u.tube) { this.aimTube(u.tube, u.x + sx * from, y + sy * from, u.z + sz * from, u.yaw, u.pitch, u.reach - from, wide * open); u.tube.show(b.eye, c, u.reach * 0.6, 0.94, h, 26, 1.25 * g * open * soft); }
+          if (u.glow) { this.aimTube(u.glow, u.x + sx * from, y + sy * from, u.z + sz * from, u.yaw, u.pitch, u.reach - from, wide * (own ? 1.35 : 1.9) * open); u.glow.show(b.eye, c, u.reach * 0.3, 0.9, h, 14, 0.55 * g * open * soft); }
           // Arcs wound round the beam, and down into the ground.
           for (let k = 0; k < (lance ? 6 : 14); k++) { const d = Math.random() * u.reach * 0.92, a = Math.random() * 6.283, r = wide * 0.62, e = Math.min(u.reach, d + 3 + Math.random() * 4), x = u.x + sx * d, z = u.z + sz * d; b.jag(x + Math.cos(a) * r * cp, y + sy * d + Math.sin(a) * r, z - Math.sin(u.yaw) * Math.cos(a) * r, u.x + sx * e, k & 1 ? u.y + sy * e : y + sy * e + r, u.z + sz * e, 0.16, 0.07, c, 1); }
-          shine(c, u.x + sx * 8, y + 1 + sy * 8, u.z + sz * 8, 4 * open * g);
+          shine(c, u.x + sx * 8, y + 1 + sy * 8, u.z + sz * 8, 4 * open * g * soft);
           break; }
         case Ult.FAULT_LINE: u.cloth?.show(b.eye, c, 40, old, t, 3, ease(0, 0.6, h)); if (Math.random() < dt * 30 * (1 - old)) { const d = Math.random() * 40 * u.scale; this.fx.spawn(Cell.STREAK, true, u.x + Math.sin(u.yaw) * d, u.y + 0.2, u.z + Math.cos(u.yaw) * d, 0.4, 2.5 + Math.random() * 2, 0, 0.03, 0, 0.9, 1, 0.5, 0.15, 0.9, -1, 0.3, 0.02); } shine(c, u.x + Math.sin(u.yaw) * 10, u.y + 1, u.z + Math.cos(u.yaw) * 10, 1.6 * (1 - old)); break;
         case Ult.CRYO_WAVE: {
