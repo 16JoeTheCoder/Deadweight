@@ -15,10 +15,10 @@ type Boxes = number[][];
 const STEEL = [0.33, 0.34, 0.35], DARK = [0.12, 0.12, 0.13], RED = [0.75, 0.16, 0.1], SAND = [0.5, 0.42, 0.28], LENS = [0.25, 0.75, 0.9];
 const ITEMS: Record<string, { bit: number; on: string; limb: number; boxes: Boxes }> = {
   // Along the forearm (+Z to the hand), outside (+Y).
-  shield: { bit: Upgrade.SHIELD, on: 'arm', limb: LimbBit.ARM_L, boxes: [[0, 0.1, 0.1, 0.26, 0.02, 0.5, ...STEEL], [0, 0.115, 0.1, 0.05, 0.02, 0.5, ...SAND], [0.125, 0.085, 0.1, 0.04, 0.02, 0.5, ...DARK], [-0.125, 0.085, 0.1, 0.04, 0.02, 0.5, ...DARK]] },
-  optics: { bit: Upgrade.OPTICS, on: 'Head', limb: LimbBit.HEAD, boxes: [[0.07, 0.17, 0.13, 0.07, 0.06, 0.1, ...DARK], [0.07, 0.17, 0.183, 0.05, 0.04, 0.01, ...LENS], [-0.1, 0.2, 0, 0.012, 0.16, 0.012, ...DARK]] },
-  legL: { bit: Upgrade.ACTUATORS, on: 'calf_l', limb: LimbBit.LEG_L, boxes: [[-0.075, -0.16, -0.03, 0.035, 0.34, 0.05, ...STEEL], [-0.08, -0.05, -0.03, 0.05, 0.1, 0.07, ...SAND]] },
-  legR: { bit: Upgrade.ACTUATORS, on: 'calf_r', limb: LimbBit.LEG_R, boxes: [[0.075, -0.16, -0.03, 0.035, 0.34, 0.05, ...STEEL], [0.08, -0.05, -0.03, 0.05, 0.1, 0.07, ...SAND]] },
+  shield: { bit: Upgrade.SHIELD, on: 'arm', limb: LimbBit.ARM_L, boxes: [[0, 0.082, 0.1, 0.26, 0.02, 0.5, ...STEEL], [0, 0.097, 0.1, 0.05, 0.02, 0.5, ...SAND], [0.125, 0.067, 0.1, 0.04, 0.02, 0.5, ...DARK], [-0.125, 0.067, 0.1, 0.04, 0.02, 0.5, ...DARK]] },
+  optics: { bit: Upgrade.OPTICS, on: 'Head', limb: LimbBit.HEAD, boxes: [[0.048, 0.11, 0.118, 0.056, 0.046, 0.06, ...DARK], [0.048, 0.11, 0.152, 0.04, 0.032, 0.01, ...LENS], [-0.1, 0.2, 0, 0.012, 0.16, 0.012, ...DARK]] },
+  legL: { bit: Upgrade.ACTUATORS, on: 'calf_l', limb: LimbBit.LEG_L, boxes: [[-0.052, -0.16, -0.045, 0.028, 0.32, 0.045, ...STEEL], [-0.058, -0.06, -0.04, 0.036, 0.09, 0.062, ...SAND]] },
+  legR: { bit: Upgrade.ACTUATORS, on: 'calf_r', limb: LimbBit.LEG_R, boxes: [[0.052, -0.16, -0.045, 0.028, 0.32, 0.045, ...STEEL], [0.058, -0.06, -0.04, 0.036, 0.09, 0.062, ...SAND]] },
   jammer: { bit: Kit.JAMMER, on: 'spine_03', limb: LimbBit.TORSO, boxes: [[0, 0.02, -0.24, 0.34, 0.44, 0.18, ...DARK], [0, 0.16, -0.335, 0.2, 0.06, 0.01, ...RED], [0.12, 0.6, -0.24, 0.018, 0.8, 0.018, ...STEEL], [-0.12, 0.5, -0.24, 0.018, 0.6, 0.018, ...STEEL], [0, 0.75, -0.24, 0.3, 0.015, 0.015, ...STEEL]] },
   rockets: { bit: Kit.ROCKET, on: 'spine_03', limb: LimbBit.TORSO, boxes: [[0.1, 0.1, -0.22, 0.11, 0.95, 0.11, ...SAND], [0.1, 0.62, -0.22, 0.13, 0.12, 0.13, ...RED], [-0.1, 0.05, -0.21, 0.09, 0.6, 0.09, ...DARK], [-0.1, 0.4, -0.21, 0.07, 0.14, 0.07, ...RED]] },
   hunter: { bit: Kit.HUNTER, on: 'spine_03', limb: LimbBit.TORSO, boxes: [[0, -0.02, -0.25, 0.42, 0.5, 0.22, ...SAND], [0, 0.24, -0.25, 0.46, 0.05, 0.26, ...DARK], [0.17, 0.32, -0.25, 0.05, 0.3, 0.05, ...STEEL, 0.4], [-0.12, 0.3, -0.25, 0.05, 0.22, 0.05, ...STEEL, -0.3]] },

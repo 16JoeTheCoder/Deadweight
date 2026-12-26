@@ -47,7 +47,7 @@ Needed: SSH access as a user with sudo, ports 80 and 443 open **in the Lighthous
 # on the server
 sudo apt-get update && sudo apt-get install -y git curl
 curl -fsSL https://deb.nodesource.com/setup_22.x | sudo -E bash - && sudo apt-get install -y nodejs
-sudo git clone -b slice-7 https://github.com/16JoeTheCoder/Deadweight.git /opt/deadweight   # leave out -b slice-7 once it is merged into main; a private repository needs a read-only deploy key
+sudo git clone https://github.com/16JoeTheCoder/Deadweight.git /opt/deadweight   # a private repository needs a read-only deploy key
 cd /opt/deadweight && sudo npm ci && sudo npm run build
 
 sudo tee /etc/systemd/system/deadweight.service >/dev/null <<'UNIT'
@@ -57,11 +57,13 @@ After=network.target
 [Service]
 WorkingDirectory=/opt/deadweight
 ExecStart=/usr/bin/node server/src/main.ts
-Environment=PORT=2567 HOST=127.0.0.1 ROOMS=2 PROXY=1 NODE_ENV=production
+Environment=PORT=2567 HOST=127.0.0.1 ROOMS=4 PROXY=1 NODE_ENV=production
 DynamicUser=yes
 Restart=always
 RestartSec=2
 MemoryMax=1500M
+CPUWeight=100
+CPUQuota=160%
 NoNewPrivileges=yes
 StateDirectory=deadweight
 StateDirectoryMode=0700
@@ -72,6 +74,12 @@ ProtectHome=yes
 WantedBy=multi-user.target
 UNIT
 sudo systemctl daemon-reload && sudo systemctl enable --now deadweight
+```
+
+**Stress test (one-command run on the Lighthouse box or desktop):**
+
+```bash
+cd /opt/deadweight && npm run stress -- 20 4   # 20 min per step across 1..4 Dead Road rooms (6 bots, 2 trucks, 60 zombies, piles, abomination)
 ```
 
 **With a domain (do this):** Caddy fetches and renews the certificate by itself and passes the sockets through.

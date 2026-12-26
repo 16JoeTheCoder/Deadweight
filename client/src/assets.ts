@@ -1,5 +1,6 @@
 // Asset loading. Models are plain GLB read by a few lines here, which is far smaller than a full loader.
 import { MIRROR_Q } from './pose';
+import { unpackRobots, type RobotLevel } from './robot-mesh';
 
 export interface MeshData {
   name: string;
@@ -15,7 +16,10 @@ export interface MeshData {
 export interface Clip { frames: number; duration: number; speed: number; data: Int16Array }
 export interface Rig { joints: string[]; parents: number[]; restT: Float32Array; restR: Float32Array; clips: Record<string, Clip> }
 export interface Assets {
-  bodies: MeshData[];
+  /** The enemies. */
+  human: MeshData;
+  /** Our own robots, near, mid and far. */
+  robots: RobotLevel[];
   rig: Rig;
   /** Every gun part, near and far versions, by model name. */
   parts: MeshData[];
@@ -35,7 +39,7 @@ const get = async (path: string): Promise<Response> => {
 };
 
 /** Bytes of each file at start, near enough for a bar. */
-const SIZES: Record<string, number> = { 'guns/parts.glb': 5311360, 'body/soldiers.glb': 871216, 'body/clips.bin': 368928, 'grapple/grapple.glb': 48524 };
+const SIZES: Record<string, number> = { 'guns/parts.glb': 5311360, 'body/soldiers.glb': 422016, 'body/robots.bin': 190289, 'body/clips.bin': 368928, 'grapple/grapple.glb': 48524 };
 const FULL = Object.values(SIZES).reduce((a, b) => a + b);
 let done = 0, onLoad: (part: number) => void = () => {};
 
@@ -123,14 +127,15 @@ function dress(m: MeshData, kind: number): void {
 export async function loadAssets(on: (part: number) => void = () => {}): Promise<Assets> {
   onLoad = on;
   const glb = (p: string) => get(p).then((r) => r.arrayBuffer()).then((b) => readGlb(b));
-  const [grapple, bodies, rig, parts] = await Promise.all([
+  const [grapple, bodies, rig, parts, robots] = await Promise.all([
     glb('grapple/grapple.glb'), glb('body/soldiers.glb'), loadRig(),
     // Part colours are stored ready to show, with finish and wear in the alpha.
     get('guns/parts.glb').then((r) => r.arrayBuffer()).then((b) => readGlb(b, true)),
+    get('body/robots.bin').then((r) => r.arrayBuffer()).then(unpackRobots),
   ]);
   bodies.forEach(dress);
   return {
-    bodies, rig, launcher: grapple.find((m) => m.name === 'launcher')!, hook: grapple.find((m) => m.name === 'hook')!,
+    human: bodies.find((m) => m.name === 'militia')!, robots, rig, launcher: grapple.find((m) => m.name === 'launcher')!, hook: grapple.find((m) => m.name === 'hook')!,
     parts,
   };
 }

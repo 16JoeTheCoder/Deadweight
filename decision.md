@@ -235,6 +235,6 @@ Items 4 (reloads, jams, heat) and 5 (recoil, high-ready run) landed in one commi
 - **Rooms are let in by how much time is left, not by number.** `ROOMS` is only the cap (`server/src/main.ts`).
 - **The dead think in turn** (three groups, less often when far), by tick number, so a replay stays the same.
 - **Awards** (`shared/tally.ts`): 35, from what the server counted; the claim on each is measured against a good run of the same length, people choose before machines, no two the same. Sent as news, so rooms and single player share one path.
-- **Voices** speak on the page alone. Pings are sent anyway; call-outs are made from what each page sees, because left and right differ from seat to seat, and this costs no bytes.
+- **Voices** speak on the page alone. Pings are sent anyway; call-outs are made from what each page sees, because left and right differ from seat to seat, and this costs no bytes. Generated offline with **Kokoro-82M** (`hexgrad/Kokoro-82M`, ONNX build `kokoro-v1.0.fp16.onnx` via `kokoro-onnx`) and voice style tensors `am_michael`, `af_bella`, `am_puck`, `am_fenrir`, `bf_emma`, `bm_george` (`voices-v1.0.bin`): model weights and all six voicepacks are distributed under the **Apache-2.0** licence (commercial and non-commercial use permitted with attribution; raw model files are never committed or shipped, only the filtered MP3 sprites in `client/public/assets/voice/`).
 - **Typed messages** are off by default, on Enter when switched on, 80 letters, one a second, never stored.
 
