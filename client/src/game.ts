@@ -19,6 +19,7 @@ import { START, type OpenSpec } from '@shared/open';
 import { Stream } from '@shared/stream';
 import { Note, Broke, placeOf, armed as onDuty } from '@shared/contracts';
 import type { Award } from './awards';
+import { Chatter } from './chatter';
 import { CHUNK } from '@shared/frame';
 import { RoadPhase } from '@shared/road-types';
 import { CRADLE, Gear, PLACES, SPOTS, Seat, TRUCK, gearName, onTruck } from '@shared/truck';
@@ -160,6 +161,7 @@ export class Game {
   onHaulOver: (km: number, best: number) => void = () => {};
   /** A trip down the open road came to its end, some moments ago. */
   onTripOver: (won: boolean, km: number, seconds: number) => void = () => {};
+  readonly chatter = new Chatter(this.sound);
   /** What everybody gets for this run (told at its end). */
   readonly awards: (Award & { id: number })[] = [];
   private ended = 0;
@@ -275,7 +277,7 @@ export class Game {
     this.acc = 0;
     this.message = '';
     const { net } = this, leg = mode === 'road' ? trip?.leg ?? net.leg ?? { seed: 1, node: 0, kind: 'town' as const, act: 1 as const } : undefined, open = mode === 'open' ? trip?.open ?? net.open ?? { seed: 1 + Math.floor(Math.random() * 1e6), trucks: 1, length: 'short', trip: true } : undefined, level = levelOf(mode, leg, open);
-    this.awards.length = 0; this.ended = 0;
+    this.awards.length = 0; this.ended = 0; this.chatter.clear();
     this.trucks.clear(); this.crowd.clear(); this.ultFx.clear(); this.haulView?.dispose(); this.haulView = null; this.ground?.dispose(); this.ground = null; this.land = null; this.stream = null; this.input.drive(null); this.roadmap.hide();
     if (level !== this.level) {
       this.view?.dispose();
@@ -331,7 +333,7 @@ export class Game {
   private get rules() { return { hurt: settings.hurt, jams: settings.jams, heat: settings.heat }; }
   /** Change a tuning number on both sides. */
   tune(group: string, key: string, value: number): void { tune(group, key, value); this.link.control({ k: 'tune', group, key, value }); }
-  applySettings(): void { this.link.control({ k: 'rules', rules: this.rules }); const low = settings.graphics === 'low'; this.stage.preset(low); this.fx.low = this.gore.low = low; this.gore.on = settings.gore; if (!settings.gore) this.gore.clear(); }
+  applySettings(): void { this.chatter.on = settings.voices; this.link.control({ k: 'rules', rules: this.rules }); const low = settings.graphics === 'low'; this.stage.preset(low); this.fx.low = this.gore.low = low; this.gore.on = settings.gore; if (!settings.gore) this.gore.clear(); }
 
   /** Ask the server for the guns chosen at the bench. */
   carry(): void { const l = loadout(settings.loadout); if (l) this.session.request(l); }
@@ -507,7 +509,7 @@ export class Game {
     this.drawHud(v, dt);
 
     const sp = Math.hypot(v.vx, v.vy, v.vz);
-    this.sound.listen(this.cam.x, this.cam.y, this.cam.z, this.cam.yaw);
+    this.sound.listen(this.cam.x, this.cam.y, this.cam.z, this.cam.yaw); if (!this.held && this.mode) this.chatter.update(dt, this.session, this.cam);
     this.sound.loop('whoosh', clamp((sp - 9) / (ride ? 34 : 12), 0, 1) * (ride && !(place >= Seat.GUNNER) ? 0.18 : 0.35), 0.8 + sp * (ride ? 0.008 : 0.02));
     this.sound.loop('slide', v.move === Move.SLIDE ? 0.4 : 0);
     this.sound.loop('rope', v.rope === Rope.ATTACHED ? 0.25 : 0, 0.8 + sp * 0.02);
@@ -901,7 +903,7 @@ export class Game {
 
   private event(e: GameEvent): void {
     const mine = e.who === this.session.id, at = mine ? undefined : e, body = this.soldierOf(e.who), snd = this.sound, view = this.viewOf(e.who);
-    this.crowd.event(e);
+    this.crowd.event(e); this.chatter.event(e, this.session, view);
     switch (e.type) {
       case Ev.SHOT: {
         const def = this.session.loadoutOf(e.who).guns[e.other], cp = Math.cos(e.pitch), dx = Math.sin(e.yaw) * cp, dy = -Math.sin(e.pitch), dz = Math.cos(e.yaw) * cp;
