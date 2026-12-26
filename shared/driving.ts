@@ -6,7 +6,7 @@ import { DT } from './tuning.ts';
 /** Keys of the driver's own table: they hold only behind the wheel and know nothing of the keys on foot. */
 export const DRIVE_KEYS = {
   gas: ['Throttle; start the engine', 'KeyW'], brake: ['Brake; hold to reverse', 'KeyS'], left: ['Steer left', 'KeyA'], right: ['Steer right', 'KeyD'],
-  down: ['Gear down', 'KeyQ'], up: ['Gear up', 'KeyE'], hand: ['Handbrake', 'Space'],
+  down: ['Gear down', 'KeyQ'], up: ['Gear up', 'KeyE'], hand: ['Handbrake', 'Space'], overclock: ['Overclock boost', 'ShiftLeft'],
 } as const;
 export type DriveKey = keyof typeof DRIVE_KEYS;
 export const DRIVE_LIST = Object.keys(DRIVE_KEYS) as DriveKey[];
@@ -43,6 +43,6 @@ export class Hands {
     // Standing with a foot on the brake means backwards after a moment; reverse chosen by hand stays as it is.
     this.held = brake && !gas && slow && this.want !== Gear.R && this.want !== Gear.BACK ? this.held + DT : 0;
     if (this.held > BACK_AFTER) { this.want = Gear.BACK; this.waited = this.held = 0; }
-    c.drive = 16 | (on('hand') ? 8 : 0) | this.want;
+    c.drive = 16 | (on('hand') ? 8 : 0) | (on('overclock') ? 32 : 0) | this.want;
   }
 }

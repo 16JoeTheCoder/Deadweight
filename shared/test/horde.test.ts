@@ -197,14 +197,14 @@ test('abomination weak points (Yoke split, Landslide kneel, Trawler charge) and 
     mode: 'dead', setPiecesUsed: [0, 2], truckUpgrades: 5, nestsBurned: 2,
   };
   const back = load(save(r))!;
-  assert.equal(back.version, 4);
+  assert.equal(back.version, 5);
   assert.deepEqual(back.open?.setPiecesUsed, [0, 2]);
   assert.equal(back.open?.truckUpgrades, 5);
   assert.equal(back.open?.nestsBurned, 2);
 
-  // V3 migrates cleanly to V4
+  // V3 migrates cleanly to V5
   const v3 = JSON.parse(save(r)); v3.version = 3; delete v3.open.setPiecesUsed;
-  assert.equal(load(JSON.stringify(v3))?.version, 4);
+  assert.equal(load(JSON.stringify(v3))?.version, 5);
 });
 
 test('Slice 9 budgets: 6 players, 2 trucks, 60 active zombies + pile + chunk streaming < 4 ms/tick & packets < 1,200 B (< 25 KB/s)', () => {

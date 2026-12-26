@@ -14,8 +14,8 @@ const names = [
   'REV', 'STALL', 'CRANK', 'TEMP', 'OIL', 'FUEL', 'WEAR',
   // Damage, 0 whole to 1 ruined.
   'ENGINE', 'RADIATOR', 'SUMP', 'TANK',
-  // Hands on the back (Slice 9); 1 when wrecked.
-  'CLING', 'DEAD',
+  // Hands on the back (Slice 9); 1 when wrecked; overclock charge 0..1 (Slice 10).
+  'CLING', 'DEAD', 'OC',
 ] as const;
 const WHEEL = [
   // How far up the spring is pressed and how fast, spin, how far the tyre is wrung lengthways and sideways.
@@ -71,14 +71,14 @@ function torque(rpm: number): number {
 const GROUND: Record<Mat, readonly [number, number]> = { concrete: [1, 1], plaster: [0.95, 1], wood: [0.8, 1], metal: [0.75, 1], canvas: [0.7, 1], rubble: [0.74, 1.8], sand: [0.64, 3.6], mud: [0.5, 5], dark: [1, 1] };
 
 /** What a driver wants this tick. */
-export interface Drive { gas: number; brake: number; steer: number; gear: number; hand: number }
+export interface Drive { gas: number; brake: number; steer: number; gear: number; hand: number; oc?: number }
 /** The command of whoever holds the wheel. Without a word about gears it stays in the one it is in. */
 export function driveOf(c: Cmd, s: TruckState, d: Drive): Drive {
   d.gas = Math.max(0, c.mz); d.brake = Math.max(0, -c.mz); d.steer = c.mx;
-  d.gear = c.drive & 16 ? c.drive & 7 : s[T.GEAR]; d.hand = c.drive & 8 ? 1 : 0;
+  d.gear = c.drive & 16 ? c.drive & 7 : s[T.GEAR]; d.hand = c.drive & 8 ? 1 : 0; d.oc = c.drive & 32 ? 1 : 0;
   return d;
 }
-export const newDrive = (): Drive => ({ gas: 0, brake: 0, steer: 0, gear: Gear.N, hand: 0 });
+export const newDrive = (): Drive => ({ gas: 0, brake: 0, steer: 0, gear: Gear.N, hand: 0, oc: 0 });
 export interface TruckEnv {
   col: Collider;
   /** 1 dry, less in the rain. */
@@ -183,6 +183,9 @@ export function stepTruck(s: TruckState, d: Drive, env: TruckEnv): void {
   for (let i = 0; i < HULL.length; i++) at(s, A, HULL[i], OLD, i * 3);
 
   const mass = K.mass + 75 * s[T.CLING], soft = (1 + s[T.CLING] * 0.12);
+  const ocOn = Boolean(d.oc) && s[T.OC] > 0 && !dead && !s[T.STALL] && s[T.FUEL] > 0;
+  if (ocOn) s[T.OC] = Math.max(0, s[T.OC] - 0.14 * DT);
+  const ocBoost = ocOn ? 1.35 : 1;
   for (let n = 0; n < SUB; n++) {
     axesOf(s, A);
     let fx = 0, fy = MOVE.gravity * GRAVITY * mass, fz = 0, tx = 0, ty = 0, tz = 0;
@@ -192,7 +195,7 @@ export function stepTruck(s: TruckState, d: Drive, env: TruckEnv): void {
     if (!s[T.STALL]) {
       const r = w * RPM, run = s[T.FUEL] > 0 && !dead && s[T.ENGINE] < 1;
       const feed = run ? Math.max(s[T.SHIFT] > 0 ? 0 : s[T.GAS], clamp((K.idle - r) / 260, 0, 0.55)) : 0;
-      push = (r > K.limit ? 0 : torque(r) * feed * (0.35 + 0.65 * health)) - (19 + 0.018 * r) * (run ? 1 : 2.5);
+      push = (r > K.limit * ocBoost ? 0 : torque(r / ocBoost) * ocBoost * feed * (0.35 + 0.65 * health)) - (19 + 0.018 * r) * (run ? 1 : 2.5);
     }
     let through = 0;
     if (ratio && s[T.CLUTCH] > 0) {
@@ -296,7 +299,7 @@ export function stepTruck(s: TruckState, d: Drive, env: TruckEnv): void {
     s[T.QX] = x; s[T.QY] = y; s[T.QZ] = z; s[T.QW] = wq;
   }
   shell(s, env);
-  wearAndTear(s, dead);
+  wearAndTear(s, dead, ocOn);
 }
 /** Weight for a truck is real; people here fall at 18 m/s². In between: jumps stay short enough and springs work as built. */
 const GRAVITY = 9.81 / 18;
@@ -390,16 +393,16 @@ export function strike(s: TruckState, rx: number, ry: number, rz: number, nx: nu
 }
 
 /** Heat, oil, fuel, and what neglect does to an engine. */
-function wearAndTear(s: TruckState, dead: boolean): void {
+function wearAndTear(s: TruckState, dead: boolean, ocOn = false): void {
   const r = rpmOf(s), on = !s[T.STALL] && !dead, work = on ? s[T.GAS] * (r / 4000) : 0, wind = Math.min(1, Math.hypot(s[T.VX], s[T.VZ]) / 18);
   // It wants to run at 88; the fan does the rest when slow. A holed radiator loses almost all of that.
   const cool = (0.35 + 0.65 * wind) * (1 - 0.93 * s[T.RADIATOR]), open = clamp((s[T.TEMP] - 78) / 14, 0.08, 1);
-  s[T.TEMP] += ((on ? 0.55 + 3.1 * work : 0) - cool * open * (s[T.TEMP] - 28) * 0.055 - (s[T.TEMP] - 28) * 0.0022) * DT;
+  s[T.TEMP] += ((on ? 0.55 + 3.1 * work + (ocOn ? 4.4 : 0) : 0) - cool * open * (s[T.TEMP] - 28) * 0.055 - (s[T.TEMP] - 28) * 0.0022) * DT;
   if (on) {
-    s[T.FUEL] = Math.max(0, s[T.FUEL] - (0.00006 + 0.00038 * work) * DT);
+    s[T.FUEL] = Math.max(0, s[T.FUEL] - (0.00006 + 0.00038 * work) * (ocOn ? 2 : 1) * DT);
     s[T.OIL] = Math.max(0, s[T.OIL] - s[T.SUMP] * 0.012 * DT);
-    if (r > TRUCK.breaks) s[T.ENGINE] = Math.min(1, s[T.ENGINE] + (r - TRUCK.breaks) * 0.00011 * DT);
-    if (s[T.TEMP] > 122) s[T.ENGINE] = Math.min(1, s[T.ENGINE] + (s[T.TEMP] - 122) * 0.0012 * DT);
+    if (r > TRUCK.breaks) s[T.ENGINE] = Math.min(1, s[T.ENGINE] + (r - TRUCK.breaks) * (ocOn ? 0.00018 : 0.00011) * DT);
+    if (s[T.TEMP] > (ocOn ? 114 : 122)) s[T.ENGINE] = Math.min(1, s[T.ENGINE] + (s[T.TEMP] - (ocOn ? 114 : 122)) * 0.0014 * DT);
     if (s[T.OIL] < 0.25) s[T.ENGINE] = Math.min(1, s[T.ENGINE] + (0.25 - s[T.OIL]) * 0.09 * (r / 3000) * DT);
     if (s[T.ENGINE] >= 1 || s[T.FUEL] <= 0) { s[T.STALL] = 1; s[T.CRANK] = 0; }
   }

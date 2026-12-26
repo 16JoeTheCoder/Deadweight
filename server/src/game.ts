@@ -21,6 +21,7 @@ const match = new Match(options), sat = new Map<number, { client: Client; inbox:
 const say = (m: FromGame, move: ArrayBuffer[] = []): void => port.postMessage(m, move);
 if (match.open?.trip) match.open.trip.onCheckpoint = (cp) => say({ t: 'checkpoint', cp });
 if (match.open?.dead) match.open.dead.onCheckpoint = (cp) => say({ t: 'checkpoint', cp });
+if (match.open?.haul) match.open.haul.onCheckpoint = (cp) => say({ t: 'checkpoint', cp });
 
 function gone(seat: number): void { const s = sat.get(seat); if (s) { had.set(seat, s.client.player); match.detach(s.client); sat.delete(seat); } }
 /** `slot`: at the start everyone gets the machine of their seat; later a newcomer gets the best one and somebody returning their own. */
@@ -56,7 +57,7 @@ setInterval(() => {
       if (key !== who) { who = key; say({ t: 'who', bodies }); }
     }
     if (ticks % 600 === 0) { say({ t: 'load', ms: spent / 600, worst }); spent = worst = 0; }
-    const { road, skirmish, open } = match, ov = open?.trip?.view ?? open?.dead?.view;
+    const { road, skirmish, open } = match, ov = open?.trip?.view ?? open?.dead?.view ?? open?.haul?.view;
     if (!over && (ov ? ov.phase >= RoadPhase.WON : road ? road.view.phase >= RoadPhase.WON : skirmish && skirmish.phase >= Phase.WON)) { over = true; end = ticks + 150; }
     // A moment to see how it ended.
     if (over && ticks === end) say({ t: 'over', result: road?.result ?? null, won: ov ? ov.phase === RoadPhase.WON : road ? road.view.phase === RoadPhase.WON : skirmish!.phase === Phase.WON, wave: ov?.wave ?? road?.view.wave ?? skirmish?.wave ?? 0, progress: ov?.progress ?? road?.view.progress ?? 0 });

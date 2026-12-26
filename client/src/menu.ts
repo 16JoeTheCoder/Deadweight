@@ -247,7 +247,7 @@ export class Menu {
     where.append(this.code(pick), pick('', 'leave', 'Leave', '', () => { o.leave(); this.home2(); }));
     modes.append(where);
     const four = el('div', 'modes four');
-    for (const [id, i, name] of [['dead', 'foe', 'Dead 30m'], ['dead-long', 'foe', 'Dead 60m'], ['open', 'road', 'Open 30m'], ['open-long', 'road', 'Open 60m'], ['road', 'road', 'Road'], ['extract', 'extract', 'Extract'], ['holdout', 'holdout', 'Holdout'], ['skirmish', 'skirmish', 'Skirmish']] as [RoomMode, Icon, string][]) {
+    for (const [id, i, name] of [['haul', 'road', 'Long Haul'], ['dead', 'foe', 'Dead 30m'], ['dead-long', 'foe', 'Dead 60m'], ['open', 'road', 'Open 30m'], ['open-long', 'road', 'Open 60m'], ['road', 'road', 'Road'], ['extract', 'extract', 'Extract'], ['holdout', 'holdout', 'Holdout'], ['skirmish', 'skirmish', 'Skirmish']] as [RoomMode, Icon, string][]) {
       const b = pick(`mode${room.mode === id ? ' on' : ''}`, i, name, '', () => o.say({ t: 'mode', mode: id }));
       b.disabled = !o.first || room.phase !== 'lobby'; b.setAttribute('aria-pressed', String(room.mode === id)); four.append(b);
     }
@@ -348,6 +348,7 @@ export class Menu {
       modes.append(main);
       if (r) { const b = pick('fresh', 'fresh', 'New run', '', () => { if (b.classList.contains('sure')) { runs.begin(); this.road(); } else { b.classList.add('sure'); b.querySelector('b')!.textContent = 'Drop this run?'; } }); modes.append(b); }
       modes.append(
+        pick('open', 'road', 'The Long Haul', 'Endless road — 8 regions & Giant', () => { this.scene(false); this.leg = -1; this.game.start('open', { open: { seed: 1 + Math.floor(Math.random() * 1e6), trucks: 1, length: 'long', trip: true, haul: true } }); this.play(); }),
         pick('open', 'foe', 'Dead road (30m)', 'Hordes, piles & abominations', () => { this.scene(false); this.leg = -1; this.game.start('open', { open: { seed: 1 + Math.floor(Math.random() * 1e6), trucks: 1, length: 'short', trip: true, dead: true } }); this.play(); }),
         pick('open', 'foe', 'Dead road (60m)', 'Long dead haul — 30 km', () => { this.scene(false); this.leg = -1; this.game.start('open', { open: { seed: 1 + Math.floor(Math.random() * 1e6), trucks: 1, length: 'long', trip: true, dead: true } }); this.play(); }),
         pick('open', 'road', 'Open road (30m)', 'Raiders — 15 km', () => { this.scene(false); this.leg = -1; this.game.start('open', { open: { seed: 1 + Math.floor(Math.random() * 1e6), trucks: 1, length: 'short', trip: true } }); this.play(); }),

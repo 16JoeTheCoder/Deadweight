@@ -111,7 +111,12 @@ export const Op = {
   ORDER_BREACH: 26, ORDER_GRAPPLE: 27, ORDER_REGROUP: 28, ORDER_RECOVER: 29,
   /** What these mean depends on what you look at: see `command` in squad.ts. */
   ORDER_ATTACK: 30, ORDER_FETCH: 31,
+  /** Slice 10: Ultimates (key 4), battery feeding, repair/overclock quiz answers, and ultimate cores. */
+  POWER_AIM: 32, POWER_FIRE: 33, POWER_CANCEL: 34, REPAIR_ANSWER: 35, FEED: 36, OVERCLOCK_JOB: 37, TAKE_CORE: 38,
 } as const;
+
+/** Battery floor below which ultimates, feeding, and overclock drain refuse to go (robot shuts down at 0). */
+export const LOW_POWER = 20;
 
 export const isOrder = (op: number): boolean => op >= Op.ORDER_MOVE && op <= Op.ORDER_FETCH;
 

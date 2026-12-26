@@ -8,7 +8,7 @@ export const ACTIONS = {
   forward: ['Forward', 'KeyW'], back: ['Back', 'KeyS'], left: ['Left', 'KeyA'], right: ['Right', 'KeyD'],
   jump: ['Jump, jump off rope, boost', 'Space'], sprint: ['Sprint', 'ShiftLeft'], slide: ['Slide, crouch', 'KeyC'],
   fire: ['Fire', 'Mouse0'], aim: ['Aim', 'Mouse2'], reload: ['Reload', 'KeyR'],
-  weapon1: ['First gun', 'Digit1'], weapon2: ['Second gun', 'Digit2'], weapon3: ['Sidearm', 'Digit3'],
+  weapon1: ['First gun', 'Digit1'], weapon2: ['Second gun', 'Digit2'], weapon3: ['Sidearm', 'Digit3'], power: ['Ultimate power', 'Digit4'],
   grapple: ['Grapple: hold to fly, tap an enemy to spear', 'KeyE'], kick: ['Kick (harder at speed)', 'KeyV'], magnet: ['Limbs: tap to throw, hold to recall', 'KeyF'],
   cover: ['Cover: in and out, run to what you point at', 'KeyT'], interact: ['Interact: pick up, lend, carry, plug in', 'KeyX'],
   map: ['Map', 'KeyM'], ping: ['Ping; hold for turret, head, light, gestures', 'KeyQ'], command: ['Orders: hold to choose, tap to send them', 'Tab'],
@@ -29,6 +29,8 @@ const defaults = () => ({
   autoGears: false,
   /** Slice 9 accessibility: show driver fatigue heat on HUD only (no view ghosting). */
   hudOnlyHeat: false,
+  /** Slice 10 accessibility: dim bright ultimate impact flashes. */
+  reduceFlashes: false,
   /** Vertical field of view in degrees; the menu shows the horizontal angle. */
   fov: 63,
   sensitivity: 1,

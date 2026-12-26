@@ -264,7 +264,7 @@ export class ServerHost {
       cmd.op = cmd.opArg = 0;
       let id = 0;
       if (bits & OP_BIT) { id = b.ru8(); cmd.op = b.ru8(); cmd.opArg = b.ru8(); }
-      cmd.drive = bits & DRIVE_BIT ? 16 | (b.ru8() & 15) : 0;
+      cmd.drive = bits & DRIVE_BIT ? 16 | (b.ru8() & 47) : 0;
       cmd.viewTick = ack + AHEAD - b.ru8();
       if (cmd.seq > newest && c.queue.length < 60) {
         // Repeated until confirmed, applied once.

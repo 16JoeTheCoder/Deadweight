@@ -104,6 +104,7 @@ export class Match {
     this.host = new ServerHost(w);
     if (this.open?.trip) this.host.road = this.open.trip.view;
     else if (this.open?.dead) this.host.road = this.open.dead.view;
+    else if (this.open?.haul) this.host.road = this.open.haul.view;
     else if (o.zombies && !w.horde) w.horde = new Horde(w, o.seed ?? 7);
     this.link = new Loopback(o.rttMs / 2000, o.lossPct / 100);
     const me = o.online ? w.add(0, level.spawn) : this.host.join(this.link.server, 0, level.spawn);
