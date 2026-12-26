@@ -58,7 +58,7 @@ export function skinFor(b: Tagged, act: 1 | 2): Skin {
   switch (b.mat) {
     case 'mud': return { c: dim([0.7, 0.55, 0.4], k), layer: L.mud, under: L.bricky, blend: 0.36 };
     case 'plaster': return b.tint > 0.4 ? { c: [0.55, 0.95, 0.8], layer: L.concrete, under: 0, blend: 0, kind: Kind.glow } : { c: dim([0.8, 0.72, 0.58], k), layer: L.plaster, under: L.bricky, blend: 0.4 };
-    case 'concrete': return a?.kind === 'house' && b.hy < 0.2 ? { c: act === 1 ? [0.6, 0.5, 0.38] : [0.47, 0.44, 0.4], layer: act === 1 ? L.mud : L.concrete, under: L.dirt, blend: 0.4 } : { c: mix(dim([0.68, 0.63, 0.55], k), act === 1 ? [0.7, 0.58, 0.43] : [0.58, 0.57, 0.55], 0.3), layer: b.hy < 0.3 && b.hx * b.hz > 1 ? L.cracked : L.concrete, under: b.hy < 0.3 ? L.dirt : L.stained, blend: 0.42 };
+    case 'concrete': return a?.kind === 'house' && b.hy < 0.2 ? { c: act === 1 ? [0.6, 0.5, 0.38] : [0.47, 0.44, 0.4], layer: act === 1 ? L.mud : L.concrete, under: L.dirt, blend: 0.4 } : { c: mix(dim(b.hy < 0.3 && b.hx * b.hz > 9 ? [0.55, 0.51, 0.44] : [0.68, 0.63, 0.55], k), act === 1 ? [0.7, 0.58, 0.43] : [0.58, 0.57, 0.55], 0.3), layer: b.hy < 0.3 && b.hx * b.hz > 1 ? L.cracked : L.concrete, under: b.hy < 0.3 ? L.dirt : L.stained, blend: 0.42 };
     case 'wood': return { c: dim([0.52, 0.39, 0.27], k), layer: L.planks, under: L.dirt, blend: 0.22 };
     case 'metal': return Math.min(b.hx, b.hz) > 0.6 || (b.hy < 0.13 && Math.max(b.hx, b.hz) > 1.5) ? { c: dim([0.5, 0.48, 0.44], k), layer: L.sheet, under: L.rusty, blend: 0.4, kind: Kind.gloss } : { c: dim([0.46, 0.44, 0.4], k), layer: L.concrete, under: L.rusty, blend: 0.45, kind: Kind.gloss };
     case 'canvas': return { c: dim([0.56, 0.5, 0.36], k), layer: L.cloth, under: L.stained, blend: 0.3 };
@@ -299,7 +299,7 @@ export function jagged(p: Place, b: Tagged, k: Skin, d: Dice): void {
 
 /** Rock faces: one skin per box, overlapping its neighbours a little so that no joint shows. */
 export function cliff(s: Shape, b: Tagged, act: 1 | 2, cell = 1): void {
-  const kind = b.art?.kind, c = dim(stone(act), 1 + b.tint * 0.4), big = b.hx * b.hz > 9, far = kind !== 'rock' && kind !== 'bank', k = crumple(b.min[1] < 0.5 ? 0 : -9, kind === 'bank' ? 0 : far ? 1.25 : 0.55), over = big ? 0.35 : 0.1, flat = b.axes[4] > 0.99, top = b.max[1];
+  const kind = b.art?.kind, c = dim(stone(act), 1 + b.tint * 0.4), big = b.hx * b.hz > 9, far = kind !== 'rock' && kind !== 'bank', k = crumple(b.min[1] < 0.5 ? 0 : -9, kind === 'bank' ? 0 : far ? 1.25 : 0.55), over = big ? 0.2 : 0.1, flat = b.axes[4] > 0.99, top = b.max[1];
   if (kind === 'bank') s.paint(act === 1 ? [0.66, 0.51, 0.36] : [0.5, 0.45, 0.39], L.dirt, { kind: Kind.rock, under: L.debris, blend: 0.5 }); else s.paint(c, act === 1 ? L.cliff : L.rock, { kind: Kind.rock, under: L.rock, blend: 0.44 });
   s.pushAxes(b.x, b.y, b.z, b.axes);
   // Upper boxes reach down into the one below, so that no light shows under them.

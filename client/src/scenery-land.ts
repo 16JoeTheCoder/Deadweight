@@ -143,7 +143,7 @@ export function horizon(s: Shape, sparks: Spark[], act: 1 | 2, place: string, cx
     far(c, share); const o = d.f() * 90, f = (t: number) => { const a = t * Math.PI * 2, h = 0.5 + 0.24 * Math.sin(a * 3 + o) + 0.12 * Math.sin(a * 7 + o * 2) + 0.07 * Math.sin(a * 17 + o * 3) + 0.055 * Math.sin(a * 41 + o) + 0.03 * Math.sin(a * 89 + o * 5); return base + high * (mesa ? Math.min(1, Math.max(0, (h - 0.45) * 5)) * (0.62 + 0.38 * Math.sin(a * 5 + o)) + h * 0.22 : Math.max(0.05, h)); };
     let last: number[] | null = null;
     for (let i = 0; i <= N; i++) {
-      const t = i / N, a = t * Math.PI * 2, x = Math.sin(a), z = Math.cos(a), h = f(t), lit = 0.8 + 0.35 * Math.sin(a * 23 + Math.sin(a * 9) * 2), rows = [[-6, 1.05], [h * 0.45, 0.98], [h * 0.8, lit], [h, lit * 1.12]].map(([y, k], j) => { s.paint(dim(c, k), L.rock, { kind: Kind.far }); const r = R + j * h * 0.16; return s.v(cx + x * r, y, cz + z * r, -x, 0.3, -z, 0, 0, Math.min(1, share + (j ? 0 : 0.14))); });
+      const t = i / N, a = t * Math.PI * 2, x = Math.sin(a), z = Math.cos(a), h = f(t), lit = 0.94 + 0.12 * Math.sin(a * 23 + Math.sin(a * 9) * 2), rows = [[-6, 1.05], [h * 0.45, 0.98], [h * 0.8, lit], [h, lit * 1.12]].map(([y, k], j) => { s.paint(dim(c, k), L.rock, { kind: Kind.far }); const r = R + j * h * 0.16; return s.v(cx + x * r, y, cz + z * r, -x, 0.3, -z, 0, 0, Math.min(1, share + (j ? 0 : 0.14))); });
       if (last) for (let j = 0; j < 3; j++) s.quadI(last[j], rows[j], rows[j + 1], last[j + 1], true); last = rows;
     }
   };

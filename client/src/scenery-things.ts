@@ -76,7 +76,7 @@ const truck: Draw = (p, a, _, d) => {
   for (const e of [-1, 1]) {
     for (const z of [3, -1.8, -3.2]) { wheel(s, e * 1.05, 0.475, z, 0.475, 0.32, e, mix(c, DARK, 0.4)); }
     body(); s.push(0, 0, 0); for (const [z, w] of [[3, 1.24], [-2.5, 2.7]]) s.box(e * 1.05, 0.98, z, 0.4, 0.05, w); s.pop();
-    black().box(e * 0.86, 0.5, 1.05, 0.5, 0.5, 1); s.paint(STEEL, L.rusty).box(e * 1.12, 0.44, 2.05, 0.2, 0.05, 0.4);
+    black().box(e * 0.64, 0.5, 1.05, 0.3, 0.46, 1); s.paint(STEEL, L.rusty).box(e * 1.12, 0.44, 2.05, 0.2, 0.05, 0.4);
   }
   // Cab, with a proper windscreen and doors.
   body().press([[2, 0.72], [3.94, 0.72], [4.02, 0.86], [4.0, 1.62], [3.72, 2.5], [3.55, 2.6], [2.02, 2.6]], 2.4, true, (y) => (y > 2 ? 0.1 : 0));
@@ -159,8 +159,9 @@ const bags: Draw = (p, a, _, d) => {
   for (let j = 0; j < rows; j++) for (let i = 0; i < n + (j & 1); i++) {
     const half = (j & 1) && (i === 0 || i === n), x = -a.w / 2 + (j & 1 ? (i === 0 ? 0.25 : i === n ? n - 0.25 : i) : i + 0.5) * w;
     if (j === rows - 1 && d.chance(0.12)) continue;
-    s.paint(dim(c, d.in(0.86, 1.1)), L.cloth, { under: L.dirt, blend: 0.3 });
-    s.push(x, j * h - 0.012, d.in(-0.02, 0.02), d.in(-0.07, 0.07), 0, d.in(-0.03, 0.03)).lump(0, 0, 0, (half ? w * 0.52 : w) + 0.03, h + 0.035, 0.52, 0.17, h * 0.55, () => 0).pop();
+    // Filled unevenly, each lying a little differently.
+    const W = (half ? w * 0.52 : w) + 0.03, o = d.f() * 9; s.ou = d.in(0, 9); s.paint(mix(dim(c, d.in(0.72, 1.12)), [0.45, 0.4, 0.33], d.f() * 0.35), L.cloth, { under: L.dirt, blend: d.in(0.3, 0.5) });
+    s.push(x, j * h - 0.012, d.in(-0.03, 0.03), d.in(-0.1, 0.1), 0, d.in(-0.05, 0.05)).lump(0, 0, 0, W, h + 0.045, 0.52, 0.13, h * 0.5, (X, Y, Z) => Math.sin(X * 23 + o) * 0.008 + Math.sin(Z * 19 + Y * 31 + o) * 0.012 - 0.012).pop();
   }
 };
 

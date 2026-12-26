@@ -98,6 +98,15 @@ export function build(scene: Scene, input: readonly Brush[], mats: { world: Stan
     else if (a.kind === 'tower') { const g = there(0, a.h + 2.3, 0); lamps.push({ x: g[0], y: g[1], z: g[2], r: 6, power: 0.9 }); sparks.push({ x: g[0], y: g[1], z: g[2], size: 1.4, kind: 'halo', c: WARM }); p.small.paint(WARM, L.concrete, { kind: Kind.glow }).cyl(g[0], g[1], g[2], 0.07, 0.12, 8); }
     else if (a.kind === 'booth') bulb(0, 2.75, 0, 5, 0.9, true);
   }
+  // ---- floodlights high on strong points
+  let flood = 0;
+  if (made) for (const b of brushes) {
+    if (b.art || !b.solid || b.axes[4] < 0.99 || b.min[1] > 0.4 || b.hy < 3 || Math.min(b.hx, b.hz) < 1 || Math.max(b.hx, b.hz) > 7 || flood >= 8) continue;
+    for (const [nx, nz] of [[0, -1], [0, 1], [1, 0], [-1, 0]]) {
+      const x = b.x + nx * (b.hx + 0.22), z = b.z + nz * (b.hz + 0.22), y = Math.min(b.max[1] - 1.4, 7); if (w.at(x + nx * 0.4, y, z + nz * 0.4) || w.at(x + nx * 2, 1.2, z + nz * 2, (q) => q.solid)) continue;
+      const p = at(x, z); p.small.paint(DARK, L.concrete, { kind: Kind.gloss }).push(x, y, z, Math.atan2(nx, nz), 0.5).box(0, -0.14, 0, 0.5, 0.28, 0.16).paint(WARM, L.concrete, { kind: Kind.glow }).box(0, -0.11, 0.075, 0.42, 0.22, 0.02).pop(); lamps.push({ x: x + nx * 1.2, y: y - 2.2, z: z + nz * 2, r: 17, power: 2.2 }); sparks.push({ x: x + nx * 0.15, y, z: z + nz * 0.15, size: 2, kind: 'halo', c: WARM }); flood++; break;
+    }
+  }
   // ---- roads
   const onRoad = (x: number, z: number, m = 0) => roads.some((a) => Math.abs(a.y) < 0.2 && Math.abs(x - a.x) < (a.q & 1 ? a.d : a.w) / 2 + m && Math.abs(z - a.z) < (a.q & 1 ? a.w : a.d) / 2 + m);
   for (const a of roads) {
