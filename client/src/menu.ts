@@ -434,6 +434,12 @@ export class Menu {
         pick('open', 'road', 'Open road (60m)', 'Raiders — 30 km', () => this.trip('long', false)),
         pick('open', 'road', 'Weekly road', 'One shared seed — no saves', () => this.trip('short', true, true)),
       );
+      const maxLeg = loadProfile().furthestLeg.desert ?? 0;
+      if (maxLeg > 0) {
+        const legRow = el('div', 'row');
+        legRow.append(button(`Start leg: ${this.startLeg + 1} / ${maxLeg + 1}`, () => { this.startLeg = (this.startLeg + 1) % (maxLeg + 1); this.render(); }));
+        modes.append(legRow);
+      }
       const slots = listSlots();
       const hasSlot = slots.some(Boolean);
       const slotWrap = el('div', 'slots');
