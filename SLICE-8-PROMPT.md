@@ -97,3 +97,27 @@ Save this at the end of SLICE-8-PROMPT.md and track it in log.md. If any of the 
 
 ## Tests
 Gear, stall and clutch behaviour deterministic on replay; shifting correct at 100 ms and 5% loss; old key saves load without rebinding.
+
+# Slice 8 amendment 2: suspension, handling and crash damage
+
+Josef, 26 Dec 2026: "Also make suspension feel real and driving feel realistic. And car needs to be able to take damage. Beaming level. So how to optimize that" (BeamNG level). This adds to the text above; where numbers differ, the budgets here win.
+
+## Driving (in `shared/`, server and prediction alike)
+- The truck is one rigid body with six degrees of freedom, stepped at 240 Hz inside the 60 Hz tick (4 substeps), no allocations.
+- Each wheel has its own spring, damper with different bump and rebound, travel with bump stops, and unsprung bounce; anti-roll bars front and rear. The ground under a wheel comes from one ray per wheel per tick and its plane is reused by the substeps.
+- Tyres: grip rises with slip, peaks, then falls; sideways and lengthways grip share one circle; load, surface (road, sand, gravel, mud, wet) and tyre state change it. Weight transfer, brake dive, squat, lift-off and handbrake slides come out of this, never from scripted effects.
+- Torque curve through gearbox, differential and clutch to the driven wheels; engine braking; rolling and air drag.
+- Forgiving on purpose: light steering help at speed, hard to roll over on flat ground, easy to set back on its wheels.
+
+## Crash damage: exact where it matters, detailed where it shows
+- The server decides. Every impact becomes a dent: where on the body, direction, energy, 8 bytes, sent once in order; at most 32 kept (near ones merge), saved with the truck, replayed for whoever joins late.
+- From dents the server derives what changes driving: bent wheel and pull to one side, broken spring, jammed or lost door, bonnet, bumper, cracked radiator, leaking tank, broken glass and lights. Same parts and repair as in the manual truck amendment.
+- The client crumples the metal: a cage of about 200 points and 800 beams with bend limits (they yield, stay bent, and snap), solved for about 0.3 s after a dent, then asleep. Its shape is written into the vertex buffer only while it moves, so a wreck costs nothing per frame. Panels that tear off become pooled loose pieces.
+- Looks never feed back into the simulation. Two screens show the same dents, not necessarily the same crease.
+- Low graphics: a coarser cage and at most one truck crumpling at a time. Enemy cars far away take the same dents with the far model.
+
+## Budgets
+- Server: all vehicles together under 0.6 ms per tick with 6 vehicles. Client crumpling under 2 ms per frame while it happens, zero when asleep. Dent traffic zero between crashes.
+
+## Tests
+- Same input, same path and same dents on replay; prediction with 100 ms and 5% loss without visible corrections when driving, braking and landing from a jump; dents survive save, load and late joining; a truck at rest on a slope does not creep or jitter; speed, braking distance and turning circle within set ranges; the budgets above measured.

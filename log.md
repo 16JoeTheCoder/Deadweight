@@ -266,3 +266,4 @@ Josef's manual truck amendment stands at the end of `SLICE-8-PROMPT.md` and wins
 - [ ] item 10: cockpit, turning wheel, mirror on High, full dashboard; glass that cracks, holes and breaks on the server, broken side windows really open
 - [ ] one truck for 1-4 players, two for 5-6, bots in empty seats, back to the last checkpoint when the only one is lost, a test option that forces two
 - [ ] tests: same on replay; shifts right at 100 ms and 5% loss; old key saves load unchanged
+- [ ] amendment 2 (suspension, handling, BeamNG-like crash damage): rigid body with real springs and tyres at 240 Hz in `shared/`; dents decided by the server and sent once; metal crumpled by a beam cage on the client that sleeps when done
