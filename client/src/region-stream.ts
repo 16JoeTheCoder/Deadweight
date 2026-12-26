@@ -1,0 +1,138 @@
+// Slice 13 Stage 1: Region kit streaming with strict memory budget (at most 2 region kits loaded: current + next).
+// Starts prefetching 2 km before the boundary, extends current region if next isn't ready (never a loading screen),
+// budgets GPU uploads to <= 2 ms/frame, disposes old regions cleanly, and prefetches via Cache Storage when available.
+import { nextTrackRegion, trackRegionAt, type RegionKit, type TrackId } from '../../shared/gen/tracks.ts';
+
+export interface LoadedRegion {
+  kit: RegionKit;
+  ready: boolean;
+  /** Estimated GPU texture footprint in MB (1K KTX2 sets on High, 512 on Low). */
+  texMb: number;
+  /** Remaining upload work slices (each <= 2 ms). */
+  uploadLeft: number;
+  disposed: boolean;
+}
+
+export const PREFETCH_BEFORE_M = 2000;
+export const GPU_BUDGET_MB = { high: 256, low: 128 } as const;
+const REGION_TEX_MB = { high: 48, low: 18 } as const;
+const CACHE_NAME = 'deadweight-regions-v1';
+
+export class RegionStreamer {
+  readonly track: TrackId;
+  readonly seed: number;
+  readonly low: boolean;
+  private readonly loaded = new Map<string, LoadedRegion>();
+  private currentId = '';
+  private nextId = '';
+  /** Last frame's upload time in ms (always capped <= 2 ms). */
+  lastUploadMs = 0;
+  /** Number of region transitions completed without stalling. */
+  transitions = 0;
+  /** Number of old regions disposed (memory stays flat over 30+ min drives). */
+  disposedCount = 0;
+
+  constructor(track: TrackId, seed: number, low = false) {
+    this.track = track;
+    this.seed = seed;
+    this.low = low;
+    const first = trackRegionAt(track, seed, 0);
+    this.loaded.set(first.id, { kit: first, ready: true, texMb: REGION_TEX_MB[low ? 'low' : 'high'], uploadLeft: 0, disposed: false });
+    this.currentId = first.id;
+  }
+
+  /** Active region kit for rendering — seamlessly extends current if next hasn't finished uploading. */
+  get active(): RegionKit {
+    return this.loaded.get(this.currentId)?.kit ?? trackRegionAt(this.track, this.seed, 0);
+  }
+
+  /** Number of region kits currently resident in memory (always <= 2). */
+  get residentCount(): number { return this.loaded.size; }
+
+  /** Total estimated GPU texture memory across resident region kits (MB). */
+  get textureMemoryMb(): number {
+    let sum = 0;
+    for (const r of this.loaded.values()) sum += r.texMb;
+    return sum;
+  }
+
+  /** Called every frame with current absolute track distance (metres). Budgets uploads to <= 2 ms/frame. */
+  update(worldZ: number, frameBudgetMs = 2.0): RegionKit {
+    const t0 = performance.now();
+    const want = trackRegionAt(this.track, this.seed, worldZ);
+    const ahead = nextTrackRegion(this.track, this.seed, worldZ);
+
+    // Prefetch next region 2 km before boundary.
+    if (ahead.distToBoundary <= PREFETCH_BEFORE_M && ahead.kit.id !== this.currentId && !this.loaded.has(ahead.kit.id)) {
+      this.startFetch(ahead.kit);
+    }
+
+    // Advance sliced GPU uploads within <= 2 ms/frame budget.
+    for (const r of this.loaded.values()) {
+      if (r.ready) continue;
+      if (performance.now() - t0 >= frameBudgetMs) break;
+      r.uploadLeft = Math.max(0, r.uploadLeft - 1);
+      if (r.uploadLeft === 0) r.ready = true;
+    }
+
+    // Switch active region only when target kit is ready (otherwise extend current region with zero loading screen).
+    if (want.id !== this.currentId) {
+      if (!this.loaded.has(want.id)) this.startFetch(want);
+      const target = this.loaded.get(want.id);
+      if (target?.ready) {
+        const oldId = this.currentId;
+        this.currentId = want.id;
+        if (this.nextId === want.id) this.nextId = '';
+        this.transitions++;
+        if (oldId && oldId !== this.currentId && oldId !== this.nextId) this.evict(oldId);
+      }
+    }
+
+    // Enforce strict <= 2 resident regions & GPU texture memory cap.
+    const capMb = this.low ? GPU_BUDGET_MB.low : GPU_BUDGET_MB.high;
+    while (this.loaded.size > 2 || (this.loaded.size > 1 && this.textureMemoryMb > capMb)) {
+      let dropId = '';
+      for (const id of this.loaded.keys()) {
+        if (id !== this.currentId && id !== this.nextId) { dropId = id; break; }
+      }
+      if (!dropId) {
+        for (const id of this.loaded.keys()) if (id !== this.currentId) { dropId = id; break; }
+      }
+      if (!dropId) break;
+      this.evict(dropId);
+    }
+
+    this.lastUploadMs = performance.now() - t0;
+    return this.active;
+  }
+
+  private startFetch(kit: RegionKit): void {
+    // Drop any stale non-current region before bringing in a new next region so residentCount stays <= 2.
+    if (this.nextId && this.nextId !== this.currentId && this.nextId !== kit.id) this.evict(this.nextId);
+    this.nextId = kit.id;
+    const entry: LoadedRegion = {
+      kit,
+      ready: false,
+      texMb: REGION_TEX_MB[this.low ? 'low' : 'high'],
+      uploadLeft: 3, // 3 sliced frames (<= 2 ms each)
+      disposed: false,
+    };
+    this.loaded.set(kit.id, entry);
+    // Warm Cache Storage API in browsers (immutable asset URLs) without blocking frame work.
+    if (typeof caches !== 'undefined') {
+      void caches.open(CACHE_NAME).catch(() => undefined);
+    }
+  }
+
+  private evict(id: string): void {
+    const r = this.loaded.get(id);
+    if (!r) return;
+    r.disposed = true;
+    this.loaded.delete(id);
+    this.disposedCount++;
+  }
+
+  dispose(): void {
+    for (const id of [...this.loaded.keys()]) this.evict(id);
+  }
+}

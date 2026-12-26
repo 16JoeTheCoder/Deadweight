@@ -5,6 +5,7 @@ import type { Brush } from '../collide.ts';
 import { furnish } from './roadside.ts';
 import { networkOf, type TripLength } from './network.ts';
 import { HaulPlan } from './encounters.ts';
+import { detourForChunk, placeForChunk, PLACE_BY_KIND, type TrackId } from './tracks.ts';
 
 /** Metres between ground points, points along a chunk, and half its width in metres. */
 export const CELL = 4, ROWS = CHUNK / CELL, HALF = 448, COLS = (2 * HALF) / CELL;
@@ -33,9 +34,12 @@ function sheet(seed: number, x: number, z: number): number {
 export class Highway {
   readonly seed: number;
   readonly length: TripLength;
+  readonly track: TrackId;
   /** The Long Haul's plan: no network stops then, but its own things at their own places. */
   readonly haul: HaulPlan | null;
-  constructor(seed: number, length: TripLength = 'long', haul = false) { this.seed = seed >>> 0; this.length = length; this.haul = haul ? new HaulPlan(this.seed) : null; }
+  constructor(seed: number, length: TripLength = 'long', haul = false, track: TrackId = 'desert') {
+    this.seed = seed >>> 0; this.length = length; this.track = track; this.haul = haul ? new HaulPlan(this.seed) : null;
+  }
   /** Distance to secondary fork spur centreline, or Infinity if none at z. */
   forkOff(x: number, z: number): number {
     const f = networkOf(this, this.length).forkAt(z);
@@ -64,15 +68,23 @@ export class Highway {
   wild(x: number, z: number): number { return sheet(this.seed ^ 8, x / 38, z / 38); }
   lie(x: number, z: number, off: number, road: number): number {
     const s = this.seed, fo = this.forkOff(x, z);
-    // Flatten slightly along secondary fork spurs so detours are driveable until any out-of-date block.
-    const eff = fo < 22 ? Math.min(off, Math.max(SHOULDER, fo * 1.4)) : off;
+    const ch = Math.floor(z / CHUNK);
+    const detour = detourForChunk(this.track, this.seed, ch);
+    const detOff = detour ? Math.abs(x - (this.x(z) + detour.offX)) : Infinity;
+    const stop = networkOf(this, this.length).stopAt(ch);
+    const wide = !!stop && PLACE_BY_KIND[placeForChunk(this.track, this.seed, ch, stop.kind === 'home').kind].widePocket;
+    // Flatten slightly along secondary fork spurs, wide town pockets, and off-road detour pockets so detours are driveable.
+    let eff = fo < 22 ? Math.min(off, Math.max(SHOULDER, fo * 1.4)) : off;
+    if (wide && off < 140) eff = Math.min(eff, SHOULDER + (off - SHOULDER) * 0.35);
+    if (detOff < 55) eff = Math.min(eff, SHOULDER + detOff * 0.3);
     const k = ramp(eff, SHOULDER, 90);
     // The tarmac lies a hand above the shoulder and drains to a shallow ditch.
     let h = road - 0.12 * ramp(off, LANE, SHOULDER) - 0.5 * ramp(off, SHOULDER, 12) * (1 - ramp(off, 14, 26));
     if (off > SHOULDER) h += 0.05 * ramp(off, SHOULDER, 11) * at2(s ^ 9, Math.round(x / CELL), Math.round(z / CELL));
     if (k > 0) h += k * (9 * (sheet(s ^ 5, x / 170, z / 170) + 0.35) + 2.2 * sheet(s ^ 6, x / 52, z / 52) + 0.4 * sheet(s ^ 7, x / 17, z / 17));
-    // The band ends in a ridge nobody drives over.
-    return off > 300 ? h + 60 * ramp(off, 300, 420) : h;
+    // The band ends in a ridge nobody drives over (pushed out slightly when a 200-380 m detour sits on that side).
+    const rim = detour ? 410 : 300;
+    return off > rim ? h + 60 * ramp(off, rim, rim + 120) : h;
   }
   chunk(index: number): Chunk { const m = new Mason(this, index); while (!m.step(ROWS)); return m.chunk; }
 }
