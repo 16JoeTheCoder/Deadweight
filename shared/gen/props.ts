@@ -310,6 +310,8 @@ export function tank(k: Kit, x: number, z: number, R: number, y: number, h: numb
   k.put('metal', x, y, z, R * 2, h, s, { tint });
   k.put('metal', x, y, z, s, h - 0.02, R * 2, { tint });
   k.put('metal', x, y, z, R * 1.46, h - 0.04, R * 1.46, { tint });
+  // Fills the notches between those three, so that a bullet stops where the round wall is seen.
+  for (const [i, [a, b]] of [[1.8, 0.9], [0.9, 1.8], [1.64, 1.2], [1.2, 1.64]].entries()) k.put('metal', x, y, z, R * a, h - 0.06 - i * 0.02, R * b, { tint });
   for (const [i, n] of [8, 16, 32, 40].entries()) k.loose('metal', x, y + h / 2 - 0.03 - i * 0.01, z, R * 2, h - 0.06, s, n, 0, tint);
   for (const n of [0, 8, 16]) k.loose('metal', x, y + h - 0.5, z, R * 2 + 0.12, 0.2, s * 1.03, n + (n ? 0 : 24), 0, tint - 0.2);
   for (const [a, b] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) k.anchor(x + a * R, y + h, z + b * R);
