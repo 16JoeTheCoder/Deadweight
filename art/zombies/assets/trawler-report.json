@@ -1,0 +1,25 @@
+{
+ "near": {
+  "tris": 73106,
+  "verts": 36901
+ },
+ "mid": {
+  "tris": 23480,
+  "verts": 11950
+ },
+ "far": {
+  "tris": 4588,
+  "verts": 2296
+ },
+ "height": 2.43,
+ "radius": 1.31,
+ "bones": 143,
+ "bodies": 6,
+ "weak": [
+  "throat",
+  "leg shoulder",
+  "leg shoulder",
+  "leg shoulder",
+  "leg shoulder"
+ ]
+}

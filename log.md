@@ -266,6 +266,7 @@ Resume from the first item not listed here.
 - 21 done: one queue of searches per fight (`PathDesk` in `shared/nav.ts`), nearest to a person first, 480 places looked at per tick at most, in one set of tables instead of 1 MB for every fighter. Beyond 60 m and with nobody facing them, fighters look and decide four times less often: 200 legs per act each way, act 1 66% against 67%, act 2 38% against 40%, so it stays.
 - 21, not built: shared distance fields. Measured first: only 6% of the search work goes to places three or more head for, and one field costs up to 45,000 places against 120 for the median search.
 - 19 done: limbs move every frame up to 35 m, every second to 75 m, every third beyond (a scope counts as nearer), and not at all out of the picture; the body itself always moves.
+- 17 merged: textured surfaces, baked light, furnished places, horizon; backlog in `MAPS.md`. 60 fps on both settings; 167 draws on High and 94 on Low in the town leg, to trim in stage 4.
 - To do in item 22: since the ruined-arm fix machines win too often, 19/24 in act 1 (wanted 45-60%) and 11/24 in act 2 (wanted 25-35%); skirmish 5/12.
 
 ## Slice 8 amendment (26 Dec 2026)
@@ -277,3 +278,10 @@ Josef's manual truck amendment stands at the end of `SLICE-8-PROMPT.md` and wins
 - [ ] one truck for 1-4 players, two for 5-6, bots in empty seats, back to the last checkpoint when the only one is lost, a test option that forces two
 - [ ] tests: same on replay; shifts right at 100 ms and 5% loss; old key saves load unchanged
 - [ ] amendment 2 (suspension, handling, BeamNG-like crash damage): rigid body with real springs and tyres at 240 Hz in `shared/`; dents decided by the server and sent once; metal crumpled by a beam cage on the client that sleeps when done
+
+## Planning, 26 Dec 2026 (night)
+- Slice 8 prompt: manual-truck amendment appended (gears, clutch, engine parts, glass, cockpit, `clingLoad`, trucks per squad). Build it as part of Slice 8.
+- New prompts: `SLICE-9-PROMPT.md` (Dead Road) and `SLICE-10-PROMPT.md` (ultimates, mechanics, overclock, Long Haul). Plan only; nothing built.
+- Zombie and abomination source art committed in `art/zombies/` (models, clips, far-crowd animation, build scripts, `DESIGN.md`). Open defects from the modelling session: never run in the game or Babylon; no performance numbers; near triangle counts above budget (Runner 45k, Landslide up to 100k); Runner trouser holes blocky close up; Landslide visually busy at rest and some skin stretches in its attack; far animation has no normals and no leap. The viewer (14 MB) is not committed.
+- Second pass (same night), after a critic read the first commit: battery floors (`LOW_POWER`) for ultimates, feeding and overclock; overclock as a seat-byte bit and an `ocCharge` field the driver predicts; fair repair timing and raw number keys while a job runs; Slice 8 seat byte written after the move byte (flags and `X` are full); zombie-held heads stay `Move.HEAD` (carrier id is 6 bits); save versions 4 (set pieces) and 5 (Long Haul); world-changing ultimates as damage and navigation volumes, not collider edits; one ragdoll cap; no hit-stop for the driver; one X priority; measurable gates. Added from Josef: a written question pack (3,000+, every subject), overclock from questions, region kits for towns and cities, the giant, a "never boring" dead-air rule, more fusions later.
+- The manual truck stands twice at the end of `SLICE-8-PROMPT.md`: as it came into the build session, and as reviewed on GitHub. Both kept. They agree; where the second says more (`clingLoad`, gear in 3 bits, seat swap, righting a flipped truck) it holds. Amendment 2 (suspension, crash damage) stands between them and adds to both.

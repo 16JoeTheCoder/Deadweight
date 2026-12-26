@@ -1,0 +1,23 @@
+{
+ "near": {
+  "tris": 99898,
+  "verts": 50327
+ },
+ "mid": {
+  "tris": 32282,
+  "verts": 16380
+ },
+ "far": {
+  "tris": 6208,
+  "verts": 3087
+ },
+ "height": 3.39,
+ "radius": 1.85,
+ "bones": 194,
+ "bodies": 8,
+ "weak": [
+  "knee knot",
+  "knee knot",
+  "heart"
+ ]
+}

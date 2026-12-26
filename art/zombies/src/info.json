@@ -1,0 +1,6 @@
+{"models":{
+"zombie":{"label":"Runner","title":"Runner","parts":true,"height":1.85,"radius":0.7,"notes":[["What","a militia corpse on the game's human skeleton, about 1.8 m"],["Reads as","long forearms, hanging jaw, bare ribs, a lope with the head snapping"],["Kill it","head. Legs off: it crawls. Arms off: it runs head first and bites"]]},
+"yoke":{"label":"Stage 1 · Yoke","title":"Yoke","notes":[["Formed","two runners pile onto the same kill and their bite wounds close into each other, one riding the other"],["Reads as","tall and top heavy: two heads, four arms"],["Weak point","the fusion knot between the spines. Burst it and they fall apart into two hurt runners"]]},
+"trawler":{"label":"Stage 2 · Trawler","title":"Trawler","notes":[["Formed","a Yoke that reaches more bodies gets low: four become legs, the rest its back"],["Reads as","wide and low, eight arms for legs, a split chest with ribs for teeth"],["Weak points","the throat when the mouth opens; the four leg shoulders cripple it"]]},
+"landslide":{"label":"Stage 3 · Landslide","title":"Landslide","notes":[["Formed","late in a run, a Trawler stands up on whatever it has swallowed"],["Reads as","a leaning tower with one huge arm made of two bodies"],["Weak points","either knee knot drops it to kneeling; then the heart behind the ribs"]]}
+}}

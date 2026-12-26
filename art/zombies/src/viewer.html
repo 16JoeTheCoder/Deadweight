@@ -1,0 +1,25 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Deadweight: the dead</title><meta name="claude:search" content="A 3D model viewer for the zombies and fused abominations of a co-op shooter. Rotate each creature, play its animations, tear off limbs, switch detail levels and light weak points.">
+<style>
+:root{--bg:#141210;--panel:#1c1915;--line:#3a332a;--ink:#e9e0cd;--dim:#a99e89;--hot:#d5622b}
+*{box-sizing:border-box}html,body{margin:0;height:100%;background:var(--bg);color:var(--ink);font:13px/1.45 "IBM Plex Sans",Verdana,sans-serif}
+#app{display:grid;grid-template-columns:minmax(0,1fr) 320px;height:100%}
+canvas{width:100%;height:100%;display:block;touch-action:none}
+aside{background:var(--panel);border-left:1px solid var(--line);padding:16px;overflow:auto}
+h1{font:600 13px/1 "Arial Narrow","Roboto Condensed",sans-serif;letter-spacing:.22em;text-transform:uppercase;color:var(--hot);margin:0 0 12px}
+h2{font:600 11px/1 "Arial Narrow",sans-serif;letter-spacing:.18em;text-transform:uppercase;color:var(--dim);margin:14px 0 6px}
+#title{font-size:20px;margin:14px 0 4px;color:var(--ink)}
+.row{display:flex;flex-wrap:wrap;gap:5px}
+button{font:inherit;background:transparent;color:var(--ink);border:1px solid var(--line);border-radius:2px;padding:5px 9px;cursor:pointer}
+button[aria-pressed=true]{border-color:var(--hot);color:var(--hot);box-shadow:inset 3px 0 0 var(--hot)}
+button:focus-visible{outline:2px solid var(--ink);outline-offset:1px}
+p{margin:0 0 7px;color:var(--dim)}p b{color:var(--ink);font-weight:600}
+@media(max-width:760px){#app{grid-template-columns:1fr;grid-template-rows:56% 44%}aside{border-left:0;border-top:1px solid var(--line)}}
+</style></head><body><div id="app"><canvas aria-label="3D model, drag to rotate"></canvas><aside>
+<h1>Deadweight · the dead</h1><div class="row" id="models"></div>
+<h2 id="title"></h2><div id="notes"></div>
+<h2>Animation</h2><div class="row" id="clips"></div>
+<h2>Detail level</h2><div class="row" id="lods"></div>
+<div id="partsBox"><h2>Limbs (click to tear off)</h2><div class="row" id="parts"></div></div>
+<h2>View</h2><div class="row" id="view"></div>
+</aside></div>
+<!--DATA--><script>/*APP*/</script></body></html>

@@ -2,7 +2,7 @@
 
 **AI agents: read this, do not edit or delete it.** Only Josef changes it (or asks a planning chat to). Day-to-day state goes in `log.md`, build choices in `decision.md`.
 
-Last updated: 26 Dec 2026 (after Josef's first playtest: Slices 7 and 8 rewritten).
+Last updated: 26 Dec 2026 (Slices 7 and 8 rewritten after the first playtest; Slice 8 manual truck, Slices 9 and 10 added).
 
 **Reading order for agents:** where sections disagree, the later section wins. "Plan from 26 Dec" at the bottom overrides everything above it, including "Plan from 25 Dec evening". Do not read `HANDOFF.md`, `PLAN.md`, the Slice 2 to 6 prompts or `SLICE-7-8-IDEAS.md`: they are history.
 
@@ -194,6 +194,10 @@ Two-tab play (the worker host arrives in Slice 4); lobby and join by code; WebRT
 ### Slices
 - **Slice 7: feel, pictures, speed** (`SLICE-7-PROMPT.md`): safe for friends (version check, rooms survive a restart, `PLAYTEST.md`, network numbers, laptop benchmark, screenshot path), then the rules above with tests, then the pictures and quality bars, then speed and minds.
 - **Slice 8: the open road** (`SLICE-8-PROMPT.md`): a moving local frame, streamed chunks, vehicles and seats in the simulation, the truck, the road and its towns and stops, car fights, balance.
+- **Slice 8 amendment: the manual truck** (end of `SLICE-8-PROMPT.md`): gears R, N, 1 to 5 on Q and E from the driver's seat, automatic clutch, stalls, clutch wear, engine parts, cockpit, breakable glass; one truck for 1 to 4 players, two for 5 or 6.
+- **Slice 9: Dead Road** (`SLICE-9-PROMPT.md`): the dead in place of raiders, World War Z style (loud chaotic action, not horror; jumpscares belong to Josef's horror game). Fast runners, pins and struggling, dismemberment both ways, climbing horde piles on walls and the truck, set pieces (bridge collapse and others), roles, stops, and abominations that fuse over the run (Yoke, Trawler, Landslide). Source art in `art/zombies/`.
+- **Slice 10: ultimates, mechanics, the Long Haul** (`SLICE-10-PROMPT.md`): key 4 power slot with 12 random ultimates (Orbital Strike and Arc Blast built and perfected first), two-mechanic quick-question repairs, battery overclock, and a distance mode with random encounters. Agreed 26 Dec: the question pack is about 5th-grade level, every subject, one definite answer each; questions can also earn overclock; many kinds of towns and cities; the giant seen on the horizon for ten minutes is the signature encounter; the bar is that the game is never boring.
+- **Later:** more abomination fusions, built from the same kit and rigs so they stay cheap to run and high in quality.
 - Later, not agreed: the old Slice 7 and 8 ideas (crew history, road of the day, human hunters, controller, look back, traders) stay in `SLICE-7-8-IDEAS.md` until Josef picks one.
 
 ## 9. Starting a new chat
