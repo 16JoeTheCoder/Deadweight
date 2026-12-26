@@ -153,7 +153,7 @@ export const STREAM = {
   "bytes": 300556
  },
  "mill": {
-  "file": "europe/mill.90a52f8a.glb",
-  "bytes": 224436
+  "file": "europe/mill.25a7edf3.glb",
+  "bytes": 278004
  }
 } as Record<string, { file: string; bytes: number }>;
