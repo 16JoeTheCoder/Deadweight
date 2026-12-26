@@ -1,7 +1,7 @@
 // The open road as a running place: ground that comes and goes around the crew, their trucks, the trip director, and the frame that follows them.
 import type { Level } from './collide.ts';
 import { CHUNK, REBASE } from './frame.ts';
-import type { TripLength } from './gen/network.ts';
+import { legStartM, type TripLength } from './gen/network.ts';
 import { Land } from './land.ts';
 import { DeadRoad } from './dead-road.ts';
 import { LongHaul } from './long-haul.ts';
@@ -12,6 +12,8 @@ import { RoadPhase, type OpenCheckpoint } from './road-types.ts';
 import { Tally } from './tally.ts';
 import { Stream } from './stream.ts';
 import { Ultimates } from './ultimates.ts';
+import { starter } from './upgrades.ts';
+import { Workshop } from './workshop.ts';
 import { Move } from './contracts.ts';
 import type { Player, World } from './world.ts';
 import type { Vehicle } from './fleet.ts';
@@ -28,8 +30,14 @@ export interface OpenSpec {
   dead?: boolean;
   /** Slice 10: Endless Long Haul mode (8 regions, 34 encounters, The Giant, scored by distance). */
   haul?: boolean;
-  /** Optional saved checkpoint to resume from (Save v5). */
+  /** Optional saved checkpoint to resume from (Save v6). */
   checkpoint?: OpenCheckpoint;
+  /** Slice 12: blueprint bitmasks from all squad players (widens garage/crate pool; never equips the bare starting truck). */
+  blueprints?: number[];
+  /** Slice 12: optional starting leg checkpoint (0 = fresh start; > 0 adds starter pack scrap + 2 common crates, truck stays bare). */
+  startLeg?: number;
+  /** Slice 12: weekly road disables saves. */
+  weekly?: boolean;
 }
 /** Where the first truck stands, metres down the road; the next ones stand behind it. */
 export const START = 40, APART = 12;
@@ -50,10 +58,11 @@ export class Open {
   private readonly w: World;
   constructor(w: World, land: Land, spec: OpenSpec) {
     this.w = w; this.land = land;
-    const length: TripLength = spec.haul ? 'long' : spec.length ?? 'short';
+    const length: TripLength = spec.haul ? 'haul' : spec.length ?? 'short';
     this.stream = new Stream(spec.seed, land, 2, 2, length, spec.haul);
-    const startZ = spec.checkpoint ? Math.max(START, spec.checkpoint.distance) : START;
-    if (spec.checkpoint) {
+    const startLeg = !spec.checkpoint && spec.startLeg && spec.startLeg > 0 ? spec.startLeg : 0;
+    const startZ = spec.checkpoint ? Math.max(START, spec.checkpoint.distance) : startLeg > 0 ? Math.max(START, legStartM(startLeg, length)) : START;
+    if (spec.checkpoint || startLeg > 0) {
       const cx = Math.round(this.stream.road.x(startZ) / CHUNK), cz = Math.floor(startZ / CHUNK);
       w.originX = cx; w.originZ = cz; land.origin(cx, cz);
     }
@@ -73,17 +82,32 @@ export class Open {
     }
     if (spec.haul) {
       this.trip = null; this.dead = null;
-      this.haul = new LongHaul(w, land, this.stream.road, friendlyIds, spec.checkpoint, spec.trip !== false);
+      this.haul = new LongHaul(w, land, this.stream.road, friendlyIds, spec.checkpoint, spec.trip !== false, spec.weekly);
     } else if (spec.dead) {
       this.trip = null; this.haul = null;
-      this.dead = new DeadRoad(w, land, this.stream.road, length, friendlyIds, { bots: spec.trip !== false, checkpoint: spec.checkpoint });
+      this.dead = new DeadRoad(w, land, this.stream.road, length, friendlyIds, { bots: spec.trip !== false, checkpoint: spec.checkpoint, weekly: spec.weekly });
     } else {
       this.dead = null; this.haul = null;
-      this.trip = spec.trip ? new OpenTrip(w, land, this.stream.road, length, friendlyIds, { checkpoint: spec.checkpoint }) : null;
+      this.trip = spec.trip ? new OpenTrip(w, land, this.stream.road, length, friendlyIds, { checkpoint: spec.checkpoint, weekly: spec.weekly }) : null;
     }
     const purse = this.trip ?? this.dead ?? this.haul;
-    if (purse) w.tally = new Tally(w);
-    if (purse) w.pods = new Pods(w, friendlyIds, purse, (x, z) => land.height(x, z), spec.seed);
+    if (purse) {
+      w.tally = new Tally(w);
+      w.pods = new Pods(w, friendlyIds, purse, (x, z) => land.height(x, z), spec.seed);
+      const ws = w.workshop = new Workshop(w, friendlyIds, purse, (x, z) => land.height(x, z), spec.seed);
+      ws.seen = [...(spec.blueprints ?? [])];
+      if (!spec.checkpoint) {
+        // Every new run starts with a bare truck regardless of blueprints.
+        for (const id of friendlyIds) { const v = w.fleet.list[id]; if (v) { v.kit.fill(0); ws.fit(v); } }
+        if (startLeg > 0) {
+          const pack = starter(startLeg, spec.seed);
+          purse.scrap += pack.scrap;
+          const v0 = w.fleet.list[friendlyIds[0]];
+          const bx = v0 ? v0.s[T.X] : 0, bz = v0 ? v0.s[T.Z] : 0;
+          pack.parts.forEach((up, i) => ws.drop(up, bx + 2.4 + i * 1.4, bz - 2));
+        }
+      }
+    }
   }
   private told = false;
   private readonly gone = new Set<number>();

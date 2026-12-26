@@ -26,8 +26,8 @@ export interface MineLike {
   x: number;
   y: number;
   z: number;
-  t: number;
-  tier: number;
+  t?: number;
+  tier?: number;
   /** Mortar shells fall instead of sitting on the ground: total flight seconds (> 0 when falling). */
   falls: number;
 }
@@ -174,7 +174,7 @@ export class CrateView {
 
       if (m.falls > 0) {
         // Falling mortar shell arc + pulsing ground warning disc.
-        const u = Math.min(1, Math.max(0, m.t / m.falls));
+        const u = Math.min(1, Math.max(0, (m.t ?? 0) / m.falls));
         const arcY = m.y + (1 - u) * (1 - u) * 34;
         const pulse = 0.8 + 0.35 * Math.sin(t * 14 + i);
         // Shell body (stretched vertically).
@@ -196,12 +196,12 @@ export class CrateView {
         );
       } else {
         // Armed ground mine: amber while arming (0..0.6s), blinking red once armed.
-        const arming = m.t < 0.6;
+        const arming = (m.t ?? 1) < 0.6;
         const blink = Math.sin(t * (arming ? 18 : 7) + i) > 0;
         const r = arming ? 0.95 : blink ? 1.0 : 0.24;
         const g = arming ? 0.68 : blink ? 0.16 : 0.22;
         const b = arming ? 0.14 : blink ? 0.12 : 0.2;
-        const scale = 0.92 + (m.tier - 1) * 0.12;
+        const scale = 0.92 + ((m.tier ?? 1) - 1) * 0.12;
         this.mines.add(
           scale, 0, 0,
           0, scale, 0,

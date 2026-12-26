@@ -23,7 +23,9 @@ export interface CrewBody {
 export type NodeKind = 'town' | 'wadi' | 'depot' | 'checkpoint' | 'radio' | 'ambush' | 'finale';
 export interface RouteNode { id: number; column: number; row: number; kind: NodeKind; act: 1 | 2; name: string; next: number[] }
 export interface RunStats { kills: number; limbsLost: number; limbsLent: number; headsCarried: number; spotted: number; legs: number; dronesDown: number; seconds: number }
-/** One truck saved at an Open Road checkpoint (fuel, wear, glass, dents, mounted belt). */
+/** Current save format version (Slice 12: truck upgrades, looks, habits, trophies, radio, seat ultimates, run length, weekly). */
+export const SAVE_VERSION = 6;
+/** One truck saved at a checkpoint (fuel, wear, glass, dents, mounted belt, upgrades, looks, habits, trophies, radio). */
 export interface SavedTruck {
   live: boolean; kind: number; fuel: number; hull: number; belt: number; armOwner: number;
   /** Engine, radiator, oil, clutch, tank, 4 tyres (9 values, 0..1). */
@@ -32,10 +34,16 @@ export interface SavedTruck {
   glass: number[];
   /** Up to 32 dents as [x, y, z, nx, ny, nz, e]. */
   dents: number[][];
+  /** Slice 12: 12 mount bytes (part in low 6 bits, tier 1..3 in high 2), 6 look bytes, 3 habit totals, trophy level, radio level (0..3). */
+  kit?: number[];
+  looks?: number[];
+  habits?: number[];
+  trophies?: number;
+  radio?: number;
 }
-/** Persisted Open Road / Dead Road / Long Haul trip checkpoint (Save version 5). */
+/** Persisted Open Road / Dead Road / Long Haul trip checkpoint (Save version 6). */
 export interface OpenCheckpoint {
-  length: 'short' | 'long';
+  length: 'short' | 'long' | 'story' | 'haul';
   distance: number;
   chunk: number;
   stop: number;
@@ -54,9 +62,16 @@ export interface OpenCheckpoint {
   giantSeen?: boolean;
   encountersUsed?: [string, number][];
   crewUlts?: [number, number, number][];
+  /** Slice 12 (Save v6): track id, explicit run length, leg index, fusion level, seat ultimates, weekly flag (no saves). */
+  track?: string;
+  runLength?: 'short' | 'long' | 'story' | 'haul';
+  leg?: number;
+  fusion?: number;
+  seats?: [number, number][];
+  weekly?: boolean;
 }
 export interface RunState {
-  version: 5; seed: number; route: RouteNode[];
+  version: 6; seed: number; route: RouteNode[];
   /** Node just finished (-1 before the first), and those finished so far. */
   node: number; done: number[];
   /** 0 to 100; what is carried into the next leg. */

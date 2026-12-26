@@ -5,7 +5,7 @@ import { CHUNK } from '../frame.ts';
 import { makeRng } from './kit.ts';
 import type { Highway } from './highway.ts';
 
-export type TripLength = 'short' | 'long';
+export type TripLength = 'short' | 'long' | 'story' | 'haul';
 export type StopKind = 'fuel' | 'trader' | 'town' | 'wreck' | 'checkpoint' | 'camp' | 'home';
 export type BlockKind = 'none' | 'bridge-out' | 'rockslide';
 
@@ -50,11 +50,22 @@ export interface Landmark {
 }
 
 export const TRIP_CHUNKS: Record<TripLength, number> = {
-  /** ~15.4 km (~30 min with stops and fights). */
+  /** ~15.4 km (3 legs, ~30 min with stops and fights). */
   short: 120,
-  /** ~30.7 km (~60 min). */
+  /** ~30.7 km (6 legs, ~60 min). */
   long: 240,
+  /** ~61.4 km (12 legs, The Road Home story). */
+  story: 480,
+  /** 100 km cap for the Long Haul arcade mode. */
+  haul: 782,
 };
+export const TRIP_LEGS: Record<TripLength, number> = { short: 3, long: 6, story: 12, haul: 20 };
+/** Starting world Z (metres) for leg `leg` (0-based) on a trip of `length`. */
+export function legStartM(leg: number, length: TripLength): number {
+  if (leg <= 0) return 40;
+  const total = TRIP_CHUNKS[length] * CHUNK, legs = TRIP_LEGS[length];
+  return Math.round(Math.min(total - CHUNK * 4, (leg / legs) * total));
+}
 
 const PREFIX = ['Dry', 'Red', 'Salt', 'Crow', 'Ash', 'Iron', 'Low', 'Broken', 'Nine', 'Dust', 'Copper', 'Cold', 'White', 'Grey', 'Sun', 'Hollow'];
 const TOWN_N = ['Well', 'Kiln', 'Crossing', 'Mill', 'Post', 'Market', 'Yard', 'Gate', 'Basin', 'Hollow'];
@@ -88,7 +99,7 @@ export class RoadNetwork {
     this.length = length;
     this.totalChunks = TRIP_CHUNKS[length];
     this.totalM = this.totalChunks * CHUNK;
-    const r = makeRng((this.seed ^ (length === 'long' ? 0x2f6e2b1 : 0x6a09e667)) >>> 0);
+    const r = makeRng((this.seed ^ (length === 'story' ? 0x5707a1 : length === 'long' ? 0x2f6e2b1 : 0x6a09e667)) >>> 0);
     const used = new Set<string>();
     const pickName = (pool: readonly string[]): string => {
       for (let i = 0; i < 24; i++) {
@@ -153,9 +164,9 @@ export class RoadNetwork {
     this.byChunk.set(homeChunk, home);
     this.stops = stops;
 
-    // Seeded secondary forks and out-of-date blocked routes (3 on short, 6 on long).
+    // Seeded secondary forks and out-of-date blocked routes (3 on short, 6 on long, 10 on story).
     const forks: RoadFork[] = [];
-    const forkCount = length === 'long' ? 6 : 3;
+    const forkCount = length === 'story' ? 10 : length === 'long' ? 6 : 3;
     const span = Math.floor((this.totalChunks - 20) / forkCount);
     for (let i = 0; i < forkCount; i++) {
       const fromChunk = 12 + i * span + r.int(0, Math.max(1, Math.floor(span * 0.35)));
@@ -184,7 +195,7 @@ export class RoadNetwork {
     // Named landmarks off the road for map orientation.
     const landmarks: Landmark[] = [];
     const kinds: Landmark['kind'][] = ['mesa', 'tower', 'flats', 'wadi', 'crater'];
-    const lmCount = length === 'long' ? 14 : 8;
+    const lmCount = length === 'story' ? 24 : length === 'long' ? 14 : 8;
     for (let i = 0; i < lmCount; i++) {
       const z = ((i + 0.5) / lmCount) * this.totalM;
       const side = i % 2 === 0 ? -1 : 1;

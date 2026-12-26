@@ -15,6 +15,7 @@ import { CrumpleCage, DebrisPanels } from './crumple';
 import { Dash, type Reading } from './dash';
 import { Cell, type Effects } from './fx';
 import { buildPickup, type Pickup } from './pickup';
+import { TruckRig } from './rig';
 import { air } from './scenery-material';
 import type { Stage } from './stage';
 import { makeRng } from '@shared/gen/kit';
@@ -70,7 +71,7 @@ function makeGlassMat(stage: Stage, holed: boolean): StandardMaterial {
 }
 
 class Shown {
-  readonly look: Pickup; readonly dash: Dash; readonly cage: CrumpleCage;
+  readonly look: Pickup; readonly dash: Dash; readonly cage: CrumpleCage; readonly rig: TruckRig;
   private readonly hubs: TransformNode[] = [];
   private readonly spin = [0, 0, 0, 0];
   private stick: [number, number] = [0, 0]; private gear = -1; lever = 9; private hand = 0;
@@ -83,11 +84,12 @@ class Shown {
     this.kind = kind; this.look = buildPickup(stage, TINTS[kind % TINTS.length]); this.cage = new CrumpleCage(low);
     const { root, wheels } = this.look;
     this.dash = new Dash(stage, root, -0.38);
+    this.rig = new TruckRig(stage, root);
     // The inside is first drawn when somebody comes close: its shaders are built now, not in that moment.
     for (const m of root.getChildMeshes()) void m.material?.forceCompilationAsync(m).catch(() => undefined);
     for (let i = 0; i < 4; i++) { const h = new TransformNode(`hub${i}`, stage.scene); h.parent = root; h.position.copyFrom(wheels[i].position); h.rotationQuaternion = Quaternion.Identity(); wheels[i].parent = h; wheels[i].position.setAll(0); this.hubs.push(h); }
   }
-  update(v: TruckView, dt: number, near: number, hand: boolean, glassMats: [StandardMaterial, StandardMaterial, StandardMaterial], debris: DebrisPanels, allowCrumple: boolean): void {
+  update(v: TruckView, dt: number, near: number, hand: boolean, glassMats: [StandardMaterial, StandardMaterial, StandardMaterial], debris: DebrisPanels, allowCrumple: boolean, carryingUp = 0): void {
     const { root, parts, wheels, far } = this.look, n = v.now, a = v.axes, q = root.rotationQuaternion!;
     onTruck(n, a, 0, MODEL_Y, MODEL_Z, root.position); q.set(n[P.QX], n[P.QX + 1], n[P.QX + 2], n[P.QX + 3]);
     const ahead = n[P.VX] * a[6] + n[P.VX + 1] * a[7] + n[P.VX + 2] * a[8];
@@ -99,6 +101,8 @@ class Shown {
       for (const w of wheels) w.setEnabled(!isFar);
       if (isFar) { parts.glassL.setEnabled(false); parts.glassR.setEnabled(false); parts.screen.setEnabled(false); parts.rear.setEnabled(false); this.dash.visible = false; }
     }
+    this.rig.update(v.kit, v.looks, v.habits, near, carryingUp, v.garageOpen, dt);
+    this.rig.setRadio(v.radio);
     this.km += (Math.abs(ahead) * dt) / 1000;
     const r = this.riding;
     r.axes = a; r.q.copyFrom(q); r.yaw = Math.atan2(a[6], a[8]); r.wheel = n[P.STEER] * RATIO; r.gas = n[P.GAS]; r.brake = Number(v.braking); r.lever = this.lever;
@@ -127,7 +131,7 @@ class Shown {
     this.hand += (Number(hand) - this.hand) * k; Quaternion.RotationYawPitchRollToRef(0, -0.5 * this.hand, 0, parts.handbrake.rotationQuaternion!);
     const press = (m: string, u: number): void => { Quaternion.RotationYawPitchRollToRef(0, -0.24 * u, 0, parts[m].rotationQuaternion!); };
     press('gas', r.gas); press('brake', r.brake); press('clutch', clamp(1 - this.lever / 0.35, 0, 1));
-    const g = reading; g.rpm = n[P.REV]; g.kmh = Math.abs(ahead) * 3.6; g.fuel = v.fuel; g.temp = v.temp; g.oil = v.oil; g.gear = v.gear; g.wear = v.wear; g.engine = v.engine; g.radiator = v.radiator; g.sump = v.sump; g.tank = v.tank; g.flat = v.flat; g.bent = v.bent; g.stall = v.stall; g.hand = hand; g.hull = v.hull; g.km = this.km;
+    const g = reading; g.rpm = n[P.REV]; g.kmh = Math.abs(ahead) * 3.6; g.fuel = v.fuel; g.temp = v.temp; g.oil = v.oil; g.gear = v.gear; g.wear = v.wear; g.engine = v.engine; g.radiator = v.radiator; g.sump = v.sump; g.tank = v.tank; g.flat = v.flat; g.bent = v.bent; g.stall = v.stall; g.hand = hand; g.hull = v.hull; g.km = this.km; g.radio = v.radio;
     this.dash.update(g, dt, air.night);
   }
   /** The gun on the back looks where its gunner looks, or rests. */
@@ -170,8 +174,9 @@ class Shown {
         if (v.radiator > 0.25 && rnd() < v.radiator) { onTruck(n, a, (rnd() - 0.5) * 0.4, 1.05 * TRUCK_SCALE + MODEL_Y, 2.25 * TRUCK_SCALE + MODEL_Z, at); fx.spawn(Cell.SMOKE, false, at.x, at.y, at.z, n[P.VX] * 0.5, 1.5 + rnd(), n[P.VX + 2] * 0.5, 0.16, 0.9, 0.9, 0.88, 0.92, 0.9, 0.35, -0.4, 0.9); }
       }
     }
+    this.rig.habitFx(fx, v.kit, v.habits, dt);
   }
-  dispose(): void { this.dash.dispose(); this.look.dispose(); for (const h of this.hubs) h.dispose(); }
+  dispose(): void { this.rig.dispose(); this.dash.dispose(); this.look.dispose(); for (const h of this.hubs) h.dispose(); }
 }
 const reading: Reading = { rpm: 0, kmh: 0, fuel: 1, temp: 70, oil: 1, gear: 1, wear: 0, engine: 0, radiator: 0, sump: 0, tank: 0, flat: [0, 0, 0, 0], bent: [0, 0, 0, 0], stall: false, hand: false, hull: 1, km: 0 };
 const aim = new Quaternion(), back = new Quaternion(), at = { x: 0, y: 0, z: 0 }, rearQ = Quaternion.RotationYawPitchRoll(Math.PI, 0.08, 0);
@@ -218,7 +223,7 @@ export class Trucks {
     t.riding.q.multiplyToRef(rearQ, this.mirrorCam!.rotationQuaternion!);
   }
   /** Before anybody is drawn. `me` is whose eyes these are. */
-  update(s: ClientSession, cam: { x: number; y: number; z: number }, me: View, hand: boolean, dt: number, held: boolean, mirror = false, low = false): void {
+  update(s: ClientSession, cam: { x: number; y: number; z: number }, me: View, hand: boolean, dt: number, held: boolean, mirror = false, low = false, carryingUp = 0): void {
     let best: TruckView | null = null, nearest = 90, cab: [Shown, TruckView] | null = null, crumpling = 0;
     for (const v of s.trucks) {
       let t = this.shown.get(v.id);
@@ -227,7 +232,7 @@ export class Trucks {
       if (!t) this.shown.set(v.id, (t = new Shown(this.stage, v.kind, low)));
       const d = Math.hypot(v.now[0] - cam.x, v.now[1] - cam.y, v.now[2] - cam.z), mine = me.move === Move.SEAT && truckOf(me.seat) === v.id;
       const allow = !low || crumpling < 1;
-      t.update(v, held ? 0 : dt, d, v.own && hand, this.glassMats, this.debris, allow);
+      t.update(v, held ? 0 : dt, d, v.own && hand, this.glassMats, this.debris, allow, carryingUp);
       if (t.cage.active) crumpling++;
       let gunner: View | null = null;
       for (const q of [me, ...[...s.remotes.values()].map((r) => r.view)]) if ((q === me || q.present) && q.alive && q.move === Move.SEAT && q.seat && truckOf(q.seat) === v.id && placeOf(q.seat) === Seat.GUNNER) gunner = q;
@@ -267,6 +272,8 @@ export class Trucks {
     to.x = 0.115 * m[4] + 1.22 * m[8] + m[12]; to.y = 0.115 * m[5] + 1.22 * m[9] + m[13]; to.z = 0.115 * m[6] + 1.22 * m[10] + m[14];
     return true;
   }
+  /** Rig for truck `id`, for weld flashes and weapon FX. */
+  rigOf(id: number): TruckRig | null { return this.shown.get(id)?.rig ?? null; }
   get triangles(): number { return [...this.shown.values()][0]?.look.triangles ?? 0; }
   get farTriangles(): number { return [...this.shown.values()][0]?.look.farTriangles ?? 0; }
   get crumpleMs(): number { let m = 0; for (const s of this.shown.values()) m += s.cage.lastMs; return m; }

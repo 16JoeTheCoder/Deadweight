@@ -7,10 +7,12 @@ import { PRESETS, STOCK, encode, loadout, type Loadout } from './gunsmith.ts';
 import { clamp } from './math.ts';
 import { isDown } from './player.ts';
 import {
-  BOXES, CRADLE, Gear, METAL, PANE, PLACES, Pane, REACH, SEATS, SHELL, SPOTS, Seat, T, TRUCK, TRUCK_SCALE, TRUCK_SIZE, TW, W0, WN, axesOf, driveOf, enters, newAxes, newDrive, newRide, newTruck, onTruck, push,
+  BOXES, CRADLE, DOCK_SEAT, Gear, METAL, PANE, Pane, REACH, SEATS, SHELL, SPOTS, Seat, T, TRUCK, TRUCK_SCALE, TRUCK_SIZE, TW, W0, WN, axesOf, driveOf, enters, newAxes, newDrive, newRide, newTruck, onTruck, push,
   rideOf, rpmOf, speedOf, stepTruck, wheelX, wheelZ, type Drive, type Ride, type TruckEnv, type TruckState,
 } from './truck.ts';
 import { DT, HEAD, TICK_HZ } from './tuning.ts';
+import { HABITS, Habit, LOOKS, MOUNTS, MOUNT_AT, Mount, Up, power, tune, upAt } from './upgrades.ts';
+import { FIT, WORKSHOP, armour } from './workshop.ts';
 import type { Player, World } from './world.ts';
 
 /** Special Use.MEND part ids for plugging a robot's right arm into a dead engine, and taking it back. */
@@ -31,7 +33,7 @@ const MEND = 7, SWAP = 3;
 /** From here an engine is dead and only an arm in it helps; the arm leaves it at 0.9, which tools can mend. */
 const SEIZED = 0.94;
 /** Which parts each seat reaches: `Broke`, tyres from 5 in the order front left, front right, rear left, rear right. */
-const REACHES: readonly (readonly number[])[] = [[3, 5], [0, 1, 2, 3, 6], [], [4, 7], [8, 4], [7, 8]];
+const REACHES: readonly (readonly number[])[] = [[3, 5], [0, 1, 2, 3, 6], [], [4, 7], [8, 4], [7, 8], []];
 /** Where one stands to work on them. */
 const AT: readonly (readonly [number, number])[] = [[0.6 * TRUCK_SCALE, 1.5 * TRUCK_SCALE], [0, 2.5 * TRUCK_SCALE], [-0.6 * TRUCK_SCALE, 1.5 * TRUCK_SCALE], [0.9 * TRUCK_SCALE, 0.7 * TRUCK_SCALE], [-1 * TRUCK_SCALE, -0.9 * TRUCK_SCALE], [wheelX(0), wheelZ(0)], [wheelX(1), wheelZ(1)], [wheelX(2), wheelZ(2)], [wheelX(3), wheelZ(3)]];
 /** The gun on the bed, and what a gunner has at the belt besides: it comes and goes with the seat. */
@@ -63,6 +65,13 @@ export interface Vehicle {
   armOwner: number;
   /** The part the crew is patching, or -1. */
   fixing: number;
+  /** Slice 12: mounted upgrades (1 byte each), show-off looks, squad habits, radio knob (0..3), and docked player (-1 none). */
+  kit: Uint8Array;
+  looks: Uint8Array;
+  habits: Float32Array;
+  radio: number;
+  docked: number;
+  dockMount: number;
   hurtAt: number; hurt: number;
 }
 
@@ -84,18 +93,24 @@ export class Fleet implements TruckEnv {
     let v = this.list.find((o) => !o.live);
     if (!v) {
       if (this.list.length >= TRUCKS) throw new Error('Too many trucks');
-      v = { id: this.list.length, live: true, kind, s: newTruck(), axes: newAxes(), seats: new Int16Array(SEATS).fill(-1), drive: newDrive(), driven: -99, moved: 0, steered: -999, glass: new Uint8Array(6), paneHurt: new Float64Array(6), dents: [], hull: 1, fire: 0, belt: MOUNT.guns[0].mag, heat: 0, put: null, changed: 0, touched: 0, hist: Array.from({ length: HN }, () => new Float64Array(HF)), armOwner: -1, fixing: -1, hurtAt: -99, hurt: 0 };
+      v = { id: this.list.length, live: true, kind, s: newTruck(), axes: newAxes(), seats: new Int16Array(SEATS).fill(-1), drive: newDrive(), driven: -99, moved: 0, steered: -999, glass: new Uint8Array(6), paneHurt: new Float64Array(6), dents: [], hull: 1, fire: 0, belt: MOUNT.guns[0].mag, heat: 0, put: null, changed: 0, touched: 0, hist: Array.from({ length: HN }, () => new Float64Array(HF)), armOwner: -1, fixing: -1, kit: new Uint8Array(MOUNTS), looks: new Uint8Array(LOOKS), habits: new Float32Array(HABITS), radio: 0, docked: -1, dockMount: -1, hurtAt: -99, hurt: 0 };
       this.list.push(v);
       this.movers.push({ on: true, x: 0, y: 0, z: 0, axes: newAxes(), col: SHELL, reach: REACH });
     }
     v.live = true; v.kind = kind; v.s.set(newTruck(x, y, z, yaw)); v.seats.fill(-1); v.glass.fill(0); v.paneHurt.fill(0); v.dents.length = 0; v.hull = 1; v.fire = 0; v.belt = MOUNT.guns[0].mag; v.heat = 0; v.put = null; v.armOwner = -1;
+    v.kit.fill(0); v.looks.fill(0); v.habits.fill(0); v.radio = 0; v.docked = -1; v.dockMount = -1;
+    tune(v.s, v.kit, v.habits);
     v.changed = v.touched = v.moved = this.w.tick;
     axesOf(v.s, v.axes);
     for (let k = 0; k < HN; k++) this.record(v, k);
     this.posed = -1;
     return v;
   }
-  remove(v: Vehicle): void { for (const id of v.seats) { const p = id >= 0 ? this.w.byId(id) : undefined; if (p) this.leave(p, true); } v.live = false; v.changed = this.w.tick; this.posed = -1; }
+  remove(v: Vehicle): void {
+    for (const id of v.seats) { const p = id >= 0 ? this.w.byId(id) : undefined; if (p) this.leave(p, true); }
+    if (v.docked >= 0) { const p = this.w.byId(v.docked); if (p) this.leave(p, true); v.docked = -1; v.dockMount = -1; }
+    v.live = false; v.changed = this.w.tick; this.posed = -1;
+  }
   of(p: Player): Vehicle | null { return p.s.seat ? this.list[truckOf(p.s.seat)] ?? null : null; }
   driver(v: Vehicle): Player | undefined { return v.seats[0] >= 0 ? this.w.byId(v.seats[0]) : undefined; }
 
@@ -207,13 +222,27 @@ export class Fleet implements TruckEnv {
   }
   /** Bodies in the seats go where the truck is now. */
   private seatAll(v: Vehicle): void {
-    if (this.w.pods?.down.size) for (const p of this.w.players) if (p.s.seat && placeOf(p.s.seat) >= CRADLE && truckOf(p.s.seat) === v.id) this.sitIn(p, v, placeOf(p.s.seat));
+    if (this.w.pods?.down.size) for (const p of this.w.players) if (p.s.seat && placeOf(p.s.seat) >= CRADLE && placeOf(p.s.seat) !== DOCK_SEAT && truckOf(p.s.seat) === v.id) this.sitIn(p, v, placeOf(p.s.seat));
+    if (v.docked >= 0) {
+      const dp = this.w.byId(v.docked);
+      if (!dp || dp.s.seat !== seatOf(v.id, DOCK_SEAT)) { v.docked = -1; v.dockMount = -1; }
+      else this.sitDocked(dp, v);
+    }
     for (let k = 0; k < SEATS; k++) {
       const p = v.seats[k] >= 0 ? this.w.byId(v.seats[k]) : undefined;
       if (!p) { v.seats[k] = -1; continue; }
       if (p.s.seat !== seatOf(v.id, k)) { v.seats[k] = -1; continue; }
       this.sitIn(p, v, k);
     }
+  }
+  private sitDocked(p: Player, v: Vehicle): void {
+    const m = v.dockMount >= 0 && v.dockMount < MOUNTS ? MOUNT_AT[v.dockMount] : MOUNT_AT[Mount.BUMPER];
+    onTruck(v.s, v.axes, m[0] * TRUCK_SCALE, m[1] * TRUCK_SCALE - TRUCK.stand, m[2] * TRUCK_SCALE, spot);
+    const f = Math.fround, r = this.seen;
+    r.x = spot.x; r.y = spot.y; r.z = spot.z;
+    this.pull(v, r);
+    p.s.x = f(spot.x); p.s.y = f(spot.y); p.s.z = f(spot.z);
+    p.s.vx = f(r.vx); p.s.vy = f(r.vy); p.s.vz = f(r.vz);
   }
   private sitIn(p: Player, v: Vehicle, k: number): void {
     const r = rideOf(v.s, v.axes, k, this.seen, p.s.yaw), f = Math.fround;
@@ -275,7 +304,7 @@ export class Fleet implements TruckEnv {
     this.blow(v, x, y, z, nx, ny, nz, energy);
   }
   private blow(v: Vehicle, x: number, y: number, z: number, nx: number, ny: number, nz: number, energy: number): void {
-    const { w } = this, e = energy / 1000;
+    const { w } = this, raw = energy / 1000, soft = armour(v.kit, x, z), e = raw * soft;
     // One crash is many touches: the hardest counts, what follows only if it is worse.
     if (w.tick - v.hurtAt < 12 && e < v.hurt * 1.3) return;
     const more = w.tick - v.hurtAt < 12 ? e - v.hurt : e;
@@ -283,8 +312,9 @@ export class Fleet implements TruckEnv {
     onTruck(v.s, axesOf(v.s, ax), x, y, z, spot);
     w.event(Ev.CRASH, 255, v.id, 0, Math.min(255, e), spot.x, spot.y, spot.z, 0, 0);
     w.noise(spot.x, spot.y, spot.z, Math.min(90, 12 + e), -1);
+    if (z > 1.4 * TRUCK_SCALE && raw > 15) w.workshop?.mark(v, Habit.RAM, raw / 1000);
     if (e < 3) return;
-    this.dent(v, x, y, z, nx, ny, nz, energy);
+    this.dent(v, x, y, z, nx, ny, nz, energy * soft);
     this.harm(v, x, y, z, more);
     if (more > 110) for (const id of v.seats) {
       const p = id >= 0 ? w.byId(id) : undefined;
@@ -308,6 +338,7 @@ export class Fleet implements TruckEnv {
   }
   /** What a blow of that many kilojoules does to the parts behind the metal. */
   private harm(v: Vehicle, x: number, y: number, z: number, e: number): void {
+    e *= armour(v.kit, x, z);
     const { s } = v, over = (from: number, full: number): number => Math.max(0, e - from) / full, K = TRUCK_SCALE;
     if (z > 1.5 * K) {
       if (Math.abs(x) < 0.75 * K) this.hurtPart(v, Broke.RADIATOR, over(25, 260));
@@ -345,6 +376,7 @@ export class Fleet implements TruckEnv {
     onTruck(v.s, v.axes, i === 1 || i === 4 ? -0.8 : i === 2 || i === 5 ? 0.8 : 0, 0.7, i === 0 ? 0.4 : i === 3 ? -1.1 : i > 3 ? 2.2 : -0.3, spot);
     this.w.event(Ev.GLASS, 255, v.id, i, to, spot.x, spot.y, spot.z, 0, 0);
   }
+  weakenBy(v: Vehicle, by: number): void { this.weaken(v, by); }
   private weaken(v: Vehicle, by: number): void {
     if (v.s[T.DEAD] || by <= 0) return;
     v.hull = Math.max(0, v.hull - by); v.changed = this.w.tick;
@@ -373,7 +405,7 @@ export class Fleet implements TruckEnv {
   }
 
   /** A stretch of a bullet's path against every truck but the shooter's own, `back` ticks ago: how far along something stops it, or 9. */
-  private readonly hit = { v: null as Vehicle | null, what: 0, t: 9 };
+  private readonly hit = { v: null as Vehicle | null, what: 0, t: 9, lx: 0, lz: 0 };
   private readonly panes: number[] = [];
   struck(owner: Player | undefined, x: number, y: number, z: number, dx: number, dy: number, dz: number, back: number): number {
     const { hit } = this;
@@ -390,7 +422,7 @@ export class Fleet implements TruckEnv {
         if (t > 1) continue;
         // Glass only marks where it went through.
         if (b.what >= PANE) { if (v.glass[b.what - PANE] < 3) this.panes.push(v.id, b.what - PANE, t); }
-        else if (t < hit.t) { hit.t = t; hit.v = v; hit.what = b.what; }
+        else if (t < hit.t) { hit.t = t; hit.v = v; hit.what = b.what; hit.lx = lx + ex * t; hit.lz = lz + ez * t; }
       }
     }
     return hit.t;
@@ -403,12 +435,13 @@ export class Fleet implements TruckEnv {
       v.paneHurt[k] += damage;
       this.breakPane(v, k, v.paneHurt[k] > 150 || k > 3 ? 3 : v.paneHurt[k] > 60 ? 2 : 1);
     }
-    const { v, what } = hit;
+    const { v, what, lx, lz } = hit;
     if (!stopped || !v) return;
-    if (what === METAL) { this.weaken(v, damage / 9000); return; }
+    const d = damage * armour(v.kit, lx, lz);
+    if (what === METAL) { this.weaken(v, d / 9000); return; }
     // The metal in front of the engine takes the edge off.
-    this.hurtPart(v, what, what >= 5 ? damage / 55 : damage / TOUGH[what]);
-    this.weaken(v, damage / 5000);
+    this.hurtPart(v, what, what >= 5 ? d / 55 : d / TOUGH[what]);
+    this.weaken(v, d / 5000);
     void by;
   }
 
@@ -416,7 +449,8 @@ export class Fleet implements TruckEnv {
 
   /** Put somebody in a seat, whatever they were doing. */
   enter(p: Player, v: Vehicle, seat: number): boolean {
-    if (!v.live || v.s[T.DEAD] || v.seats[seat] >= 0) return false;
+    if (!v.live || v.s[T.DEAD] || seat < 0 || seat >= SEATS || v.seats[seat] >= 0) return false;
+    if (seat === Seat.ROOF && power(v.kit, Up.PLATFORM) <= 0) return false;
     const { s } = p, { w } = this;
     if (s.seat) this.leave(p, false, true);
     v.seats[seat] = p.id;
@@ -431,13 +465,38 @@ export class Fleet implements TruckEnv {
     w.event(Ev.SEAT, p.id, v.id, seat + 1, 0, s.x, s.y + 1, s.z, 0, 0);
     return true;
   }
+  /** Dock a player (whole or head) onto a truck mount (crane arm, second gun, or bumper hood ornament). */
+  dock(p: Player, v: Vehicle, mount = -1): boolean {
+    if (!v.live || v.s[T.DEAD] || !p.s.alive) return false;
+    if (v.docked === p.id) { this.leave(p); return true; }
+    if (v.docked >= 0) return false;
+    const head = p.s.mask === LimbBit.HEAD;
+    if (mount < 0) {
+      if (head) mount = Mount.BUMPER;
+      else if (upAt(v.kit, Mount.ROOF_F) === Up.GUN) mount = Mount.ROOF_F;
+      else if (upAt(v.kit, Mount.BED_RL) === Up.CRANE) mount = Mount.BED_RL;
+      else if (upAt(v.kit, Mount.BED_RR) === Up.CRANE) mount = Mount.BED_RR;
+      else mount = Mount.BUMPER;
+    }
+    const ok = mount === Mount.BUMPER || upAt(v.kit, mount) === Up.CRANE || upAt(v.kit, mount) === Up.GUN;
+    if (!ok || mount >= MOUNTS) return false;
+    if (p.s.seat) this.leave(p, false, true);
+    v.docked = p.id; v.dockMount = mount;
+    const { s } = p, { w } = this;
+    s.seat = seatOf(v.id, DOCK_SEAT); s.move = Move.SEAT; s.rope = 0; s.reloadT = s.act = s.ads = s.sprintT = s.cover = s.peek = s.lean = 0; s.recalling = 0;
+    v.changed = v.touched = v.moved = w.tick;
+    axesOf(v.s, v.axes); this.seatAll(v);
+    w.event(Ev.SEAT, p.id, v.id, DOCK_SEAT + 1, mount, s.x, s.y + 1, s.z, 0, 0);
+    return true;
+  }
   /** Out beside the door, or wherever there is room. `silent`: only on the way to another seat. */
   leave(p: Player, thrown = false, silent = false): void {
     const { s } = p, { w } = this, v = this.of(p), seat = placeOf(s.seat);
     if (!s.seat) return;
     s.seat = 0;
     if (!v) return;
-    if (v.seats[seat] === p.id) v.seats[seat] = -1;
+    if (seat === DOCK_SEAT || v.docked === p.id) { v.docked = -1; v.dockMount = -1; }
+    else if (v.seats[seat] === p.id) v.seats[seat] = -1;
     if (seat === Seat.GUNNER && v.put) {
       v.belt = s.ammo0; v.heat = s.heat0;
       const k = v.put;
@@ -485,18 +544,19 @@ export class Fleet implements TruckEnv {
     if (!this.list.length || !s.alive) return 0;
     if (own) {
       const seat = placeOf(s.seat), fast = Math.hypot(own.s[T.VX], own.s[T.VZ]);
-      if (seat >= CRADLE) return 0;
+      if (seat >= CRADLE && seat !== DOCK_SEAT) return 0;
+      const reaches = REACHES[seat] ?? [];
       let hold = 0;
-      if (keep >= 0 && REACHES[seat].includes(keep) && this.state(own, keep) > 0) hold = useOf(Use.MEND, keep);
-      else for (const k of REACHES[seat]) if (this.state(own, k) > 0.12) { hold = useOf(Use.MEND, k); break; }
+      if (keep >= 0 && reaches.includes(keep) && this.state(own, keep) > 0) hold = useOf(Use.MEND, keep);
+      else for (const k of reaches) if (this.state(own, k) > 0.12) { hold = useOf(Use.MEND, k); break; }
       // A friend on the dashboard comes before all that can wait.
       if ((!hold || this.state(own, (hold >> 4) & 63) < 0.6) && this.w.pods?.waiting(own)) hold = useOf(Use.MEND, REBUILD, this.w.pods.price);
       if (!hold && seat <= Seat.PASSENGER && fast < STILL && machine(p.team)) {
         if (own.armOwner === p.id) hold = useOf(Use.MEND, ARM_OUT);
         else if (own.armOwner < 0 && own.s[T.ENGINE] >= SEIZED && (s.mask & LimbBit.ARM_R)) hold = useOf(Use.MEND, ARM_IN);
       }
-      if (!hold && seat !== Seat.DRIVER && fast >= STILL && this.w.mechanics && own.s[T.OC] < 0.9 && !own.s[T.DEAD]) hold = useOf(Use.MEND, OVERCLOCK);
-      if (!hold && fast < STILL) { const to = this.next(own, seat, p); if (to >= 0) hold = useOf(Use.SWAP, to); }
+      if (!hold && seat !== Seat.DRIVER && seat !== DOCK_SEAT && fast >= STILL && this.w.mechanics && own.s[T.OC] < 0.9 && !own.s[T.DEAD]) hold = useOf(Use.MEND, OVERCLOCK);
+      if (!hold && seat !== DOCK_SEAT && fast < STILL) { const to = this.next(own, seat, p); if (to >= 0) hold = useOf(Use.SWAP, to); }
       return ((fast < SLOW ? useOf(Use.SEAT, 0) : 0) | (hold << 16)) >>> 0;
     }
     if (!onFoot(s.move) || (machine(p.team) && (isDown(s) || !(s.mask & LimbBit.HEAD)))) return 0;
@@ -508,10 +568,17 @@ export class Fleet implements TruckEnv {
       const a = v.axes, x = s.x - v.s[T.X], z = s.z - v.s[T.Z], lx = x * a[0] + z * a[2], lz = x * a[6] + z * a[8], fast = Math.hypot(v.s[T.VX], v.s[T.VZ]);
       if (a[4] < 0.5) return fast < STILL ? (useOf(Use.RIGHT, v.id) << 16) >>> 0 : 0;
       if (fast > SLOW || v.seats.some((id) => { const o = id >= 0 ? this.w.byId(id) : undefined; return o && !allied(o.team, p.team); })) continue;
-      let seat = -1, best = 1.7 * TRUCK_SCALE, part = -1, near = 1.5 * TRUCK_SCALE;
-      for (let k = 0; k < SEATS; k++) { const q = PLACES[k], d = Math.hypot(q.doorX - lx, q.doorZ - lz) + (k === Seat.REAR ? 0.2 : 0); if (v.seats[k] < 0 && d < best) { best = d; seat = k; } }
+      let seat = -1, best = 1.7 * TRUCK_SCALE, part = -1, near = 1.5 * TRUCK_SCALE, fit = 0;
+      for (let k = 0; k < SEATS; k++) {
+        if (k === Seat.ROOF && power(v.kit, Up.PLATFORM) <= 0) continue;
+        const q = SPOTS[k], d = Math.hypot(q.doorX - lx, q.doorZ - lz) + (k === Seat.REAR ? 0.2 : k === Seat.ROOF ? 0.35 : 0);
+        if (v.seats[k] < 0 && d < best) { best = d; seat = k; }
+      }
       if (fast < SLOW && lz > -1.2 * TRUCK_SCALE && Math.abs(lx) < 2.4 && this.w.pods?.waiting(v)) part = REBUILD;
-      else if (fast < STILL) {
+      else if (fast < STILL && (fit = this.w.workshop?.choice(p, v, lx, lz) ?? 0)) {
+        const tap = seat < 0 ? 0 : useOf(Use.SEAT, seatOf(v.id, seat) - 1) | 1 << 15;
+        return (tap | (fit << 16)) >>> 0;
+      } else if (fast < STILL) {
         if (machine(p.team) && Math.hypot(AT[0][0] - lx, AT[0][1] - lz) < 2.2) {
           if (v.armOwner === p.id) part = ARM_OUT;
           else if (v.armOwner < 0 && v.s[T.ENGINE] >= SEIZED && (s.mask & LimbBit.ARM_R)) part = ARM_IN;
@@ -525,7 +592,7 @@ export class Fleet implements TruckEnv {
   }
   /** The next seat one can climb over to: free, or held by a bot of ours who swaps. */
   private next(v: Vehicle, seat: number, p: Player): number {
-    const row = seat < 2 ? [0, 1] : [2, 3, 5, 4];
+    const row = seat < 2 ? [0, 1] : power(v.kit, Up.PLATFORM) > 0 ? [2, 3, 5, 4, Seat.ROOF] : [2, 3, 5, 4];
     for (let k = 1; k < row.length; k++) {
       const to = row[(row.indexOf(seat) + k) % row.length], o = v.seats[to] >= 0 ? this.w.byId(v.seats[to]) : undefined;
       if (!o || (o.brain && allied(o.team, p.team))) return to;
@@ -564,6 +631,11 @@ export class Fleet implements TruckEnv {
     const kind = hold & 15, id = (hold >> 4) & 63, was = s.offer, keep = kind === Use.MEND ? id : -1;
     if (w.tick % 6 === 0 && this.choices(p, keep) !== was) { const c = this.choices(p, keep); if ((c >>> 16 & 15) !== kind) { p.using = RIDING; s.offer = c; s.useT = 0; p.held = 0.3; return true; } s.offer = c; }
     if (kind === Use.MEND) {
+      if (id === FIT) {
+        s.useT = Math.fround(Math.min(1, s.useT + DT / WORKSHOP.fit));
+        if (s.useT >= 1) { w.workshop?.bolt(p, v, (hold >> 10) & 15); p.using = RIDING; p.held = 1; s.offer = 0; s.useT = 0; }
+        return true;
+      }
       if (id === REBUILD) {
         s.useT = Math.fround(w.pods?.work(v, p.wantParts) ?? 0);
         if (s.useT >= 1) { w.tally?.add(p.id, Stat.SAVED); p.using = RIDING; p.held = 1; s.offer = 0; s.useT = 0; p.wantParts = 0; }

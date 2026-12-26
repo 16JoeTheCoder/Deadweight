@@ -8,8 +8,11 @@ import type { Game, Mode, DummyKind } from './game';
 import { icon, logo, safe, type Icon } from './icons';
 import * as runs from './runs';
 import { Online } from './online';
+import { deleteSlot, exportSlotFile, importSlotFile, listSlots, loadProfile, recordAward, saveSlot } from './profile';
 import { nameFriends } from './squad';
 import { ROOM, cleanCode, type FromRoom, type RoomMode, type RoomState, type Start } from '@shared/lobby';
+import type { TripLength } from '@shared/gen/network';
+import { loadSaveText } from '@shared/saves';
 import { EndCard, PLACE, Truck } from './truck';
 import { choices, depart, finishLeg, newRun, setupFor } from '@shared/run';
 import type { LegResult, RoadMode } from '@shared/road-types';
@@ -202,6 +205,27 @@ export class Menu {
     this.chat.can = () => !!this.game.online; this.chat.onSend = (text) => o.say({ t: 'say', text });
     o.onSay = (seat, text) => { const who = o.room?.seats[seat]; if (settings.chat && who) this.game.squad.say(`${who.name}: ${text}`); };
     o.onOver = (m) => { this.ended = { m, image: this.game.postcard() }; };
+    o.onSave = (envelope, weekly) => {
+      if (weekly || !envelope) return;
+      const run = loadSaveText(JSON.stringify(envelope)).run;
+      const cp = run?.open;
+      const distKm = Math.round((cp?.distance ?? 0) / 100) / 10;
+      const leg = cp?.leg ?? run?.stats.legs ?? 0;
+      const label = `${cp?.runLength ?? 'road'} · ${distKm} km`;
+      const slots = listSlots();
+      const target = slots.findIndex((s) => !s);
+      const slot = target >= 0 ? target : 0;
+      const savedAt = Date.now();
+      const meta = { track: cp?.track ?? 'desert', runLength: cp?.runLength ?? 'short', leg, distance: cp?.distance ?? 0, scrap: run?.scrap ?? 0, kitsCount: cp?.trucks?.[0]?.kit?.filter(Boolean).length ?? 0 };
+      void this.game.postcard().then((blob) => {
+        if (!blob) { saveSlot(slot, { label, savedAt, verified: true, envelope, meta }); return; }
+        const rd = new FileReader();
+        rd.onload = () => saveSlot(slot, { label, savedAt, verified: true, envelope, meta }, typeof rd.result === 'string' ? rd.result : undefined);
+        rd.readAsDataURL(blob);
+      });
+      this.game.say(`Checkpoint saved to Slot ${slot + 1}`);
+    };
+    o.onSaveStatus = (verified) => { if (!verified) this.game.say('Unverified save loaded', 5); };
     o.onRoom = () => {
       const { room } = o;
       if (o.lost) this.back60 = 0;
@@ -279,7 +303,7 @@ export class Menu {
     where.append(this.code(pick), pick('', 'leave', 'Leave', '', () => { o.leave(); this.home2(); }));
     modes.append(where);
     const four = el('div', 'modes four');
-    for (const [id, i, name] of [['haul', 'road', 'Long Haul'], ['dead', 'foe', 'Dead 30m'], ['dead-long', 'foe', 'Dead 60m'], ['open', 'road', 'Open 30m'], ['open-long', 'road', 'Open 60m'], ['road', 'road', 'Road'], ['extract', 'extract', 'Extract'], ['holdout', 'holdout', 'Holdout'], ['skirmish', 'skirmish', 'Skirmish']] as [RoomMode, Icon, string][]) {
+    for (const [id, i, name] of [['haul', 'road', 'Long Haul'], ['dead', 'foe', 'Dead 30m'], ['dead-long', 'foe', 'Dead 60m'], ['dead-story', 'foe', 'Road Home (Dead)'], ['open', 'road', 'Open 30m'], ['open-long', 'road', 'Open 60m'], ['open-story', 'road', 'Road Home'], ['weekly', 'road', 'Weekly road'], ['road', 'road', 'Road'], ['extract', 'extract', 'Extract'], ['holdout', 'holdout', 'Holdout'], ['skirmish', 'skirmish', 'Skirmish']] as [RoomMode, Icon, string][]) {
       const b = pick(`mode${room.mode === id ? ' on' : ''}`, i, name, '', () => o.say({ t: 'mode', mode: id }));
       b.disabled = !o.first || room.phase !== 'lobby'; b.setAttribute('aria-pressed', String(room.mode === id)); four.append(b);
     }
@@ -318,13 +342,18 @@ export class Menu {
     this.game.start('road', s); this.play();
   }
   /** Down the open road, with raiders or the dead. */
-  private trip(length: 'short' | 'long', dead: boolean): void {
-    this.scene(false); this.leg = -1; this.again = () => this.trip(length, dead);
-    this.game.start('open', { open: { seed: 1 + Math.floor(Math.random() * 1e6), trucks: 1, length, trip: true, ...(dead ? { dead } : {}) } });
+  private trip(length: TripLength, dead: boolean, weekly = false): void {
+    this.scene(false); this.leg = -1; this.again = () => this.trip(length, dead, weekly);
+    const weekSeed = Math.floor(Date.now() / (7 * 86400 * 1000)) * 2654435761 >>> 0;
+    const seed = weekly ? (weekSeed || 7) : 1 + Math.floor(Math.random() * 1e6);
+    const maxLeg = loadProfile().furthestLeg.desert ?? 0;
+    const startLeg = !weekly && this.startLeg > 0 ? Math.min(this.startLeg, maxLeg) : 0;
+    this.game.start('open', { open: { seed, trucks: 1, length, trip: true, ...(dead ? { dead } : {}), ...(weekly ? { weekly: true } : {}), ...(startLeg ? { startLeg } : {}) } });
     this.play();
   }
+  private startLeg = 0;
   private again: () => void = () => {};
-  private cards(image: Blob | null): HTMLElement | null { const l = [...this.game.awards]; return l.length ? awardCards(l, image) : null; }
+  private cards(image: Blob | null): HTMLElement | null { const l = [...this.game.awards]; for (const a of l) recordAward(a.name); return l.length ? awardCards(l, image) : null; }
   private haul(): void {
     this.scene(false); this.leg = -1;
     this.game.start('open', { open: { seed: 1 + Math.floor(Math.random() * 1e6), trucks: 1, length: 'long', trip: true, haul: true } });
@@ -396,12 +425,56 @@ export class Menu {
       modes.append(main);
       if (r) { const b = pick('fresh', 'fresh', 'New run', '', () => { if (b.classList.contains('sure')) { runs.begin(); this.road(); } else { b.classList.add('sure'); b.querySelector('b')!.textContent = 'Drop this run?'; } }); modes.append(b); }
       modes.append(
-        pick('open', 'road', 'The Long Haul', 'Endless road — 8 regions & Giant', () => this.haul()),
+        pick('open', 'road', 'The Long Haul', '100 km arcade — 8 regions & Giant', () => this.haul()),
+        pick('open', 'foe', 'The Road Home (Dead)', '12 legs — saves across sessions', () => this.trip('story', true)),
+        pick('open', 'road', 'The Road Home', '12 legs — raiders, saves across sessions', () => this.trip('story', false)),
         pick('open', 'foe', 'Dead road (30m)', 'Hordes, piles & abominations', () => this.trip('short', true)),
         pick('open', 'foe', 'Dead road (60m)', 'Long dead haul — 30 km', () => this.trip('long', true)),
         pick('open', 'road', 'Open road (30m)', 'Raiders — 15 km', () => this.trip('short', false)),
         pick('open', 'road', 'Open road (60m)', 'Raiders — 30 km', () => this.trip('long', false)),
+        pick('open', 'road', 'Weekly road', 'One shared seed — no saves', () => this.trip('short', true, true)),
       );
+      const slots = listSlots();
+      const hasSlot = slots.some(Boolean);
+      const slotWrap = el('div', 'slots');
+      if (hasSlot) {
+        for (let i = 0; i < slots.length; i++) {
+          const sl = slots[i];
+          if (!sl) continue;
+          const badge = sl.verified ? '' : ' [Unverified]';
+          const row = el('div', 'row');
+          row.append(
+            button(`Slot ${i + 1}: ${sl.label}${badge}`, () => {
+              const loaded = loadSaveText(JSON.stringify(sl.envelope)).run;
+              const cp = loaded?.open;
+              if (!loaded || !cp) return;
+              this.scene(false);
+              this.game.start('open', { open: { seed: loaded.seed, trucks: 1, length: cp.runLength ?? 'short', trip: true, dead: cp.mode === 'dead', haul: cp.mode === 'haul', checkpoint: cp } });
+              this.play();
+              if (!sl.verified) this.game.say('Unverified save loaded', 5);
+            }),
+            button('Export', () => exportSlotFile(i)),
+            button('Drop', () => { deleteSlot(i); this.render(); }),
+          );
+          slotWrap.append(row);
+        }
+      }
+      const imp = button('Import save', () => {
+        const inp = Object.assign(document.createElement('input'), { type: 'file', accept: '.json,application/json' });
+        inp.onchange = () => {
+          const f = inp.files?.[0]; if (!f) return;
+          void f.text().then((txt) => {
+            const parsed = importSlotFile(txt);
+            if (!parsed) { this.say = 'Could not read save file'; this.render(); return; }
+            const idx = slots.findIndex((s) => !s);
+            saveSlot(idx >= 0 ? idx : 0, parsed);
+            this.render();
+          });
+        };
+        inp.click();
+      });
+      slotWrap.append(imp);
+      modes.append(slotWrap);
       modes.append(pick('mode', 'extract', 'Extraction', 'Grab it, get out', () => this.single('extract')), pick('mode', 'holdout', 'Holdout', 'Last stand', () => this.single('holdout')), pick('mode', 'skirmish', 'Skirmish', 'Five waves', () => this.play('skirmish')));
       if (this.online.there) {
         const with_ = el('div', 'friends'), code = el('div', 'code'), box2 = Object.assign(document.createElement('input'), { maxLength: 7, placeholder: 'Room code', spellcheck: false, autocomplete: 'off' });

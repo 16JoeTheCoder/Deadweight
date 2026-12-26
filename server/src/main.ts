@@ -11,6 +11,7 @@ import { createGzip } from 'node:zlib';
 import { WebSocketServer, type WebSocket } from 'ws';
 import { cleanCode, type FromRoom, type ToRoom } from '../../shared/lobby.ts';
 import { Headroom } from './headroom.ts';
+import { loadOrCreateKeyring, signSave, verifySave } from './sign.ts';
 import { Store } from './store.ts';
 import type { FromGame, GameData, ToGame } from './game.ts';
 import { Rooms, type Line, type Room, type StartFight } from './room.ts';
@@ -40,10 +41,12 @@ const begin: StartFight = (options, gen, seats, on) => {
 };
 const head = new Headroom();
 head.look(); setInterval(() => head.look(), 5000).unref();
-const rooms = new Rooms(begin, Number(env.ROOMS ?? 4), () => env.HEADROOM === '0' || head.enough);
+const dataDir = resolve(env.DATA ?? env.STATE_DIRECTORY ?? fileURLToPath(new URL('../data', import.meta.url)));
+const keyring = loadOrCreateKeyring(dataDir);
+const rooms = new Rooms(begin, Number(env.ROOMS ?? 4), () => env.HEADROOM === '0' || head.enough, { sign: (run) => signSave(run, keyring), verify: (input) => verifySave(input, keyring) });
 let store: Store | null = null;
 try {
-  store = new Store(resolve(env.DATA ?? env.STATE_DIRECTORY ?? fileURLToPath(new URL('../data', import.meta.url))));
+  store = new Store(dataDir);
   const n = store.restore(rooms);
   if (n) console.log(`${n} rooms are back`);
   rooms.onChange = (r) => store!.soon(r); rooms.onGone = (r) => store!.drop(r);
