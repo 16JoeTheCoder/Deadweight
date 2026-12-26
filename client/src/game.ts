@@ -26,7 +26,8 @@ import { aimPitch, aimYaw, ammoOf, faint, findCover, findHook, isDown, newHook, 
 import { eyeX, eyeZ } from '@shared/poses';
 import { newCmd } from '@shared/world';
 import { HostLink } from './link';
-import { COVER, DT, FOES, GRAPPLE, GUN, type WeaponDef } from '@shared/tuning';
+import { COVER, DT, FOES, GRAPPLE, GUN, SENTRY, type WeaponDef } from '@shared/tuning';
+import { TURRET_TOP, Tripod, rise, seat } from './turret';
 import { loadout } from '@shared/gunsmith';
 import type { Assets } from './assets';
 import { Sound, surfaceSound } from './audio';
@@ -47,7 +48,7 @@ export interface NetOptions { rttMs: number; lossPct: number; bots: number; wave
 /** A leg to play and what drives onto it. */
 export interface Trip { leg?: LegSpec; road?: RoadSetup; online?: Online }
 export type { DummyKind, Mode };
-interface Loose { id: number; owner: number; bit: number; mesh: Mesh; rot: Quaternion; axis: Vector3; spin: number; x: number; y: number; z: number; dock: number; bled: boolean; gun?: GunRig; /** Which way it was built. */ yaw: number }
+interface Loose { id: number; owner: number; bit: number; mesh: Mesh; rot: Quaternion; axis: Vector3; spin: number; x: number; y: number; z: number; dock: number; bled: boolean; gun?: GunRig; stand?: Tripod; /** How far the stand is open, 0 to 1. */ open: number; /** An arm: its hand and shoulder, as seen from its middle. */ hand?: Vector3; root?: Vector3; /** Which way it was built. */ yaw: number }
 
 const v3 = { x: 0, y: 0, z: 0 }, w3 = { x: 0, y: 0, z: 0 };
 const ease = (rate: number, dt: number) => 1 - Math.exp(-rate * dt);
@@ -606,37 +607,75 @@ export class Game {
       } else {
         if (p.mode < 0 || p.owner !== l.owner || p.bit !== l.bit) { this.dropLoose(l); continue; }
         if (p.mode === PartMode.SENTRY) { this.stand(l, p, dt); continue; }
-        if (l.gun) { l.gun.node.dispose(); l.gun = undefined; }
+        if (l.stand && !this.fold(l, dt)) continue;
         const k = ease(p.mode >= 2 ? 30 : 22, dt), moved = Math.hypot(p.x - l.x, p.y - l.y, p.z - l.z);
         l.x += (p.x - l.x) * k; l.y += (p.y - l.y) * k; l.z += (p.z - l.z) * k;
         m.position.set(l.x, l.y, l.z);
         l.spin += ((p.mode === 0 ? 0 : clamp(moved * 60, 0, 11)) - l.spin) * ease(p.mode === 0 ? 14 : 6, dt);
-        if (p.mode === 2) Quaternion.SlerpToRef(l.rot, Quaternion.Identity(), ease(5, dt), l.rot);
+        if (p.mode === PartMode.RECALL) {
+          // Tumbling on the way, straight for the last stretch.
+          const to = this.viewOf(p.owner), far = to ? Math.hypot(to.x - l.x, to.y + 1.2 - l.y, to.z - l.z) : 0;
+          if (far > 2.6) { Quaternion.RotationAxisToRef(l.axis, 10 * dt, spinQ); spinQ.multiplyToRef(l.rot, l.rot); } else Quaternion.SlerpToRef(l.rot, Quaternion.Identity(), ease(14, dt), l.rot);
+          this.pull(l, p, dt);
+        }
         else if (l.spin > 0.05) { Quaternion.RotationAxisToRef(l.axis, l.spin * dt, spinQ); spinQ.multiplyToRef(l.rot, l.rot); }
       }
       m.rotationQuaternion!.copyFrom(l.rot);
     }
   }
-  /** An arm on guard: upright, with its gun on top. */
+  /** What the magnet leaves in the air behind a part. */
+  private pull(l: Loose, p: { x: number; y: number; z: number }, dt: number): void {
+    const dx = p.x - l.x, dy = p.y - l.y, dz = p.z - l.z, d = Math.hypot(dx, dy, dz);
+    if (d < 0.02) return;
+    this.fx.tow(l.x, l.y, l.z, dx / d, dy / d, dz / d, Math.min(1.6, d * 5), 0.03, 0.5);
+    if (Math.random() < dt * 45) this.fx.spawn(Cell.GLOW, true, l.x, l.y, l.z, (Math.random() - 0.5) * 0.8, (Math.random() - 0.5) * 0.8, (Math.random() - 0.5) * 0.8, 0.022, -0.02, 0.45, 0.35, 0.7, 1, 0.7, 0, 1.5);
+  }
+  /** An arm on guard: the stand shoots out its legs and lifts, then the arm lays its gun in the cradle. */
   private stand(l: Loose, p: { x: number; y: number; z: number; yaw: number; origin: number }, dt: number): void {
-    const m = l.mesh, k = ease(20, dt), v = this.viewOf(p.origin);
-    l.x += (p.x - l.x) * k; l.y += (p.y - l.y) * k; l.z += (p.z - l.z) * k;
-    m.position.set(l.x, l.y - 0.28, l.z);
-    if (!l.gun) {
-      const g = l.gun = new GunRig(this.models, `sentry${l.id}`, m, 0, false);
+    if (!l.stand) {
+      l.stand = new Tripod(this.stage, `stand${l.id}`);
+      l.x = p.x; l.y = p.y; l.z = p.z; l.open = 0; l.yaw = wrapAngle(l.yaw);
+      const g = l.gun = new GunRig(this.models, `sentry${l.id}`, l.mesh, 0, false);
       g.equip(this.session.loadoutOf(p.origin));
-      g.show(v?.weapon ?? 0, true);
+      g.show(this.viewOf(p.origin)?.weapon ?? 0, true);
       g.node.setParent(null);
+      l.stand.mesh.position.set(p.x, p.y - SENTRY.height, p.z); l.stand.mesh.rotation.y = p.yaw;
+      this.sound.play('whoosh', 0.35, 1.7, p, 18);
     }
-    // On its elbow, hand up, as if it still held the gun for somebody.
-    const turn = Quaternion.RotationYawPitchRoll(p.yaw, -1.35, 0).multiply(Quaternion.RotationYawPitchRoll(-l.yaw, 0, 0)), g = l.gun.node;
-    Quaternion.SlerpToRef(l.rot, turn, k, l.rot);
+    const was = l.open;
+    l.open = Math.min(1, l.open + dt / SENTRY.unfold);
+    // Feet down, then the catch.
+    if (was < 0.42 && l.open >= 0.42) { this.fx.puff(p.x, p.y - SENTRY.height + 0.03, p.z, 0.22, 5, 0.3); this.sound.play('footstep_sand', 0.6, 0.8, p, 18); }
+    if (was < 0.96 && l.open >= 0.96) { this.sound.play('reload_in', 0.75, 1.15, p, 22); this.fx.spark(p.x, p.y - 0.06, p.z, 5); }
+    this.settleGun(l, p.yaw, dt);
+  }
+  private settleGun(l: Loose, yaw: number, dt: number): void {
+    const u = l.open, g = l.gun!, ground = l.stand!.mesh.position.y, m = l.mesh, sin = Math.sin(yaw), cos = Math.cos(yaw), s = seat(u);
+    l.stand!.pose(u);
+    // The barrel ends up exactly where the server fires from.
+    const y = ground + rise(u) + (SENTRY.height - TURRET_TOP) + (1 - s) * 0.16, at = g.at.muzzle;
+    Quaternion.RotationYawPitchRollToRef(yaw, (1 - s) * -0.5, 0, g.node.rotationQuaternion!);
+    g.node.position.set(l.x - sin * 0.06, y - at[1], l.z - cos * 0.06);
+    // The arm hangs from the grip by its own hand, shoulder down and back.
+    if (!l.hand || !l.root) return;
+    g.node.computeWorldMatrix(true);
+    const grip = Vector3.TransformCoordinates(new Vector3(g.at.grip[0], g.at.grip[1], g.at.grip[2]), g.node.getWorldMatrix()), way = l.hand.subtract(l.root).normalize();
+    const turn = Quaternion.FromUnitVectorsToRef(way, new Vector3(sin * 0.6 + cos * 0.12, 0.79, cos * 0.6 - sin * 0.12).normalize(), new Quaternion());
+    Quaternion.SlerpToRef(l.rot, turn, ease(20, dt), l.rot);
     m.rotationQuaternion!.copyFrom(l.rot);
-    Quaternion.RotationYawPitchRollToRef(p.yaw, 0, 0, g.rotationQuaternion!);
-    g.position.set(l.x - Math.sin(p.yaw) * 0.12, l.y - 0.13, l.z - Math.cos(p.yaw) * 0.12);
+    l.hand.rotateByQuaternionToRef(l.rot, m.position);
+    m.position.subtractInPlace(grip).scaleInPlace(-1);
+  }
+  /** Called back: the legs close and the gun comes along. True once it is off the ground. */
+  private fold(l: Loose, dt: number): boolean {
+    l.open -= dt / SENTRY.fold;
+    if (l.open > 0) { const e = l.gun!.node.rotationQuaternion!.toEulerAngles(); this.settleGun(l, e.y, dt); return false; }
+    this.fx.puff(l.x, l.stand!.mesh.position.y + 0.05, l.z, 0.2, 4, 0.4); this.sound.play('whoosh', 0.45, 1.2, l, 22);
+    l.gun!.node.dispose(); l.stand!.dispose(); l.gun = undefined; l.stand = undefined;
+    return true;
   }
   private dropLoose(l: Loose): void {
-    l.gun?.node.dispose();
+    l.gun?.node.dispose(); l.stand?.dispose();
     this.stage.shadows.removeShadowCaster(l.mesh);
     l.mesh.dispose();
     this.loose.delete(l.id);
@@ -747,8 +786,9 @@ export class Game {
           if (this.tearing.who === e.who) { this.tails.set(this.tearing.by, { x: e.x, y: e.y, z: e.z, t: 0.45, full: 0.45, part: e.other }); this.tearing.who = -1; }
         }
         const mesh = body.bake(e.bits, this.stage), a = Math.random() * 6.28;
+        const arm = e.bits === LimbBit.ARM_R, from = (j: string) => { body.joint(j, v3); return new Vector3(v3.x - mesh.position.x, v3.y - mesh.position.y, v3.z - mesh.position.z); }, hand = arm ? from('hand_r') : undefined, root = arm ? from('upperarm_r') : undefined;
         body.shownMask |= e.bits;
-        this.loose.set(e.other, { id: e.other, owner: e.who, bit: e.bits, mesh, rot: Quaternion.Identity(), axis: new Vector3(Math.sin(a), 0.4, Math.cos(a)).normalize(), spin: 8, x: mesh.position.x, y: mesh.position.y, z: mesh.position.z, dock: 0, bled: false, yaw: view?.yaw ?? 0 });
+        this.loose.set(e.other, { id: e.other, owner: e.who, bit: e.bits, mesh, rot: Quaternion.Identity(), axis: new Vector3(Math.sin(a), 0.4, Math.cos(a)).normalize(), spin: 8, x: mesh.position.x, y: mesh.position.y, z: mesh.position.z, dock: 0, bled: false, open: 0, hand, root, yaw: view?.yaw ?? 0 });
         // Under a heap of parts only the newest few keep their shadows.
         if (this.loose.size > 12) { let n = this.loose.size - 12; for (const l of this.loose.values()) { if (n-- <= 0) break; this.stage.shadows.removeShadowCaster(l.mesh); } }
         // The sim has already moved it by the time the event is drawn; start from the body.
@@ -761,8 +801,10 @@ export class Game {
       case Ev.DOCK: {
         const l = this.loose.get(e.other);
         if (l) { l.dock = 0.14; if (body) body.shownMask &= ~e.bits; }
-        this.fx.puff(e.x, e.y, e.z, 0.2, 2);
-        snd.play('reload_in', 0.7, 0.7, e, 20);
+        this.fx.puff(e.x, e.y, e.z, 0.2, 2); this.fx.spark(e.x, e.y, e.z, isPlate(e.bits) ? 4 : 9);
+        snd.play('reload_in', 0.8, 0.62, e, 24); if (!isPlate(e.bits)) snd.play('impact_plate', 0.5, 0.6, e, 22);
+        if (view) body?.flinch((e.bits & (LimbBit.ARM_L | LimbBit.LEG_L) ? 1 : -1) * Math.cos(view.yaw), (e.bits & (LimbBit.ARM_L | LimbBit.LEG_L) ? -1 : 1) * Math.sin(view.yaw), view.yaw, isPlate(e.bits) ? 0.8 : 2.2);
+        if (mine && !isPlate(e.bits)) { this.shake += 0.35; this.dip = Math.max(this.dip, 0.05); }
         break;
       }
       case Ev.TEAR: {

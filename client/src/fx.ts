@@ -196,6 +196,12 @@ export class Effects {
   tracer(x: number, y: number, z: number, dx: number, dy: number, dz: number, length: number, width: number, alpha: number): void {
     this.streakQuad(this.glow, x, y, z, dx, dy, dz, length, width, Cell.STREAK, 1, 0.78, 0.45, alpha);
   }
+  /** The magnet's pull: a cold streak. Call each frame. */
+  tow(x: number, y: number, z: number, dx: number, dy: number, dz: number, length: number, width: number, alpha: number): void { this.streakQuad(this.glow, x, y, z, dx, dy, dz, length, width, Cell.STREAK, 0.35, 0.72, 1, alpha); }
+  /** A handful of sparks where metal meets metal. */
+  spark(x: number, y: number, z: number, n: number): void {
+    for (let i = 0; i < n; i++) { const a = Math.random() * 6.28, v = 0.8 + Math.random() * 2.2; this.spawn(Cell.STREAK, true, x, y, z, Math.sin(a) * v, 0.5 + Math.random() * 2, Math.cos(a) * v, 0.006, 0, 0.12 + Math.random() * 0.18, 1, 0.75, 0.4, 0.9, -9, 0.5, 0.03); }
+  }
   private streakQuad(q: Quads, x: number, y: number, z: number, dx: number, dy: number, dz: number, length: number, width: number, cell: number, r: number, g: number, b: number, alpha: number): void {
     const cam = this.stage.camera.position;
     if (q.used >= q.cap) return;

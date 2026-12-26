@@ -144,7 +144,7 @@ export class Arsenal {
     const q = w.detach(p, LimbBit.ARM_R, 1);
     if (!q) return;
     q.mode = PartMode.SENTRY; q.x = x; q.z = z; q.y = w.floor(x, s.y + 0.6, z) + SENTRY.height;
-    q.vx = q.vy = q.vz = 0; q.yaw = s.yaw; q.pitch = 0; q.aimYaw = s.yaw; q.aimPitch = 0; q.weapon = s.weapon; q.ammo = ammo; q.wait = 0.5; q.hp = Math.max(q.hp, SENTRY.strength); q.seen = -1;
+    q.vx = q.vy = q.vz = 0; q.yaw = s.yaw; q.pitch = 0; q.aimYaw = s.yaw; q.aimPitch = 0; q.weapon = s.weapon; q.ammo = ammo; q.wait = SENTRY.unfold; q.hp = Math.max(q.hp, SENTRY.strength); q.seen = -1;
     if (s.weapon === 0) s.ammo0 = 0; else if (s.weapon === 1) s.ammo1 = 0; else s.ammo2 = 0;
   }
   private guard(q: Part): void {

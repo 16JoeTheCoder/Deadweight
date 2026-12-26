@@ -11,7 +11,7 @@ import { lerp, segSeg } from './math.ts';
 import { copyState, isDown, newPlayerState, stepPlayer, type PlayerEnv, type PlayerState, type Rules } from './player.ts';
 import { CAPS, eyeX, eyeZ, newCapsules, poseCapsules } from './poses.ts';
 import { STOCK_LOADOUT, type Loadout } from './gunsmith.ts';
-import { BODY, COMBAT, DT, GEAR, GRAPPLE, MAGNET, MOVE, NET, TICK_HZ, WEAPONS, type WeaponDef } from './tuning.ts';
+import { BODY, COMBAT, DT, GEAR, GRAPPLE, MAGNET, MOVE, NET, TICK_HZ, WEAPONS, type WeaponDef, SENTRY } from './tuning.ts';
 
 export { PartMode };
 
@@ -553,7 +553,7 @@ export class World implements PlayerEnv {
         if (!q.live || q.origin !== p.id) continue;
         if (q.mode <= PartMode.LOOSE || q.mode === PartMode.SENTRY || q.mode === PartMode.THROWN) {
           // A sentry comes home with the rounds it has left.
-          if (q.mode === PartMode.SENTRY) { const s = p.s; if (q.weapon === 0) s.ammo0 = Math.max(s.ammo0, q.ammo); else if (q.weapon === 1) s.ammo1 = Math.max(s.ammo1, q.ammo); else s.ammo2 = Math.max(s.ammo2, q.ammo); } q.mode = PartMode.RECALL; q.by = p.id; q.t = 0; q.hitLo = q.hitHi = 0; q.changed = this.tick; }
+          if (q.mode === PartMode.SENTRY) { const s = p.s; if (q.weapon === 0) s.ammo0 = Math.max(s.ammo0, q.ammo); else if (q.weapon === 1) s.ammo1 = Math.max(s.ammo1, q.ammo); else s.ammo2 = Math.max(s.ammo2, q.ammo); } q.t = q.mode === PartMode.SENTRY ? -SENTRY.fold : 0; q.mode = PartMode.RECALL; q.by = p.id; q.hitLo = q.hitHi = 0; q.changed = this.tick; }
         pulling ||= q.mode === PartMode.RECALL;
       }
       // Holding with nothing to pull costs nothing.
@@ -575,8 +575,13 @@ export class World implements PlayerEnv {
         if (!p || !p.s.alive || (q.mode === PartMode.RECALL && !p.s.recalling)) { q.mode = PartMode.LOOSE; q.by = -1; continue; }
         const s = p.s, cy = s.y + s.height * 0.65;
         if (q.mode === PartMode.RECALL) {
-          const dx = s.x - q.x, dy = cy - q.y, dz = s.z - q.z;
+          // The stand folds first.
+          if (q.t < 0) { q.vx = q.vy = q.vz = 0; q.changed = this.tick; continue; }
+          let dx = s.x - q.x, dy = cy - q.y, dz = s.z - q.z;
           if (Math.hypot(dx, dy, dz) < MAGNET.arrive && this.dock(p, q)) continue;
+          // Pulled towards a point above and beside the body, which closes in on it as the part does.
+          const way = Math.hypot(dx, dz), up = Math.min(MAGNET.arcMost, way * MAGNET.arcUp), side = Math.min(MAGNET.arcMost, way * MAGNET.arcSide) / (way || 1) * (q.bit & (LimbBit.ARM_L | LimbBit.LEG_L) ? -1 : 1), sx = dz * side, sz = -dx * side;
+          dx += sx; dy += up; dz += sz;
           let ax = dx * MAGNET.stiffness - q.vx * MAGNET.damping, ay = dy * MAGNET.stiffness - q.vy * MAGNET.damping, az = dz * MAGNET.stiffness - q.vz * MAGNET.damping;
           const a = Math.hypot(ax, ay, az), k = a > MAGNET.maxAccel ? MAGNET.maxAccel / a : 1;
           ax *= k; ay *= k; az *= k;

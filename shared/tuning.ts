@@ -168,8 +168,8 @@ export const BODY = {
 export const HEAD = { height: 0.3, eye: 0.24, strength: 45, roll: 1.5, dash: 2.2, hop: 3.2, thrown: 13, sight: 45, radio: 15 };
 /** The interact key: reach, seconds for the slow things, heads in a bag. */
 export const USE = { reach: 2.2, time: 2, heads: 4 };
-/** An arm left on guard. */
-export const SENTRY = { height: 0.6, range: 38, arc: 0.95, turn: 2.4, wobble: 0.03, spread: 0.012, pause: 0.16, strength: 60 };
+/** An arm left on guard. `unfold`: seconds before it can shoot; `fold`: before it leaves the ground when called back. */
+export const SENTRY = { unfold: 0.6, fold: 0.3, height: 0.6, range: 38, arc: 0.95, turn: 2.4, wobble: 0.03, spread: 0.012, pause: 0.16, strength: 60 };
 /** Upgrades: leaps and sprints with leg actuators, what gets through a forearm shield, kilograms each. */
 export const GEAR = { jump: 1.2, sprint: 1.12, shield: 0.3, mass: 4 };
 /** Special enemies: rocket speed, seconds between two, blast radius and damage; how far a jammer drowns magnets. */
@@ -216,6 +216,8 @@ export const MAGNET = {
   /** A returning part ghosts through cover after this long, so it cannot get stuck. */
   ghostAfter: 1.2,
   recallDamagePerMomentum: 0.35,
+  /** A returning part comes in on an arc: up and out to one side, as shares of the way still to go, and at most this many metres. */
+  arcUp: 0.32, arcSide: 0.22, arcMost: 3.5,
 };
 
 /** Shoulder camera offsets (hip and aiming) and how far the crosshair looks for a point. */
