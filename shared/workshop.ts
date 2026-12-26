@@ -1,18 +1,18 @@
 // The truck is home: crates of parts found on the road, carried to a mount and bolted on, and what the bolted parts do by themselves.
 // Weapons on mounts need no hands and no key: they see to whatever is nearest, or to what somebody of the crew just pointed out.
 import { standing } from './arsenal.ts';
-import { Ev, LimbBit, Note, Op, Use, allied, placeOf, truckOf, useOf } from './contracts.ts';
+import { Broke, Ev, LimbBit, Note, Op, Use, allied, placeOf, truckOf, useOf } from './contracts.ts';
 import type { Vehicle } from './fleet.ts';
 import { ZKind, ZState } from './horde.ts';
 import { clamp, nextSeed, rand } from './math.ts';
-import { T, TRUCK_SCALE, onTruck, push, speedOf } from './truck.ts';
+import { T, TRUCK_SCALE, TW, W0, WN, onTruck, push, speedOf } from './truck.ts';
 import { DT, TICK_HZ } from './tuning.ts';
 import { HABITS, Habit, LOOKS, LOOK_MOST, MOUNTS, MOUNT_AT, Mount, TIERS, UP, Up, costOf, fits, habit, offer, packUp, pool, power, soundUp, tune, upAt } from './upgrades.ts';
 import type { Player, World } from './world.ts';
 
 export const CRATES = 12, MINES = 8, CLOUDS = 4;
-/** `Use.MEND` with this part: bolt the crate in hand onto the mount in `limb`. */
-export const FIT = 14;
+/** `Use.MEND` with this part: bolt the crate in hand onto the mount in `limb` (15 = install spare engine parts kit). */
+export const FIT = 14, PARTS_MOUNT = 15;
 export const WORKSHOP = {
   /** Seconds of holding the key; metres from which a crate is picked up. */
   fit: 1.2, reach: 2.4,
@@ -69,9 +69,11 @@ export class Workshop {
     c.live = true; c.up = up; c.x = x; c.z = z; c.y = this.ground(x, z) + 0.02; c.by = -1; c.price = price; c.changed = this.w.tick;
     return c;
   }
-  /** Beside a stop: `n` crates in a row, for the taking or, at a garage, for scrap. The stop's own number deals them. */
+  /** Beside a stop: `n` crates in a row (always includes a Spare Engine Parts kit on larger drops), for the taking or for scrap. */
   lay(x: number, z: number, stop: number, leg: number, n: number, sold: boolean): void {
-    offer(this.pool, Math.imul(stop + 1, 2654435761) ^ this.seed, leg, n).forEach((up, i) => this.drop(up, x + (i - (n - 1) / 2) * 1.6, z, sold ? costOf(up & 63, up >> 6) : 0));
+    const items = offer(this.pool, Math.imul(stop + 1, 2654435761) ^ this.seed, leg, n);
+    if (n >= 2 && !items.some((u) => (u & 63) === Up.PARTS)) items[items.length - 1] = packUp(Up.PARTS, 1);
+    items.forEach((up, i) => this.drop(up, x + (i - (n - 1) / 2) * 1.6, z, sold ? costOf(up & 63, up >> 6) : 0));
     this.w.event(Ev.RIG, 255, 255, Rig.FOUND, n, x, this.ground(x, z) + 1, z, 0, 0);
   }
   held(p: Player): Crate | null { for (const c of this.crates) if (c.live && c.by === p.id) return c; return null; }
@@ -110,14 +112,48 @@ export class Workshop {
     if (best < 0) for (let m = 0; m < MOUNTS; m++) if (fits(up & 63, m) && v.kit[m] !== up && (v.kit[m] & 63) !== (up & 63)) { const d = Math.hypot(MOUNT_AT[m][0] * TRUCK_SCALE - lx, MOUNT_AT[m][2] * TRUCK_SCALE - lz); if (d < far) { far = d; best = m; } }
     return best;
   }
+  /** True if the truck has any mechanical damage/wear/heat that a Spare Engine Parts kit can fix. */
+  needsParts(v: Vehicle): boolean {
+    const s = v.s;
+    if (s[T.ENGINE] > 0.04 || s[T.RADIATOR] > 0.04 || s[T.SUMP] > 0.04 || s[T.WEAR] > 0.04 || s[T.TANK] > 0.04 || s[T.OIL] < 0.85 || s[T.TEMP] > 105 || v.hull < 0.96) return true;
+    for (let i = 0; i < 4; i++) if (s[W0 + i * WN + TW.FLAT] > 0.04 || s[W0 + i * WN + TW.SPRUNG] > 0.04) return true;
+    return false;
+  }
   /** What the interact key says beside a standing truck with a crate in the arms; 0 without. */
   choice(p: Player, v: Vehicle, lx: number, lz: number): number {
-    const c = this.held(p), m = c && this.ids.includes(v.id) ? this.spot(v, c.up, lx, lz) : -1;
+    const c = this.held(p);
+    if (!c || !this.ids.includes(v.id)) return 0;
+    if ((c.up & 63) === Up.PARTS) return this.needsParts(v) ? useOf(Use.MEND, FIT, PARTS_MOUNT) : 0;
+    const m = this.spot(v, c.up, lx, lz);
     return m < 0 ? 0 : useOf(Use.MEND, FIT, m);
   }
   bolt(p: Player, v: Vehicle, m: number): void {
     const c = this.held(p);
-    if (!c || !fits(c.up & 63, m)) return;
+    if (!c) return;
+    if (m === PARTS_MOUNT && (c.up & 63) === Up.PARTS) {
+      c.live = false; c.by = -1; c.changed = this.w.tick;
+      const s = v.s, fix = 0.68;
+      s[T.ENGINE] = Math.max(0, s[T.ENGINE] - fix);
+      s[T.RADIATOR] = Math.max(0, s[T.RADIATOR] - fix);
+      s[T.SUMP] = Math.max(0, s[T.SUMP] - fix);
+      s[T.WEAR] = Math.max(0, s[T.WEAR] - fix);
+      s[T.TANK] = Math.max(0, s[T.TANK] - fix);
+      s[T.OIL] = Math.min(1, s[T.OIL] + fix);
+      s[T.TEMP] = Math.min(s[T.TEMP], 85);
+      if (s[T.STALL] && s[T.FUEL] > 0 && s[T.ENGINE] < 0.95) { s[T.STALL] = 0; s[T.REV] = Math.max(s[T.REV], 100); }
+      for (let i = 0; i < 4; i++) {
+        const o = W0 + i * WN;
+        s[o + TW.FLAT] = Math.max(0, s[o + TW.FLAT] - fix);
+        s[o + TW.SPRUNG] = Math.max(0, s[o + TW.SPRUNG] - fix);
+        s[o + TW.BENT] *= 0.35;
+      }
+      v.hull = Math.min(1, v.hull + 0.35);
+      v.changed = v.touched = v.moved = this.w.tick;
+      this.w.event(Ev.BROKE, p.id, v.id, Broke.MENDED | Broke.ENGINE, 0, s[T.X], s[T.Y] + 1, s[T.Z], 0, 0);
+      this.w.noise(s[T.X], s[T.Y], s[T.Z], 30, p.id);
+      return;
+    }
+    if (!fits(c.up & 63, m)) return;
     const on = v.kit[m];
     let up = c.up;
     c.live = false; c.by = -1; c.changed = this.w.tick;

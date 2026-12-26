@@ -16,10 +16,10 @@ const BACK_AFTER = 0.5, GIVE_UP = 0.35;
 /** The gear a careful driver would be in now: up near the light, down before the engine lugs. */
 export function gearFor(s: TruckState, eager = false): number {
   const g = s[T.GEAR], rpm = rpmOf(s);
-  if (g < Gear.FIRST || g > Gear.TOP || s[T.SHIFT] > 0) return g;
-  if (rpm > (eager ? 4100 : 3300 + 500 * s[T.GAS]) && g < Gear.TOP && s[T.GAS] > 0.05) return g + 1;
+  if (g < Gear.FIRST || g > Gear.TOP || s[T.SHIFT] > 0 || s[T.CLUTCH] < 0.9) return g;
+  if (rpm > (eager ? 5500 : 4400 + 850 * s[T.GAS]) && g < Gear.TOP && s[T.GAS] > 0.05) return g + 1;
   // Down only if the lower gear will not scream.
-  if (g > Gear.FIRST) { const lower = (rpm * TRUCK.ratio[g - 1]) / TRUCK.ratio[g]; if (rpm < 1500 + 500 * s[T.GAS] && lower < 3500) return g - 1; }
+  if (g > Gear.FIRST) { const lower = (rpm * TRUCK.ratio[g - 1]) / TRUCK.ratio[g]; if (rpm < 1900 + 600 * s[T.GAS] && lower < 4700) return g - 1; }
   return g;
 }
 

@@ -53,6 +53,8 @@ export interface Stage {
   follow(x: number, z: number): void;
   /** Light and air for a time of day and a weather. */
   mood(time: Time, weather: Weather, place?: string): void;
+  /** Smoothly blend day/dusk/night lighting for the Open Road day-night cycle (night >2x longer than day). */
+  blendMood(dayW: number, duskW: number, nightW: number, weather: Weather, place?: string): void;
   /** Milliseconds the graphics card spends per frame, 0 when the browser will not say. */
   gpuMs(): number;
   /** High is everything; low drops shadows and renders at three quarters of the size. */
@@ -176,6 +178,25 @@ export function createStage(canvas: HTMLCanvasElement): Stage {
       scene.fogColor.set(...air.haze); scene.clearColor.set(...air.haze, 1);
       scene.fogDensity = air.density * 0.95;
       ip.exposure = m.exposure; ip.contrast = m.contrast * w.contrast;
+    },
+    blendMood: (dayW, duskW, nightW, weather, place = '') => {
+      const d = MOODS.day, u = MOODS.dusk, n = MOODS.night, w = AIR[weather], l = LAND[place] ?? [1, 1, 1];
+      const mix = (a: number, b: number, c: number): number => a * dayW + b * duskW + c * nightW;
+      const mix3 = (a: RGB, b: RGB, c: RGB): RGB => [mix(a[0], b[0], c[0]), mix(a[1], b[1], c[1]), mix(a[2], b[2], c[2])];
+      const haze = mix3(d.haze, u.haze, n.haze), zenith = mix3(d.zenith, u.zenith, n.zenith);
+      const up = mix3(d.up, u.up, n.up), down = mix3(d.down, u.down, n.down), light = mix3(d.light, u.light, n.light);
+      const glow = mix3(d.glow, u.glow, n.glow), dust = mix3(d.dust, u.dust, n.dust);
+      const nightVal = mix(d.night, u.night, n.night), fogVal = mix(d.fog, u.fog, n.fog);
+      const grey = (c: RGB, k: number): RGB => [((c[0] * (1 - k) + haze[0] * k) * w.tint[0] * l[0]), ((c[1] * (1 - k) + haze[1] * k) * w.tint[1] * l[1]), ((c[2] * (1 - k) + haze[2] * k) * w.tint[2] * l[2])];
+      stars.setEnabled(nightVal > 0.65 && weather === 'clear');
+      sky.intensity = mix(d.sky, u.sky, n.sky); sky.diffuse.set(up[0], up[1], up[2]); sky.groundColor.set(down[0], down[1], down[2]);
+      sun.intensity = mix(d.sun, u.sun, n.sun) * w.sun; sun.diffuse.set(light[0], light[1], light[2]);
+      air.haze = grey(haze, 0); air.zenith = grey(zenith, w.veil); air.glow = [glow[0] * w.sun, glow[1] * w.sun, glow[2] * w.sun]; air.dust = dust; air.night = nightVal;
+      air.density = Math.max(fogVal, w.fog); air.clouds = w.clouds; air.wind = w.wind;
+      air.lamp = [1.5 * nightVal, 0.86 * nightVal, 0.4 * nightVal]; air.cool = [0.62 * (0.35 + nightVal), 0.86 * (0.35 + nightVal), 1.05 * (0.35 + nightVal)];
+      scene.fogColor.set(air.haze[0], air.haze[1], air.haze[2]); scene.clearColor.set(air.haze[0], air.haze[1], air.haze[2], 1);
+      scene.fogDensity = air.density * 0.95;
+      ip.exposure = mix(d.exposure, u.exposure, n.exposure); ip.contrast = mix(d.contrast, u.contrast, n.contrast) * w.contrast;
     },
     gpuMs: () => (timer && timer.gpuFrameTimeCounter.count > 0 ? Math.max(0, timer.gpuFrameTimeCounter.lastSecAverage * 1e-6) : 0),
     preset: (low) => { scene.shadowsEnabled = !low; tex.load(SURFACES, low); slim(world, low); air.shade = low ? 0 : 1; engine.setHardwareScalingLevel(low ? 1 / 0.75 : 1); },

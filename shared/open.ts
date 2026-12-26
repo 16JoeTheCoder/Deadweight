@@ -18,10 +18,10 @@ import { RoadPhase, type OpenCheckpoint } from './road-types.ts';
 import { Tally } from './tally.ts';
 import { Stream } from './stream.ts';
 import { Ultimates } from './ultimates.ts';
-import { starter } from './upgrades.ts';
+import { Up, packUp, starter } from './upgrades.ts';
 import { Workshop } from './workshop.ts';
-import { LimbBit, Move } from './contracts.ts';
-import { DT } from './tuning.ts';
+import { Broke, Ev, LimbBit, Move } from './contracts.ts';
+import { DT, dayCycle } from './tuning.ts';
 import type { Player, World } from './world.ts';
 import type { Vehicle } from './fleet.ts';
 import { T, speedOf } from './truck.ts';
@@ -130,14 +130,16 @@ export class Open {
       const ws = w.workshop = new Workshop(w, friendlyIds, purse, (x, z) => land.height(x, z), spec.seed);
       ws.seen = [...(spec.blueprints ?? [])];
       if (!spec.checkpoint) {
-        // Every new run starts with a bare truck regardless of blueprints.
+        // Every new run starts with a bare truck regardless of blueprints; leg 0 starts with 1 Spare Engine Parts kit beside it.
         for (const id of friendlyIds) { const v = w.fleet.list[id]; if (v) { v.kit.fill(0); ws.fit(v); } }
+        const v0 = w.fleet.list[friendlyIds[0]];
+        const bx = v0 ? v0.s[T.X] : 0, bz = v0 ? v0.s[T.Z] : 0;
         if (startLeg > 0) {
           const pack = starter(startLeg, spec.seed);
           purse.scrap += pack.scrap;
-          const v0 = w.fleet.list[friendlyIds[0]];
-          const bx = v0 ? v0.s[T.X] : 0, bz = v0 ? v0.s[T.Z] : 0;
           pack.parts.forEach((up, i) => ws.drop(up, bx + 2.4 + i * 1.4, bz - 2));
+        } else {
+          ws.drop(packUp(Up.PARTS, 1), bx - 2.4, bz - 1.5);
         }
       }
     }
@@ -145,6 +147,8 @@ export class Open {
   private told = false;
   private readonly gone = new Set<number>();
   private readonly friendly: number[] = [];
+  private readonly breakdownT = new Float32Array(8);
+  private breakdownCount = 0;
   /** A new body stands beside the truck, never back at the start of the road; if the truck is driving, in it. */
   private comeBack(): void {
     const { w } = this;
@@ -228,6 +232,37 @@ export class Open {
       const heatwave = this.conditions.includes('heatwave');
       if (purse && (reg.rule === 'heat' || heatwave) && sp > 12 && v.s[T.TEMP] < (heatwave ? 0.92 : 0.78)) {
         v.s[T.TEMP] = Math.min(heatwave ? 0.92 : 0.78, v.s[T.TEMP] + (heatwave ? 0.012 : 0.008) * DT);
+      }
+      // Realistic roadside & midnight breakdowns: builds faster at night and above 145 km/h.
+      if (purse) {
+        const cyc = dayCycle(w.tick * DT);
+        const isNight = this.conditions.includes('night') || cyc.isNight;
+        const rate = (isNight ? 1.5 : 1.0) * (sp > 40 ? 1.65 : sp > 10 ? 1.1 : 0.15);
+        this.breakdownT[id] += DT * rate;
+        if (this.breakdownT[id] >= 115) {
+          this.breakdownT[id] = 0;
+          const pick = (this.breakdownCount++ + id + this.stream.road.seed) & 3;
+          if (pick === 0) {
+            v.s[T.RADIATOR] = Math.min(1, v.s[T.RADIATOR] + 0.44);
+            v.s[T.TEMP] = Math.max(v.s[T.TEMP], 112);
+            w.event(Ev.BROKE, 255, v.id, Broke.RADIATOR, v.s[T.RADIATOR], v.s[T.X], v.s[T.Y] + 0.8, v.s[T.Z], 0, 0);
+          } else if (pick === 1) {
+            v.s[T.SUMP] = Math.min(1, v.s[T.SUMP] + 0.42);
+            v.s[T.OIL] = Math.max(0.15, v.s[T.OIL] - 0.35);
+            w.event(Ev.BROKE, 255, v.id, Broke.SUMP, v.s[T.SUMP], v.s[T.X], v.s[T.Y] + 0.5, v.s[T.Z], 0, 0);
+          } else if (pick === 2) {
+            v.s[T.ENGINE] = Math.min(0.95, v.s[T.ENGINE] + 0.36);
+            if (v.s[T.ENGINE] > 0.65) { v.s[T.STALL] = 1; v.s[T.CRANK] = 0; }
+            w.event(Ev.BROKE, 255, v.id, Broke.ENGINE, v.s[T.ENGINE], v.s[T.X], v.s[T.Y] + 0.9, v.s[T.Z], 0, 0);
+          } else {
+            v.s[T.WEAR] = Math.min(1, v.s[T.WEAR] + 0.42);
+            w.event(Ev.BROKE, 255, v.id, Broke.CLUTCH, v.s[T.WEAR], v.s[T.X], v.s[T.Y] + 0.5, v.s[T.Z], 0, 0);
+          }
+          v.changed = v.touched = w.tick;
+          // Breakdown noise at night draws nearby zombies toward the stalled truck!
+          w.noise(v.s[T.X], v.s[T.Y], v.s[T.Z], isNight ? 105 : 65, -1);
+          if (isNight && w.horde) w.horde.intensity = Math.min(1, w.horde.intensity + 0.25);
+        }
       }
       // Glass Truck condition amplifies sudden hard impact wear.
       if (this.conditions.includes('glass-truck') && this.prevSpeed[id] - sp > 7) {

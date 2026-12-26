@@ -15,8 +15,10 @@ export const Up = {
   GUN: 7, FLAMER: 8, HARPOON: 9, MINES: 10, MORTAR: 11, SAWS: 12,
   LIGHTS: 13, CRANE: 14, MAGNET: 15, RADAR: 16, PLATFORM: 17, BENCH: 18, BLADDER: 19, SMOKE: 20, DASHCAM: 21,
   TURBO: 22, RADIATOR: 23, CLUTCH: 24, TYRES: 25, BANK: 26, SOLAR: 27,
+  /** Slice 16: consumable roadside engine/mechanical repair kit carried like a crate. */
+  PARTS: 28,
 } as const;
-export const UPS = 28;
+export const UPS = 29;
 export type Group = 'armour' | 'weapon' | 'utility' | 'engine';
 export interface UpDef { name: string; group: Group; mounts: readonly number[]; /** Kilograms and scrap at tier 1; each tier more adds 40% and 80%. */ kg: number; cost: number; /** Common enough for a starter pack. */ common?: boolean }
 const def = (name: string, group: Group, mounts: readonly number[], kg: number, cost: number, common = false): UpDef => ({ name, group, mounts, kg, cost, common });
@@ -26,6 +28,7 @@ export const UP: readonly UpDef[] = [
   def('Second gun', 'weapon', [ROOF_F], 110, 30), def('Flame thrower', 'weapon', [TAIL], 90, 26), def('Harpoon winch', 'weapon', [BUMPER, TAIL], 130, 26), def('Mine dropper', 'weapon', [TAIL, UNDER], 80, 24), def('Mortar rack', 'weapon', BED, 140, 32), def('Saw blades', 'weapon', SIDES, 100, 24),
   def('Spotlights', 'utility', [...ROOF, BUMPER], 25, 10, true), def('Crane arm', 'utility', [BED_RL, BED_RR], 160, 22), def('Scrap magnet', 'utility', [TAIL, BED_RL, BED_RR], 90, 18), def('Radar dish', 'utility', ROOF, 45, 22), def('Roof platform', 'utility', [ROOF_R], 120, 22), def('Workbench', 'utility', BED, 110, 20, true), def('Fuel bladder', 'utility', [...BED, UNDER], 100, 16, true), def('Smoke launchers', 'utility', [ROOF_F, ...SIDES], 35, 14), def('Dashcams', 'utility', [CAB, ROOF_F], 10, 8, true),
   def('Turbo', 'engine', [LEFT, RIGHT], 40, 24), def('Big radiator', 'engine', [BUMPER, BED_FL, BED_FR], 60, 18, true), def('Hard clutch', 'engine', [UNDER], 20, 16), def('Off-road tyres', 'engine', [UNDER], 80, 20), def('Battery bank', 'engine', [...BED, UNDER], 150, 22), def('Solar panel', 'engine', [ROOF_F, ROOF_R], 30, 16),
+  def('Spare engine parts', 'engine', [], 35, 12, true),
 ];
 export const TIERS = 3;
 

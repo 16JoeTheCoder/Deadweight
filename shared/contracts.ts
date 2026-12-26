@@ -115,6 +115,8 @@ export const Op = {
   POWER_AIM: 32, POWER_FIRE: 33, POWER_CANCEL: 34, REPAIR_ANSWER: 35, FEED: 36, OVERCLOCK_JOB: 37, TAKE_CORE: 38,
   /** Slice 12: truck radio knob, garage mount moves, show-off looks, and docking a friend onto a truck mount. */
   RADIO: 39, FIT_MOVE: 40, LOOK: 41, DOCK: 42,
+  /** Slice 16: car-mode seat selection menu (0..6 = seat, 255 = exit). */
+  SEAT_PICK: 43,
 } as const;
 
 /** Battery floor below which ultimates, feeding, and overclock drain refuse to go (robot shuts down at 0). */

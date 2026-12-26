@@ -240,6 +240,20 @@ export const DIFFICULTY: Record<Difficulty, { label: string; desc: string; robot
   hard:   { label: 'Hard',   desc: 'Brutal original tuning',        robotIn: 1.0,  foeIn: 1.0,  leak: 1.0,  hordeIn: 1.0  },
 };
 
+/** Open Road day/night cycle length (seconds). Night + twilight spans ~70% of each cycle (night is >2x longer than day). */
+export const DAY_CYCLE_S = 480;
+export function dayCycle(seconds: number): { day: number; dusk: number; night: number; isNight: boolean } {
+  // Start slightly into daylight (~8%), dusk at 30..38%, extended night 38..92%, dawn 92..100%.
+  const u = (((seconds / DAY_CYCLE_S) + 0.08) % 1 + 1) % 1;
+  if (u < 0.30) return { day: 1, dusk: 0, night: 0, isNight: false };
+  if (u < 0.34) { const t = (u - 0.30) / 0.04; return { day: 1 - t, dusk: t, night: 0, isNight: false }; }
+  if (u < 0.38) { const t = (u - 0.34) / 0.04; return { day: 0, dusk: 1 - t, night: t, isNight: t > 0.5 }; }
+  if (u < 0.92) return { day: 0, dusk: 0, night: 1, isNight: true };
+  if (u < 0.96) { const t = (u - 0.92) / 0.04; return { day: 0, dusk: t, night: 1 - t, isNight: t < 0.5 }; }
+  const t = (u - 0.96) / 0.04;
+  return { day: t, dusk: 1 - t, night: 0, isNight: false };
+}
+
 export const NET = { snapshotEvery: 2, interpTicks: 4, maxRewindTicks: 12, maxQueuedCmds: 15, resendTicks: 24 };
 
 export const TUNING = { MOVE, SLIDE, WALL, MANTLE, GRAPPLE, GUN, COMBAT, MAGNET };

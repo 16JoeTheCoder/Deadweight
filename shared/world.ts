@@ -817,6 +817,7 @@ export class World implements PlayerEnv {
         const v = this.fleet.of(p) ?? this.fleet.list.find((q) => q.live && !q.s[T.DEAD] && Math.hypot(q.s[T.X] - p.s.x, q.s[T.Z] - p.s.z) < 8);
         if (v) this.fleet.dock(p, v, cmd.opArg === 255 ? -1 : cmd.opArg - 1);
       }
+      else if (cmd.op === Op.SEAT_PICK) this.fleet.pickSeat(p, cmd.opArg);
       else if (this.workshop?.request(p, cmd.op, cmd.opArg)) { /* handled */ }
       else this.onOp?.(p, cmd.op, cmd.opArg);
     }

@@ -75,7 +75,7 @@ export class JobPanel {
     else if (this.sent && performance.now() - this.sent > UNHEARD * 1000) { this.broke = this.right && job.repair; this.clearPick(); }
     const locked = job.lockout > 0;
     if (locked !== this.locked) { this.locked = locked; this.el.classList.toggle('locked', locked); }
-    const span = Math.max(MIN_PERFECT_TICKS, BASE_PERFECT_TICKS - job.step * 6), left = locked ? 1 : Math.max(0, 1 - (tick - job.issued) / span);
+    const span = Math.max(MIN_PERFECT_TICKS, BASE_PERFECT_TICKS - job.step * 4), left = locked ? 1 : Math.max(0, 1 - (tick - job.issued) / span);
     const part = job.repair ? PART_ICONS[job.part] ?? 'repair' : 'power';
     const state = `${part}/${(1 - job.left).toFixed(2)}/${left.toFixed(2)}/${job.streak}/${this.broke}/${keyName(settings.binds.interact)}`;
     if (state === this.was) return;

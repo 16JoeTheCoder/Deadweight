@@ -15,7 +15,7 @@ import type { Part, Player, World } from './world.ts';
 
 export const ZOMBIE_MIN = 64, ZOMBIE_SLOTS = 80, ZOMBIE_CAP = 60, MAX_PILES = 3, MAX_PILE_HEIGHT = 6, MAX_CLING = 8;
 /** Share of a radiator that one body hit at speed costs. */
-const BODY_COST = 0.014;
+const BODY_COST = 0.019;
 const ZMASK_FULL = 0x3f; // HEAD | TORSO | ARM_L | ARM_R | LEG_L | LEG_R
 const HN = 16, HF = 6; // 16 ticks of rewind history: x, y, z, yaw, state, animT
 
@@ -61,16 +61,16 @@ export interface AbomDef {
 }
 export const ABOM_DEFS: Record<number, AbomDef> = {
   [ZKind.YOKE]: {
-    kind: ZKind.YOKE, name: 'Yoke', bodies: 2, slotCost: 4, scale: 1.15, hp: 380, speed: 6.4, accel: 8, turnRate: 3.4,
-    weakHp: 110, weakY: 1.55, weakZ: -0.32, weakR: 0.34, unlockShortS: 600, unlockLongS: 1080, pushesTruck: false, unique: false,
+    kind: ZKind.YOKE, name: 'Yoke', bodies: 2, slotCost: 4, scale: 1.15, hp: 560, speed: 6.7, accel: 8.5, turnRate: 3.4,
+    weakHp: 115, weakY: 1.55, weakZ: -0.32, weakR: 0.34, unlockShortS: 600, unlockLongS: 1080, pushesTruck: false, unique: false,
   },
   [ZKind.TRAWLER]: {
-    kind: ZKind.TRAWLER, name: 'Trawler', bodies: 6, slotCost: 4, scale: 1.45, hp: 920, speed: 7.4, accel: 11, turnRate: 2.6,
-    weakHp: 180, weakY: 1.35, weakZ: 0.72, weakR: 0.42, unlockShortS: 1140, unlockLongS: 2160, pushesTruck: true, unique: true,
+    kind: ZKind.TRAWLER, name: 'Trawler', bodies: 6, slotCost: 4, scale: 1.45, hp: 1350, speed: 7.8, accel: 11.5, turnRate: 2.6,
+    weakHp: 240, weakY: 1.35, weakZ: 0.72, weakR: 0.42, unlockShortS: 1140, unlockLongS: 2160, pushesTruck: true, unique: true,
   },
   [ZKind.LANDSLIDE]: {
-    kind: ZKind.LANDSLIDE, name: 'Landslide', bodies: 8, slotCost: 4, scale: 1.9, hp: 1650, speed: 5.2, accel: 6, turnRate: 2.0,
-    weakHp: 260, weakY: 2.15, weakZ: 0.25, weakR: 0.46, unlockShortS: 1500, unlockLongS: 3000, pushesTruck: true, unique: true,
+    kind: ZKind.LANDSLIDE, name: 'Landslide', bodies: 8, slotCost: 4, scale: 1.9, hp: 2300, speed: 5.6, accel: 6.5, turnRate: 2.0,
+    weakHp: 340, weakY: 2.15, weakZ: 0.25, weakR: 0.46, unlockShortS: 1500, unlockLongS: 3000, pushesTruck: true, unique: true,
   },
 };
 
@@ -370,13 +370,13 @@ export class Horde {
     z.yaw = yaw;
     z.mask = ZMASK_FULL;
     z.hp = def ? def.hp
-      : kind === ZKind.LEAPER ? 70
-      : kind === ZKind.SHAMBLER ? 165
-      : kind === ZKind.GASBAG ? 90
-      : kind === ZKind.RIOT ? 140
-      : kind === ZKind.PICKER ? 65
-      : kind === ZKind.HOUND ? 55
-      : 85;
+      : kind === ZKind.LEAPER ? 110
+      : kind === ZKind.SHAMBLER ? 260
+      : kind === ZKind.GASBAG ? 140
+      : kind === ZKind.RIOT ? 220
+      : kind === ZKind.PICKER ? 100
+      : kind === ZKind.HOUND ? 90
+      : 130;
     z.weakHp = def ? def.weakHp : 0;
     z.joints = kind === ZKind.TRAWLER ? 0xf : kind === ZKind.LANDSLIDE ? 0x3 : 0;
     z.target = -1; z.pinTarget = -1; z.clingTruck = -1; z.clingSlot = -1;
@@ -662,7 +662,7 @@ export class Horde {
             z.clingTruck = -1; z.clingSlot = -1;
             break;
           }
-          w.damage(rider, z.id, LimbBit.ARM_L, 18, rider.s.x, rider.s.y + 1, rider.s.z, 0, 0.2, 0, 0);
+          w.damage(rider, z.id, LimbBit.ARM_L, 26, rider.s.x, rider.s.y + 1, rider.s.z, 0, 0.2, 0, 0);
           break;
         }
       }
@@ -838,11 +838,11 @@ export class Horde {
       }
       // Melee bite / slam (armless runners still bite; hounds aim for legs!).
       const reach = def ? 2.1 * def.scale : z.kind === ZKind.HOUND ? 1.65 : 1.45;
-      if (dPlayer < reach && z.kind !== ZKind.PICKER && z.timer >= (def ? 1.3 : z.kind === ZKind.SHAMBLER ? 1.2 : z.kind === ZKind.HOUND ? 0.65 : 0.85)) {
+      if (dPlayer < reach && z.kind !== ZKind.PICKER && z.timer >= (def ? 1.2 : z.kind === ZKind.SHAMBLER ? 1.1 : z.kind === ZKind.HOUND ? 0.6 : 0.78)) {
         z.timer = 0;
-        const dmg = z.kind === ZKind.LANDSLIDE ? 55 : z.kind === ZKind.TRAWLER ? 42 : z.kind === ZKind.YOKE ? 32 : z.kind === ZKind.SHAMBLER ? 26 : z.kind === ZKind.HOUND ? 14 : 16;
+        const dmg = z.kind === ZKind.LANDSLIDE ? 75 : z.kind === ZKind.TRAWLER ? 58 : z.kind === ZKind.YOKE ? 46 : z.kind === ZKind.SHAMBLER ? 38 : z.kind === ZKind.HOUND ? 20 : 24;
         const limb = z.kind === ZKind.HOUND ? ((z.slot & 1) ? LimbBit.LEG_L : LimbBit.LEG_R) : LimbBit.TORSO;
-        w.damage(targetPlayer, z.id, limb, dmg, targetPlayer.s.x, targetPlayer.s.y + (z.kind === ZKind.HOUND ? 0.4 : 1.0), targetPlayer.s.z, Math.sin(z.yaw), 0.2, Math.cos(z.yaw), def ? 4 : 0.8);
+        w.damage(targetPlayer, z.id, limb, dmg, targetPlayer.s.x, targetPlayer.s.y + (z.kind === ZKind.HOUND ? 0.4 : 1.0), targetPlayer.s.z, Math.sin(z.yaw), 0.2, Math.cos(z.yaw), def ? 4.5 : 1.1);
       }
     }
 

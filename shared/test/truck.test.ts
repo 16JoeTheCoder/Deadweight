@@ -11,7 +11,7 @@ const place = (...b: Brush[]): TruckEnv & { hits: Hit[] } => { const hits: Hit[]
 const run = (env: TruckEnv, s: TruckState, secs: number, f: (d: Drive, s: TruckState, t: number) => void, d = newDrive()): TruckState => { d.gear = s[T.GEAR]; for (let k = 0; k < secs * 60; k++) { f(d, s, k / 60); stepTruck(s, d, env); } return s; };
 /** Rolling along at a speed in a gear. */
 const rolling = (v: number, gear: number): TruckState => { const s = newTruck(); s[T.VZ] = v; s[T.GEAR] = gear; s[T.REV] = (v / TRUCK.radius) * TRUCK.ratio[gear]; for (let i = 0; i < 4; i++) s[W0 + i * WN + TW.SPIN] = v / TRUCK.radius; return s; };
-const shifts = (d: Drive, s: TruckState): void => { if (d.gear < Gear.FIRST) d.gear = Gear.FIRST; if (s[T.SHIFT] === 0 && rpmOf(s) > 3850 && d.gear < Gear.TOP) d.gear++; };
+const shifts = (d: Drive, s: TruckState): void => { if (d.gear < Gear.FIRST) d.gear = Gear.FIRST; if (s[T.SHIFT] === 0 && rpmOf(s) > 5300 && d.gear < Gear.TOP) d.gear++; };
 const A = newAxes();
 
 test('numbers of a real pickup: 0 to 100, braking, turning circle, lean', () => {
@@ -29,7 +29,7 @@ test('numbers of a real pickup: 0 to 100, braking, turning circle, lean', () => 
   let lean = 0;
   run(env, l, 4, (d) => { d.gas = 0.5; d.steer = 1; lean = Math.max(lean, Math.abs(Math.asin(axesOf(l, A)[1])) * 57.3); });
   say(`0-100 ${t100.toFixed(1)} s, top ${top.toFixed(0)}, stop from 100 ${stop.toFixed(1)} m, circle ${(hi - lo).toFixed(1)} m, lean ${lean.toFixed(1)}`);
-  assert.ok(t100 > 9 && t100 < 17 && top > 125 && top < 165 && stop > 38 && stop < 58 && hi - lo > 8 && hi - lo < 14 && lean > 2.5 && lean < 7);
+  assert.ok(t100 > 5 && t100 < 12 && top > 215 && top < 260 && stop > 30 && stop < 55 && hi - lo > 8 && hi - lo < 14 && lean > 2 && lean < 7.5, `0-100=${t100.toFixed(1)} top=${top.toFixed(0)} stop=${stop.toFixed(1)} circle=${(hi - lo).toFixed(1)} lean=${lean.toFixed(1)}`);
 });
 
 test('parked on a slope it neither creeps nor shakes', () => {
@@ -59,10 +59,10 @@ test('gears: too high too early stalls it, holding the pedal starts it, too low 
   let slow = 0;
   run(env, hurt, 5, (d, s, t) => { d.gas = 1; if (!s[T.STALL] && !slow) slow = t; });
   assert.ok(took > 0.5 && took < 1.2 && slow > took + 1, `${took} ${slow}`);
-  const fast = rolling(27, Gear.TOP);
+  const fast = rolling(38, Gear.TOP);
   let most = 0;
   run(env, fast, 2, (d) => { d.gear = Gear.FIRST; most = Math.max(most, rpmOf(fast)); });
-  assert.ok(most > 5000 && fast[T.ENGINE] > 0.02 && fast[T.WEAR] > 0.004 && fast[T.ENGINE] < 0.45, `rpm ${most}, engine ${fast[T.ENGINE]}, clutch ${fast[T.WEAR]}`);
+  assert.ok(most > 6600 && fast[T.ENGINE] > 0.02 && fast[T.WEAR] > 0.004 && fast[T.ENGINE] < 0.65, `rpm ${most}, engine ${fast[T.ENGINE]}, clutch ${fast[T.WEAR]}`);
   const worn = newTruck(), fresh = newTruck(); worn[T.WEAR] = 0.95;
   for (const q of [worn, fresh]) run(env, q, 5, (d, s) => { d.gas = 1; shifts(d, s); });
   assert.ok(speedOf(worn) < speedOf(fresh) * 0.85, `${speedOf(worn)} ${speedOf(fresh)}`);
@@ -131,7 +131,7 @@ test('ten minutes down the real road at speed: stays on its wheels, the same on 
       const off = Math.atan2(tx, look) - Math.atan2(A[6], A[8]);
       d.steer = Math.max(-1, Math.min(1, off * 3)); d.gas = v < 24 ? 1 : 0.1; d.brake = v > 27 ? 0.4 : 0;
       if (d.gear < Gear.FIRST) d.gear = Gear.FIRST;
-      if (s[T.SHIFT] === 0) { if (rpmOf(s) > 3800 && d.gear < Gear.TOP) d.gear++; else if (rpmOf(s) < 1500 && d.gear > Gear.FIRST) d.gear--; }
+      if (s[T.SHIFT] === 0) { if (rpmOf(s) > 5300 && d.gear < Gear.TOP) d.gear++; else if (rpmOf(s) < 1800 && d.gear > Gear.FIRST) d.gear--; }
       const t0 = performance.now(); stepTruck(s, d, env); us += performance.now() - t0;
       worst = Math.min(worst, axesOf(s, A)[4]);
       assert.ok(Number.isFinite(s[T.X]) && s[T.Y] > land.height(s[T.X], s[T.Z]), `under the ground at ${z}`);

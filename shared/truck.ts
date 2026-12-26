@@ -52,19 +52,19 @@ export const TRUCK = {
   /** Slip at which grip peaks, lengthways and sideways; metres a tyre rolls before it has settled; grip left when sliding. */
   slipX: 0.1, slipY: 0.13, settle: 0.32, slide: 0.76, grip: 1.02,
   /** Engine: turning mass, idle, light, limit (revolutions a minute), where it dies and where it breaks. */
-  flywheel: 0.41, idle: 780, light: 3850, limit: 4650, dies: 430, breaks: 5000,
-  /** R, N, 1 to 5, axle included. */
-  ratio: [-15.5 * S, 0, 16.4 * S, 9.2 * S, 5.7 * S, 4.0 * S, 3.05 * S], shift: 0.26, clutch: 710,
+  flywheel: 0.42, idle: 820, light: 5400, limit: 6200, dies: 430, breaks: 6600,
+  /** R, N, 1 to 5, axle included (geared realistically up to ~250 km/h in 5th). */
+  ratio: [-14.0 * S, 0, 14.5 * S, 8.6 * S, 5.6 * S, 3.85 * S, 2.52 * S], shift: 0.22, clutch: 1250,
   /** Share of the push on the front axle; how hard an axle ties its two wheels together. */
-  front4: 0.35, tie: 125,
-  brake: [4650, 3050], hand: 5800, /** Steering: most, and sideways pull it allows at speed (m/s²). */ lock: 0.66, pull: 7.6,
+  front4: 0.35, tie: 145,
+  brake: [5800, 3900], hand: 6400, /** Steering: most, and sideways pull it allows at speed (m/s²). */ lock: 0.66, pull: 8.6,
   /** Air (½ρCdA) and rolling. */
-  air: 1.32, roll: 0.013,
+  air: 0.54, roll: 0.012,
   /** Litres; at full power 1 litre lasts about 90 s, so a tank is about 45 minutes of hard driving. */
   tank: 1,
 } as const;
-/** Newton metres by revolutions a minute. */
-const TORQUE = [[0, 0], [500, 204], [1000, 320], [1600, 442], [2600, 470], [3600, 408], [4300, 315], [4650, 232], [5200, 0]] as const;
+/** Newton metres by revolutions a minute (heavy V8 tuned for realistic highway pulls up to 250 km/h). */
+const TORQUE = [[0, 0], [600, 260], [1200, 415], [2200, 565], [3600, 625], [4800, 595], [5600, 530], [6200, 410], [6800, 0]] as const;
 function torque(rpm: number): number {
   for (let i = 1; i < TORQUE.length; i++) if (rpm <= TORQUE[i][0]) { const a = TORQUE[i - 1], b = TORQUE[i]; return a[1] + ((b[1] - a[1]) * (rpm - a[0])) / (b[0] - a[0]); }
   return 0;
@@ -90,7 +90,7 @@ export interface TruckEnv {
   other?(brush: number): TruckState | null;
   crash(s: TruckState, x: number, y: number, z: number, nx: number, ny: number, nz: number, energy: number): void;
 }
-const RPM = 60 / (2 * Math.PI), SUB = 4, H = DT / SUB;
+const RPM = 60 / (2 * Math.PI), SUB = 5, H = DT / SUB;
 export const rpmOf = (s: TruckState): number => s[T.REV] * RPM;
 
 export function newTruck(x = 0, y = 0, z = 0, yaw = 0): TruckState {
@@ -148,9 +148,9 @@ export function stepTruck(s: TruckState, d: Drive, env: TruckEnv): void {
   s[T.SHIFT] = Math.max(0, s[T.SHIFT] - DT);
   const g = s[T.GEAR] === Gear.BACK ? Gear.R : s[T.GEAR], ratio = K.ratio[g];
   // At speed the wheel gives no more than the tyres can use, and turns into a slide by itself, a little.
-  const side = s[T.VX] * A[0] + s[T.VY] * A[1] + s[T.VZ] * A[2], most = Math.min(K.lock, Math.atan(((K.front - K.rear) * K.pull) / Math.max(1, ahead * ahead)) + 0.045);
+  const side = s[T.VX] * A[0] + s[T.VY] * A[1] + s[T.VZ] * A[2], most = Math.min(K.lock, Math.atan(((K.front - K.rear) * K.pull) / Math.max(1, ahead * ahead)) + (fast > 35 ? 0.018 : 0.045));
   const askew = Math.hypot(side, ahead) > 4 ? Math.abs(Math.atan2(side, ahead)) : 0;
-  const slip = ahead > 4 ? Math.atan2(side, ahead) : 0, want = clamp(d.steer * most + slip * 0.45 + s[T.PULLS] * Math.min(1, fast / 8), -K.lock, K.lock), quick = (Math.abs(want) < Math.abs(s[T.STEER]) ? 2.6 : 1.5) / (1 + fast * 0.02);
+  const slip = ahead > 4 ? Math.atan2(side, ahead) : 0, want = clamp(d.steer * most + slip * 0.48 + s[T.PULLS] * Math.min(1, fast / 8), -K.lock, K.lock), quick = (Math.abs(want) < Math.abs(s[T.STEER]) ? 2.8 : 1.55) / (1 + fast * 0.024);
   s[T.STEER] += clamp(want - s[T.STEER], -quick * DT, quick * DT);
 
   // ---- engine: starting, clutch
@@ -283,11 +283,16 @@ export function stepTruck(s: TruckState, d: Drive, env: TruckEnv): void {
       spin = spin > stop ? spin - stop : spin < -stop ? spin + stop : 0;
       s[spinAt] = spin;
     }
-    // ---- air, and a hand that keeps it off its side on level ground
-    const v = Math.hypot(s[T.VX], s[T.VY], s[T.VZ]), drag = K.air * v * soft + 14 * s[T.CLING];
+    // ---- air, high-speed downforce, and a hand that keeps it off its side on level ground
+    const v = Math.hypot(s[T.VX], s[T.VY], s[T.VZ]);
+    const capV = ocOn ? 73.5 : 69.5; // Realistic ~250 km/h top speed (~265 km/h on overclock)
+    const gov = v > capV ? (v - capV) * 85 : 0;
+    const drag = K.air * v * soft + 14 * s[T.CLING] + gov;
     fx -= s[T.VX] * drag; fy -= s[T.VY] * drag; fz -= s[T.VZ] * drag;
+    // Aerodynamic downforce keeps tyres planted over highway crests at 140..250 km/h.
+    if (v > 25 && A[4] > 0.5) { const df = 0.24 * (v - 25) * (v - 25); fx -= A[3] * df; fy -= A[4] * df; fz -= A[5] * df; }
     const bank = A[1], rate = s[T.WX] * A[6] + s[T.WY] * A[7] + s[T.WZ] * A[8];
-    if (A[4] > 0.3) { const hold = -(bank * Math.max(0, Math.abs(bank) - 0.12) * 82000) - rate * 950; tx += A[6] * hold; ty += A[7] * hold; tz += A[8] * hold; }
+    if (A[4] > 0.3) { const hold = -(bank * Math.max(0, Math.abs(bank) - 0.12) * 88000) - rate * (950 + v * 28); tx += A[6] * hold; ty += A[7] * hold; tz += A[8] * hold; }
 
     // Past about 35 degrees of slide it is held back from spinning right round.
     const wide = Math.max(0, askew - 0.6) * (1 - d.hand * 0.5);
@@ -399,16 +404,19 @@ export function strike(s: TruckState, rx: number, ry: number, rz: number, nx: nu
 
 /** Heat, oil, fuel, and what neglect does to an engine. */
 function wearAndTear(s: TruckState, dead: boolean, ocOn = false): void {
-  const r = rpmOf(s), on = !s[T.STALL] && !dead, work = on ? s[T.GAS] * (r / 4000) : 0, wind = Math.min(1, Math.hypot(s[T.VX], s[T.VZ]) / 18);
+  const r = rpmOf(s), on = !s[T.STALL] && !dead, sp = Math.hypot(s[T.VX], s[T.VZ]), work = on ? s[T.GAS] * (r / 4600) : 0, wind = Math.min(1, sp / 18);
+  // Sustained high speed (> 135 km/h) adds real thermal & mechanical strain.
+  const strain = on && sp > 37 ? (sp - 37) / 32 : 0;
   // It wants to run at 88; the fan does the rest when slow. A holed radiator loses almost all of that.
   const cool = (0.35 + 0.65 * wind) * (1 - 0.93 * s[T.RADIATOR]) * (1 + s[T.COOL]), open = clamp((s[T.TEMP] - 78) / 14, 0.08, 1);
-  s[T.TEMP] += ((on ? 0.55 + 3.1 * work * (1 + s[T.LOAD] / 4200) + (ocOn ? 4.4 : 0) : 0) - cool * open * (s[T.TEMP] - 28) * 0.055 - (s[T.TEMP] - 28) * 0.0022) * DT;
+  s[T.TEMP] += ((on ? 0.55 + 3.1 * work * (1 + s[T.LOAD] / 4200) + strain * 1.3 + (ocOn ? 4.4 : 0) : 0) - cool * open * (s[T.TEMP] - 28) * 0.055 - (s[T.TEMP] - 28) * 0.0022) * DT;
   if (on) {
-    s[T.FUEL] = Math.max(0, s[T.FUEL] - ((0.00006 + 0.00038 * work) * (ocOn ? 2 : 1) * DT) / (1 + s[T.SPARE]));
-    s[T.OIL] = Math.max(0, s[T.OIL] - s[T.SUMP] * 0.012 * DT);
+    s[T.FUEL] = Math.max(0, s[T.FUEL] - ((0.00006 + 0.00038 * work + strain * 0.00028) * (ocOn ? 2 : 1) * DT) / (1 + s[T.SPARE]));
+    s[T.OIL] = Math.max(0, s[T.OIL] - s[T.SUMP] * 0.015 * DT);
+    if (strain > 0.25) s[T.ENGINE] = Math.min(1, s[T.ENGINE] + strain * 0.0012 * DT);
     if (r > TRUCK.breaks) s[T.ENGINE] = Math.min(1, s[T.ENGINE] + (r - TRUCK.breaks) * (ocOn ? 0.00018 : 0.00011) * DT);
-    if (s[T.TEMP] > (ocOn ? 114 : 122)) s[T.ENGINE] = Math.min(1, s[T.ENGINE] + (s[T.TEMP] - (ocOn ? 114 : 122)) * 0.0014 * DT);
-    if (s[T.OIL] < 0.25) s[T.ENGINE] = Math.min(1, s[T.ENGINE] + (0.25 - s[T.OIL]) * 0.09 * (r / 3000) * DT);
+    if (s[T.TEMP] > (ocOn ? 112 : 118)) s[T.ENGINE] = Math.min(1, s[T.ENGINE] + (s[T.TEMP] - (ocOn ? 112 : 118)) * 0.0018 * DT);
+    if (s[T.OIL] < 0.25) s[T.ENGINE] = Math.min(1, s[T.ENGINE] + (0.25 - s[T.OIL]) * 0.1 * (r / 3000) * DT);
     if (s[T.ENGINE] >= 1 || s[T.FUEL] <= 0) { s[T.STALL] = 1; s[T.CRANK] = 0; }
   }
   s[T.FUEL] = Math.max(0, s[T.FUEL] - (s[T.TANK] * 0.004 * DT) / (1 + s[T.SPARE]));

@@ -3,7 +3,7 @@
 // perfect (< 1.5 s, shrinking per step) = full step + streak bonus, slow = half step, wrong = spark + 1 s lockout.
 // Two mechanics working on the same truck repair at ~1.7x one mechanic (0.85x each, not 2.0x).
 import { Stat } from './tally.ts';
-import { Broke, Ev, LOW_POWER, LimbBit, Move } from './contracts.ts';
+import { Broke, Ev, LOW_POWER, Move } from './contracts.ts';
 import { clamp, nextSeed, rand } from './math.ts';
 import { PACK, TASK, presentQuestion, type QuestionRow } from './questions.ts';
 import { DT, TICK_HZ } from './tuning.ts';
@@ -12,9 +12,9 @@ import type { Vehicle } from './fleet.ts';
 import type { Player, World } from './world.ts';
 
 export const MAX_RTT_ALLOWANCE_TICKS = 15;
-export const BASE_PERFECT_TICKS = Math.round(1.5 * TICK_HZ); // 90 ticks = 1.5 s
-export const MIN_PERFECT_TICKS = Math.round(0.9 * TICK_HZ); // 54 ticks = 0.9 s
-export const WRONG_LOCKOUT_S = 1.0;
+export const BASE_PERFECT_TICKS = Math.round(4.5 * TICK_HZ); // 270 ticks = 4.5 s (approachable under combat pressure)
+export const MIN_PERFECT_TICKS = Math.round(2.8 * TICK_HZ); // 168 ticks = 2.8 s
+export const WRONG_LOCKOUT_S = 0.6;
 
 export interface MechanicJob {
   playerId: number;
@@ -78,10 +78,19 @@ export class Mechanics {
   }
 
   stop(playerId: number): void { this.jobs.delete(playerId); }
-  /** Repairs take turns between the hands and the head; an overclock is all questions. */
+  /** Repairs & overclock mix visual hand tasks, clean quick maths, and approachable pack questions (difficulty <= 1). */
   private pick(job: MechanicJob): number {
-    if (job.kind === 'repair' && this.pack.length && job.step % 2 === 0) return -(TASK + this.nextInt(100_000));
-    return this.pack.length > 0 ? this.nextInt(this.pack.length) : -(1 + this.nextInt(100_000));
+    if (job.step % 2 === 0 && (job.kind === 'repair' || job.kind === 'overclock')) {
+      return job.kind === 'repair' ? -(TASK + this.nextInt(100_000)) : -(1 + this.nextInt(100_000));
+    }
+    if (this.pack.length > 0) {
+      for (let tries = 0; tries < 8; tries++) {
+        const idx = this.nextInt(this.pack.length);
+        if (this.pack[idx][1] <= 1) return idx;
+      }
+      return this.nextInt(this.pack.length);
+    }
+    return -(1 + this.nextInt(100_000));
   }
   /** How much is still to do, 0 to 1. */
   left(job: MechanicJob): number {
@@ -100,14 +109,13 @@ export class Mechanics {
     const allowance = Math.min(MAX_RTT_ALLOWANCE_TICKS, Math.max(0, Math.round(rttTicks + queueTicks)));
     const elapsedTicks = Math.max(1, cmdTick - job.issuedTick - allowance);
     const elapsedMs = (elapsedTicks / TICK_HZ) * 1000;
-    const limitTicks = Math.max(MIN_PERFECT_TICKS, BASE_PERFECT_TICKS - job.step * 6);
+    const limitTicks = Math.max(MIN_PERFECT_TICKS, BASE_PERFECT_TICKS - job.step * 4);
 
     if (choice !== q.answer) {
-      // Wrong answer: spark damages mechanic's arm slightly & triggers 1 s lockout!
+      // Wrong answer: brief 0.6 s spark lockout without damaging the mechanic's arm.
       job.streak = 0;
       this.w.tally?.add(p.id, Stat.WRONG);
       job.lockout = WRONG_LOCKOUT_S;
-      this.w.damage(p, p.id, LimbBit.ARM_R, 8, p.s.x, p.s.y + 1.2, p.s.z, 0, 0.2, 0, 0);
       this.nextQuestion(job, cmdTick);
       return { ok: false, perfect: false, elapsedMs, applied: 0, streak: 0, done: false };
     }
@@ -118,7 +126,7 @@ export class Mechanics {
     const streakBonus = job.streak >= 3 ? 1.15 : 1.0;
     // Two mechanics together repair at ~1.7x one mechanic (0.85x per mechanic)!
     const coopScale = job.kind === 'repair' && this.workersOn(v.id) >= 2 ? 0.85 : 1.0;
-    const baseStep = perfect ? 0.25 : 0.125;
+    const baseStep = perfect ? 0.32 : 0.22;
     const applied = baseStep * streakBonus * coopScale;
 
     let done = false;
@@ -129,8 +137,8 @@ export class Mechanics {
       if (job.part === 0) this.w.noise(v.s[T.X], v.s[T.Y], v.s[T.Z], 65, p.id);
       done = this.partWear(v, job.part) <= 0.001;
     } else {
-      // Overclock question adds a burst to `v.s[T.OC]`!
-      v.s[T.OC] = clamp(v.s[T.OC] + applied * 1.4, 0, 1);
+      // Overclock question adds a generous charge burst to `v.s[T.OC]`!
+      v.s[T.OC] = clamp(v.s[T.OC] + applied * 1.65, 0, 1);
       v.touched = this.w.tick;
       done = v.s[T.OC] >= 0.99;
     }

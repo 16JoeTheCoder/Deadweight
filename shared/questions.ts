@@ -45,16 +45,16 @@ export function hashPack(questions: readonly QuestionRow[]): number {
   return h >>> 0;
 }
 
-/** Unlimited seeded runtime 5th-grade maths fallback/extension when `index < 0` or beyond static pack. */
+/** Unlimited seeded runtime crisp quick-math generator when `index < 0` or beyond static pack. */
 export function mathQuestion(seed: number): QuestionRow {
   let s = nextSeed(seed ^ 0x4d415448);
   const pick = (lo: number, hi: number): number => { s = nextSeed(s); return lo + Math.floor(rand(s) * (hi - lo + 1)); };
   const op = pick(0, 3);
   let prompt = '', ans = 0, step = 1;
-  if (op === 0) { const a = pick(12, 85), b = pick(7, 45); ans = a + b; prompt = `${a} + ${b} = ?`; step = 10; }
-  else if (op === 1) { const a = pick(30, 95), b = pick(7, 29); ans = a - b; prompt = `${a} - ${b} = ?`; step = 10; }
-  else if (op === 2) { const a = pick(3, 14), b = pick(3, 14); ans = a * b; prompt = `${a} × ${b} = ?`; step = a; }
-  else { const b = pick(2, 12), q = pick(3, 16); ans = q; prompt = `${b * q} ÷ ${b} = ?`; step = 2; }
+  if (op === 0) { const a = pick(4, 35), b = pick(3, 25); ans = a + b; prompt = `${a} + ${b} = ?`; step = 5; }
+  else if (op === 1) { const a = pick(16, 55), b = pick(4, 15); ans = a - b; prompt = `${a} - ${b} = ?`; step = 5; }
+  else if (op === 2) { const a = pick(2, 9), b = pick(2, 9); ans = a * b; prompt = `${a} × ${b} = ?`; step = a; }
+  else { const b = pick(2, 9), q = pick(2, 9); ans = q; prompt = `${b * q} ÷ ${b} = ?`; step = 2; }
   const set = new Set<number>([ans]);
   for (const d of [1, -1, step, -step, 2, -2, 3]) { const v = ans + d; if (v >= 0 && v !== ans && !set.has(v)) set.add(v); if (set.size === 4) break; }
   let extra = 4;

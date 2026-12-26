@@ -22,7 +22,7 @@ import type { Award } from './awards';
 import { Chatter } from './chatter';
 import { CHUNK } from '@shared/frame';
 import { RoadPhase } from '@shared/road-types';
-import { CRADLE, Gear, PLACES, SPOTS, Seat, T, TRUCK, TRUCK_SIZE, gearName, onTruck } from '@shared/truck';
+import { CRADLE, Gear, PLACES, SEATS, SPOTS, Seat, T, TRUCK, TRUCK_SIZE, gearName, onTruck } from '@shared/truck';
 import { OVERCLOCK, REBUILD } from '@shared/fleet';
 import { Ground } from './ground';
 import { HaulView } from './haul-view';
@@ -45,7 +45,7 @@ import { aimPitch, aimYaw, ammoOf, faint, findCover, findHook, isDown, newHook, 
 import { eyeX, eyeZ } from '@shared/poses';
 import { newCmd } from '@shared/world';
 import { HostLink } from './link';
-import { COVER, DIFFICULTY, DT, FOES, GRAPPLE, GUN, SENTRY, type WeaponDef } from '@shared/tuning';
+import { COVER, DIFFICULTY, DT, FOES, GRAPPLE, GUN, SENTRY, dayCycle, type WeaponDef } from '@shared/tuning';
 import { setEnemyOutlines } from './outline';
 import { Ragdoll } from './ragdoll';
 import { TURRET_TOP, Tripod, rise, seat } from './turret';
@@ -69,7 +69,8 @@ import { CrateView } from './crate-view';
 import { GarageUI } from './garage';
 import { loadProfile, recordBlueprint } from './profile';
 import { MomentRecorder } from './clips';
-import { FIT, Rig, upName } from '@shared/workshop';
+import { FIT, PARTS_MOUNT, Rig, upName } from '@shared/workshop';
+import { Up, power as upPower } from '@shared/upgrades';
 import { dials } from '@shared/upgrades';
 import { LevelView, useDrawList, type Stage, type Time, type Weather } from './stage';
 
@@ -226,12 +227,24 @@ export class Game {
       else if (a === 'command') { if (this.squad.on && this.session.self.alive) { this.closeWheels(); this.squad.show(this.now); ring(this.squad.wheel); } }
       else if (a === 'map') { if (this.mode === 'open') this.roadmap.toggle(this.stream?.road ?? null, this.stream?.road.length ?? 'short'); else this.road.showMap(); }
       else if (a === 'power') this.power();
-      else if (a === 'interact') { if (this.squad.on && !this.session.self.alive) input.op(Op.TAKE_OVER); }
+      else if (a === 'interact') {
+        if (this.squad.on && !this.session.self.alive) input.op(Op.TAKE_OVER);
+        else if (this.session.self.alive && this.session.s.seat && placeOf(this.session.s.seat) < CRADLE && !this.session.job && !this.squad.open) this.seatAt = performance.now();
+      }
       else if (a === 'ping' && this.session.self.alive && !this.squad.open) this.askAt = performance.now();
     };
     input.onLetGo = (a) => {
+      if (a === 'interact' && this.seatAt) {
+        const up = this.seatMode && this.wheel.open;
+        this.seatAt = 0; this.seatMode = false;
+        if (up) {
+          input.onMove = input.onScroll = null;
+          this.wheel.close();
+          this.seatDo(this.wheel.pick);
+        }
+      }
       if (a === 'ping' && this.askAt) {
-        const up = this.wheel.open;
+        const up = !this.seatMode && this.wheel.open;
         this.askAt = 0;
         input.onMove = input.onScroll = null;
         if (up) { this.wheel.close(); this.bodyDo(this.wheel.inner, this.wheel.pick); } else input.op(Op.PING);
@@ -255,7 +268,48 @@ export class Game {
   private readonly wheel = new Wheel(document.querySelector('#hud')!);
   /** When the key went down (0 when it is up): a tap points things out, a hold opens the ring. */
   private askAt = 0;
-  private closeWheels(): void { this.askAt = 0; this.wheel.close(); this.squad.close(); this.input.onMove = this.input.onScroll = null; }
+  /** Car mode hold-X seat picker state. */
+  private seatAt = 0;
+  private seatMode = false;
+  private seatTargets: { op: number; arg: number }[] = [];
+  private closeWheels(): void { this.askAt = 0; this.seatAt = 0; this.seatMode = false; this.wheel.close(); this.squad.close(); this.input.onMove = this.input.onScroll = null; }
+  /** Car mode hold-X radial menu: choose any free/bot seat on the truck, overclock, or get out. */
+  private seatWheel(): void {
+    const s = this.session.s, truck = this.session.truck;
+    if (!s.seat || !truck || this.session.job) { this.seatAt = 0; return; }
+    const cur = placeOf(s.seat);
+    const hasRoof = upPower(truck.kit, Up.PLATFORM) > 0;
+    const seatIcons: Icon[] = ['road', 'people', 'guns', 'move', 'move', 'move', 'cover'];
+    const labels = ['Driver', 'Passenger', 'Gunner', 'Bed left', 'Bed right', 'Bed rear', 'Roof'];
+    const slices: { icon: Icon; text: string; off?: boolean }[] = [];
+    this.seatTargets = [];
+    for (let k = 0; k < SEATS; k++) {
+      if (k === Seat.ROOF && !hasRoof) continue;
+      let takenBy = '';
+      for (const r of this.session.remotes.values()) {
+        if (r.view.present && r.view.seat === s.seat - cur + k) { takenBy = nameOf(r.view.id, r.view.team); break; }
+      }
+      const isMe = k === cur;
+      slices.push({ icon: seatIcons[k] ?? 'road', text: isMe ? `${labels[k]} (you)` : takenBy ? `${labels[k]} · ${takenBy}` : labels[k], off: isMe });
+      this.seatTargets.push({ op: Op.SEAT_PICK, arg: k });
+    }
+    const fast = Math.hypot(truck.now[TRUCK_POSE.VX], truck.now[TRUCK_POSE.VX + 2]);
+    if (cur !== Seat.DRIVER && fast >= 0.8 && !truck.dead) {
+      slices.push({ icon: 'power', text: 'Overclock' });
+      this.seatTargets.push({ op: Op.OVERCLOCK_JOB, arg: 0 });
+    }
+    slices.push({ icon: 'exit', text: fast < 15 / 3.6 ? 'Get out' : 'Bail out' });
+    this.seatTargets.push({ op: Op.SEAT_PICK, arg: 255 });
+    this.seatMode = true;
+    this.wheel.show(slices, 'Choose position');
+    this.input.onMove = (x, y) => this.wheel.point(x, y);
+    this.input.onScroll = (by) => this.wheel.cycle(by);
+  }
+  private seatDo(pick: number): void {
+    const t = this.seatTargets[pick];
+    if (!t) return;
+    this.input.op(t.op, t.arg);
+  }
   private bodyWheel(): void {
     const s = this.session.s, d = this.session.guns[s.weapon], riding = !!this.session.truck;
     if (this.bare || !machine(this.session.team)) return;
@@ -330,6 +384,7 @@ export class Game {
     const time: Time = conds.includes('night') ? 'night' : baseMood.time;
     const weather: Weather = conds.includes('thick-fog') ? 'dust' : baseMood.weather;
     this.stage.mood(time, weather, open ? 'open' : trip?.leg?.kind ?? this.net.leg?.kind); this.sound.air(weather);
+    this.openWeather = weather; this.openNightLock = conds.includes('night'); this.moodAt = 0;
     this.recorder.clear();
     if (open) this.recorder.setSeed(open.seed);
     this.gore.wet = weather === 'rain';
@@ -418,6 +473,8 @@ export class Game {
     const t0 = performance.now();
     this.input.drive(this.session.driving ? this.session.own : null);
     this.input.fill(this.cmd);
+    // While choosing a seat on the hold-X car wheel, suppress Btn.USE so server hold-swap does not conflict.
+    if (this.seatMode) this.cmd.buttons &= ~Btn.USE;
     this.stream?.step(this.session.s.z, this.session.s.z);
     // Behind cover one always looks over the shoulder.
     if (this.third || this.session.s.cover || this.session.s.cgt > 0) this.cmd.buttons |= Btn.THIRD;
@@ -434,6 +491,9 @@ export class Game {
   }
 
   private coverHinted = false;
+  private openWeather: Weather = 'clear';
+  private openNightLock = false;
+  private moodAt = 0;
   /** The power key: paint a spot first if it needs one, and again to fire. */
   private power(): void {
     const s = this.session.s, f = this.ultFx;
@@ -574,6 +634,11 @@ export class Game {
     if (!this.lineup.on) this.pods.update(s, (id) => this.soldierOf(id), first, (q) => this.trucks.axesOf(q), this.cam, this.held ? 0 : dt);
     this.warn(dt);
     this.stage.follow(this.cam.x, this.cam.z);
+    if (this.mode === 'open' && !this.orbit && (this.moodAt -= dt) <= 0) {
+      this.moodAt = 0.25;
+      if (this.openNightLock) this.stage.blendMood(0, 0, 1, this.openWeather, 'open');
+      else { const cyc = dayCycle(this.session.serverTick * DT); this.stage.blendMood(cyc.day, cyc.dusk, cyc.night, this.openWeather, 'open'); }
+    }
     this.view?.update(this.cam.x, this.cam.z, settings.graphics === 'low');
     this.ground?.update(this.stage.camera.position.x, this.stage.camera.position.y, this.stage.camera.position.z, settings.graphics === 'low', false, Math.cos(this.cam.yaw));
     this.haulView?.update(dt, this.session);
@@ -602,7 +667,7 @@ export class Game {
       this.recPrevSpeed = sp;
     }
     this.sound.listen(this.cam.x, this.cam.y, this.cam.z, this.cam.yaw); if (!this.held && this.mode) this.chatter.update(dt, this.session, this.cam);
-    this.sound.loop('whoosh', clamp((sp - 9) / (ride ? 34 : 12), 0, 1) * (ride && !(place >= Seat.GUNNER) ? 0.18 : 0.35), 0.8 + sp * (ride ? 0.008 : 0.02));
+    this.sound.loop('whoosh', clamp((sp - 10) / (ride ? 56 : 12), 0, 1) * (ride && !(place >= Seat.GUNNER) ? 0.24 : 0.35), 0.8 + sp * (ride ? 0.007 : 0.02));
     this.sound.loop('slide', v.move === Move.SLIDE ? 0.4 : 0);
     this.sound.loop('rope', v.rope === Rope.ATTACHED ? 0.25 : 0, 0.8 + sp * 0.02);
   }
@@ -720,7 +785,7 @@ export class Game {
     c.y += (bob - this.dip) * own + (this.ultFx.size(this.session.id) - 1) * v.height * (own + (1 - own) * 0.6); if (ride) c.y += Math.sin(this.now * 47) * this.shake * 0.006;
     cam.position.set(c.x, c.y, c.z);
     cam.rotation.set(c.pitch, c.yaw, c.roll);
-    const zoom = lerp(1, this.session.guns[v.weapon].zoom, smooth(v.ads)), going = Math.hypot(v.vx, v.vy, v.vz), rush = ride ? clamp((going - 12) / 30, 0, 1) * 0.09 : clamp((going - 7) / 9, 0, 1) * 0.1 + clamp((going - 16) / 20, 0, 1) * 0.16 + this.pop;
+    const zoom = lerp(1, this.session.guns[v.weapon].zoom, smooth(v.ads)), going = Math.hypot(v.vx, v.vy, v.vz), rush = ride ? clamp((going - 14) / 52, 0, 1) * 0.15 : clamp((going - 7) / 9, 0, 1) * 0.1 + clamp((going - 16) / 20, 0, 1) * 0.16 + this.pop;
     this.pop *= Math.exp(-7 * dt);
     this.fov += ((settings.fov * Math.PI) / 180 * zoom + rush * (1 - v.ads) - this.fov) * ease(18, dt);
     cam.fov = this.fov;
@@ -1225,7 +1290,8 @@ export class Game {
     const line = (i: Icon, text: string, u = -1): string => `<span>${key}${icon(i)}<b>${safe(text)}</b>${u >= 0 ? `<i class="hold" style="--v:${u.toFixed(2)}"></i>` : ''}</span>`;
     const out: string[] = [];
     if (tap && (tap & 15) === Use.SEAT) out.push(s.seat ? line('exit', 'Get out') : line('road', SEAT_NAMES[seat] ?? 'Get in'));
-    if (hold) out.push(what === Use.MEND ? (id === 10 ? line('arm', 'Hold: plug arm in engine', s.useT) : id === 11 ? line('arm', 'Hold: take arm back', s.useT) : id === OVERCLOCK ? line('power', 'Hold: overclock') : id === REBUILD ? line('head', hold >> 15 ? 'Hold: junk body' : `Hold: rebuild, ${(hold >> 10) * 5} scrap`, s.useT) : id === FIT ? line('repair', 'Hold: bolt part onto truck', s.useT) : line('repair', `Hold: repair ${(PARTS[id] ?? 'part').toLowerCase()}`)) : what === Use.SWAP ? line('move', `Hold: ${(SEAT_NAMES[id] ?? 'move over').toLowerCase()}`, s.useT) : line('road', 'Hold: heave it over'));
+    if (s.seat && placeOf(s.seat) < CRADLE && !this.session.job) out.push(line('move', 'Hold: choose seat'));
+    else if (hold) out.push(what === Use.MEND ? (id === 10 ? line('arm', 'Hold: plug arm in engine', s.useT) : id === 11 ? line('arm', 'Hold: take arm back', s.useT) : id === OVERCLOCK ? line('power', 'Hold: overclock') : id === REBUILD ? line('head', hold >> 15 ? 'Hold: junk body' : `Hold: rebuild, ${(hold >> 10) * 5} scrap`, s.useT) : id === FIT ? line('repair', (hold >> 10) === PARTS_MOUNT ? 'Hold: install spare parts' : 'Hold: bolt part onto truck', s.useT) : line('repair', `Hold: repair ${(PARTS[id] ?? 'part').toLowerCase()}`)) : what === Use.SWAP ? line('move', `Hold: ${(SEAT_NAMES[id] ?? 'move over').toLowerCase()}`, s.useT) : line('road', 'Hold: heave it over'));
     return out.join('');
   }
   private emote = 0;
@@ -1264,6 +1330,7 @@ export class Game {
     if ((this.spotAt -= dt) <= 0) { this.spotAt = 0.1; this.spotted = v.alive === 1 && !s.cover && s.cgt <= 0 && s.grounded === 1 && v.move === Move.GROUND && v.ads < 0.1 && (v.mask & (LimbBit.LEG_L | LimbBit.LEG_R)) !== 0 && findCover(s, this.col, this.cmd.mx, this.cmd.mz, this.spot); }
     const here = this.spotted && this.project({ x: this.spot.x - this.spot.nx * COVER.gap, y: this.spot.y + (this.spot.kind === 1 ? 1 : 1.3), z: this.spot.z - this.spot.nz * COVER.gap });
     this.hud.cover(this.onScreen.x, this.onScreen.y, here, this.spot.near);
+    if (this.seatAt && !this.wheel.open && performance.now() - this.seatAt > 180) this.seatWheel();
     if (this.askAt && !this.wheel.open && performance.now() - this.askAt > 200) this.bodyWheel();
     this.wheel.update(dt); this.squad.wheel.update(dt);
     if (this.bare && this.input.active && this.input.holding('interact') && !(s.offer & 15)) { if (this.giveUp < 1 && (this.giveUp += dt / 1.5) >= 1) this.input.op(Op.GIVE_UP); } else this.giveUp = 0;

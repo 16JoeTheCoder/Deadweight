@@ -204,7 +204,7 @@ export class Fleet implements TruckEnv {
       // A driver whose words are late catches up later; one who is gone lets it roll out.
       if (!d && w.tick - v.steered < 15) { v.moved = w.tick; this.run(v); }
       else if (!d || (!d.brain && w.tick - v.driven > 15) || (d.brain && v.driven !== w.tick)) {
-        v.drive.gas = v.drive.steer = 0; v.drive.brake = 0; v.drive.gear = s[T.GEAR] === Gear.N ? Gear.N : s[T.GEAR]; v.drive.hand = 0;
+        v.drive.gas = v.drive.steer = 0; v.drive.brake = s[T.GEAR] === Gear.N ? 0 : 0.28; v.drive.gear = s[T.GEAR] === Gear.N ? Gear.N : s[T.GEAR]; v.drive.hand = 0;
         const slow = Math.abs(speedOf(s)) < 3;
         if (slow) { v.drive.gear = Gear.N; v.drive.hand = v.drive.brake = 1; }
         const speed = Math.hypot(s[T.VX], s[T.VY], s[T.VZ]) + Math.hypot(s[T.WX], s[T.WY], s[T.WZ]);
@@ -684,6 +684,27 @@ export class Fleet implements TruckEnv {
     if (o) this.leave(o, false, true);
     this.enter(p, v, to);
     if (o) this.enter(o, v, from);
+  }
+  /** Direct seat selection from the car-mode hold-X position menu (0..6 = seat, 255 = exit). */
+  pickSeat(p: Player, arg: number): boolean {
+    const v = this.of(p);
+    if (!v || !p.s.alive || v.s[T.DEAD]) return false;
+    const from = placeOf(p.s.seat);
+    if (from >= CRADLE && from !== DOCK_SEAT) return false;
+    if (arg === 255) {
+      this.leave(p, Math.abs(speedOf(v.s)) >= SLOW);
+      return true;
+    }
+    if (arg < 0 || arg >= SEATS || arg === from) return false;
+    if (arg === Seat.ROOF && power(v.kit, Up.PLATFORM) <= 0) return false;
+    const o = v.seats[arg] >= 0 ? this.w.byId(v.seats[arg]) : undefined;
+    if (o && (!o.brain || !allied(o.team, p.team))) return false;
+    if (from === DOCK_SEAT) {
+      if (o) return false;
+      return this.enter(p, v, arg);
+    }
+    this.swap(p, v, arg);
+    return true;
   }
   /** One pair of hands (or the winch) for one tick: over it goes, slowly, and falls onto its wheels. */
   private heave(v: Vehicle): void {

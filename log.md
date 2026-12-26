@@ -504,3 +504,15 @@ Branch `slice-15` stacked on `quality-14`.
 ## Slice 16 planned & handed off (`SLICE-16-PROMPT.md`)
 - Captured Josef's next-phase scope across `SLICE-16-PROMPT.md`, `continuation.md`, `PLAN.md`, `HANDOFF.md`, `MAPS.md`, and `decision.md`: hold-`X` car seat selector, night longer than day, stronger zombies, more frequent truck breakdowns, slower/easier overclock quiz questions, realistic 250 km/h truck physics + engine parts/field fixing, city gas stations & power stations with 2-person co-op heavy battery carry (while still shooting), and dense Sculta 3D surroundings built by parallel Neon 4 High agents.
 
+## Slice 16 Stages 1 & 2 (`slice-16`)
+- **Stage 1 — Seat picker, long night, stronger zombies, frequent breakdowns & gentler Q&A**:
+  - Hold-`X` seat-selection radial (`Op.SEAT_PICK = 43`, `Fleet.pickSeat()` in `shared/fleet.ts`, `seatWheel()` / `seatDo()` in `client/src/game.ts`): choose Driver, Passenger, Gunner, Bed Left/Right/Rear, Roof (when fitted), Overclock (moving non-driver), or Exit/Bail out while riding; tap `X` retains quick exit/interact.
+  - Longer night cycle (`DAY_CYCLE_S = 480`, `dayCycle()` in `shared/tuning.ts`: 30% day, 8% dusk, 54% deep night, 8% dawn) wired to smooth lighting/sky/headlight blending (`stage.blendMood()` in `client/src/stage.ts` & `client/src/game.ts`).
+  - Buffed zombie & abomination durability, melee/window-cling damage, and ramming radiator wear (`shared/horde.ts`), scaled cleanly by difficulty.
+  - Periodic roadside/night mechanical breakdowns (`breakdownT` in `shared/open.ts`) + gentler, slower Repair/Overclock Q&A (`BASE_PERFECT_TICKS = 4.5s`, `MIN_PERFECT_TICKS = 2.8s`, slower step decay, `0.6s` lockout, zero arm damage on wrong answer, easier question weighting in `shared/mechanics.ts`, `shared/questions.ts`, `client/src/jobs.ts`).
+- **Stage 2 — Realistic 250 km/h highway physics & Spare Engine Parts**:
+  - Upgraded 5-speed V8 torque/gearing (`TORQUE` peaking 625 Nm, `limit 6200`, `clutch 1250`, high-speed aero downforce & roll damping, `SUB = 5` substeps in `shared/truck.ts`), fixed automatic transmission clutch-bite wait in `gearFor()` (`shared/driving.ts`), updated 260 km/h speedo / 7000 RPM tach (`client/src/dash.ts`), and scaled FOV rush + wind audio up to 250 km/h (`client/src/game.ts`).
+  - Added consumable `Spare engine parts` (`Up.PARTS = 28`, `PARTS_MOUNT = 15` in `shared/upgrades.ts`, `shared/workshop.ts`, `shared/open.ts`) spawned at run start (leg 0) and highway stops/garages for fast hold-`X` roadside breakdown recovery.
+- **Verification**: `npm run typecheck` clean, 58/58 shared tests (including new `shared/test/slice16.test.ts`), `npm run test:server` (9/9), `npm run build`, and live Chromium WebGL smoke test (`?mode=open`, `?mode=open&dead=1`, `ERRORS: []`). Stages 3 & 4 (city Gas/Power stations + 2-person co-op heavy battery carry + Sculta 3D Neon 4 High surroundings) remain ready for next session.
+
+
