@@ -83,6 +83,8 @@ class Shown {
     this.kind = kind; this.look = buildPickup(stage, TINTS[kind % TINTS.length]); this.cage = new CrumpleCage(low);
     const { root, wheels } = this.look;
     this.dash = new Dash(stage, root, -0.38);
+    // The inside is first drawn when somebody comes close: its shaders are built now, not in that moment.
+    for (const m of root.getChildMeshes()) void m.material?.forceCompilationAsync(m).catch(() => undefined);
     for (let i = 0; i < 4; i++) { const h = new TransformNode(`hub${i}`, stage.scene); h.parent = root; h.position.copyFrom(wheels[i].position); h.rotationQuaternion = Quaternion.Identity(); wheels[i].parent = h; wheels[i].position.setAll(0); this.hubs.push(h); }
   }
   update(v: TruckView, dt: number, near: number, hand: boolean, glassMats: [StandardMaterial, StandardMaterial, StandardMaterial], debris: DebrisPanels, allowCrumple: boolean): void {

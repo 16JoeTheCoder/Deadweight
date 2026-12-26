@@ -291,6 +291,8 @@ export class Game {
     this.session.onEvent = (e) => this.event(e);
     this.session.onShift = (dx, dz) => this.shift(dx, dz);
     this.me = new Soldier(this.models, 0, 0, true);
+    // Rehearsed now, so that the first limb lost in a fight is not also the first ever made.
+    for (let i = 0; i < 6; i++) this.me.bake(i & 1 ? LimbBit.ARM_L : LimbBit.LEG_R, this.stage).dispose();
     this.bodyId = -1;
     this.carry();
     this.input.yaw = level.spawn.yaw;
