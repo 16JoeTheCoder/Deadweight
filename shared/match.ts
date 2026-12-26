@@ -2,7 +2,7 @@ import { RoadPhase } from './road-types.ts';
 // One running game on the server side: level, world, host and the control messages a menu or a test may send.
 // The browser runs it in a worker (client/src/host.worker.ts); Node tests run it directly.
 import { standing } from './arsenal.ts';
-import type { LegResult, RoadSetup } from './road-types.ts';
+import type { LegResult, OpenCheckpoint, RoadSetup } from './road-types.ts';
 import { Road } from './road.ts';
 import { command } from './squad.ts';
 import { newRun } from './run.ts';
@@ -265,14 +265,21 @@ export function tune(group: string, key: string, value: number): void {
 
 /** Page to worker. `gen` numbers the matches, so nothing from an old one is mixed into the next. */
 export type ToHost =
-  | { t: 'start'; gen: number; options: MatchOptions }
+  | { t: 'start'; gen: number; options: MatchOptions; seats?: number[] }
   | { t: 'cmd'; gen: number; data: ArrayBuffer; n: number; back: ArrayBuffer[] }
+  | { t: 'seat-join'; gen: number; seat: number; fresh: boolean }
+  | { t: 'seat-gone'; gen: number; seat: number }
+  | { t: 'seat-cmd'; gen: number; seat: number; data: ArrayBuffer; n: number }
   | { t: 'control'; m: Control }
   | { t: 'pause'; on: boolean }
   | { t: 'step'; id: number }
   | { t: 'report'; id: number };
 export type FromHost =
   | { t: 'snap'; gen: number; data: ArrayBuffer; n: number; back: ArrayBuffer[] }
+  | { t: 'seat-snap'; gen: number; seat: number; data: ArrayBuffer; n: number }
+  | { t: 'seat-who'; gen: number; bodies: number[] }
+  | { t: 'seat-checkpoint'; gen: number; cp: OpenCheckpoint }
+  | { t: 'seat-over'; gen: number; result: LegResult | null; won: boolean; wave: number; progress: number }
   | { t: 'reply'; id: number; report: Report }
   | { t: 'result'; gen: number; result: LegResult }
   | { t: 'perf'; ms: number; worst: number };
@@ -291,17 +298,68 @@ export class HostLoop {
   private readonly clock: () => number;
   private readonly times = new Float64Array(120);
   private timed = 0;
+  /** Slice 14 Stage 4: multi-seat Host Mode clients keyed by seat index. */
+  private readonly seats = new Map<number, { client: Client; queue: Uint8Array[] }>();
+  private readonly bodies: number[] = [];
+  private hosted = false;
   /** `clock` in milliseconds. */
   constructor(post: (m: FromHost, transfer: ArrayBuffer[]) => void, clock: () => number) { this.post = post; this.clock = clock; }
+
+  private attachSeat(seat: number, fresh: boolean, slot = -1): void {
+    const m = this.match;
+    if (!m) return;
+    const prev = this.seats.get(seat);
+    if (prev) { m.detach(prev.client); this.seats.delete(seat); }
+    const queue: Uint8Array[] = [];
+    const link = {
+      send: (d: Uint8Array) => {
+        const copy = new Uint8Array(d.byteLength);
+        copy.set(d);
+        this.post({ t: 'seat-snap', gen: this.gen, seat, data: copy.buffer, n: copy.byteLength }, [copy.buffer]);
+      },
+      receive: () => queue.shift() ?? null,
+    };
+    const own = !fresh && this.bodies[seat] !== undefined ? m.world.byId(this.bodies[seat]) ?? null : null;
+    const client = m.attach(link, slot, own);
+    this.seats.set(seat, { client, queue });
+    this.bodies[seat] = client.player.id;
+    this.post({ t: 'seat-who', gen: this.gen, bodies: [...this.bodies] }, []);
+  }
 
   receive(m: ToHost): void {
     switch (m.t) {
       case 'start':
-        this.match = new Match(m.options);
+        this.seats.clear();
+        this.bodies.length = 0;
+        this.hosted = Array.isArray(m.seats) && m.seats.length > 0;
+        this.match = new Match(this.hosted ? { ...m.options, online: true } : m.options);
         this.gen = m.gen;
         this.owed = 0; this.told = false;
+        if (this.hosted && m.seats) {
+          const onCp = (cp: OpenCheckpoint) => this.post({ t: 'seat-checkpoint', gen: this.gen, cp }, []);
+          if (this.match.open?.trip) this.match.open.trip.onCheckpoint = onCp;
+          if (this.match.open?.dead) this.match.open.dead.onCheckpoint = onCp;
+          if (this.match.open?.haul) this.match.open.haul.onCheckpoint = onCp;
+          for (const seat of m.seats) this.attachSeat(seat, true, seat);
+          this.paused = false;
+        }
         // So there is something to draw behind a menu.
         for (let i = 0; i < 4; i++) this.tick();
+        break;
+      case 'seat-join':
+        if (m.gen === this.gen && this.hosted) this.attachSeat(m.seat, m.fresh);
+        break;
+      case 'seat-gone':
+        if (m.gen === this.gen && this.hosted) {
+          const s = this.seats.get(m.seat);
+          if (s && this.match) { this.match.detach(s.client); this.seats.delete(m.seat); }
+        }
+        break;
+      case 'seat-cmd':
+        if (m.gen === this.gen && this.hosted) {
+          const s = this.seats.get(m.seat);
+          if (s) s.queue.push(new Uint8Array(m.data, 0, m.n));
+        }
         break;
       case 'cmd':
         if (m.gen === this.gen) this.match?.link.client.send(new Uint8Array(m.data, 0, m.n));
@@ -334,7 +392,17 @@ export class HostLoop {
       const back = this.spare.length > 4 ? this.spare.splice(0, 2) : [];
       this.post({ t: 'snap', gen: this.gen, data, n: d.length, back }, [data, ...back]);
     }
-    if (m.road?.result && !this.told) { this.told = true; this.post({ t: 'result', gen: this.gen, result: m.road.result }, []); }
+    if (this.hosted) {
+      const trip = m.open?.trip ?? m.open?.dead ?? m.open?.haul;
+      if (trip && !this.told && trip.view.phase >= RoadPhase.WON) {
+        this.told = true;
+        this.post({ t: 'seat-over', gen: this.gen, result: null, won: trip.view.phase === RoadPhase.WON, wave: trip.view.wave, progress: trip.view.progress }, []);
+      }
+      if (m.road?.result && !this.told) {
+        this.told = true;
+        this.post({ t: 'seat-over', gen: this.gen, result: m.road.result, won: m.road.result.won, wave: m.road.view.wave, progress: m.road.view.progress }, []);
+      }
+    } else if (m.road?.result && !this.told) { this.told = true; this.post({ t: 'result', gen: this.gen, result: m.road.result }, []); }
     if (this.timed % 60 === 0) { const s = Array.from(this.times).sort((a, b) => a - b); this.post({ t: 'perf', ms: s[60], worst: s[118] }, []); }
   }
 }

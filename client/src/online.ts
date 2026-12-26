@@ -34,8 +34,11 @@ export class Online implements Transport {
   /** The server runs another build. The seat is kept, for the page that comes after this one. */
   onOld: (code: string) => void = () => {};
   /** Signed save envelope from the server, and whether a loaded save verified. */
-  onSave: (envelope: Record<string, unknown> | null, weekly?: boolean) => void = () => {};
+  onSave: (envelope: Record<string, unknown> | null, weekly?: boolean, unverified?: boolean) => void = () => {};
   onSaveStatus: (verified: boolean, kid: string | null) => void = () => {};
+  /** Slice 14 Stage 4: Host Mode relay hooks (when room server delegates simulation to host browser worker). */
+  onHostControl: (m: Extract<FromRoom, { t: 'host-start' | 'host-join' | 'host-gone' | 'host-stop' }>) => void = () => {};
+  onHostBinary: (gen: number, seat: number, payload: Uint8Array) => void = () => {};
   /** Corrections so far in this fight, for the server's totals. */
   fixes: () => number = () => 0;
   private fixed = 0;
@@ -88,8 +91,14 @@ export class Online implements Transport {
       case 'who': this.bodies = m.bodies; this.onRoom(); break;
       case 'say': this.onSay(m.seat, m.text); break;
       case 'over': this.gen = -1; this.onOver(m); break;
-      case 'save': this.onSave(m.envelope as unknown as Record<string, unknown> | null, m.weekly); break;
+      case 'save': this.onSave(m.envelope as unknown as Record<string, unknown> | null, m.weekly, m.unverified); break;
       case 'save-status': this.onSaveStatus(m.verified, m.kid); break;
+      case 'host-start':
+      case 'host-join':
+      case 'host-gone':
+      case 'host-stop':
+        this.onHostControl(m);
+        break;
       case 'no': {
         if (m.why === 'old') { this.end(true); this.onOld(this.wanted); break; }
         const had = this.lost; this.end(); if (had) this.onGone(); else this.onNo(m.why); break; }
@@ -99,10 +108,23 @@ export class Online implements Transport {
   }
   private take(d: Uint8Array): void {
     this.down += d.length;
+    if (d.length >= 4 && d[0] === 0xff) {
+      this.onHostBinary(d[1], d[2] & 15, d.subarray(3));
+      return;
+    }
     if (d[0] !== this.gen) return;
     this.box.push(d.subarray(1));
     // A tab in the background reads nothing: keep only the latest second.
     if (this.box.length > 40) this.box.shift();
+  }
+  /** Send a multiplexed snapshot frame from host worker back to room server for a guest seat. */
+  sendHostBinary(gen: number, seat: number, payload: Uint8Array): void {
+    if (this.ws?.readyState !== 1 || this.ws.bufferedAmount > 16_000) return;
+    const out = new Uint8Array(payload.byteLength + 3);
+    out[0] = 0xff; out[1] = gen & 255; out[2] = seat & 15;
+    out.set(payload, 3);
+    this.up += out.byteLength;
+    this.ws.send(out);
   }
 
   // Transport
