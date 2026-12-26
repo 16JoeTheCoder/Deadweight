@@ -65,3 +65,18 @@ Rebase under loss; 30 km with no drift; chunk sets identical on client and serve
 
 ## Finish
 Update `log.md`, `decision.md` and `SETUP.md` (agentic deployment for Cloudflare and Firebase, plus the Lighthouse room server). Push `slice-8`, open a ready pull request, do not merge or deploy. End with plain text: what is new, the controls, five things to try first, and a ready-to-paste deployment prompt.
+
+## Amendment, 26 Dec 2026: the manual truck (overrides the rest of this prompt where they differ)
+Track it in `log.md` under "Slice 8 progress". If part of the truck is already built, revise it rather than building a second one. Slice 9 (zombies) builds on all of this.
+
+**Vehicle state (add to item 5).** Gears R, N, 1 to 5, engine rpm, engine temperature, oil, clutch wear, a stalled flag and a `clingLoad` (number of zombies hanging on, set only by the server on a known tick; 0 until Slice 9). All deterministic in `shared/` and replayed in driver prediction. Automatic clutch, no clutch key: shift near the shift light. Upshifting too early lugs the engine and can stall it; downshifting too far over-revs and damages it. Hard shifts wear the clutch; a worn clutch slips (revs climb, little push). After a stall, hold W to crank, longer with a damaged engine. Drag from `clingLoad` is applied in `shared/` from that field only.
+
+**Controls.** Driver seat only: W throttle, S brake, A/D steer, Q shift down, E shift up, Space handbrake. Reverse: Q down through N to R, or hold S for 0.5 s at a standstill. These live in a separate driving key table with its own merge and conflict check; never merge them into the on-foot table (`mergeBinds` in `shared/binds.ts` has one used-key set, so existing saves would push Q and E onto Y and U). The command carries the wanted gear (absolute, 3 bits) and the handbrake in a seat byte after the command, flagged by button bit 14 (the last spare), so shifts survive loss and replay in prediction; never send shifts as an `Op`.
+
+**Damage and repair (add to item 11).** Parts: engine, radiator, oil, clutch, fuel tank, four tyres. Radiator damage overheats the engine; oil loss damages it. A rider repairs only what their seat can reach (hold X). Seat swap inside the cab when stopped: hold X for about 3 s.
+
+**Cockpit and glass (add to item 10).** First-person cockpit; the wheel turns with steering; a low-resolution rear mirror on High only. Dashboard: rev counter with shift light, gear, speed, fuel, temperature, oil, clutch lamp, and an engine diagram (radiator, oil, clutch, tyres, tank). Windows crack, hole and break, decided by the server; a broken side window leaves a real opening that Slice 9 zombies reach through.
+
+**Trucks per squad (replaces "two pickups").** 1 to 4 players: one truck. 5 or 6: two. Bots fill empty seats. If the only truck is destroyed, resume at the last checkpoint. A test option forces two trucks so truck loss can be tested in two windows. A flipped truck is righted with a winch or by the squad pushing together (hold X).
+
+**Tests.** Gear, stall and clutch behaviour deterministic on replay; shifting correct at 100 ms and 5% loss; old key saves load with on-foot keys unchanged and driving keys at their defaults.

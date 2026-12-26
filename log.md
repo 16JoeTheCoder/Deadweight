@@ -239,3 +239,8 @@ A separate reviewer went through the server. Fixed and tested: a malformed addre
 - A weak graphics card, a phone hotspot, any browser but Chromium.
 - A whole run with friends played by hand.
 
+
+## Planning, 26 Dec 2026 (night)
+- Slice 8 prompt: manual-truck amendment appended (gears, clutch, engine parts, glass, cockpit, `clingLoad`, trucks per squad). Build it as part of Slice 8.
+- New prompts: `SLICE-9-PROMPT.md` (Dead Road) and `SLICE-10-PROMPT.md` (ultimates, mechanics, overclock, Long Haul). Plan only; nothing built.
+- Zombie and abomination source art committed in `art/zombies/` (models, clips, far-crowd animation, build scripts, `DESIGN.md`). Open defects from the modelling session: never run in the game or Babylon; no performance numbers; near triangle counts above budget (Runner 45k, Landslide up to 100k); Runner trouser holes blocky close up; Landslide visually busy at rest and some skin stretches in its attack; far animation has no normals and no leap. The viewer (14 MB) is not committed.

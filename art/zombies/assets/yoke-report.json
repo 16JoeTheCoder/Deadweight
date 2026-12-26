@@ -1,0 +1,21 @@
+{
+ "near": {
+  "tris": 45228,
+  "verts": 22706
+ },
+ "mid": {
+  "tris": 13670,
+  "verts": 6888
+ },
+ "far": {
+  "tris": 3070,
+  "verts": 1528
+ },
+ "height": 2.01,
+ "radius": 0.74,
+ "bones": 48,
+ "bodies": 2,
+ "weak": [
+  "fusion knot"
+ ]
+}
