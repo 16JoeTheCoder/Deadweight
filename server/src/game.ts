@@ -9,10 +9,12 @@ import { DT } from '../../shared/tuning.ts';
 import { PACK } from '../../shared/questions.ts';
 import { existsSync, readFileSync } from 'node:fs';
 
-export interface GameData { options: MatchOptions; gen: number; seats: number[] }
+export interface GameData { options: MatchOptions; gen: number; seats: number[]; /** The stress test: keeps up the worst fight there can be. */ stress?: boolean }
+/** Ten seconds of ticks in ms, and what this room holds in memory. */
+export interface RoomLoad { ms: number; p50: number; p99: number; worst: number; heapMb: number; bufferMb: number }
 export type ToGame = { t: 'in'; seat: number; data: Uint8Array } | { t: 'join'; seat: number; fresh: boolean } | { t: 'gone'; seat: number };
 export type FromGame =
-  | { t: 'out'; seat: number; data: Uint8Array } | { t: 'ready' } | { t: 'who'; bodies: number[] } | { t: 'load'; ms: number; worst: number }
+  | { t: 'out'; seat: number; data: Uint8Array } | { t: 'ready' } | { t: 'who'; bodies: number[] } | { t: 'load' } & RoomLoad
   | { t: 'checkpoint'; cp: OpenCheckpoint }
   | { t: 'over'; result: LegResult | null; won: boolean; wave: number; progress: number };
 
@@ -21,7 +23,7 @@ for (const dir of ['dist', 'public']) { const f = new URL(`../../client/${dir}/d
 
 /** The body each seat drove last, for when its owner comes back. */
 const had = new Map<number, Client['player']>();
-const port = parentPort!, { options, gen, seats } = workerData as GameData;
+const port = parentPort!, { options, gen, seats, stress } = workerData as GameData;
 const match = new Match(options), sat = new Map<number, { client: Client; inbox: Uint8Array[] }>();
 const say = (m: FromGame, move: ArrayBuffer[] = []): void => port.postMessage(m, move);
 if (match.open?.trip) match.open.trip.onCheckpoint = (cp) => say({ t: 'checkpoint', cp });
@@ -46,22 +48,27 @@ port.on('message', (m: ToGame) => {
   else { const s = sat.get(m.seat); if (s && s.inbox.length < 30) s.inbox.push(m.data); }
 });
 for (const s of seats) join(s, s);
+const more = stress ? (await import('../test/stress/fill.ts')).fill(match) : null;
 say({ t: 'ready' });
+const LOOK = 600, took = new Float32Array(LOOK);
 
-let last = performance.now(), owed = 0, who = '', over = false, spent = 0, worst = 0, ticks = 0, end = 0;
+let last = performance.now(), owed = 0, who = '', over = false, ticks = 0, end = 0;
 setInterval(() => {
   const now = performance.now();
   owed = Math.min(owed + (now - last) / 1000, DT * 6); last = now;
   while (owed >= DT) {
     owed -= DT;
     const t0 = performance.now();
-    match.tick();
-    const ms = performance.now() - t0; spent += ms; worst = Math.max(worst, ms);
+    match.tick(); more?.();
+    took[ticks % LOOK] = performance.now() - t0;
     if (++ticks % 30 === 0) {
       const bodies = Array.from({ length: 6 }, (_, i) => sat.get(i)?.client.player.id ?? -1), key = bodies.join();
       if (key !== who) { who = key; say({ t: 'who', bodies }); }
     }
-    if (ticks % 600 === 0) { say({ t: 'load', ms: spent / 600, worst }); spent = worst = 0; }
+    if (ticks % LOOK === 0) {
+      const m = process.memoryUsage(), mean = took.reduce((a, b) => a + b, 0) / LOOK; took.sort();
+      say({ t: 'load', ms: mean, p50: took[LOOK >> 1], p99: took[Math.floor(LOOK * 0.99)], worst: took[LOOK - 1], heapMb: m.heapUsed / 1e6, bufferMb: m.arrayBuffers / 1e6 });
+    }
     const { road, skirmish, open } = match, ov = open?.trip?.view ?? open?.dead?.view ?? open?.haul?.view;
     if (!over && (ov ? ov.phase >= RoadPhase.WON : road ? road.view.phase >= RoadPhase.WON : skirmish && skirmish.phase >= Phase.WON)) { over = true; end = ticks + 150; }
     // A moment to see how it ended.

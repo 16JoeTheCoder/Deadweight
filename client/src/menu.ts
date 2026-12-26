@@ -42,7 +42,7 @@ const copy = async (s: string): Promise<boolean> => {
 /** Every part of a build, by number. */
 const partsIn = (b: Build): number[] => [PARTS.indexOf(partOf(b)), ...Object.values(b.on).flatMap(partsIn)];
 
-const NO: Record<string, string> = { code: 'No room with that code', full: 'That room is full', busy: 'The server is full', slow: 'Wait a minute', line: 'No connection', old: 'The server is being updated. Try again in a minute' };
+const NO: Record<string, string> = { code: 'No room with that code', full: 'That room is full', busy: 'The server is full', load: 'The server is busy. Try again in a minute', slow: 'Wait a minute', line: 'No connection', old: 'The server is being updated. Try again in a minute' };
 /** When this tab was last loaded again for a new build, and the code it was after. */
 const AGAIN = 'deadweight.again';
 const again = (): { at: number; code: string } => { try { const a = JSON.parse(sessionStorage.getItem(AGAIN) ?? 'null'); return { at: Number(a?.at) || 0, code: String(a?.code ?? '') }; } catch { return { at: 0, code: '' }; } };

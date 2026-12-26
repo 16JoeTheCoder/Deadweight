@@ -27,7 +27,7 @@ export type FromRoom =
   /** The server goes down for a moment, and comes back with the same rooms. */
   | { t: 'restart'; seconds: number }
   /** `old`: the page is of another build and has to be loaded again. */
-  | { t: 'no'; why: 'code' | 'full' | 'busy' | 'slow' | 'old' } | { t: 'pong'; at: number };
+  | { t: 'no'; why: 'code' | 'full' | 'busy' | 'load' | 'slow' | 'old' } | { t: 'pong'; at: number };
 
 /** Letters, digits and a few marks; one line, no longer than fits over a head. */
 export const cleanName = (s: unknown): string => (typeof s === 'string' ? s.normalize('NFC').replace(/[^\p{L}\p{N} _.'-]/gu, '').replace(/\s+/g, ' ').trim().slice(0, ROOM.name) : '') || 'Player';

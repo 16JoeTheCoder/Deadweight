@@ -8,7 +8,8 @@
     "postinstall": "npm --prefix client install && npm --prefix server install",
     "test": "node --test shared/test/*.test.ts",
     "test:server": "npm --prefix server test",
-    "serve": "npm --prefix server start"
+    "serve": "npm --prefix server start",
+    "stress": "node server/test/stress/run.ts"
   },
   "devDependencies": {
     "@gltf-transform/core": "^4.5.1",
