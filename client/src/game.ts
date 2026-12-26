@@ -1,8 +1,9 @@
 // Ties a client session to the screen: a local server in a worker, one player, and everything drawn from views.
 import type { Mesh } from '@babylonjs/core/Meshes/mesh';
-import { SquadHud, nameCrew, nameOf } from './squad';
+import { SquadHud, nameCrew, nameFriends, nameOf } from './squad';
 import { RoadHud } from './roadview';
 import { Lineup } from './lineup';
+import type { Online } from './online';
 import { icon, safe, type Icon } from './icons';
 import type { LegResult, RoadSetup } from '@shared/road-types';
 import { newRun } from '@shared/run';
@@ -43,7 +44,7 @@ import { LevelView, useDrawList, type Stage } from './stage';
 
 export interface NetOptions { rttMs: number; lossPct: number; bots: number; wave?: number; leg?: LegSpec }
 /** A leg to play and what drives onto it. */
-export interface Trip { leg: LegSpec; road: RoadSetup }
+export interface Trip { leg?: LegSpec; road?: RoadSetup; online?: Online }
 export type { DummyKind, Mode };
 interface Loose { id: number; owner: number; bit: number; mesh: Mesh; rot: Quaternion; axis: Vector3; spin: number; x: number; y: number; z: number; dock: number; bled: boolean; gun?: GunRig; /** Which way it was built. */ yaw: number }
 
@@ -81,7 +82,9 @@ export class Game {
   get held(): boolean { return this.menuUp; }
   set held(on: boolean) { this.menuUp = on; this.hold(); }
   /** The worker's world stands still whenever ours does. */
-  hold(): void { this.link.pause(this.menuUp || this.paused); }
+  hold(): void { this.link.pause(this.menuUp || this.paused || !!this.online); }
+  /** Set while playing in a room: the world is elsewhere and waits for nobody. */
+  get online(): Online | undefined { return this.trip?.online; }
   dummyKind: DummyKind = 'still';
   now = 0;
   simMs = 0;
@@ -154,7 +157,7 @@ export class Game {
       else if (a === 'head') { if (this.session.s.mask & LimbBit.HEAD) input.op(Op.THROW_HEAD); else this.say(`Hold ${keyName(settings.binds.magnet)}`); }
       else if (a === 'reset' && this.bare) input.op(Op.GIVE_UP);
       else if (a === 'reset' && this.mode === 'skirmish') { if (this.squad.phase >= Phase.WON) this.start('skirmish'); }
-      else if (a === 'reset' && this.mode !== 'road') this.link.control({ k: 'respawn' });
+      else if (a === 'reset' && this.mode !== 'road' && !this.online) this.link.control({ k: 'respawn' });
       else if (a === 'spawn' && this.mode === 'sandbox') this.addDummy();
     };
     input.onLetGo = (a) => {
@@ -195,7 +198,7 @@ export class Game {
       this.view = new LevelView(this.stage, [...level.brushes, ...propsOf(level)]);
     }
     const made = leg && legOf(leg);
-    this.stage.mood(made?.time ?? 'day', made?.weather ?? 'clear');
+    this.stage.mood(made?.time ?? 'day', made?.weather ?? 'clear', trip?.leg?.kind ?? this.net.leg?.kind); this.sound.air(made?.weather ?? 'clear');
     this.gore.wet = made?.weather === 'rain';
     this.mode = mode;
     this.trip = trip;
@@ -203,12 +206,14 @@ export class Game {
     this.input.onMove = this.input.onScroll = null;
     this.level = level;
     this.col = this.gore.col = new Collider(level.brushes);
-    const crew = trip?.road.crew ?? (leg ? newRun(leg.seed, []).crew : []);
+    const crew = trip?.road?.crew ?? (leg ? newRun(leg.seed, []).crew : []);
     // Bodies are numbered in the order they climb out; those lost for good are not there.
-    nameCrew(leg ? [...crew.filter((c, i) => !i || c.state !== 'lost').map((c) => trip?.road.nicknames[c.slot] ?? c.name)] : []);
-    this.road.reset(made ?? null, trip?.road.mode ?? 'road', this.col);
-    this.link.start({ mode, rttMs: net.rttMs, lossPct: net.lossPct, bots: net.bots, wave: net.wave, leg, road: trip?.road, seed: Math.floor(Math.random() * 1e9), rules: this.rules, tuning: { GRAPPLE: { ...GRAPPLE } } });
-    this.session = new ClientSession(level, this.col, this.link);
+    nameCrew(leg ? [...crew.filter((c, i) => !i || c.state !== 'lost').map((c) => trip?.road?.nicknames[c.slot] ?? c.name)] : []);
+    this.road.reset(made ?? null, trip?.road?.mode ?? 'road', this.col);
+    nameFriends(new Map());
+    if (!trip?.online) this.link.start({ mode, rttMs: net.rttMs, lossPct: net.lossPct, bots: net.bots, wave: net.wave, leg, road: trip?.road, seed: Math.floor(Math.random() * 1e9), rules: this.rules, tuning: { GRAPPLE: { ...GRAPPLE } } });
+    this.session = new ClientSession(level, this.col, trip?.online ?? this.link);
+    this.hold();
     this.session.onEvent = (e) => this.event(e);
     this.me = new Soldier(this.models, 0, 0, true);
     this.bodyId = -1;
@@ -254,11 +259,11 @@ export class Game {
 
   frame(dt: number): void {
     const t0 = performance.now();
-    if (!this.paused && !this.held) {
+    if (!this.paused && (!this.held || this.online)) {
       this.acc = Math.min(this.acc + dt, 0.1);
       while (this.acc >= DT) { this.tick(); this.acc -= DT; }
     } else if (!this.session.ready || this.link.pending) this.session.poll();
-    this.draw(dt, this.paused || this.held ? 1 : this.acc / DT);
+    this.draw(dt, this.paused || (this.held && !this.online) ? 1 : this.acc / DT);
     this.stage.scene.render();
     this.frameMs = lerp(this.frameMs, performance.now() - t0, 0.05);
   }
@@ -763,7 +768,7 @@ export class Game {
     if (!v.alive) return '';
     if (this.bare) return s.on >= 256 ? 'Looking through a camera' : v.move === Move.CARRIED ? 'In the bag' : `Only your head is left. A friend can carry it to the locker\n${this.squad.on ? `${keyName(settings.binds.command)}: take over another machine, ` : ''}${keyName(settings.binds.reset)}: give up`;
     if (s.power < 40) lines.push(`Battery ${Math.ceil(s.power)}%`);
-    if (s.load > 50) lines.push('Carrying a body: slow, no grapple'); else if (s.load % 4) lines.push('Carrying heads');
+    if (s.load > 50) lines.push('Carrying a body: slow, no grapple'); else for (const r of this.session.remotes.values()) if (r.view.move === Move.CARRIED && (r.view.on & 63) - 1 === this.session.id) { lines.push('Carrying heads'); break; }
     if (isDown(s)) lines.push(s.fluid <= 0 ? 'Out of fluid: shut down' : 'Out of power: shut down');
     else if (s.fluid < 0.995) lines.push(`Fluid ${Math.ceil(s.fluid * 100)}%`);
     if (s.recalling && this.drowned) lines.push('Your magnet is jammed. Find the man with the antennas');
@@ -831,7 +836,7 @@ export class Game {
       parts: v.parts, body: this.condition(v), worn: v.alive ? Math.min(1, Math.max(faint(s), s.torsoHurt * 0.7, partState(v.parts, 0) / 3)) : 0, charge: s.charge, mask: v.mask, ammo: ammoOf(s), gun: w, scope: first && w.zoom < 0.6 && v.ads > 0.86, dot: first && w.zoom >= 0.6 && v.ads > 0.8 && this.arms.gun.glass.some((m) => m.isEnabled()), busy: v.act ? (v.act >= Act.CLEAR ? 'Clearing jam' : 'Reloading') : v.jam ? 'Jammed' : s.hot & (1 << v.weapon) ? 'Overheated' : v.heat > 0.7 ? 'Barrel hot' : '', gap: clamp(spread * px * 0.75, 3, 80),
       aiming: (v.ads > 0.6 && !this.third) || !v.alive, message: this.messageT > 0 ? this.message : '',
       note: c.waiting ? 'Guns at the locker' : '', ask: v.alive ? this.offer() : '',
-      info: this.hud.showInfo ? `${Math.round(e.getFps())} fps  cpu ${this.frameMs.toFixed(1)} ms  gpu ${this.stage.gpuMs().toFixed(1)} ms  sim ${this.link.tickMs.toFixed(2)} ms (${this.link.tickWorst.toFixed(1)})  draws ${this.draws()}\n${MOVE_NAMES[v.move]}  ${Math.hypot(v.vx, v.vz).toFixed(1)} m/s\ncorrections ${c.corrections}` : '',
+      info: this.hud.showInfo ? `${Math.round(e.getFps())} fps  cpu ${this.frameMs.toFixed(1)} ms  gpu ${this.stage.gpuMs().toFixed(1)} ms  sim ${this.link.tickMs.toFixed(2)} ms (${this.link.tickWorst.toFixed(1)})${this.online ? `  ping ${this.online.ping} ms` : ''}  draws ${this.draws()}\n${MOVE_NAMES[v.move]}  ${Math.hypot(v.vx, v.vz).toFixed(1)} m/s\ncorrections ${c.corrections}` : '',
     });
   }
   private *views(): Iterable<View> { for (const r of this.session.remotes.values()) if (r.view.present) yield r.view; }

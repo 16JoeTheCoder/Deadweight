@@ -1,0 +1,109 @@
+// The whole server: hands out the game page, keeps the rooms, runs their fights. No accounts, nothing written to disk, no tracking.
+// Settings by environment: PORT (2567), ROOMS (4), SITE (the built client), PROXY=1 behind Caddy or nginx, HOST (127.0.0.1 behind one), ORIGIN (allow one site only).
+import { createReadStream, existsSync, statSync } from 'node:fs';
+import { createServer, type IncomingMessage } from 'node:http';
+import { extname, join, normalize, resolve, sep } from 'node:path';
+import { pipeline } from 'node:stream';
+import { fileURLToPath } from 'node:url';
+import { Worker } from 'node:worker_threads';
+import { createGzip } from 'node:zlib';
+import { WebSocketServer, type WebSocket } from 'ws';
+import { cleanCode, type FromRoom, type ToRoom } from '../../shared/lobby.ts';
+import type { FromGame, GameData, ToGame } from './game.ts';
+import { Rooms, type Line, type Room, type StartFight } from './room.ts';
+
+const env = process.env, PORT = Number(env.PORT ?? 2567), SITE = resolve(env.SITE ?? fileURLToPath(new URL('../../client/dist', import.meta.url)));
+/** Per address: lines open, and wrong codes in a minute. Per line: words and packets in a second. */
+const LINES = 12, WRONG = 12, WORDS = 25, PACKETS = 150;
+/** Bytes waiting in a slow line before pictures of the world are skipped rather than queued. */
+const BEHIND = 24_000;
+
+const load = { ms: 0, worst: 0 };
+const begin: StartFight = (options, gen, seats, on) => {
+  const w = new Worker(new URL('./game.ts', import.meta.url), { workerData: { options, gen, seats } satisfies GameData, resourceLimits: { maxOldGenerationSizeMb: 320 } });
+  let done = false;
+  const say = (m: ToGame): void => { if (!done) w.postMessage(m); }, broke = (e?: unknown): void => { if (done) return; done = true; console.error('a game broke', e ?? ''); on.crash(); };
+  w.on('message', (m: FromGame) => {
+    if (done) return;
+    if (m.t === 'out') on.out(m.seat, m.data); else if (m.t === 'who') on.who(m.bodies); else if (m.t === 'over') on.over(m.result, m.won, m.wave, m.progress);
+    else if (m.t === 'load') { load.ms = m.ms; load.worst = m.worst; }
+  });
+  w.on('error', broke); w.on('exit', () => broke());
+  return { join: (seat, fresh) => say({ t: 'join', seat, fresh }), gone: (seat) => say({ t: 'gone', seat }), input: (seat, data) => say({ t: 'in', seat, data }), stop: () => { done = true; void w.terminate(); } };
+};
+const rooms = new Rooms(begin, Number(env.ROOMS ?? 4));
+
+// ---------------------------------------------------------------- the page
+
+const TYPES: Record<string, string> = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.svg': 'image/svg+xml', '.png': 'image/png', '.jpg': 'image/jpeg', '.webp': 'image/webp', '.ogg': 'audio/ogg', '.mp3': 'audio/mpeg', '.wav': 'audio/wav', '.bin': 'application/octet-stream', '.glb': 'model/gltf-binary', '.woff2': 'font/woff2' };
+const PACK = new Set(['.html', '.js', '.css', '.json', '.svg', '.bin', '.glb']);
+const http = createServer((q, a) => {
+  let path = '/';
+  try { path = decodeURIComponent(new URL(q.url ?? '/', 'http://x').pathname); } catch { a.writeHead(400).end(); return; }
+  if (path === '/health') { a.writeHead(200, { 'content-type': 'application/json', 'access-control-allow-origin': '*' }).end(JSON.stringify({ rooms: rooms.list.size, people: [...rooms.list.values()].reduce((n, r) => n + r.people, 0), tickMs: +load.ms.toFixed(2), worstMs: +load.worst.toFixed(1), memoryMb: Math.round(process.memoryUsage().rss / 1e6) })); return; }
+  if (q.method !== 'GET' && q.method !== 'HEAD') { a.writeHead(405).end(); return; }
+  const file = normalize(join(SITE, path.endsWith('/') ? `${path}index.html` : path));
+  if (path.includes('\0') || !file.startsWith(SITE + sep) || !existsSync(file) || !statSync(file).isFile()) { a.writeHead(404, { 'content-type': 'text/plain' }).end('Not here'); return; }
+  const ext = extname(file), zip = PACK.has(ext) && /\bgzip\b/.test(String(q.headers['accept-encoding'] ?? ''));
+  a.writeHead(200, { 'content-type': TYPES[ext] ?? 'application/octet-stream', 'x-content-type-options': 'nosniff', 'referrer-policy': 'no-referrer', 'cache-control': path.startsWith('/assets/') && /-[\w-]{8}\.\w+$/.test(path) ? 'public, max-age=31536000, immutable' : 'public, max-age=300', ...(zip ? { 'content-encoding': 'gzip', vary: 'accept-encoding' } : { 'content-length': statSync(file).size }) });
+  if (q.method === 'HEAD') { a.end(); return; }
+  // A broken download closes the file with it.
+  const s = createReadStream(file), end = (): void => {};
+  if (zip) pipeline(s, createGzip({ level: 5 }), a, end); else pipeline(s, a, end);
+});
+
+// ---------------------------------------------------------------- the lines
+
+const wss = new WebSocketServer({ noServer: true, maxPayload: 24_000, perMessageDeflate: false });
+const open = new Map<string, number>(), wrong = new Map<string, number>();
+const addressOf = (q: IncomingMessage): string => (env.PROXY ? String(q.headers['x-forwarded-for'] ?? '').split(',').pop()!.trim() : '') || (q.socket.remoteAddress ?? '?');
+http.on('upgrade', (q, socket, head) => {
+  socket.on('error', () => socket.destroy());
+  const from = addressOf(q);
+  // Anything may arrive here, so nothing about the address is trusted to be one.
+  if ((q.url ?? '').split('?')[0] !== '/ws' || (open.get(from) ?? 0) >= LINES || (env.ORIGIN && q.headers.origin !== env.ORIGIN)) { socket.destroy(); return; }
+  wss.handleUpgrade(q, socket, head, (ws) => greet(ws, from));
+});
+
+function greet(ws: WebSocket, from: string): void {
+  open.set(from, (open.get(from) ?? 0) + 1);
+  let room: Room | null = null, seat = -1, words = 0, packets = 0, alive = true;
+  const say = (m: FromRoom): void => { if (ws.readyState === ws.OPEN) ws.send(JSON.stringify(m)); };
+  const line: Line = {
+    say,
+    // A late picture of the world is worth nothing: skip it and send the next.
+    game: (d) => { if (ws.readyState === ws.OPEN && ws.bufferedAmount < BEHIND) ws.send(d); },
+    drop: () => { room = null; ws.close(4000, 'replaced'); },
+  };
+  const tick = setInterval(() => { words = packets = 0; }, 1000), pulse = setInterval(() => { if (!alive) { ws.terminate(); return; } alive = false; ws.ping(); }, 10_000);
+  const part = (kept: boolean): void => { room?.leave(seat, line, kept); room = null; seat = -1; };
+  ws.on('pong', () => { alive = true; });
+  ws.on('error', () => ws.terminate());
+  ws.on('close', () => { clearInterval(tick); clearInterval(pulse); part(true); const n = (open.get(from) ?? 1) - 1; if (n > 0) open.set(from, n); else open.delete(from); });
+  ws.on('message', (raw, binary) => { try { heard(raw, binary); } catch (e) { console.error('a message was dropped', e); } });
+  const heard = (raw: unknown, binary: boolean): void => {
+    const data = raw as Buffer;
+    if (binary) { if (room && ++packets <= PACKETS && data.length <= 1400) room.input(seat, new Uint8Array(data)); return; }
+    if (++words > WORDS) { if (words > WORDS * 8) ws.terminate(); return; }
+    let m: ToRoom;
+    try { m = JSON.parse(data.toString()) as ToRoom; } catch { return; }
+    if (typeof m !== 'object' || m === null) return;
+    if (m.t === 'ping') { say({ t: 'pong', at: Number(m.at) || 0 }); return; }
+    if (m.t === 'leave') { part(false); return; }
+    if (m.t === 'make' || m.t === 'join') {
+      part(false);
+      if (m.t === 'join' && (wrong.get(from) ?? 0) >= WRONG) { say({ t: 'no', why: 'slow' }); return; }
+      const r = m.t === 'make' ? rooms.make(from) : rooms.list.get(cleanCode(m.code)) ?? null;
+      if (!r) { if (m.t === 'join') wrong.set(from, (wrong.get(from) ?? 0) + 1); say({ t: 'no', why: m.t === 'make' ? 'busy' : 'code' }); return; }
+      const i = r.enter(line, m.name, m.t === 'join' && typeof m.key === 'string' ? m.key : '');
+      if (i < 0) { say({ t: 'no', why: 'full' }); return; }
+      room = r; seat = i;
+      return;
+    }
+    room?.hear(seat, m);
+  };
+}
+setInterval(() => wrong.clear(), 60_000).unref();
+setInterval(() => rooms.sweep(), 15_000).unref();
+http.listen({ port: PORT, host: env.HOST }, () => console.log(`Deadweight on port ${PORT}, ${rooms.most} rooms at most`));
+for (const s of ['SIGINT', 'SIGTERM'] as const) process.on(s, () => { for (const r of rooms.list.values()) r.close(); process.exit(0); });

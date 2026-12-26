@@ -12,7 +12,7 @@ import { COMPOUND } from './compound.ts';
 import { Mind } from './ai.ts';
 import { YARD } from './yard.ts';
 import { makeLeg, type Leg, type LegKind } from './gen/leg.ts';
-import { Loopback, ServerHost } from './net.ts';
+import { Loopback, ServerHost, type Client, type Transport } from './net.ts';
 import type { Rules } from './player.ts';
 import { DT, TICK_HZ, TUNING } from './tuning.ts';
 import { Brains, World, type Player } from './world.ts';
@@ -48,6 +48,8 @@ export interface MatchOptions {
   leg?: LegSpec;
   /** What drives onto that leg; a fresh crew when left out. */
   road?: RoadSetup;
+  /** Played on a server: nobody sits at the controls until `attach`. */
+  online?: boolean;
   rules: Partial<Rules>;
   /** Numbers of `TUNING` that differ from the shipped ones. */
   tuning: Record<string, Record<string, number>>;
@@ -66,6 +68,13 @@ const round = (n: number) => +n.toFixed(3);
 /** Load-test bodies never run dry or die. */
 const endless = (p: Player, w: World): void => { p.s.ammo0 = 30; w.restore(p); Brains.busy(p, w); };
 
+/** How good a body is to step into: standing first, then limbs, then how whole and how charged. */
+const fitness = (p: Player): number => {
+  let limbs = 0, whole = 0;
+  for (let i = 0; i < p.integrity.length; i++) if (p.s.mask & (1 << i)) { limbs++; whole += p.integrity[i]; }
+  return (standing(p) ? 1e6 : 0) + limbs * 1e4 + whole + p.s.power;
+};
+
 export class Match {
   readonly world: World;
   readonly host: ServerHost;
@@ -82,18 +91,57 @@ export class Match {
     const level = levelOf(o.mode, o.leg), w = this.world = new World(level);
     Object.assign(w.rules, o.rules);
     const leg = o.leg && legOf(o.leg);
-    Mind.sight = leg ? SIGHT[leg.time] * SIGHT[leg.weather] : 1;
+    this.sight = Mind.sight = leg ? SIGHT[leg.time] * SIGHT[leg.weather] : 1;
     this.host = new ServerHost(w);
     this.link = new Loopback(o.rttMs / 2000, o.lossPct / 100);
-    this.host.join(this.link.server, 0, level.spawn);
+    const me = o.online ? w.add(0, level.spawn) : this.host.join(this.link.server, 0, level.spawn);
     if (o.bots) for (let i = 0; i < o.bots; i++) w.add(i % 2 ? 1 : 2, { x: -8 + (i % 8) * 2.6, y: 0, z: -7 + (i % 3) * 3 + (i >> 3) * 5, yaw: 0 }, endless);
-    else if (o.mode === 'skirmish') { this.skirmish = new Skirmish(w, this.host.clients[0].player, o.seed ?? 1); this.skirmish.wave = Math.max(0, Math.min(4, (o.wave ?? 1) - 1)); w.onOp = this.orders(w.onOp!); }
+    else if (o.mode === 'skirmish') { this.skirmish = new Skirmish(w, me, o.seed ?? 1); this.skirmish.wave = Math.max(0, Math.min(4, (o.wave ?? 1) - 1)); w.onOp = this.orders(w.onOp!); }
     else if (o.mode === 'road' && leg) {
       const setup = o.road ?? { mode: 'road', heat: 0, crew: newRun(o.leg!.seed, []).crew, contract: null, nicknames: {} };
-      this.road = new Road(w, this.host.clients[0].player, leg, setup, (o.seed ?? o.leg!.seed) + o.leg!.node * 7919);
+      this.road = new Road(w, me, leg, setup, (o.seed ?? o.leg!.seed) + o.leg!.node * 7919);
       this.host.road = this.road.view;
       w.onOp = this.orders((p, op, arg) => { if (op >= Op.ORDER_MOVE && op <= Op.ORDER_RECOVER) command(w, this.road!.squads.slice(0, 1), p, op, arg); });
     } else if (o.mode !== 'sandbox') level.dummies.forEach((d, i) => w.add(1, d, Brains.dummy(i === 2), true));
+    if (o.online) this.seats();
+  }
+
+  /** How far anybody sees here; several matches may share one program. */
+  private readonly sight: number;
+  private get sides() { return this.skirmish ?? this.road; }
+  private seats(): void {
+    // Until somebody sits down, a machine drives itself.
+    const sk = this.sides, me = this.world.players[0];
+    if (sk) sk.squads[0].add(me, sk.nav, 1.35).leash = 9;
+  }
+  /** Sit somebody down: in the body they had, or the machine of that crew slot, if nobody else has it; otherwise in the best machine there is, a head at worst, or a new one. */
+  attach(link: Transport, slot = -1, own: Player | null = null): Client {
+    const sk = this.sides!, q = sk.squads[0], { road } = this;
+    const m = (own ? q.minds.find((n) => n.p === own && own.s.alive) : undefined) ?? (road && slot >= 0 ? q.minds.find((n) => n.p.s.alive && road.slotOf(n.p) === slot) : undefined)
+      ?? q.minds.filter((n) => n.p.s.alive).sort((a, b) => fitness(b.p) - fitness(a.p))[0];
+    let p = m?.p ?? own ?? undefined;
+    if (p) q.drop(p.id); // With nobody left to take over, they watch from where they fell.
+    else {
+      const by = this.host.clients.find((c) => c.player.s.alive)?.player.s ?? this.world.level.spawn;
+      p = this.world.add(0, { x: by.x, y: by.y + 0.1, z: by.z, yaw: by.yaw });
+      this.road?.crew.push(p);
+    }
+    const c = this.host.attach(link, p);
+    this.follow();
+    return c;
+  }
+  /** They left: the machine carries on by itself. */
+  detach(c: Client): void {
+    const sk = this.sides!;
+    this.host.detach(c);
+    if (this.world.byId(c.player.id)) sk.squads[0].add(c.player, sk.nav, 1.35).leash = 9;
+    this.follow();
+  }
+  /** Machines keep to a person, if there is one. */
+  private follow(): void {
+    const sk = this.sides!, who = this.host.clients.find((c) => c.player.s.alive)?.player;
+    if (!who) return;
+    for (const q of this.skirmish ? sk.squads.slice(0, 2) : [sk.squads[0]]) if (q.followed?.brain) q.followed = who;
   }
 
   /** Orders go to the squads; taking over another body goes through the host. */
@@ -114,6 +162,7 @@ export class Match {
   }
 
   tick(): void {
+    Mind.sight = this.sight;
     this.skirmish?.tick();
     this.road?.tick();
     this.host.tick(this.now);

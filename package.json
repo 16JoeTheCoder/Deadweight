@@ -4,9 +4,11 @@
   "scripts": {
     "dev": "npm --prefix client run dev",
     "build": "npm --prefix client run build",
-    "typecheck": "client/node_modules/.bin/tsc -p shared/tsconfig.json && client/node_modules/.bin/tsc -p client/tsconfig.json",
-    "postinstall": "npm --prefix client install",
-    "test": "node --test shared/test/*.test.ts"
+    "typecheck": "client/node_modules/.bin/tsc -p shared/tsconfig.json && client/node_modules/.bin/tsc -p client/tsconfig.json && client/node_modules/.bin/tsc -p server/tsconfig.json",
+    "postinstall": "npm --prefix client install && npm --prefix server install",
+    "test": "node --test shared/test/*.test.ts",
+    "test:server": "npm --prefix server test",
+    "serve": "npm --prefix server start"
   },
   "devDependencies": {
     "@gltf-transform/core": "^4.5.1",

@@ -17,7 +17,10 @@ const MACHINES = ['Rook', 'Tin', 'Mortar', 'Hinge', 'Spare', 'Bolt', 'Shim', 'Wa
 /** On the road the crew have names of their own, some of them earned. */
 let crew: string[] = [];
 export const nameCrew = (names: string[]): void => { crew = names; };
-export const nameOf = (id: number, team: number): string => (machine(team) ? crew[id] ?? MACHINES[id % MACHINES.length] : PEOPLE[id % PEOPLE.length]);
+/** People at the controls of a machine, by body. */
+let friends = new Map<number, string>();
+export const nameFriends = (m: Map<number, string>): void => { friends = m; };
+export const nameOf = (id: number, team: number): string => friends.get(id) ?? (machine(team) ? crew[id] ?? MACHINES[id % MACHINES.length] : PEOPLE[id % PEOPLE.length]);
 const SHOUTS: Record<number, string> = {
   [Bark.CONTACT]: 'Contact!', [Bark.LOST]: 'Lost them', [Bark.RELOAD]: 'Reloading!', [Bark.HURT]: 'I am hit!', [Bark.MAN_DOWN]: 'Man down!', [Bark.COVER_ME]: 'Moving, cover me!', [Bark.FLANKING]: 'Going around the side!',
   [Bark.PINNING]: 'Keeping their heads down!', [Bark.FALLING_BACK]: 'Fall back!', [Bark.HOLDING]: 'Holding here', [Bark.PUSHING]: 'Push up!', [Bark.BAITING]: 'Let them come', [Bark.NOISE]: 'I heard something', [Bark.LEADER_DOWN]: 'The boss is down!',
@@ -129,18 +132,18 @@ export class SquadHud {
       if (!row) { this.rows.set(v.id, row = el(human ? 'man' : 'bot')); row.innerHTML = `${human ? icon('people', 'figure') : figure()}<b></b>`; this.list.append(row); }
       if (!tag) { this.tags.set(v.id, tag = el(`tag ${human ? 'man' : 'bot'}`)); this.root.append(tag); }
       // How they are, on a little figure of each: no words needed.
-      const name = nameOf(v.id, v.team), looks = `${v.mask}/${v.parts}/${v.alive}/${v.weak}/${v.disguise}`;
+      const name = nameOf(v.id, v.team), looks = `${v.mask}/${v.parts}/${v.alive}/${v.weak}/${v.disguise}/${friends.has(v.id)}`;
       if (this.cache.get(`r${v.id}`) !== looks) {
         this.cache.set(`r${v.id}`, looks);
         row.querySelectorAll<SVGElement>('[data-part]').forEach((q) => { const p = q.dataset.part as keyof typeof LimbBit, i = LIMB_NAMES.indexOf(p); q.classList.toggle('off', !(v.mask & LimbBit[p])); if (i < 6) q.dataset.hurt = String((v.parts >> (i * 2)) & 3); });
-        row.classList.toggle('dead', !v.alive); row.classList.toggle('weak', !!v.weak); row.classList.toggle('dressed', !!v.disguise);
+        row.classList.toggle('dead', !v.alive); row.classList.toggle('friend', friends.has(v.id)); tag.classList.toggle('friend', friends.has(v.id)); row.classList.toggle('weak', !!v.weak); row.classList.toggle('dressed', !!v.disguise);
         row.classList.toggle('hurt', human && Math.max((v.parts >> 2) & 3, v.parts & 3) > 1);
       }
       this.set(row.lastElementChild as HTMLElement, `n${v.id}`, name);
       if (v.alive && machine(v.team)) others++;
       const p = v.alive ? at({ x: v.x, y: v.y + v.height + 0.25, z: v.z }) : null, d = far(v);
       tag.hidden = !p;
-      if (p) { this.set(tag, `t${v.id}`, d < 25 ? name : ''); tag.style.transform = `translate(${p.x.toFixed(0)}px,${p.y.toFixed(0)}px)`; }
+      if (p) { this.set(tag, `t${v.id}`, d < 25 || friends.has(v.id) ? name : ''); tag.style.transform = `translate(${p.x.toFixed(0)}px,${p.y.toFixed(0)}px)`; }
     }
     const g = this.mark.t > 0 ? at(this.mark) : null;
     this.goal.hidden = !g;

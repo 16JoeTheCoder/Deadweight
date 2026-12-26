@@ -124,7 +124,7 @@ function readEvent(b: Buf, e: GameEvent, tick: number): void {
 
 // ---------------------------------------------------------------- server
 
-interface Client {
+export interface Client {
   player: Player;
   link: Transport;
   queue: Cmd[];
@@ -169,14 +169,30 @@ export class ServerHost {
   road: RoadView | null = null;
   readonly world: World;
   readonly clients: Client[] = [];
+  /** Packets nobody could read. */
+  bad = 0;
   private readonly out = new Buf();
   private readonly in = new Buf();
   constructor(world: World) { this.world = world; }
 
   join(link: Transport, team: number, spawn: Player['spawn']): Player {
     const player = this.world.add(team, spawn);
-    this.clients.push({ player, link, queue: [], lastSeq: 0, budget: 0, ackEvent: this.world.eventCount, sentEvent: this.world.eventCount, lastCount: this.world.eventCount, dueEvent: 0, dueTick: 0, ackTick: 0, asked: 0, op: 0, epoch: 1, ackBits: 0, gunSent: new Int32Array(64).fill(-1), gunOk: new Int32Array(64).fill(-1), partSent: new Int32Array(PARTS).fill(-1), partOk: new Int32Array(PARTS).fill(-1), turn: 0 });
+    this.attach(link, player);
     return player;
+  }
+
+  /** Somebody new at the controls of a body that is already here. */
+  attach(link: Transport, player: Player): Client {
+    player.brain = null;
+    player.cmd.buttons = player.cmd.mx = player.cmd.mz = player.cmd.op = 0;
+    const c: Client = { player, link, queue: [], lastSeq: 0, budget: 0, ackEvent: this.world.eventCount, sentEvent: this.world.eventCount, lastCount: this.world.eventCount, dueEvent: 0, dueTick: 0, ackTick: 0, asked: 0, op: 0, epoch: 1, ackBits: 0, gunSent: new Int32Array(64).fill(-1), gunOk: new Int32Array(64).fill(-1), partSent: new Int32Array(PARTS).fill(-1), partOk: new Int32Array(PARTS).fill(-1), turn: 0 };
+    this.clients.push(c);
+    return c;
+  }
+  detach(c: Client): void {
+    const i = this.clients.indexOf(c);
+    if (i >= 0) this.clients.splice(i, 1);
+    while (c.queue.length) spareCmds.push(c.queue.pop()!);
   }
 
   /** Give a client another body to drive. Their old one gets the brain the new one had. */
@@ -193,7 +209,10 @@ export class ServerHost {
 
   tick(now: number): void {
     for (const c of this.clients) {
-      for (let d = c.link.receive(now); d; d = c.link.receive(now)) this.read(c, d);
+      for (let d = c.link.receive(now); d; d = c.link.receive(now)) {
+        // A torn or made-up packet reads past its end: that one is dropped, the game goes on.
+        try { this.read(c, d); } catch { this.bad++; }
+      }
       c.budget = Math.min(NET.maxQueuedCmds, c.budget + 1);
       // Normally one command per tick; a late burst is worked off quickly, within the budget.
       let n = c.queue.length > 3 ? 2 : 1;
@@ -217,6 +236,8 @@ export class ServerHost {
     const n = b.ru8(), first = b.ru32();
     const newest = c.queue.length ? c.queue[c.queue.length - 1].seq : c.lastSeq;
     for (let i = 0; i < n; i++) {
+      // Shorter than it says: what follows would be left over from an earlier packet.
+      if (b.at + 9 > b.end) { this.bad++; return; }
       const cmd = spareCmds.pop() ?? newCmd();
       cmd.seq = first + i;
       cmd.mx = (b.ru8() - 127) / 127;
@@ -238,6 +259,7 @@ export class ServerHost {
       } else spareCmds.push(cmd);
     }
     // A request for other guns, repeated until answered. Anything that breaks the bench's rules is ignored.
+    if (b.at >= b.end) return;
     const ask = b.ru8();
     if (!ask || ask === c.asked) return;
     c.asked = ask;

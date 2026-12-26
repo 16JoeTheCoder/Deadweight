@@ -19,6 +19,14 @@ export class Truck {
   private r!: RunState;
   private node = -1; private held: Held | null = null; private news = ''; private listening = false;
   onDrive: (node: number) => void = () => {};
+  /** Does one thing to the crew; with friends it asks the server instead. True if it worked, or was asked. */
+  act: (op: R.TruckOp, ...args: R.TruckArg[]) => boolean = (op, ...args) => { const ok = R.work(this.r, op, args); if (ok) keep(); return ok; };
+  /** Answers a radio call; what came of it, or '' when the server will tell. */
+  reply: (node: number, choice: number) => string | null = (node, choice) => { const said = R.answer(this.r, node, choice); if (said) keep(); return said; };
+  /** Whose hands are on the wheel: the others look on. */
+  drives = true;
+  /** People by the machine they drive. */
+  names: string[] = [];
   onGuns: () => void = () => {};
   onLeave: () => void = () => {};
   sound: (name: string) => void = () => {};
@@ -34,6 +42,8 @@ export class Truck {
   }
   get open(): boolean { return !this.root.hidden; }
   show(r: RunState, news = ''): void { this.r = r; this.node = -1; this.held = null; this.listening = false; this.news = news; this.root.hidden = false; this.draw(); }
+  /** Somebody else changed something. */
+  refresh(r: RunState, news: string): void { if (r.node !== this.r.node) this.node = -1; if (news !== this.news) this.listening = false; this.r = r; this.news = news; this.draw(); }
   hide(): void { this.root.hidden = true; }
 
   private read(t: Element): Held | null {
@@ -42,11 +52,11 @@ export class Truck {
     const [k, a, b] = e.dataset.take!.split(':');
     return k === 'limb' ? { k, slot: Number(a), limb: Number(b) } : k === 'up' ? { k, bit: Number(a) } : { k: 'frame', kind: a as ChassisKind };
   }
-  private done(ok: boolean, name = 'reload_in'): void { this.held = null; this.sound(ok ? name : 'dry_fire'); if (ok) keep(); this.draw(); }
+  private done(ok: boolean, name = 'reload_in'): void { this.held = null; this.sound(ok ? name : 'dry_fire'); this.draw(); }
   private place(slot: number): void {
     const h = this.held;
     if (!h) return;
-    this.done(h.k === 'limb' ? R.moveLimb(this.r, h.slot, slot, h.limb) : h.k === 'up' ? R.fit(this.r, slot, h.bit) : R.rebuild(this.r, slot, h.kind));
+    this.done(h.k === 'limb' ? this.act('moveLimb', h.slot, slot, h.limb) : h.k === 'up' ? this.act('fit', slot, h.bit) : this.act('rebuild', slot, h.kind));
   }
   private click(t: Element): void {
     const b = t.closest<HTMLElement>('[data-do]');
@@ -55,12 +65,12 @@ export class Truck {
       switch (what) {
         case 'node': this.node = n; this.listening = false; this.sound('switch'); this.draw(); return;
         case 'drive': if (this.r.route[this.node].kind === 'radio') { this.listening = true; this.sound('switch'); this.draw(); } else this.onDrive(this.node); return;
-        case 'answer': { const said = R.answer(this.r, this.node, n); if (said) { this.news = said; this.node = -1; this.listening = false; } this.done(!!said, 'switch'); return; }
-        case 'repair': this.done(R.repair(this.r, n)); return;
-        case 'charge': this.done(R.charge(this.r, n), 'bolt'); return;
-        case 'limb': this.done(R.buyLimb(this.r, n, Number(c))); return;
-        case 'frame': this.done(R.buyChassis(this.r)); return;
-        case 'contract': R.takeContract(this.r, this.r.contract === a ? null : a); this.done(true, 'switch'); return;
+        case 'answer': { const said = this.reply(this.node, n); if (said !== null) { if (said) this.news = said; this.node = -1; this.listening = false; } this.done(said !== null, 'switch'); return; }
+        case 'repair': this.done(this.act('repair', n)); return;
+        case 'charge': this.done(this.act('charge', n), 'bolt'); return;
+        case 'limb': this.done(this.act('buyLimb', n, Number(c))); return;
+        case 'frame': this.done(this.act('buyChassis')); return;
+        case 'contract': this.done(this.act('takeContract', this.r.contract === a ? null : a), 'switch'); return;
         case 'guns': this.onGuns(); return;
         case 'leave': this.onLeave(); return;
       }
@@ -114,16 +124,16 @@ export class Truck {
     if (!n) return `<aside><p class="news">${safe(this.news || (r.node < 0 ? 'Pick a road.' : 'Where next?'))}</p></aside>`;
     if (this.listening) {
       const e = R.radioFor(r, n.id);
-      return `<aside><h2>${icon('radio')}${safe(e.title)}</h2><p>${safe(e.text)}</p>${e.choices.map((c, i) => `<button data-do="answer:${i}" class="wide" ${(c.cost ?? 0) > r.scrap ? 'disabled' : ''}>${safe(c.text)}${c.cost ? `<small>${icon('scrap')}${c.cost}</small>` : ''}</button>`).join('')}</aside>`;
+      return `<aside><h2>${icon('radio')}${safe(e.title)}</h2><p>${safe(e.text)}</p>${e.choices.map((c, i) => `<button data-do="answer:${i}" class="wide" ${(c.cost ?? 0) > r.scrap || !this.drives ? 'disabled' : ''}>${safe(c.text)}${c.cost ? `<small>${icon('scrap')}${c.cost}</small>` : ''}</button>`).join('')}</aside>`;
     }
     const fight = n.kind !== 'radio', dry = r.fuel < 1;
     const deals = fight ? `<div class="deals">${Object.entries(R.CONTRACTS).map(([k, c]) => `<button data-do="contract:${k}" class="${r.contract === k ? 'on' : ''}" title="${safe(c.text)}" aria-pressed="${r.contract === k}">${icon(k === 'loud' ? 'siren' : 'chief')}<span>${safe(c.name)}</span><small>${icon('heat')}+${c.heat} ${icon('scrap')}×${c.pay}</small></button>`).join('')}</div>` : '';
-    return `<aside><h2>${icon(PLACE[n.kind][0])}${safe(n.name)}</h2>${deals}<button data-do="drive" class="go">${icon(fight ? 'play' : 'radio')}${fight ? (dry ? 'Walk' : 'Drive') : 'Answer'}<small class="${dry ? 'bad' : ''}">${dry ? `${icon('heat')}+${R.ON_FOOT}` : `${icon('fuel')}−1`}</small></button></aside>`;
+    return `<aside><h2>${icon(PLACE[n.kind][0])}${safe(n.name)}</h2>${deals}<button data-do="drive" class="go" ${this.drives ? '' : 'disabled'}>${icon(fight ? 'play' : 'radio')}${fight ? (dry ? 'Walk' : 'Drive') : 'Answer'}<small class="${dry ? 'bad' : ''}">${dry ? `${icon('heat')}+${R.ON_FOOT}` : `${icon('fuel')}−1`}</small></button></aside>`;
   }
 
   private bot(c: CrewBody): string {
     const { r } = this, nick = r.nicknames[c.slot], cost = R.repairCost(c), here = `data-bot="${c.slot}"`;
-    const name = `<b>${safe((!c.slot && settings.name) || c.name)}</b>${nick ? `<small class="nick">${safe(nick)}</small>` : ''}`;
+    const name = `<b>${safe(this.names[c.slot] || (!this.names.length && !c.slot && settings.name) || c.name)}</b>${nick ? `<small class="nick">${safe(nick)}</small>` : ''}`;
     if (c.state === 'lost') return `<div class="bot lost">${icon('lost', 'big')}${name}</div>`;
     if (c.state === 'head') return `<div class="bot head ${this.held?.k === 'frame' ? 'wants' : ''}" ${here}>${icon('head', 'big')}${name}<span class="hint">${icon('chassis')}</span></div>`;
     const svg = figure(c.chassis).replace(/<path data-part="(\w+)"/g, (_, p: string) => {

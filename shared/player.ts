@@ -203,6 +203,25 @@ export function quantiseCmd(c: Cmd): void {
 
 /** Advance one tick. Runs identically on the server and in client prediction. */
 export function stepPlayer(s: PlayerState, c: Cmd, env: PlayerEnv): void {
+  move(s, c, env);
+  if (env.level.area && s.move !== Move.CARRIED) keepIn(s, env.level.area);
+}
+/** Half a square and most of the rim. */
+const REACH = 20 + 9;
+/** A swing over the rim ends above it, not in the void behind. */
+function keepIn(s: PlayerState, area: [number, number][]): void {
+  let best = Infinity, x = 0, z = 0;
+  for (const a of area) {
+    const dx = s.x - a[0], dz = s.z - a[1];
+    if (dx >= -REACH && dx <= REACH && dz >= -REACH && dz <= REACH) return;
+    const nx = a[0] + Math.max(-REACH, Math.min(REACH, dx)), nz = a[1] + Math.max(-REACH, Math.min(REACH, dz)), d = (nx - s.x) ** 2 + (nz - s.z) ** 2;
+    if (d < best) { best = d; x = nx; z = nz; }
+  }
+  if ((s.x - x) * s.vx > 0) s.vx = 0;
+  if ((s.z - z) * s.vz > 0) s.vz = 0;
+  s.x = x; s.z = z;
+}
+function move(s: PlayerState, c: Cmd, env: PlayerEnv): void {
   let pressed = c.buttons & ~s.prev;
   s.prev = c.buttons;
   s.sinceLand = Math.min(99, s.sinceLand + DT);

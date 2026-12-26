@@ -157,3 +157,15 @@ Items 4 (reloads, jams, heat) and 5 (recoil, high-ready run) landed in one commi
 ## Friends
 - Josef has a small server (2 cores, 2 GB), so rooms run there and the server decides everything. This replaces browsers connecting to each other, and with it the relay and signalling services. At most 6 people in a room; machines fill the rest.
 - No accounts. A name and settings live in the browser.
+- One Node program does it all: the page, the rooms, the fights. One dependency (`ws`). Every fight runs on a thread of its own, so building a map or a crash in one room is not felt in another, and both cores are used.
+- WebSocket, not UDP: it needs no extra ports or services and works everywhere. The price is that a lost packet holds up the ones behind it, so the server skips pictures of the world for a line that is behind instead of queueing them.
+- Six letters and digits, without the ones that look alike. A wrong code can be tried 12 times a minute per address. A seat waits 3 minutes for its owner, an empty room 30, a fight without anybody one minute. When the host leaves, the next person is host. An address may hold two rooms.
+- A seat number is the number of the machine in the truck, so everyone keeps their own body through a run. Machines carry on with the bodies of people who left.
+- Rooms are open: whoever has the code walks in at any time. In a fight a newcomer gets the best machine (standing, most limbs, least damage, most power); somebody returning gets their own body back.
+- The host picks the road and answers the radio; everybody may mend, fit and trade limbs. Every action goes through one checked list (`TRUCK` in `shared/run.ts`), also in single player.
+- Nothing is stored on the server. Every player's browser keeps the run as of the last truck, and whoever makes the next room brings it along.
+- Friends always start with stock guns or their own builds from the bench. Unlocks are not counted in a run with friends.
+
+## Rim of the map
+- A swing over the edge used to end in the void. A level now lists its squares and nobody gets further than the top of the rim. It is part of movement, so prediction agrees.
+

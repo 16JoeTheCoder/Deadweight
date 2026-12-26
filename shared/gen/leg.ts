@@ -287,7 +287,7 @@ function attempt(seed: number, node: number, kind: LegKind, act: 1 | 2): { leg: 
   const nowhere: Slot = { x: 0, y: -50, z: 0, yaw: 0 };
   const leg: Leg = {
     seed, node, kind, act, biome: p.biome, blocks, start, exit, objective: objective ?? nowhere, station: station ?? nowhere, spawns: spawns.map((s) => lookAbout(col, s)),
-    level: { brushes, anchors: out.anchors, spawn: start, dummies: [], resupply: station ? [{ x: station.x, y: station.y, z: station.z }] : [] },
+    level: { brushes, anchors: out.anchors, area: [...taken].map((q) => q.split(',').map(Number) as [number, number]), spawn: start, dummies: [], resupply: station ? [{ x: station.x, y: station.y, z: station.z }] : [] },
     lookouts: spread(good(meta.lookouts), 16, 8).map((s) => lookAbout(col, s)), cameras: spread(meta.cameras, 12, 10), droneRoutes: r.shuffle(meta.droneRoutes).slice(0, 5), loot: spread(good(meta.loot), 14, 6), chassis: spread(good(meta.chassis), 4, 25),
     time: twist === 'blackout' ? 'night' : r.pick(['day', 'day', 'dusk', 'night'] as const), weather: r.chance(0.6) ? 'clear' : act === 1 ? 'dust' : 'rain',
     mix: twist === 'drones' ? 'drones' : twist === 'hunters' ? 'hunters' : twist === 'scrappers' ? 'scrappers' : kind === 'checkpoint' || finale ? r.pick(['guards', 'armour']) : r.pick(['patrol', 'guards', 'armour']),
