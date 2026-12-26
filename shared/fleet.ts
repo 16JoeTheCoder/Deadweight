@@ -484,7 +484,7 @@ export class Fleet implements TruckEnv {
       if (keep >= 0 && REACHES[seat].includes(keep) && this.state(own, keep) > 0) hold = useOf(Use.MEND, keep);
       else for (const k of REACHES[seat]) if (this.state(own, k) > 0.12) { hold = useOf(Use.MEND, k); break; }
       // A friend on the dashboard comes before all that can wait.
-      if ((!hold || this.state(own, (hold >> 4) & 63) < 0.6) && this.w.pods?.waiting(own)) hold = useOf(Use.MEND, REBUILD, Math.min(63, this.w.pods.cost / 5));
+      if ((!hold || this.state(own, (hold >> 4) & 63) < 0.6) && this.w.pods?.waiting(own)) hold = useOf(Use.MEND, REBUILD, this.w.pods.price);
       if (!hold && seat <= Seat.PASSENGER && fast < STILL && machine(p.team)) {
         if (own.armOwner === p.id) hold = useOf(Use.MEND, ARM_OUT);
         else if (own.armOwner < 0 && own.s[T.ENGINE] >= SEIZED && (s.mask & LimbBit.ARM_R)) hold = useOf(Use.MEND, ARM_IN);
@@ -512,7 +512,7 @@ export class Fleet implements TruckEnv {
         }
         if (part < 0) for (let k = 0; k < AT.length; k++) { const d = Math.hypot(AT[k][0] - lx, AT[k][1] - lz) - 0.6; if (d < near && this.state(v, k) > (k === keep ? 0 : 0.12)) { near = d; part = k; } }
       }
-      const tap = seat < 0 ? 0 : useOf(Use.SEAT, seatOf(v.id, seat) - 1) | 1 << 15, hold = part < 0 ? 0 : useOf(Use.MEND, part, part === REBUILD ? Math.min(63, this.w.pods!.cost / 5) : 0);
+      const tap = seat < 0 ? 0 : useOf(Use.SEAT, seatOf(v.id, seat) - 1) | 1 << 15, hold = part < 0 ? 0 : useOf(Use.MEND, part, part === REBUILD ? this.w.pods!.price : 0);
       if (tap || hold) return (tap | (hold << 16)) >>> 0;
     }
     return 0;
@@ -548,6 +548,7 @@ export class Fleet implements TruckEnv {
     // A press while working puts the tools down.
     if (jobs?.jobs.has(p.id)) { if (held && p.held < 0) { jobs.stop(p.id); p.held = 1; s.offer = 0; } else if (!held) p.held = -1; s.useT = 0; return true; }
     if (!held) {
+      if (p.wantParts) { if (v && (hold >> 4 & 63) === REBUILD && (hold & 15) === Use.MEND) w.pods?.chosen(v, p.wantParts); p.wantParts = 0; }
       if (p.held < 0.3 && tap && v) { if (s.seat) this.leave(p); else this.enter(p, v, (tap >> 4) & 15); }
       p.using = 0; s.useT = 0;
       return true;

@@ -109,7 +109,7 @@ export class PodsView {
         return;
       }
       if (v.move === Move.SEAT && placeOf(v.seat) >= CRADLE) {
-        const m = axesOf(v);
+        const m = mine && first ? null : axesOf(v);
         if (m) { a.x = v.x; a.y = v.y + 0.14; a.z = v.z; this.put('cradle', { x: m[0], y: m[1], z: m[2] }, { x: m[3], y: m[4], z: m[5] }, { x: m[6], y: m[7], z: m[8] }, a); }
         return;
       }

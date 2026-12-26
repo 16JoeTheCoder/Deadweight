@@ -18,7 +18,7 @@ import { Land } from '@shared/land';
 import { START, type OpenSpec } from '@shared/open';
 import { Stream } from '@shared/stream';
 import { Broke, placeOf, armed as onDuty } from '@shared/contracts';
-import { Gear, PLACES, Seat, TRUCK, gearName } from '@shared/truck';
+import { CRADLE, Gear, PLACES, SPOTS, Seat, TRUCK, gearName, onTruck } from '@shared/truck';
 import { OVERCLOCK, REBUILD } from '@shared/fleet';
 import { Ground } from './ground';
 import { HaulView } from './haul-view';
@@ -1059,7 +1059,7 @@ export class Game {
     if (!v.alive) return '';
     if (this.bare && this.level.open) {
       if (v.move === Move.CARRIED) return s.on === 63 ? '' : 'Fire: shoot from the empty shoulder';
-      return v.move === Move.SEAT ? `New body in ${Math.max(1, Math.ceil(PODS.weld * (1 - this.pods.progress(this.session))))}\nHold ${keyName(settings.binds.interact)}: junk body now` : '';
+      return v.move === Move.SEAT ? `New body in ${Math.max(1, Math.ceil(PODS.weld * (1 - this.pods.progress(this.session))))} s. Hold ${keyName(settings.binds.interact)}: junk body now` : '';
     }
     if (this.bare) return s.on >= 256 ? 'Looking through a camera' : v.move === Move.CARRIED ? 'In the bag' : `Only your head is left. A friend can carry it to the locker\n${this.squad.on ? `${keyName(settings.binds.command)}: take over another machine, ` : ''}hold ${keyName(settings.binds.interact)}: give up`;
     if (s.power < 40) lines.push(`Battery ${Math.ceil(s.power)}%`);
@@ -1100,7 +1100,7 @@ export class Game {
     const line = (i: Icon, text: string, u = -1): string => `<span>${key}${icon(i)}<b>${safe(text)}</b>${u >= 0 ? `<i class="hold" style="--v:${u.toFixed(2)}"></i>` : ''}</span>`;
     const out: string[] = [];
     if (tap && (tap & 15) === Use.SEAT) out.push(s.seat ? line('exit', 'Get out') : line('road', SEAT_NAMES[seat] ?? 'Get in'));
-    if (hold) out.push(what === Use.MEND ? (id === 10 ? line('arm', 'Hold: plug arm in engine', s.useT) : id === 11 ? line('arm', 'Hold: take arm back', s.useT) : id === OVERCLOCK ? line('power', 'Hold: overclock') : id === REBUILD ? line('head', `Hold: rebuild, ${(hold >> 10) * 5} scrap`, s.useT) : line('repair', `Hold: repair ${(PARTS[id] ?? 'part').toLowerCase()}`)) : what === Use.SWAP ? line('move', `Hold: ${(SEAT_NAMES[id] ?? 'move over').toLowerCase()}`, s.useT) : line('road', 'Hold: heave it over'));
+    if (hold) out.push(what === Use.MEND ? (id === 10 ? line('arm', 'Hold: plug arm in engine', s.useT) : id === 11 ? line('arm', 'Hold: take arm back', s.useT) : id === OVERCLOCK ? line('power', 'Hold: overclock') : id === REBUILD ? line('head', hold >> 15 ? 'Hold: junk body' : `Hold: rebuild, ${(hold >> 10) * 5} scrap`, s.useT) : line('repair', `Hold: repair ${(PARTS[id] ?? 'part').toLowerCase()}`)) : what === Use.SWAP ? line('move', `Hold: ${(SEAT_NAMES[id] ?? 'move over').toLowerCase()}`, s.useT) : line('road', 'Hold: heave it over'));
     return out.join('');
   }
   private emote = 0;
@@ -1152,6 +1152,9 @@ export class Game {
     while (pins < CORE_PINS) this.hud.core(pins++, false);
     this.hud.power(s.powerId, s.powerCd, s.powerFeed, s.power, this.ultFx.aiming ? (this.ultFx.good ? 1 : 2) : 0);
     this.hud.jobs.update(c.job, c.serverTick, this.input);
+    const weld = s.offer >>> 16, welds = (weld & 15) === Use.MEND && ((weld >> 4) & 63) === REBUILD && s.useT > 0;
+    this.hud.welder.update(welds && !c.job, weld >> 15 ? 0 : PODS.parts, s.useT, this.input);
+    if (welds && c.truck && Math.random() < dt * 14) { onTruck(c.truck.now, c.truck.axes, (Math.random() - 0.3) * 0.9, SPOTS[CRADLE].y - 0.1, SPOTS[CRADLE].z, w3); this.fx.impact('metal', w3.x, w3.y, w3.z, 0, 1, 0, true); if (Math.random() < 0.4) this.sound.play('impact_metal', 0.25, 1.7); }
     if (this.squad.on) {
       const at = (p: { x: number; y: number; z: number }) => (this.project(p) ? this.onScreen : null);
       if (c.road && this.road.on) this.road.update(dt, c.road, v, this.cam, at, this.views(), c.team, settings.graphics === 'low');

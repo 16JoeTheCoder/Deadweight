@@ -28,6 +28,8 @@ export const PODS = {
   /** Metres a friend is thrown: speed and upward part. */
   throwOut: 14.5, throwUp: 7,
 };
+/** Beside the limbs in `Op.REBUILD`: somebody is picking which get the sound parts. */
+export const CHOOSING = 128;
 export const Phase = { WAIT: 0, FLY: 1, CRADLE: 2 } as const;
 interface Down { phase: number; /** Seconds left of the wait, or since something in the phase began. */ t: number; since: number; caught: boolean; work: number; held: number; hop: boolean }
 
@@ -160,15 +162,21 @@ export class Pods {
     for (const [id, d] of this.down) { const p = this.w.byId(id); if (p && d.phase === Phase.CRADLE && truckOf(p.s.seat) === v.id && d.since > t) { t = d.since; best = p; } }
     return best;
   }
-  /** One tick of hands on the cradle: how far along, 0 to 1. `want`: limb indices as bits that should get the sound parts. */
+  /** What the key says of it: the price in fives, plus 32 when there is not enough scrap and all of it will be junk. */
+  get price(): number { return Math.min(31, this.cost / 5) | (this.purse.scrap < this.cost ? 32 : 0); }
+  /** One tick of hands on the cradle: how far along, 0 to 1. `want`: limb indices as bits that should get the sound parts;
+   *  with `CHOOSING` the weld waits, all but done, until the key is let go. */
   work(v: Vehicle, want = 0): number {
     const p = this.waiting(v), d = p && this.down.get(p.id);
     if (!p || !d) return 0;
     d.work += DT / PODS.hands;
-    if (d.work < 1) return d.work;
+    if (d.work < 1 - 1e-6) return d.work;
+    if (want & CHOOSING) { d.work = 1; return 0.99; }
     this.rebuild(p, true, want);
     return 1;
   }
+  /** The key was let go while choosing. */
+  chosen(v: Vehicle, want: number): void { const p = this.waiting(v); if (p && want & CHOOSING && this.down.get(p.id)!.work >= 1) this.rebuild(p, true, want); }
   /** A body again. `paid`: with scrap for sound parts, if there is any. */
   rebuild(p: Player, paid: boolean, want = 0): void {
     const { w, purse, bin } = this, s = p.s, d = this.down.get(p.id);
