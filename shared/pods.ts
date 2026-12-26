@@ -9,6 +9,7 @@ import { Arm, Chest, SPEAKER, TOASTER, deal, hasArm, hasChest, junkLimbs, setJun
 import { clamp, nextSeed, rand } from './math.ts';
 import { CRADLE, CRADLES, SPOTS, T, onTruck } from './truck.ts';
 import { DT, HEAD, TICK_HZ } from './tuning.ts';
+import { Habit } from './upgrades.ts';
 import type { Player, World } from './world.ts';
 
 /** `PlayerState.on` while the pod flies: carried by nobody (body 62, which is never given out). */
@@ -90,6 +91,8 @@ export class Pods {
     this.w.mechanics?.stop(p.id);
     p.s.junk = 0; p.s.pinned = p.s.struggle = 0;
     this.heat = PODS.heat;
+    const v = this.truck(p);
+    if (v) this.w.workshop?.mark(v, Habit.DOWN, 1);
   }
   /** The nearest truck of ours that still goes. */
   private truck(p: Player): Vehicle | null {

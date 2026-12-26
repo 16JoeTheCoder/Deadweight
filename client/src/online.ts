@@ -2,6 +2,7 @@
 import { WIRE } from '@shared/match';
 import type { FromRoom, RoomState, Start, ToRoom } from '@shared/lobby';
 import type { Transport } from '@shared/net';
+import { loadProfile } from './profile';
 
 declare const __BUILD__: string;
 const build = __BUILD__;
@@ -32,6 +33,9 @@ export class Online implements Transport {
   onRestart: (seconds: number) => void = () => {};
   /** The server runs another build. The seat is kept, for the page that comes after this one. */
   onOld: (code: string) => void = () => {};
+  /** Signed save envelope from the server, and whether a loaded save verified. */
+  onSave: (envelope: Record<string, unknown> | null, weekly?: boolean) => void = () => {};
+  onSaveStatus: (verified: boolean, kid: string | null) => void = () => {};
   /** Corrections so far in this fight, for the server's totals. */
   fixes: () => number = () => 0;
   private fixed = 0;
@@ -78,12 +82,14 @@ export class Online implements Transport {
   }
   private hear(m: FromRoom): void {
     switch (m.t) {
-      case 'seat': this.seat = m.seat; this.key = m.key; this.code = m.code; this.lost = false; keep({ code: m.code, key: m.key }); break;
+      case 'seat': this.seat = m.seat; this.key = m.key; this.code = m.code; this.lost = false; keep({ code: m.code, key: m.key }); this.say({ t: 'blueprints', bits: loadProfile().blueprints }); break;
       case 'room': this.room = m.room; this.onRoom(); break;
       case 'start': this.gen = m.start.gen & 255; this.box.length = 0; this.down = this.up = 0; this.bodies = []; this.onStart(m.start); break;
       case 'who': this.bodies = m.bodies; this.onRoom(); break;
       case 'say': this.onSay(m.seat, m.text); break;
       case 'over': this.gen = -1; this.onOver(m); break;
+      case 'save': this.onSave(m.envelope as unknown as Record<string, unknown> | null, m.weekly); break;
+      case 'save-status': this.onSaveStatus(m.verified, m.kid); break;
       case 'no': {
         if (m.why === 'old') { this.end(true); this.onOld(this.wanted); break; }
         const had = this.lost; this.end(); if (had) this.onGone(); else this.onNo(m.why); break; }
