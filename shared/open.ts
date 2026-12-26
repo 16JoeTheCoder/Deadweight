@@ -11,6 +11,7 @@ import { Pods } from './pods.ts';
 import type { OpenCheckpoint } from './road-types.ts';
 import { Stream } from './stream.ts';
 import { Ultimates } from './ultimates.ts';
+import { Move } from './contracts.ts';
 import type { Player, World } from './world.ts';
 import type { Vehicle } from './fleet.ts';
 import { T } from './truck.ts';
@@ -31,6 +32,8 @@ export interface OpenSpec {
 }
 /** Where the first truck stands, metres down the road; the next ones stand behind it. */
 export const START = 40, APART = 12;
+/** On foot this far (m) from every truck, nobody walks back. */
+const STRAY = 260;
 export { trucksFor };
 /** A level with nothing in it: the ground is streamed. */
 export function openLevel(spec: OpenSpec): Level {
@@ -92,10 +95,23 @@ export class Open {
       if (p.team !== 0) continue;
       if (!p.s.alive) this.gone.add(p.id);
       else if (this.gone.delete(p.id) && !p.s.seat && Math.hypot(v.s[T.VX], v.s[T.VZ]) > 3) { const k = v.seats.findIndex((s) => s < 0); if (k >= 0) w.fleet.enter(p, v, k); }
+      if (p.s.alive && !p.s.seat && p.s.move !== Move.CARRIED && w.tick % 30 === p.id % 30) this.fetch(p);
       const side = p.id & 1 ? 2.6 : -2.6, back = (p.id % 3) * 1.3;
       p.spawn.x = v.s[T.X] + v.axes[0] * side - v.axes[6] * back; p.spawn.z = v.s[T.Z] + v.axes[2] * side - v.axes[8] * back;
       p.spawn.y = this.land.height(p.spawn.x, p.spawn.z) + 0.1; p.spawn.yaw = Math.atan2(v.axes[6], v.axes[8]);
     }
+  }
+  /** Whoever is on foot too far from every truck to walk back, and off the edge of the land soon, is put in the nearest or beside it. */
+  private fetch(p: Player): void {
+    const { w } = this, s = p.s;
+    let v: Vehicle | null = null, d = STRAY;
+    for (const q of w.fleet.list) if (q.live && !q.s[T.DEAD] && this.friendly.includes(q.id)) { const l = Math.hypot(q.s[T.X] - s.x, q.s[T.Z] - s.z); if (l < STRAY) return; if (!v || l < d) { v = q; d = l; } }
+    if (!v) return;
+    const k = v.seats.findIndex((o) => o < 0);
+    if (k >= 0) { w.fleet.enter(p, v, k); return; }
+    const side = p.id & 1 ? 2.6 : -2.6;
+    s.x = Math.fround(v.s[T.X] + v.axes[0] * side); s.z = Math.fround(v.s[T.Z] + v.axes[2] * side); s.y = Math.fround(this.land.height(s.x, s.z) + 0.1);
+    s.vx = s.vy = s.vz = 0;
   }
   /** Before the world's own tick. */
   tick(): void {
