@@ -3,11 +3,14 @@
 **Resume here (26 Dec 2026, evening).** Paste this into a new session:
 
 ```text
-Read DONT-TOUCH.md, then continuation.md, then the end of log.md. Do Slice 17 (SLICE-17-PROMPT.md, all of it including the sections at its end) on branch slice-17, starting with Stage 0, "fill the road". Commit after each step and push often. Then push, open a ready pull request into main, do not merge or deploy, and go on with the plan. Write ideas you come across in BACKLOG.md, and build none of them unasked.
+Read DONT-TOUCH.md, then continuation.md, then "Slice 17 progress" at the end of log.md. Go on with Slice 17 (SLICE-17-PROMPT.md, all of it including the sections at its end) on branch slice-17. First find out why a machine crew gets stuck on the road, then merge slice-17-towns into slice-17, finish Stage 0, "fill the road", and go on with Stage 1. Commit after each step and push often. At the end push, open a ready pull request into main, do not merge or deploy, and go on with the plan. The 3D models must be good quality: look at each in pictures before it goes in. Write ideas you come across in BACKLOG.md, and build none of them unasked.
 ```
 
-- Slice 16 is pull request 25; quality pass 16 is on `quality-16` with a pull request of its own, which contains Slice 16. Both wait for Josef to merge.
-- `slice-17` is cut from `quality-16`. What is done of it: "Slice 17 progress" at the end of `log.md`, if it is there.
+- **Waiting for Josef to merge, in this order:** pull request 25 (Slice 16 and the car), pull request 26 (quality pass 16).
+- **`slice-17`**, cut from `quality-16`: twelve new buildings beside the road, tested and pushed. No pull request yet, the slice is not finished.
+- **`slice-17-towns`**: the same houses along town streets, pushed, not merged; `log.md` says why.
+- **Plan after that:** a quality pass, Slice 18, a pass, Slice 19, a pass.
+- Helper scripts of the last session lay in a temporary folder and may be gone after a restart. Worth writing again: trips side by side with `playTrip` from `shared/test/trip.ts`, and two windows through a real room with `tools/lag.mjs` and `tools/play.mjs`. Give test servers a `DATA` folder of their own.
 
 Everything below is history.
 
