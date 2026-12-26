@@ -503,6 +503,6 @@ export class Road implements Extra {
   }
 }
 /** How sharp the player's own machines are, and people in each act: many, and they fall fast. Found with shared/test/legs.ts. */
-const MATES = 1, SHARP = [0.68, 0.64];
+const MATES = 1, SHARP = [0.78, 0.71];
 /** Ticks between looks round, and the role of those who follow (see ai.ts). */
 const LOOK = 6;

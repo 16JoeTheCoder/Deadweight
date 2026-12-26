@@ -377,7 +377,8 @@ export class Game {
       if (!r.view.present) { if (q) { this.stopCasting(q); q.dispose(); this.soldiers.delete(id); } continue; }
       if (!q) { q = new Soldier(this.models, id, machine(r.view.team) ? 0 : 1); this.soldiers.set(id, q); }
       q.equip(s.loadoutOf(id)); if (r.view.team === 0) q.skin.wear(lookOfBody(id));
-      q.glide(r.view, dt, this.paceOf(r.view));
+      const every = this.paceOf(r.view); q.glide(r.view, dt, every);
+      this.offstage(q, r.view, every);
       this.drawRope(q, r.view, false, dt);
     }
     if (this.lineup.on) {
@@ -437,6 +438,14 @@ export class Game {
     // Out of the picture; close by, the shadow may still be in it.
     if (d > 14) { const cp = Math.cos(c.pitch), ahead = dx * Math.sin(c.yaw) * cp - dy * Math.sin(c.pitch) + dz * Math.cos(c.yaw) * cp, t = Math.tan(camera.fov / 2), half = Math.atan(t * Math.hypot(1, this.stage.engine.getAspectRatio(camera))); if (ahead < d * Math.cos(Math.min(3, half + 3 / d + 0.05))) return 0; }
     return seen > 75 ? 3 : seen > 35 ? 2 : 1;
+  }
+  private readonly shadeless = new Set<Soldier>();
+  /** Not drawn at all when well out of the picture, and no shadow from where nobody could make it out. */
+  private offstage(q: Soldier, v: View, every: number): void {
+    const c = this.cam, d = Math.hypot(v.x - c.x, v.z - c.z), show = every > 0 || d < 24, dark = d > 55;
+    if (q.skin.root.isEnabled() !== show) q.skin.root.setEnabled(show);
+    if (dark === this.shadeless.has(q)) return;
+    if (dark) { this.shadeless.add(q); this.stopCasting(q); } else { this.shadeless.delete(q); for (const m of q.meshes) this.stage.shadows.addShadowCaster(m); }
   }
   stopCasting(q: Soldier): void { for (const m of q.meshes) this.stage.shadows.removeShadowCaster(m); }
 

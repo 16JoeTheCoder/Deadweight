@@ -1,4 +1,6 @@
 // The road trip as seen: drones, cameras, what lies about, the signs that say where to go, the heat over your head, and the map.
+import { VertexBuffer } from '@babylonjs/core/Buffers/buffer';
+import { FresnelParameters } from '@babylonjs/core/Materials/fresnelParameters';
 import type { Mesh } from '@babylonjs/core/Meshes/mesh';
 import { Quaternion } from '@babylonjs/core/Maths/math.vector';
 import { Color3 } from '@babylonjs/core/Maths/math.color';
@@ -80,7 +82,10 @@ export class RoadHud {
   /** A cone of light under a drone: pale, amber, red. */
   private light(state: number): StandardMaterial {
     const i = state >= DroneState.CHASE ? 2 : state === DroneState.CURIOUS ? 1 : 0;
-    return this.glow[i] ??= (() => { const m = new StandardMaterial(`cone${i}`, this.models.stage.scene); m.disableLighting = true; m.emissiveColor = [new Color3(1, 0.93, 0.75), new Color3(1, 0.65, 0.15), new Color3(1, 0.2, 0.08)][i]; m.alpha = [0.07, 0.12, 0.17][i]; m.backFaceCulling = false; m.disableDepthWrite = true; return m; })();
+    return this.glow[i] ??= (() => { const m = new StandardMaterial(`cone${i}`, this.models.stage.scene); m.disableLighting = true; m.emissiveColor = [new Color3(1, 0.93, 0.75), new Color3(1, 0.65, 0.15), new Color3(1, 0.2, 0.08)][i]; m.alpha = [0.07, 0.12, 0.17][i]; m.backFaceCulling = false; m.disableDepthWrite = true;
+      // Seen edge on it is thin air: no hard line against the sky.
+      const f = m.opacityFresnelParameters = new FresnelParameters(); f.leftColor = new Color3(-m.alpha * 1.6, 0, 0); f.rightColor = Color3.Black(); f.bias = 0.1; f.power = 1.2;
+      return m; })();
   }
 
   event(e: GameEvent): void {
@@ -106,7 +111,9 @@ export class RoadHud {
     this.t += dt;
     const k = 1 - Math.exp(-12 * dt);
     r.drones.forEach((d, i) => {
-      const o = this.drones[i] ??= (() => { const mesh = this.make('drone'), cone = CreateCylinder('cone', { height: 1, diameterTop: 0, diameterBottom: 1.7, tessellation: 14, cap: 0 }, this.models.stage.scene); cone.isPickable = false; cone.rotationQuaternion = Quaternion.Identity(); return { mesh, cone, x: d.x, y: d.y, z: d.z, yaw: d.yaw }; })();
+      const o = this.drones[i] ??= (() => { const mesh = this.make('drone'), cone = CreateCylinder('cone', { height: 1, diameterTop: 0, diameterBottom: 1.7, tessellation: 28, cap: 0 }, this.models.stage.scene);
+        // Brightest under the lamp, gone before the ground.
+        const at = cone.getVerticesData(VertexBuffer.PositionKind)!; cone.setVerticesData(VertexBuffer.ColorKind, Array.from(at).filter((_, k) => k % 3 === 1).flatMap((y) => [1, 1, 1, y > 0 ? 1.6 : 0])); cone.hasVertexAlpha = true; cone.isPickable = false; cone.rotationQuaternion = Quaternion.Identity(); return { mesh, cone, x: d.x, y: d.y, z: d.z, yaw: d.yaw }; })();
       const on = d.state !== DroneState.GONE;
       if (o.mesh.isEnabled() !== on) o.mesh.setEnabled(on);
       const lit = on && d.state !== DroneState.FALLING && Math.hypot(d.x - cam.x, d.z - cam.z) < (low ? 60 : 130);

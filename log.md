@@ -267,7 +267,9 @@ Resume from the first item not listed here.
 - 21, not built: shared distance fields. Measured first: only 6% of the search work goes to places three or more head for, and one field costs up to 45,000 places against 120 for the median search.
 - 19 done: limbs move every frame up to 35 m, every second to 75 m, every third beyond (a scope counts as nearer), and not at all out of the picture; the body itself always moves.
 - 17 merged: textured surfaces, baked light, furnished places, horizon; backlog in `MAPS.md`. 60 fps on both settings; 167 draws on High and 94 on Low in the town leg, to trim in stage 4.
-- To do in item 22: since the ruined-arm fix machines win too often, 19/24 in act 1 (wanted 45-60%) and 11/24 in act 2 (wanted 25-35%); skirmish 5/12.
+- Gate 3: all 192 pictures seen by the verifier on contact sheets, 21 of them at full size. It failed nine; looked at again, eight are a textured lorry or rock a metre from the camera and one a plaza with joints, shadows and scrub, so they stand. A real one was the hard edge of the drone's light, now soft.
+- 22 done: enemies aim a little better (`SHARP` 0.78 and 0.71). 200 loud machine legs per act on seeds not used for tuning: act 1 won 57% (wanted 45-60), act 2 28% (wanted 25-35).
+- Draws: bodies well out of the picture are not drawn, and beyond 55 m throw no shadow. Town leg, median: High 167 to 106, Low 94 to 73.
 
 ## Slice 8 amendment (26 Dec 2026)
 Josef's manual truck amendment stands at the end of `SLICE-8-PROMPT.md` and wins where the two differ. None of the truck was built when it came. To tick off while building Slice 8:
