@@ -5,7 +5,11 @@ import { COMPOUND } from '../compound.ts';
 import { YARD } from '../yard.ts';
 import { nextSeed, rand } from '../math.ts';
 import { LinkKind, Nav, PathQuery, arrived, steer } from '../nav.ts';
+import { Btn } from '../contracts.ts';
+import { copyState, newPlayerState } from '../player.ts';
 import { World, newCmd } from '../world.ts';
+
+const FRESH = newPlayerState();
 
 let seed = 1;
 const rnd = () => { seed = nextSeed(seed); return rand(seed); };
@@ -129,6 +133,20 @@ LEVELS.forEach(([name, level], v) => test(`${name}: nodes cover the floor`, (t) 
   t.diagnostic(`${all} floor points: ${pc(near)} walk to a node within 1.5 m; from the spawn ${pc(foot)} on foot, ${pc(rope)} with a rope`);
   assert.ok(near / all > 0.98);
   assert.equal(nav.byFoot[nav.nearest(level.spawn.x, level.spawn.y, level.spawn.z)], 1);
+}));
+
+LEVELS.forEach(([name, level], v) => test(`${name}: a press at a cover point takes that cover`, (t) => {
+  const w = new World(level), p = w.add(0, level.spawn), c = newCmd(), all = NAVS[v].covers, step = Math.max(1, Math.floor(all.length / 300));
+  let tried = 0, took = 0;
+  for (let i = 0; i < all.length; i += step) {
+    const k = all[i];
+    copyState(p.s, FRESH); Object.assign(p.s, { x: k.x, y: k.y, z: k.z });
+    c.yaw = Math.atan2(k.fx, k.fz);
+    for (let n = 0; n < 40; n++) { c.buttons = n ? 0 : Btn.COVER; w.stepPlayer(p, c, 0); }
+    tried++; took += Number(p.s.cover === k.kind && Math.hypot(p.s.x - k.x, p.s.z - k.z) < 0.5);
+  }
+  t.diagnostic(`${took} of ${tried}`);
+  assert.ok(took > tried * 0.97, `${took} of ${tried}`);
 }));
 
 LEVELS.forEach(([name, level], v) => test(`${name}: cover points match the player's cover rule`, (t) => {

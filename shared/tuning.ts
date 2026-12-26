@@ -163,8 +163,21 @@ export const FOES = { rocketSpeed: 26, reload: 8, blast: 4.2, blastDamage: 85, j
 /** Battery used per second: calling parts back, a sentry out, a body on the shoulders, open wounds. */
 export const POWER = { recall: 1.6, sentry: 0.2, carry: 0.35, leak: 25 };
 
-/** Automatic cover: how far beyond the body it is felt, how squarely you face it, heights that must be solid and open. */
-export const COVER = { reach: 0.5, facing: 0.7, top: 1, head: 1.55, width: 0.26, tuck: 0.3, time: 0.18, fire: 0.9, eye: 0.8 };
+export const COVER = {
+  /** Metres to a wall that a press takes at once, and to one you point at and run for. */
+  near: 1.5, far: 8,
+  /** Body middle to wall face; heights that must be solid and, for low cover, open; half the width a body needs upright and ducked. */
+  gap: 0.45, top: 1, head: 1.55, width: 0.26, wide: 0.48,
+  /** How far back from an edge the hidden body keeps (share of a full lean), seconds to come out, how far out one can shoot. */
+  tuck: 0.3, time: 0.18, fire: 0.9,
+  eye: 0.8,
+  /** Speeds along the wall: ducked, upright, towards the edge when asked to aim. */
+  low: 2.6, high: 3.4, seek: 4.2,
+  /** Hidden, the body stands with its back quarter to the wall: this far turned off the line of the wall. */
+  turn: 0.6,
+  /** The shoulder camera rises over low cover and swings out at an edge. */
+  lift: 0.75, swing: 0.5,
+};
 
 export const MAGNET = {
   charge: 100,

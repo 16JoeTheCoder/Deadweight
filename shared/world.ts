@@ -99,7 +99,7 @@ export interface Extra {
   step(): void;
 }
 
-const HF = 12;
+const HF = 15;
 const HN = 16;
 /** Loose parts at once; the client keeps as many. */
 export const PARTS = 96;
@@ -153,7 +153,7 @@ export class World implements PlayerEnv {
   private readonly seen = new Targets();
   private seenFor = -1;
   private readonly caps = newCapsules();
-  private readonly pose = { x: 0, y: 0, z: 0, yaw: 0, pitch: 0, move: 0, height: 0, mask: 0, cover: 0, peek: 0, lean: 0 };
+  private readonly pose = { x: 0, y: 0, z: 0, yaw: 0, pitch: 0, move: 0, height: 0, mask: 0, cover: 0, peek: 0, lean: 0, cnx: 0, cnz: 0, cside: 1 };
   private hitPlayer: Player | null = null;
   private hitBit = 0;
 
@@ -394,12 +394,12 @@ export class World implements PlayerEnv {
     const q = this.pose, h = p.hist;
     if (back <= 0) {
       const s = p.s;
-      q.x = s.x; q.y = s.y; q.z = s.z; q.yaw = s.yaw; q.pitch = s.pitch; q.move = s.move; q.height = s.height; q.mask = s.mask; q.cover = s.cover; q.peek = s.peek; q.lean = s.lean;
+      q.x = s.x; q.y = s.y; q.z = s.z; q.yaw = s.yaw; q.pitch = s.pitch; q.move = s.move; q.height = s.height; q.mask = s.mask; q.cover = s.cover; q.peek = s.peek; q.lean = s.lean; q.cnx = s.cnx; q.cnz = s.cnz; q.cside = s.cside;
       return s.alive === 1;
     }
     const i = (((this.tick - back) % HN) + HN) % HN * HF;
     if (!h[i + 8]) return false;
-    q.x = h[i]; q.y = h[i + 1]; q.z = h[i + 2]; q.yaw = h[i + 3]; q.pitch = h[i + 4]; q.move = h[i + 5]; q.height = h[i + 6]; q.cover = h[i + 9]; q.peek = h[i + 10]; q.lean = h[i + 11];
+    q.x = h[i]; q.y = h[i + 1]; q.z = h[i + 2]; q.yaw = h[i + 3]; q.pitch = h[i + 4]; q.move = h[i + 5]; q.height = h[i + 6]; q.cover = h[i + 9]; q.peek = h[i + 10]; q.lean = h[i + 11]; q.cnx = h[i + 12]; q.cnz = h[i + 13]; q.cside = h[i + 14];
     // Limbs are never rewound: what is gone now cannot be hit.
     q.mask = p.s.mask & h[i + 7];
     return p.s.alive === 1;
@@ -693,7 +693,7 @@ export class World implements PlayerEnv {
     const o = (this.tick % HN) * HF;
     for (const p of this.players) {
       const h = p.hist, s = p.s;
-      h[o] = s.x; h[o + 1] = s.y; h[o + 2] = s.z; h[o + 3] = s.yaw; h[o + 4] = s.pitch; h[o + 5] = s.move; h[o + 6] = s.height; h[o + 7] = s.mask; h[o + 8] = s.alive; h[o + 9] = s.cover; h[o + 10] = s.peek; h[o + 11] = s.lean;
+      h[o] = s.x; h[o + 1] = s.y; h[o + 2] = s.z; h[o + 3] = s.yaw; h[o + 4] = s.pitch; h[o + 5] = s.move; h[o + 6] = s.height; h[o + 7] = s.mask; h[o + 8] = s.alive; h[o + 9] = s.cover; h[o + 10] = s.peek; h[o + 11] = s.lean; h[o + 12] = s.cnx; h[o + 13] = s.cnz; h[o + 14] = s.cside;
     }
   }
 }

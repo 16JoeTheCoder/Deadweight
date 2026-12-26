@@ -49,7 +49,7 @@ export class Arsenal {
     p.integrity[0] = Math.min(p.integrity[0], HEAD.strength);
     s.mask = LimbBit.HEAD; s.foreign = s.from0 = s.from1 = 0;
     s.move = Move.HEAD; s.height = HEAD.height; s.eye = HEAD.eye;
-    s.grounded = s.crouched = s.stun = s.rope = s.cover = s.peek = s.lean = s.reloadT = s.act = s.ads = s.sprintT = s.switchT = 0;
+    s.grounded = s.crouched = s.stun = s.rope = s.cover = s.cgt = s.peek = s.lean = s.reloadT = s.act = s.ads = s.sprintT = s.switchT = 0;
     s.gear &= Upgrade.OPTICS;
     s.recalling = 0; s.magHeld = -1; s.fluid = 1; s.power = 100; s.respawnT = 0; s.on = 0; s.load = 0; s.useT = 0;
     p.using = 0;

@@ -2,20 +2,26 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
+import { availableParallelism } from 'node:os';
+import { Worker } from 'node:worker_threads';
 import { readFileSync, readdirSync } from 'node:fs';
 import { Collider, box, type Level } from '../collide.ts';
 import { COMPOUND } from '../compound.ts';
 import { YARD } from '../yard.ts';
 import { Walker } from '../gen/check.ts';
 import { makeRng, turn } from '../gen/kit.ts';
-import { BLOCKS, checkLeg, makeLeg, type Leg, type LegKind } from '../gen/leg.ts';
+import { BLOCKS, checkLeg, type Leg, type LegKind } from '../gen/leg.ts';
+import { print, slots, type Job } from './legs.worker.ts';
 
 const KINDS: LegKind[] = ['town', 'wadi', 'depot', 'checkpoint', 'ambush', 'finale'];
 const kindOf = (i: number): [LegKind, 1 | 2] => [KINDS[i % 6], ((Math.floor(i / 6) % 2) + 1) as 1 | 2];
-const slots = (l: Leg) => [l.start, l.exit, l.objective, l.station, ...l.spawns, ...l.lookouts, ...l.cameras, ...l.loot, ...l.chassis];
 const sha = (l: Level) => createHash('sha256').update(JSON.stringify([l.brushes.map((b) => ({ ...b, planes: [...b.planes] })), l.anchors])).digest('hex');
 const seeds = 200;
-const legs: Leg[] = Array.from({ length: seeds }, (_, i) => makeLeg(i * 7919 + 1, i % 12, ...kindOf(i)));
+const THREADS = Math.max(1, Math.min(6, availableParallelism() - 2)), legs: Leg[] = [], again: string[] = [];
+await Promise.all(Array.from({ length: THREADS }, (_, n) => new Promise<void>((done, fail) => {
+  const jobs = Array.from({ length: seeds }, (_, i): Job => [i, i * 7919 + 1, i % 12, ...kindOf(i)]).filter(([i]) => i % THREADS === n);
+  new Worker(new URL('./legs.worker.ts', import.meta.url), { workerData: jobs }).once('error', fail).once('message', (made: { i: number; leg: Leg; again: string }[]) => { for (const m of made) { legs[m.i] = m.leg; again[m.i] = m.again; } done(); });
+})));
 
 test('the compound and the yard are what they were before the shared builder', () => {
   assert.equal(sha(COMPOUND), '542ae603fdc58b25732530c007874ae3897e67362495818f30db0f27962d8609');
@@ -33,11 +39,7 @@ test('generation uses no trigonometry of the engine, and its own table is right'
 test(`${seeds} legs of every kind are playable and the same twice`, () => {
   const bad = legs.flatMap((l, i) => l.problems.map((p) => `${kindOf(i)} ${l.seed}: ${p}`));
   assert.deepEqual(bad, []);
-  legs.forEach((l, i) => {
-    const m = makeLeg(l.seed, l.node, ...kindOf(i));
-    assert.equal(m.hash, l.hash);
-    assert.equal(JSON.stringify([slots(m), m.droneRoutes, m.level.anchors, m.time, m.weather, m.mix, m.twist]), JSON.stringify([slots(l), l.droneRoutes, l.level.anchors, l.time, l.weather, l.mix, l.twist]));
-  });
+  legs.forEach((l, i) => assert.equal(again[i], print(l)));
   assert.equal(new Set(legs.map((l) => l.hash)).size, seeds);
 });
 

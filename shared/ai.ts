@@ -426,6 +426,7 @@ export class Mind {
   drive(w: World): void {
     const { p } = this, s = p.s, c = p.cmd;
     c.mx = c.mz = 0; c.buttons = 0; c.op = Op.NONE; c.opArg = 0;
+    const was = s.prev & Btn.COVER;
     if (!s.alive || (this.robot && isDown(s)) || s.move === Move.CARRIED || s.move === Move.HEAD) { c.yaw = s.yaw; c.pitch = s.pitch; if (!s.alive && this.cover >= 0) this.leaveCover(); this.walking = false; this.fetch = -1; if (s.alive && isHead(p) && !s.on) { if ((this.bare += DT) > 45) { c.op = Op.GIVE_UP; this.bare = 0; } } else this.bare = 0; return; }
     this.pinned = Math.max(0, this.pinned - DT * 0.35);
     this.listen(w);
@@ -436,6 +437,8 @@ export class Mind {
     if (this.path.state === 1) this.path.step(120);
 
     const k = this.target >= 0 ? this.known[this.target] : null, sees = !!k?.visible, fresh = !!k && w.tick - k.at < sec(4);
+    // Off the wall before going anywhere.
+    if (this.walking && (s.cover || s.cgt > 0)) { if (!was) c.buttons |= Btn.COVER; c.yaw = this.yaw; c.pitch = this.pitch; return; }
     if (this.follow(w, c)) { this.yaw = c.yaw; this.pitch = c.pitch; return; }
     const cover = this.settled && this.cover >= 0 ? this.nav.covers[this.cover] : null, going = this.mx !== 0 || this.mz !== 0;
 
@@ -461,6 +464,7 @@ export class Mind {
     else yaw += Math.sin(w.tick * 0.011 + p.id) * 0.006;
 
     // Tucked behind cover the body must face it.
+    if (cover && !s.cover && s.cgt <= 0 && !was) c.buttons |= Btn.COVER;
     if (cover) {
       const wall = Math.atan2(cover.fx, cover.fz);
       if (!this.out || Math.abs(wrapAngle(yaw - wall)) > 0.75) { if (this.out && k && fresh) { this.leaveCover(); this.decideAt = w.tick; } else { yaw = wall; pitch = 0; } }

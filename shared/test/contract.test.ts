@@ -92,7 +92,7 @@ test('a limb remembers whose it is', () => {
 });
 
 test('a shot rewound to a tucked moment misses, to a peeking one hits', () => {
-  const caps = newCapsules(), p = { x: 0, y: 0, z: 0, yaw: 0, pitch: 0, move: 0, height: 1.9, mask: 0xfff, cover: 2, peek: 0, lean: 0 };
+  const caps = newCapsules(), p = { x: 0, y: 0, z: 0, yaw: 0, pitch: 0, move: 0, height: 1.9, mask: 0xfff, cover: 2, peek: 0, lean: 0, cnx: 0, cnz: -1, cside: 1 };
   poseCapsules(p, caps);
   const tucked = caps[3];
   poseCapsules({ ...p, peek: 1, lean: 1 }, caps);
@@ -111,17 +111,17 @@ test('a shot rewound to a tucked moment misses, to a peeking one hits', () => {
     for (let i = n; i < w.eventCount; i++) hits += Number(w.events[i % 512].type === Ev.HIT);
     return hits;
   };
-  d.brain = (q) => { q.s.cover = 2; q.s.peek = 1; q.s.lean = -1; };
+  d.brain = (q) => { q.s.cover = 2; q.s.cnz = 1; q.s.peek = 1; q.s.lean = -1; };
   for (let i = 0; i < 14; i++) w.step();
   assert.ok(shoot(0) > 0, 'leaning out is hit');
   w.respawn(d);
   for (let i = 0; i < 14; i++) w.step();
-  d.brain = (q) => { q.s.cover = 2; q.s.peek = q.s.lean = 0; };
+  d.brain = (q) => { q.s.cover = 2; q.s.cnz = 1; q.s.peek = q.s.lean = 0; };
   for (let i = 0; i < 4; i++) w.step();
   assert.equal(shoot(0), 0, 'tucked now');
-  w.respawn(d); d.brain = (q) => { q.s.cover = 2; q.s.peek = 1; q.s.lean = -1; };
+  w.respawn(d); d.brain = (q) => { q.s.cover = 2; q.s.cnz = 1; q.s.peek = 1; q.s.lean = -1; };
   for (let i = 0; i < 14; i++) w.step();
-  d.brain = (q) => { q.s.cover = 2; q.s.peek = q.s.lean = 0; };
+  d.brain = (q) => { q.s.cover = 2; q.s.cnz = 1; q.s.peek = q.s.lean = 0; };
   for (let i = 0; i < 4; i++) w.step();
   assert.ok(shoot(6) > 0, 'but still out as the shooter saw it');
 });
