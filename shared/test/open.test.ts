@@ -202,3 +202,16 @@ test('Stage 5: enemy vehicles, pursuit by heat, Home Gate Holdout finale, and 6-
   for (let t = 0; t < 60 * 75 && trip.view.phase !== RoadPhase.WON; t++) { open.tick(); w.step(); }
   assert.equal(trip.view.phase, RoadPhase.WON, `Home Gate Holdout won (phase=${trip.view.phase}, progress=${trip.view.progress.toFixed(2)})`);
 });
+
+test('nobody is left behind: on foot far from every truck you are put back in one', () => {
+  const m = new Match({ mode: 'open', rttMs: 0, lossPct: 0, bots: 0, rules: { hurt: false }, tuning: {}, online: true, open: { seed: 7, trucks: 1, length: 'short', trip: true, dead: true } });
+  m.attach({ send() {}, receive: () => null }, 0);
+  const me = m.world.players.find((p) => !p.brain)!, v = m.world.fleet.list[0];
+  for (let i = 0; i < 30; i++) m.tick();
+  if (me.s.seat) m.world.fleet.leave(me);
+  me.s.x = v.s[0] + 100; for (let i = 0; i < 60; i++) m.tick();
+  assert.equal(me.s.seat, 0, 'a walk is a walk');
+  me.s.x = v.s[0] + 400; for (let i = 0; i < 60; i++) m.tick();
+  const d = Math.hypot(me.s.x - v.s[0], me.s.z - v.s[2]);
+  assert.ok(me.s.seat > 0 || d < 20, `still ${d.toFixed(0)} m away`);
+});
