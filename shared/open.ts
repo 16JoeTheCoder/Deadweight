@@ -10,7 +10,7 @@ import { T } from './truck.ts';
 /** One road, and how many trucks start on it. */
 export interface OpenSpec { seed: number; trucks: number }
 /** Where the first truck stands, metres down the road; the next ones stand behind it. */
-export const START = 40, APART = 11;
+export const START = 40, APART = 12;
 /** A level with nothing in it: the ground is streamed. */
 export function openLevel(spec: OpenSpec): Level {
   return { brushes: [], anchors: [], dummies: [], spawn: { x: -2.6, y: 0.3, z: START, yaw: 0 }, open: spec };

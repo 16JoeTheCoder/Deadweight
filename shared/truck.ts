@@ -35,31 +35,34 @@ export type TruckState = Float32Array;
 export const Gear = { R: 0, N: 1, FIRST: 2, TOP: 6, BACK: 7 } as const;
 export const gearName = (g: number): string => (g === Gear.N ? 'N' : g === Gear.R || g === Gear.BACK ? 'R' : String(g - 1));
 
+/** Heavy-duty scale over the compact pickup proportions, so six robots fit comfortably in one truck. */
+export const TRUCK_SCALE = 1.18;
+const S = TRUCK_SCALE;
 /** Everything that makes it drive as it does. Metres, kilograms, newtons, seconds, radians. */
 export const TRUCK = {
-  mass: 1950, inertia: [3700, 4000, 1050], /** Height of the middle of mass over the ground, standing. */ stand: 0.66,
+  mass: 2650, inertia: [5800, 6400, 1750], /** Height of the middle of mass over the ground, standing. */ stand: 0.66 * S,
   /** Half the track; axles before and behind the middle of mass. */
-  track: 0.78, front: 1.5, rear: -1.6, radius: 0.38, flatRadius: 0.3,
+  track: 0.78 * S, front: 1.5 * S, rear: -1.6 * S, radius: 0.38 * S, flatRadius: 0.3 * S,
   /** Springs: rate front and rear, travel from hanging to the stop, damping pressed and let go, bar against leaning, last-inch stop. */
-  spring: [35000, 36000], travel: 0.27, bump: 2300, rebound: 4300, bar: [16000, 9000], stop: 260000, stopAt: 0.05,
+  spring: [48000, 49000], travel: 0.27 * S, bump: 3300, rebound: 6300, bar: [23000, 13000], stop: 350000, stopAt: 0.05 * S,
   /** Tyre and wheel: weight that bounces, stiffness and damping of the rubber, spin inertia. */
-  unsprung: 38, tyre: 215000, tyreDamp: 900, spin: 1.5,
+  unsprung: 50, tyre: 290000, tyreDamp: 1450, spin: 2.3,
   /** Slip at which grip peaks, lengthways and sideways; metres a tyre rolls before it has settled; grip left when sliding. */
   slipX: 0.1, slipY: 0.13, settle: 0.32, slide: 0.76, grip: 1.02,
   /** Engine: turning mass, idle, light, limit (revolutions a minute), where it dies and where it breaks. */
-  flywheel: 0.3, idle: 780, light: 3850, limit: 4650, dies: 430, breaks: 5000,
+  flywheel: 0.41, idle: 780, light: 3850, limit: 4650, dies: 430, breaks: 5000,
   /** R, N, 1 to 5, axle included. */
-  ratio: [-15.5, 0, 16.4, 9.2, 5.7, 4.0, 3.05], shift: 0.26, clutch: 520,
+  ratio: [-15.5 * S, 0, 16.4 * S, 9.2 * S, 5.7 * S, 4.0 * S, 3.05 * S], shift: 0.26, clutch: 710,
   /** Share of the push on the front axle; how hard an axle ties its two wheels together. */
-  front4: 0.35, tie: 90,
-  brake: [2900, 1900], hand: 3600, /** Steering: most, and sideways pull it allows at speed (m/s²). */ lock: 0.62, pull: 7.6,
+  front4: 0.35, tie: 125,
+  brake: [4650, 3050], hand: 5800, /** Steering: most, and sideways pull it allows at speed (m/s²). */ lock: 0.66, pull: 7.6,
   /** Air (½ρCdA) and rolling. */
-  air: 0.95, roll: 0.013,
+  air: 1.32, roll: 0.013,
   /** Litres; at full power 1 litre lasts about 90 s, so a tank is about 45 minutes of hard driving. */
   tank: 1,
 } as const;
 /** Newton metres by revolutions a minute. */
-const TORQUE = [[0, 0], [500, 150], [1000, 235], [1600, 325], [2600, 345], [3600, 300], [4300, 232], [4650, 170], [5200, 0]] as const;
+const TORQUE = [[0, 0], [500, 204], [1000, 320], [1600, 442], [2600, 470], [3600, 408], [4300, 315], [4650, 232], [5200, 0]] as const;
 function torque(rpm: number): number {
   for (let i = 1; i < TORQUE.length; i++) if (rpm <= TORQUE[i][0]) { const a = TORQUE[i - 1], b = TORQUE[i]; return a[1] + ((b[1] - a[1]) * (rpm - a[0])) / (b[0] - a[0]); }
   return 0;
@@ -92,7 +95,7 @@ export function newTruck(x = 0, y = 0, z = 0, yaw = 0): TruckState {
   const s = new Float32Array(TRUCK_SIZE);
   s[T.X] = x; s[T.Y] = y + TRUCK.stand; s[T.Z] = z; s[T.QY] = Math.sin(yaw / 2); s[T.QW] = Math.cos(yaw / 2);
   s[T.GEAR] = Gear.N; s[T.REV] = TRUCK.idle / RPM; s[T.TEMP] = 70; s[T.OIL] = 1; s[T.FUEL] = 1; s[T.CLUTCH] = 1;
-  for (let i = 0; i < 4; i++) s[W0 + i * WN] = 0.13;
+  for (let i = 0; i < 4; i++) s[W0 + i * WN] = 0.13 * S;
   return s;
 }
 /** The body's own axes in the frame: right, up, ahead. */
@@ -109,16 +112,16 @@ export const speedOf = (s: TruckState): number => { axesOf(s, A); return s[T.VX]
 export const wheelX = (i: number): number => (i & 1 ? TRUCK.track : -TRUCK.track);
 export const wheelZ = (i: number): number => (i < 2 ? TRUCK.front : TRUCK.rear);
 /** Height of a hub over the middle of mass with the spring hanging free. */
-export const HANG = TRUCK.radius - TRUCK.stand - 0.13;
+export const HANG = TRUCK.radius - TRUCK.stand - 0.13 * S;
 
 /** Where the shell is touched: round feelers side by side, without a gap a pole would fit through. Place in its own axes from the middle of mass, and size. */
 const HULL: readonly (readonly [number, number, number, number])[] = (() => {
-  const l: [number, number, number, number][] = [], y = (h: number): number => h - TRUCK.stand;
-  for (const x of [-0.66, -0.22, 0.22, 0.66]) l.push([x, y(0.7), 2.1, 0.23], [x, y(0.75), -2.58, 0.23]);
+  const l: [number, number, number, number][] = [], y = (h: number): number => h * S - TRUCK.stand;
+  for (const x of [-0.66, -0.22, 0.22, 0.66]) l.push([x * S, y(0.7), 2.1 * S, 0.23 * S], [x * S, y(0.75), -2.58 * S, 0.23 * S]);
   // Two rows along each flank, so that it can lie on its side.
-  for (const x of [-0.7, 0.7]) { for (let k = 0; k < 9; k++) l.push([x, y(k > 1 && k < 6 ? 0.52 : 0.64), 1.65 - k * 0.47, 0.23]); for (const z of [1.6, 0.4, -0.8, -2.3]) l.push([x + Math.sign(x) * 0.02, y(1.0), z, 0.2]); }
-  for (const x of [-0.55, 0.55]) for (const z of [0.3, -0.35, -0.9]) l.push([x, y(1.66), z, 0.12]);
-  for (const z of [0.9, -0.6]) l.push([0, y(0.4), z, 0.1]);
+  for (const x of [-0.7, 0.7]) { for (let k = 0; k < 9; k++) l.push([x * S, y(k > 1 && k < 6 ? 0.52 : 0.64), (1.65 - k * 0.47) * S, 0.23 * S]); for (const z of [1.6, 0.4, -0.8, -2.3]) l.push([(x + Math.sign(x) * 0.02) * S, y(1.0), z * S, 0.2 * S]); }
+  for (const x of [-0.55, 0.55]) for (const z of [0.3, -0.35, -0.9]) l.push([x * S, y(1.66), z * S, 0.12 * S]);
+  for (const z of [0.9, -0.6]) l.push([0, y(0.4), z * S, 0.1 * S]);
   return l;
 })();
 
@@ -189,7 +192,7 @@ export function stepTruck(s: TruckState, d: Drive, env: TruckEnv): void {
     if (!s[T.STALL]) {
       const r = w * RPM, run = s[T.FUEL] > 0 && !dead && s[T.ENGINE] < 1;
       const feed = run ? Math.max(s[T.SHIFT] > 0 ? 0 : s[T.GAS], clamp((K.idle - r) / 260, 0, 0.55)) : 0;
-      push = (r > K.limit ? 0 : torque(r) * feed * (0.35 + 0.65 * health)) - (14 + 0.013 * r) * (run ? 1 : 2.5);
+      push = (r > K.limit ? 0 : torque(r) * feed * (0.35 + 0.65 * health)) - (19 + 0.018 * r) * (run ? 1 : 2.5);
     }
     let through = 0;
     if (ratio && s[T.CLUTCH] > 0) {
@@ -226,7 +229,7 @@ export function stepTruck(s: TruckState, d: Drive, env: TruckEnv): void {
         if (press > 0) {
           const vx = s[T.VX] + s[T.WY] * rz - s[T.WZ] * ry, vy = s[T.VY] + s[T.WZ] * rx - s[T.WX] * rz, vz = s[T.VZ] + s[T.WX] * ry - s[T.WY] * rx;
           const close = -(vx * nx + vy * ny + vz * nz) - s[o + TW.SV] * lift;
-          load = clamp(K.tyre * (1 - 0.55 * s[o + TW.FLAT]) * Math.min(press, 0.11) + K.tyreDamp * close, 0, 42000);
+          load = clamp(K.tyre * (1 - 0.55 * s[o + TW.FLAT]) * Math.min(press, 0.13) + K.tyreDamp * close, 0, 58000);
         }
       }
       // The wheel hangs between the spring and the ground.
@@ -248,11 +251,11 @@ export function stepTruck(s: TruckState, d: Drive, env: TruckEnv): void {
         // The tread is wrung by what slips and lets go as it rolls on: at a standstill it simply holds.
         const pace = Math.min(200, Math.max(Math.abs(roll), Math.abs(s[spinAt] * R)) / K.settle);
         let u = (s[o + TW.U] + rub * H) / (1 + pace * H), q = (s[o + TW.W] + drift * H) / (1 + pace * H);
-        const mu = K.grip * GRIP[i] * (1 - 0.42 * s[o + TW.FLAT]) * (1.12 - 0.12 * Math.min(2, load / 4800));
+        const mu = K.grip * GRIP[i] * (1 - 0.42 * s[o + TW.FLAT]) * (1.12 - 0.12 * Math.min(2, load / 6500));
         let e = Math.hypot(u / (K.settle * K.slipX), q / (K.settle * K.slipY));
         if (e > 5) { u *= 5 / e; q *= 5 / e; e = 5; }
         s[o + TW.U] = u; s[o + TW.W] = q;
-        const curve = (2 * e) / (1 + e * e), hold = mu * load * (e <= 1 ? curve : K.slide + (1 - K.slide) * curve), slow = clamp(1 - Math.abs(roll) / 2, 0, 1) * 2600;
+        const curve = (2 * e) / (1 + e * e), hold = mu * load * (e <= 1 ? curve : K.slide + (1 - K.slide) * curve), slow = clamp(1 - Math.abs(roll) / 2, 0, 1) * 4200;
         fl = e > 1e-6 ? (hold * (u / (K.settle * K.slipX))) / e : 0;
         let fs = (e > 1e-6 ? (-hold * (q / (K.settle * K.slipY))) / e : 0) - drift * slow;
         fl += rub * slow * 0.4;
@@ -277,7 +280,7 @@ export function stepTruck(s: TruckState, d: Drive, env: TruckEnv): void {
     const v = Math.hypot(s[T.VX], s[T.VY], s[T.VZ]), drag = K.air * v * soft + 14 * s[T.CLING];
     fx -= s[T.VX] * drag; fy -= s[T.VY] * drag; fz -= s[T.VZ] * drag;
     const bank = A[1], rate = s[T.WX] * A[6] + s[T.WY] * A[7] + s[T.WZ] * A[8];
-    if (A[4] > 0.3) { const hold = -(bank * Math.max(0, Math.abs(bank) - 0.12) * 60000) - rate * 700; tx += A[6] * hold; ty += A[7] * hold; tz += A[8] * hold; }
+    if (A[4] > 0.3) { const hold = -(bank * Math.max(0, Math.abs(bank) - 0.12) * 82000) - rate * 950; tx += A[6] * hold; ty += A[7] * hold; tz += A[8] * hold; }
 
     // Past about 35 degrees of slide it is held back from spinning right round.
     const wide = Math.max(0, askew - 0.6) * (1 - d.hand * 0.5);
@@ -298,7 +301,7 @@ export function stepTruck(s: TruckState, d: Drive, env: TruckEnv): void {
 /** Weight for a truck is real; people here fall at 18 m/s². In between: jumps stay short enough and springs work as built. */
 const GRAVITY = 9.81 / 18;
 /** Share of the clutch that a joule of slipping costs. */
-const WEARS = 1 / 6e6;
+const WEARS = 1 / 8.2e6;
 
 function at(s: TruckState, a: Float64Array, p: readonly number[], out: Float64Array, o: number): void {
   out[o] = s[T.X] + a[0] * p[0] + a[3] * p[1] + a[6] * p[2]; out[o + 1] = s[T.Y] + a[1] * p[0] + a[4] * p[1] + a[7] * p[2]; out[o + 2] = s[T.Z] + a[2] * p[0] + a[5] * p[1] + a[8] * p[2];
@@ -406,27 +409,27 @@ function wearAndTear(s: TruckState, dead: boolean): void {
 // ---------------------------------------------------------------- who sits where, and what a shot goes through
 
 /** The model's own measures start on the ground under the middle of the wheels' box; the machine's at its middle of mass. */
-export const MODEL_Y = -TRUCK.stand, MODEL_Z = TRUCK.front - 1.7;
+export const MODEL_Y = -TRUCK.stand, MODEL_Z = TRUCK.front - 1.7 * S;
 export const Seat = { DRIVER: 0, PASSENGER: 1, GUNNER: 2, LEFT: 3, RIGHT: 4, REAR: 5 } as const;
 export const SEATS = 6;
 /** Eye, from the middle of mass; feet to eye and to crown; which way it fires, how far to each side, how far up and down; where one gets in. */
 export interface Place { x: number; y: number; z: number; eye: number; height: number; arc: number; half: number; up: number; down: number; doorX: number; doorZ: number }
 const place = (x: number, y: number, z: number, arc: number, half: number, down: number, doorX: number, doorZ: number, stands = false): Place =>
-  ({ x, y: y + MODEL_Y, z: z + MODEL_Z, eye: stands ? 1.68 : 1.1, height: stands ? 1.9 : 1.35, arc, half, up: 1.1, down, doorX, doorZ: doorZ + MODEL_Z });
+  ({ x, y: y + MODEL_Y, z: z + MODEL_Z, eye: stands ? 1.66 : 1.1, height: stands ? 1.9 : 1.35, arc, half, up: 1.1, down, doorX, doorZ: doorZ + MODEL_Z });
 export const PLACES: readonly Place[] = [
-  place(-0.38, 1.5, -0.15, 0, 0, 0, -1.35, -0.1),
-  place(0.38, 1.5, -0.15, 1.3, 1.25, 0.5, 1.35, -0.1),
-  place(0, 2.42, -1.55, 0, 9, 0.34, 0, -3.1, true),
-  place(-0.52, 1.8, -1.65, -Math.PI / 2, 1.4, 0.7, -1.35, -1.8),
-  place(0.52, 1.8, -1.65, Math.PI / 2, 1.4, 0.7, 1.35, -1.8),
-  place(0, 1.8, -2.15, Math.PI, 1.3, 0.7, 0, -3.1),
+  place(-0.38 * S, 1.68, -0.15 * S, 0, 0, 0, -1.35 * S, -0.1 * S),
+  place(0.38 * S, 1.68, -0.15 * S, 1.3, 1.25, 0.5, 1.35 * S, -0.1 * S),
+  place(0, 2.54, -1.55 * S, 0, 9, 0.34, 0, -3.1 * S, true),
+  place(-0.46 * S, 1.97, -2.28 * S, -Math.PI / 2, 1.4, 0.7, -1.35 * S, -2.2 * S),
+  place(0.52 * S, 1.97, -1.2 * S, Math.PI / 2, 1.4, 0.7, 1.35 * S, -1.2 * S),
+  place(0.46 * S, 1.97, -2.28 * S, Math.PI, 1.3, 0.7, 0.4 * S, -3.1 * S),
 ];
 export const Pane = { WIND: 0, LEFT: 1, RIGHT: 2, BACK: 3, LAMP_L: 4, LAMP_R: 5 } as const;
 /** What a box of the shell is: plain metal, a part (`Broke`), a tyre from 5 on, or a pane from 16 on. */
 export const METAL = 15, PANE = 16;
 export interface Box { what: number; lo: readonly [number, number, number]; hi: readonly [number, number, number] }
-const b = (what: number, x0: number, x1: number, y0: number, y1: number, z0: number, z1: number): Box => ({ what, lo: [x0, y0 + MODEL_Y, z0 + MODEL_Z], hi: [x1, y1 + MODEL_Y, z1 + MODEL_Z] });
-const tyre = (i: number): Box => { const x = wheelX(i), z = wheelZ(i) - MODEL_Z; return b(5 + i, x - 0.14, x + 0.14, 0, 0.76, z - 0.37, z + 0.37); };
+const b = (what: number, x0: number, x1: number, y0: number, y1: number, z0: number, z1: number): Box => ({ what, lo: [x0 * S, y0 * S + MODEL_Y, z0 * S + MODEL_Z], hi: [x1 * S, y1 * S + MODEL_Y, z1 * S + MODEL_Z] });
+const tyre = (i: number): Box => { const x = wheelX(i) / S, z = (wheelZ(i) - MODEL_Z) / S; return b(5 + i, x - 0.14, x + 0.14, 0, 0.76, z - 0.37, z + 0.37); };
 export const BOXES: readonly Box[] = [
   tyre(0), tyre(1), tyre(2), tyre(3),
   b(1, -0.62, 0.62, 0.5, 1.02, 2.12, 2.48), b(2, -0.3, 0.3, 0.3, 0.47, 1.2, 1.8), b(3, -0.2, 0.2, 0.35, 0.6, 0.55, 1.0), b(0, -0.55, 0.55, 0.47, 1.06, 1.1, 2.1), b(4, -0.84, -0.3, 0.4, 0.62, -1, -0.45),
@@ -440,8 +443,8 @@ export const BOXES: readonly Box[] = [
 export const SHELL = new Collider([
   [-0.92, 0.92, 0.43, 1.11, 0.95, 2.48], [-0.92, 0.92, 0.43, 1.13, -0.9, 0.95], [-0.75, 0.75, 1.72, 1.78, -0.86, 0.35],
   [-0.92, 0.92, 0.6, 0.74, -2.62, -0.9], [-0.92, -0.86, 0.74, 1.11, -2.62, -0.9], [0.86, 0.92, 0.74, 1.11, -2.62, -0.9], [-0.86, 0.86, 0.74, 1.11, -2.62, -2.56],
-].map(([x0, x1, y0, y1, z0, z1]) => box('metal', (x0 + x1) / 2, (y0 + y1) / 2 + MODEL_Y, (z0 + z1) / 2 + MODEL_Z, x1 - x0, y1 - y0, z1 - z0)));
-export const REACH = 3.3;
+].map(([x0, x1, y0, y1, z0, z1]) => box('metal', ((x0 + x1) / 2) * S, ((y0 + y1) / 2) * S + MODEL_Y, ((z0 + z1) / 2) * S + MODEL_Z, (x1 - x0) * S, (y1 - y0) * S, (z1 - z0) * S)));
+export const REACH = 3.3 * S;
 /** Where a segment in the machine's own axes enters a box (0 to 1), or 9. */
 export function enters(q: Box, x: number, y: number, z: number, dx: number, dy: number, dz: number): number {
   let lo = 0, hi = 1;
@@ -464,7 +467,7 @@ export function onTruck(s: ArrayLike<number>, a: ArrayLike<number>, x: number, y
 export interface Ride { x: number; y: number; z: number; vx: number; vy: number; vz: number; yaw: number; place: number }
 export const newRide = (): Ride => ({ x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, yaw: 0, place: 0 });
 /** Metres the gunner stands behind the mount, on whichever side of it. */
-export const BEHIND = 0.66;
+export const BEHIND = 0.54;
 /** Where a seat is; `yaw` is where its rider looks, since the gunner walks round the mount. */
 export function rideOf(s: ArrayLike<number>, a: ArrayLike<number>, seat: number, r: Ride, yaw = 0): Ride {
   const p = PLACES[seat];

@@ -8,7 +8,7 @@ import { TransformNode } from '@babylonjs/core/Meshes/transformNode';
 import { StandardMaterial } from '@babylonjs/core/Materials/standardMaterial';
 import { VertexData } from '@babylonjs/core/Meshes/mesh.vertexData';
 import { originOf, Act, FULL_BODY_MASK, LimbBit, isPlate, Move, Rope, bitIndex, armed as onDuty, placeOf } from '@shared/contracts';
-import { BEHIND, MODEL_Y, PLACES, Seat } from '@shared/truck';
+import { BEHIND, MODEL_Y, PLACES, Seat, TRUCK_SCALE } from '@shared/truck';
 import { GUN_Y, WHEEL_Z } from './pickup';
 import type { Riding } from './trucks';
 import { LEAN, bodyYaw } from '@shared/poses';
@@ -132,6 +132,7 @@ export class GunRig {
         const m = meshes[g] = this.models.copy(from[g], `${this.name}-${g}`, this.node);
         m.material = g === 'glass' ? stage.glass : stage.gun;
         m.renderingGroupId = this.group;
+        if (this.group === 1) m.layerMask = 0x2;
         m.receiveShadows = g !== 'glass' && this.group === 0;
         m.setEnabled(false);
       }
@@ -403,7 +404,7 @@ class Launcher {
 
 const seatQ: number[] = [0, 0, 0, 1], grip3 = [0, 0, 0];
 /** In the space of somebody on a front seat: hips, and the middle of the wheel with its lean. */
-const SEAT_AT = { y: 0.83, z: -0.17 }, WHEEL_AT = { y: 0.99, z: WHEEL_Z + 0.15 }, TILT = 0.38;
+const SEAT_AT = { y: 0.96, z: -0.16 }, WHEEL_AT = { y: 0.99 * TRUCK_SCALE, z: WHEEL_Z + 0.15 * TRUCK_SCALE }, TILT = 0.38;
 const shareW = new Float32Array(8);
 const S = { ground: 0, crouch: 1, air: 2, slide: 3, hang: 4, climb: 5, crawl: 6, dead: 7 } as const;
 const ease = (rate: number, dt: number) => 1 - Math.exp(-rate * dt);
@@ -624,13 +625,13 @@ export class Soldier {
     if (this.tuck > 0.01) { pose.turn(J.spine_01, 0.25 * this.tuck, 0, 0); pose.turn(J.neck_01, -0.2 * this.tuck, 0, 0); }
     if (armed && long && v.ads > 0.01) pose.turn(J.Head, 0.06 * v.ads, 0, -0.16 * v.ads);
     if (crawl > 0.01) pose.pelvis[1] += (0.2 - pose.pelvis[1]) * crawl;
-    if (legs === 1 && state === S.ground) pose.pelvis[1] += Math.abs(Math.sin(this.phase * Math.PI * 2)) * 0.07 * clamp(raw, 0, 1) - 0.03;
+    if (legs === 1 && state === S.ground) pose.pelvis[1] += (Math.abs(Math.sin(this.phase * Math.PI * 2)) * 0.07 - 0.02) * clamp(raw, 0, 1);
 
     this.idle?.before(pose);
     pose.solve();
     // Keep the feet where the clip put them while the hips dip or a kick shifts the weight.
     this.kickT += dt;
-    const kicking = this.kickT < 0.5, dip = this.landDip * (state === S.ground || state === S.crouch ? 1 : 0) + 0.12 * this.tuck;
+    const kicking = this.kickT < 0.5, dip = this.landDip * (state === S.ground ? 1 : state === S.crouch ? 0.35 : 0) + 0.12 * this.tuck;
     if ((dip > 0.004 || kicking) && legs > 0 && v.alive && !ride) this.legs(v, dip, kicking);
     if (ride && sits) this.feet(v, ride, place);
 
@@ -685,10 +686,10 @@ export class Soldier {
   }
   /** On the pedals, or flat on the floor in front of the seat. */
   private feet(v: View, r: Riding, place: number): void {
-    const { pose } = this.skin, { J } = pose, drives = place === Seat.DRIVER, down = drives ? smooth(1 - r.lever / 0.35) : 0, right = drives ? r.brake : 0;
-    const lx = drives ? -0.17 + 0.03 * down : -0.13, lz = 0.6 + 0.02 * down, rx = drives ? 0.15 - 0.14 * right : 0.13, rz = drives ? 0.62 + 0.03 * Math.max(r.gas, right) : 0.58;
-    if (v.mask & LimbBit.LEG_L) pose.reach(J.thigh_l, J.calf_l, J.foot_l, J.thigh_r, lx, 0.56 + 0.03 * down, lz, -0.12, 1, 0.3, null);
-    if (v.mask & LimbBit.LEG_R) pose.reach(J.thigh_r, J.calf_r, J.foot_r, pose.n, rx, 0.56, rz, 0.12, 1, 0.3, null);
+    const { pose } = this.skin, { J } = pose, drives = place === Seat.DRIVER, down = drives ? smooth(1 - r.lever / 0.35) : 0, right = drives ? r.brake : 0, K = TRUCK_SCALE;
+    const lx = (drives ? -0.17 + 0.03 * down : -0.13) * K, lz = (0.58 + 0.02 * down) * K, rx = (drives ? 0.15 - 0.14 * right : 0.13) * K, rz = (drives ? 0.6 + 0.03 * Math.max(r.gas, right) : 0.56) * K;
+    if (v.mask & LimbBit.LEG_L) pose.reach(J.thigh_l, J.calf_l, J.foot_l, J.thigh_r, lx, 0.56 * K + 0.03 * down, lz, -0.12, 1, 0.3, null);
+    if (v.mask & LimbBit.LEG_R) pose.reach(J.thigh_r, J.calf_r, J.foot_r, pose.n, rx, 0.56 * K, rz, 0.12, 1, 0.3, null);
   }
   /** Stand the body on its seat: it leans and rolls with the truck. */
   private seat(v: View, r: Riding, place: number, sits: boolean): void {
@@ -719,11 +720,11 @@ export class Soldier {
     for (let i = 0; i < 2; i++) {
       const side = i ? 1 : -1, span = 1.3, slip = ((r.wheel + span / 2) % span + span) % span - span / 2, to = side * 1.2 + (Math.abs(r.wheel) < span / 2 ? r.wheel : slip);
       this.rim[i] += (to - this.rim[i]) * ease(Math.abs(to - this.rim[i]) > 0.35 ? 13 : 40, dt);
-      const a = this.rim[i], x = Math.sin(a), y = Math.cos(a), R = 0.2;
+      const a = this.rim[i], x = Math.sin(a), y = Math.cos(a), R = 0.2 * TRUCK_SCALE, K = TRUCK_SCALE;
       // The wrist lies behind and outside the rim, the fingers close over it from the front.
       let hx = x * (R + 0.012), hy = WHEEL_AT.y + y * (R + 0.012) * cos + 0.068 * sin, hz = WHEEL_AT.z + y * (R + 0.012) * sin - 0.068 * cos;
       let palm = [-x, -y * cos, -y * sin], fingers = [side * -0.12, 0.35 - sin * 0.9, cos];
-      if (i && lift > 0.01) { const k = lift; hx += (0.36 - hx) * k; hy += (1.03 - hy) * k + Math.sin(k * Math.PI) * 0.04; hz += (0.42 - hz) * k; palm = [palm[0] * (1 - k) - 0.2 * k, palm[1] * (1 - k) - k, palm[2] * (1 - k) + 0.2 * k]; fingers = [fingers[0] * (1 - k), fingers[1] * (1 - k) - 0.45 * k, fingers[2]]; }
+      if (i && lift > 0.01) { const k = lift; hx += (0.36 * K - hx) * k; hy += (1.03 * K - hy) * k + Math.sin(k * Math.PI) * 0.04; hz += (0.42 * K - hz) * k; palm = [palm[0] * (1 - k) - 0.2 * k, palm[1] * (1 - k) - k, palm[2] * (1 - k) + 0.2 * k]; fingers = [fingers[0] * (1 - k), fingers[1] * (1 - k) - 0.45 * k, fingers[2]]; }
       arm(side, hx, hy, hz, palm, fingers, side * 0.75, -1, -0.15);
     }
   }
@@ -892,12 +893,14 @@ export class Arms {
 
   constructor(models: Models, kind: number) {
     this.skin = new Skin(models, 'arms', kind, 1);
+    this.skin.mesh.layerMask = 0x2;
     this.gun = new GunRig(models, 'fpgun', this.skin.root, 1, true);
     this.launcher = new Launcher(models, 'fplauncher', this.skin.root, 1);
+    this.launcher.mesh.layerMask = 0x2;
     this.gauges = [0, 1].map((i) => {
       const bar = models.copy(models.light, `gauge${i}`, this.launcher.mesh), tint = models.stage.ember.clone(`gauge${i}`);
       const box = this.launcher.mesh.getBoundingInfo().boundingBox;
-      bar.material = tint; bar.renderingGroupId = 1; bar.receiveShadows = false;
+      bar.material = tint; bar.renderingGroupId = 1; bar.layerMask = 0x2; bar.receiveShadows = false;
       bar.position.set(i ? -0.012 : 0.004, box.maximum.y + 0.002, box.minimum.z + 0.02);
       return { bar, tint, full: (box.maximum.z - box.minimum.z) * (i ? 0.22 : 0.44) };
     });

@@ -1,10 +1,12 @@
 // Trucks as seen and heard: stands each model where the session says, turns what turns, and gives riders the pose of their seat.
-import { Quaternion } from '@babylonjs/core/Maths/math.vector';
+import { FreeCamera } from '@babylonjs/core/Cameras/freeCamera';
+import { RenderTargetTexture } from '@babylonjs/core/Materials/Textures/renderTargetTexture';
+import { Quaternion, Vector3 } from '@babylonjs/core/Maths/math.vector';
 import { TransformNode } from '@babylonjs/core/Meshes/transformNode';
 import { Move, placeOf, truckOf } from '@shared/contracts';
 import { clamp, lerp, wrapAngle } from '@shared/math';
 import { TRUCK_POSE as P, type ClientSession, type TruckView, type View } from '@shared/net';
-import { Gear, HANG, MODEL_Y, MODEL_Z, PLACES, Pane, Seat, TRUCK, newAxes, onTruck } from '@shared/truck';
+import { Gear, HANG, MODEL_Y, MODEL_Z, PLACES, Pane, Seat, TRUCK, TRUCK_SCALE, newAxes, onTruck } from '@shared/truck';
 import type { Sound } from './audio';
 import { Dash, type Reading } from './dash';
 import { Cell, type Effects } from './fx';
@@ -91,10 +93,10 @@ class Shown {
     this.smokeAt += dt * (14 + 40 * Number(v.fire));
     while (this.smokeAt > 1) {
       this.smokeAt--;
-      if (!v.stall && !v.dead && rnd() < 0.25 + n[P.GAS] * 0.6) { onTruck(n, a, 0.68, 0.36 + MODEL_Y, -2.6 + MODEL_Z, at); const load = n[P.GAS]; fx.spawn(Cell.SMOKE, false, at.x, at.y, at.z, n[P.VX] * 0.6 - a[6] * 1.2, 0.3, n[P.VX + 2] * 0.6 - a[8] * 1.2, 0.07, 0.5, 0.5 + rnd() * 0.4, 0.32, 0.31, 0.3, 0.07 + 0.12 * load, -0.2, 1.5); }
+      if (!v.stall && !v.dead && rnd() < 0.25 + n[P.GAS] * 0.6) { onTruck(n, a, 0.68 * TRUCK_SCALE, 0.36 * TRUCK_SCALE + MODEL_Y, -2.6 * TRUCK_SCALE + MODEL_Z, at); const load = n[P.GAS]; fx.spawn(Cell.SMOKE, false, at.x, at.y, at.z, n[P.VX] * 0.6 - a[6] * 1.2, 0.3, n[P.VX + 2] * 0.6 - a[8] * 1.2, 0.07, 0.5, 0.5 + rnd() * 0.4, 0.32, 0.31, 0.3, 0.07 + 0.12 * load, -0.2, 1.5); }
       const hot = clamp((v.temp - 104) / 14, 0, 1), sick = Math.max(v.engine > 0.33 ? v.engine : 0, v.hull < 0.45 ? 1 - v.hull : 0);
       if (rnd() < Math.max(hot, sick) || v.fire || (v.dead && rnd() < 0.5)) {
-        onTruck(n, a, (rnd() - 0.5) * 0.8, 1.08 + MODEL_Y, 1.9 + rnd() * 0.3 + MODEL_Z, at); const c = v.fire || v.dead ? 0.08 : sick > hot ? 0.24 : 0.85;
+        onTruck(n, a, (rnd() - 0.5) * 0.8 * TRUCK_SCALE, 1.08 * TRUCK_SCALE + MODEL_Y, (1.9 + rnd() * 0.3) * TRUCK_SCALE + MODEL_Z, at); const c = v.fire || v.dead ? 0.08 : sick > hot ? 0.24 : 0.85;
         fx.spawn(Cell.SMOKE + (rnd() < 0.5 ? 1 : 0), false, at.x, at.y, at.z, n[P.VX] * 0.5, 1.2 + rnd(), n[P.VX + 2] * 0.5, 0.25, 1.4, 1.2 + rnd(), c, c, c, 0.32, -0.6, 0.8);
         if (v.fire) fx.spawn(Cell.GLOW, true, at.x, at.y - 0.05, at.z, n[P.VX], 1.4 + rnd() * 1.5, n[P.VX + 2], 0.28 + rnd() * 0.2, -0.3, 0.3 + rnd() * 0.25, 1, 0.45, 0.12, 0.9, -1, 0.5);
       }
@@ -103,23 +105,51 @@ class Shown {
   dispose(): void { this.dash.dispose(); this.look.dispose(); for (const h of this.hubs) h.dispose(); }
 }
 const reading: Reading = { rpm: 0, kmh: 0, fuel: 1, temp: 70, oil: 1, gear: 1, wear: 0, engine: 0, radiator: 0, sump: 0, tank: 0, flat: [0, 0, 0, 0], bent: [0, 0, 0, 0], stall: false, hand: false, hull: 1, km: 0 };
-const aim = new Quaternion(), back = new Quaternion(), at = { x: 0, y: 0, z: 0 };
+const aim = new Quaternion(), back = new Quaternion(), at = { x: 0, y: 0, z: 0 }, rearQ = Quaternion.RotationYawPitchRoll(Math.PI, 0.08, 0);
 
 export class Trucks {
   private readonly stage: Stage; private readonly fx: Effects; private readonly sound: Sound;
   private readonly shown = new Map<number, Shown>();
+  /** Low-resolution rear mirror (High only, inside a cab). */
+  private mirrorTex: RenderTargetTexture | null = null;
+  private mirrorCam: FreeCamera | null = null;
+  private mirrorOn: Shown | null = null;
   /** 0 on hard ground to 1 on loose sand: how much dust comes up. */
   soft: (x: number, z: number) => number = () => 0.4;
   constructor(stage: Stage, fx: Effects, sound: Sound) { this.stage = stage; this.fx = fx; this.sound = sound; }
-  clear(): void { for (const s of this.shown.values()) s.dispose(); this.shown.clear(); this.hush(); }
+  clear(): void { this.setMirror(null, null); for (const s of this.shown.values()) s.dispose(); this.shown.clear(); this.hush(); }
   private hush(): void { for (const k of ['engine', 'engine_load', 'tyres', 'skid']) this.sound.loop(k, 0); }
+  private setMirror(t: Shown | null, v: TruckView | null): void {
+    const { scene } = this.stage;
+    if (this.mirrorOn && this.mirrorOn !== t) {
+      this.mirrorOn.look.mirror.emissiveTexture = null;
+      this.mirrorOn.look.mirror.emissiveColor.set(0.32, 0.36, 0.4);
+    }
+    this.mirrorOn = t;
+    if (!t || !v) {
+      if (this.mirrorTex) { const i = scene.customRenderTargets.indexOf(this.mirrorTex); if (i >= 0) scene.customRenderTargets.splice(i, 1); }
+      return;
+    }
+    if (!this.mirrorTex) {
+      const cam = new FreeCamera('mirrorCam', Vector3.Zero(), scene);
+      cam.inputs.clear(); cam.fov = 0.38; cam.minZ = 0.2; cam.maxZ = 420; cam.layerMask = 0x1; cam.rotationQuaternion = Quaternion.Identity();
+      const tex = new RenderTargetTexture('mirrorRTT', { width: 256, height: 64 }, scene, false, true);
+      tex.activeCamera = cam; tex.refreshRate = 2; tex.renderParticles = false; tex.renderList = null;
+      this.mirrorCam = cam; this.mirrorTex = tex;
+    }
+    if (!scene.customRenderTargets.includes(this.mirrorTex)) scene.customRenderTargets.push(this.mirrorTex);
+    const mat = t.look.mirror;
+    if (mat.emissiveTexture !== this.mirrorTex) { mat.emissiveTexture = this.mirrorTex; mat.emissiveColor.set(0, 0, 0); }
+    onTruck(v.now, v.axes, 0, 1.88 * TRUCK_SCALE + MODEL_Y, -0.88 * TRUCK_SCALE + MODEL_Z, this.mirrorCam!.position);
+    t.riding.q.multiplyToRef(rearQ, this.mirrorCam!.rotationQuaternion!);
+  }
   /** Before anybody is drawn. `me` is whose eyes these are. */
-  update(s: ClientSession, cam: { x: number; y: number; z: number }, me: View, hand: boolean, dt: number, held: boolean): void {
-    let best: TruckView | null = null, nearest = 90;
+  update(s: ClientSession, cam: { x: number; y: number; z: number }, me: View, hand: boolean, dt: number, held: boolean, mirror = false): void {
+    let best: TruckView | null = null, nearest = 90, cab: [Shown, TruckView] | null = null;
     for (const v of s.trucks) {
       let t = this.shown.get(v.id);
-      if (!v.present) { if (t) { t.dispose(); this.shown.delete(v.id); } continue; }
-      if (t && t.kind !== v.kind) { t.dispose(); t = undefined; }
+      if (!v.present) { if (t) { if (this.mirrorOn === t) this.setMirror(null, null); t.dispose(); this.shown.delete(v.id); } continue; }
+      if (t && t.kind !== v.kind) { if (this.mirrorOn === t) this.setMirror(null, null); t.dispose(); t = undefined; }
       if (!t) this.shown.set(v.id, (t = new Shown(this.stage, v.kind)));
       const d = Math.hypot(v.now[0] - cam.x, v.now[1] - cam.y, v.now[2] - cam.z), mine = me.move === Move.SEAT && truckOf(me.seat) === v.id;
       t.update(v, held ? 0 : dt, d, v.own && hand);
@@ -127,8 +157,10 @@ export class Trucks {
       for (const q of [me, ...[...s.remotes.values()].map((r) => r.view)]) if ((q === me || q.present) && q.alive && q.move === Move.SEAT && q.seat && truckOf(q.seat) === v.id && placeOf(q.seat) === Seat.GUNNER) gunner = q;
       t.gun(gunner, dt);
       if (!held) t.effects(v, this.fx, dt, d, this.soft);
+      if (mine && mirror && placeOf(me.seat) <= Seat.PASSENGER) cab = [t, v];
       if (mine || d < nearest) { best = v; nearest = mine ? -1 : d; }
     }
+    this.setMirror(cab?.[0] ?? null, cab?.[1] ?? null);
     this.hear(best, Math.max(0, nearest));
   }
   private hear(v: TruckView | null, d: number): void {

@@ -85,7 +85,7 @@ if(kind==1){
     col=mix(col,rc,road);nm=mix(nm,nr,road);}
   if(open){float g=max(vEdge.z*smoothstep(.2,.65,n2.b*.5+n1.a*.5+vEdge.z*.3),smoothstep(3.9,4.8,o)*smoothstep(8.6,6.2,o)*.85)*(1.-road),k=max(vEdge.w,smoothstep(.87,.74,N0.y+(n2.g-.5)*.12))*(1.-road);
     if(g>.01){vec3 e=texture(surfMap,vec3(vTuv*1.6,15.)).rgb*2.318;col=mix(col,mix(tint,vec3(.5,.45,.38),.6)*e,g);nm=mix(nm,texture(bumpMap,vec3(vTuv*1.6,15.)).rgb,g);}
-    if(k>.01){vec3 e=texture(surfMap,vec3(vTuv*.8+P.y*.07,13.)).rgb*2.318;float band=texture(noiseMap,vec2(P.y*.085+n1.r*.12,.4)).b;col=mix(col,tint*vec3(.92,.84,.78)*e*mix(.78,1.18,band),k);nm=mix(nm,texture(bumpMap,vec3(vTuv*.8+P.y*.07,13.)).rgb,k);}
+    if(k>.01){vec2 rk1=vTuv*.8+P.y*.07,rk2=mat2(.8,-.6,.6,.8)*vTuv*.23+vec2(.37,.19)+P.y*.025;float rf=smoothstep(45.,220.,length(vEyePosition.xyz-P));vec3 e1=texture(surfMap,vec3(rk1,13.)).rgb*2.318,e2=texture(surfMap,vec3(rk2,13.)).rgb*2.318,e=mix(mix(e1,e2,.42),mix(e2,vec3(1.),.55),rf);float band=texture(noiseMap,vec2(P.y*.085+n1.r*.12,.4)).b;col=mix(col,tint*vec3(.92,.84,.78)*e*mix(.78,1.18,band),k);nm=mix(nm,mix(texture(bumpMap,vec3(rk1,13.)).rgb,texture(bumpMap,vec3(rk2,13.)).rgb,.42),k*(1.-rf*.7));}
     // Slow changes of colour over hundreds of metres.
     float vast=texture(noiseMap,Q*.0021).b,vast2=texture(noiseMap,Q.yx*.0067+.3).g;col*=mix(vec3(.9,.86,.84),vec3(1.1,1.06,.98),vast*.6+vast2*.4);}
   if(s.b>.02&&open)col*=1.-s.b*.5;else if(s.b>.02){vec2 e=vec2(.0,.09);float gx=texture(splatMap,(P.xz+e.yx-uMap.xy)*uMap.z).b-s.b,gz=texture(splatMap,(P.xz+e.xy-uMap.xy)*uMap.z).b-s.b;

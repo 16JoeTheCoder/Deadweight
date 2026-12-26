@@ -17,7 +17,7 @@ import { Land } from '@shared/land';
 import { START, type OpenSpec } from '@shared/open';
 import { Stream } from '@shared/stream';
 import { Broke, placeOf, armed as onDuty } from '@shared/contracts';
-import { PLACES, Seat } from '@shared/truck';
+import { PLACES, Seat, TRUCK, gearName } from '@shared/truck';
 import { Ground } from './ground';
 import { Trucks, type Riding } from './trucks';
 import { Color3 } from '@babylonjs/core/Maths/math.color';
@@ -30,7 +30,7 @@ import { Collider, newTrace, type Level, type Mat } from '@shared/collide';
 import { legOf, levelOf, type LegSpec, tune, type DummyKind, type Mode } from '@shared/match';
 import { Act, Btn, DARK, Ev, Kit, Upgrade, FULL_BODY_MASK, LimbBit, MOVE_NAMES, Move, Op, PartMode, Rope, Use, isPlate, type GameEvent, machine, allied } from '@shared/contracts';
 import { clamp, lerp, smooth, wrapAngle } from '@shared/math';
-import { ClientSession, newView, type View } from '@shared/net';
+import { ClientSession, TRUCK_POSE, newView, type View } from '@shared/net';
 import { aimPitch, aimYaw, ammoOf, faint, findCover, findHook, isDown, newHook, newSpot, partState, wallSide } from '@shared/player';
 import { eyeX, eyeZ } from '@shared/poses';
 import { newCmd } from '@shared/world';
@@ -379,7 +379,7 @@ export class Game {
     const away = v.alive === 1 && machine(s.team) && !(v.mask & LimbBit.HEAD);
     v.yaw = away ? s.s.faceYaw : this.input.yaw;
     v.pitch = away ? 0 : this.input.pitch;
-    this.trucks.update(s, this.cam, v, (this.cmd.drive & 8) !== 0, dt, this.held && !this.online);
+    this.trucks.update(s, this.cam, v, (this.cmd.drive & 8) !== 0, dt, this.held && !this.online, settings.graphics === 'high' && !this.third && !this.orbit && !this.fly);
     const ride = this.trucks.riding(v);
     this.turnWith(v, ride);
     this.moveCamera(v, alpha, dt, ride);
@@ -1025,6 +1025,7 @@ export class Game {
   private readonly spot = newSpot(); private spotted = false; private spotAt = 0;
   private get drowned(): boolean { const v = this.session.self; for (const r of this.session.remotes.values()) if (r.view.present && r.view.alive && r.view.gear & Kit.JAMMER && !allied(r.view.team, this.session.team) && Math.hypot(r.view.x - v.x, r.view.z - v.z) < FOES.jam) return true; return false; }
   private waveSeen = 0;
+  private askKey = ''; private askT = 0;
   say(text: string, seconds = 3): void { this.message = text; this.messageT = seconds; }
 
   private drawHud(v: View, dt: number): void {
@@ -1066,10 +1067,20 @@ export class Game {
       if (c.road && this.road.on) this.road.update(dt, c.road, v, this.cam, at, this.views(), c.team, settings.graphics === 'low');
       this.squad.update(dt, this.views(), c.team, (p) => (this.project(p) ? this.onScreen : null), (o) => Math.hypot(o.x - v.x, o.z - v.z), !v.alive, keyName(settings.binds.interact));
     }
+    const ak = `${s.seat ? 1 : 0}:${s.offer}`;
+    if (ak !== this.askKey || s.useT > 0) { this.askKey = ak; this.askT = 0; }
+    else if (s.seat) this.askT += dt;
+    const t = c.driving && v.alive === 1 ? c.truck : null;
+    const drive = t ? {
+      gear: gearName(t.gear), kmh: Math.round(Math.hypot(t.now[TRUCK_POSE.VX], t.now[TRUCK_POSE.VX + 2]) * 3.6), fuel: t.fuel,
+      stall: t.stall, shift: t.now[TRUCK_POSE.REV] > TRUCK.light - 200, hand: (this.cmd.drive & 8) !== 0,
+      hot: t.temp > 108 || t.radiator > 0.33, oil: t.oil < 0.3 || t.sump > 0.33, worn: t.wear > 0.5, flat: t.flat.some((f) => f > 0.33), hurt: t.engine > 0.33 || t.hull < 0.45,
+    } : null;
     this.hud.update(dt, {
       parts: v.parts, body: this.condition(v), worn: v.alive ? Math.min(1, Math.max(faint(s), s.torsoHurt * 0.7, partState(v.parts, 0) / 3)) : 0, charge: s.charge, mask: v.mask, ammo: ammoOf(s), gun: w, scope: first && w.zoom < 0.6 && v.ads > 0.86, dot: first && w.zoom >= 0.6 && v.ads > 0.8 && this.arms.gun.glass.some((m) => m.isEnabled()), busy: v.act ? (v.act >= Act.CLEAR ? 'Clearing jam' : 'Reloading') : v.jam ? 'Jammed' : s.hot & (1 << v.weapon) ? 'Overheated' : v.heat > 0.7 ? 'Barrel hot' : '', gap: clamp(spread * px * 0.75, 3, 80),
-      aiming: (v.ads > 0.6 && this.boom < 0.35) || !v.alive, message: this.messageT > 0 ? this.message : '',
+      aiming: (v.ads > 0.6 && this.boom < 0.35) || !v.alive || !!drive, message: this.messageT > 0 ? this.message : '',
       note: c.waiting ? 'Guns at the locker' : '', ask: this.giveUp > 0 ? `<span><kbd>${safe(keyName(settings.binds.interact))}</kbd>${icon('lost')}<b>Give up</b><i class="hold" style="--v:${this.giveUp.toFixed(2)}"></i></span>` : v.alive ? this.offer() : '',
+      askLow: s.seat !== 0, askDim: s.seat !== 0 && this.askT > 4, drive,
       info: this.hud.showInfo ? `${Math.round(e.getFps())} fps  cpu ${this.frameMs.toFixed(1)} ms  gpu ${this.stage.gpuMs().toFixed(1)} ms  sim ${this.link.tickMs.toFixed(2)} ms (${this.link.tickWorst.toFixed(1)})${this.online ? `  round trip ${this.online.ping} ms` : ''}  draws ${this.draws()}\n${MOVE_NAMES[v.move]}  ${Math.hypot(v.vx, v.vz).toFixed(1)} m/s\nlost ${(c.loss * 100).toFixed(1)}%  corrections ${c.corrections} (worst ${c.worst.toFixed(2)} m)` : '',
     });
   }

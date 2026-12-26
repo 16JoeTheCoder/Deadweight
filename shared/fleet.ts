@@ -6,7 +6,7 @@ import { PRESETS, STOCK, encode, loadout, type Loadout } from './gunsmith.ts';
 import { clamp } from './math.ts';
 import { isDown } from './player.ts';
 import {
-  BOXES, Gear, METAL, PANE, PLACES, Pane, REACH, SEATS, SHELL, Seat, T, TRUCK, TRUCK_SIZE, TW, W0, WN, axesOf, driveOf, enters, newAxes, newDrive, newRide, newTruck, onTruck, push,
+  BOXES, Gear, METAL, PANE, PLACES, Pane, REACH, SEATS, SHELL, Seat, T, TRUCK, TRUCK_SCALE, TRUCK_SIZE, TW, W0, WN, axesOf, driveOf, enters, newAxes, newDrive, newRide, newTruck, onTruck, push,
   rideOf, speedOf, stepTruck, wheelX, wheelZ, type Drive, type Ride, type TruckEnv, type TruckState,
 } from './truck.ts';
 import { DT, TICK_HZ } from './tuning.ts';
@@ -24,7 +24,7 @@ const MEND = 7, SWAP = 3;
 /** Which parts each seat reaches: `Broke`, tyres from 5 in the order front left, front right, rear left, rear right. */
 const REACHES: readonly (readonly number[])[] = [[3, 5], [0, 1, 2, 3, 6], [], [4, 7], [8, 4], [7, 8]];
 /** Where one stands to work on them. */
-const AT: readonly (readonly [number, number])[] = [[0.6, 1.5], [0, 2.5], [-0.6, 1.5], [0.9, 0.7], [-1, -0.9], [wheelX(0), wheelZ(0)], [wheelX(1), wheelZ(1)], [wheelX(2), wheelZ(2)], [wheelX(3), wheelZ(3)]];
+const AT: readonly (readonly [number, number])[] = [[0.6 * TRUCK_SCALE, 1.5 * TRUCK_SCALE], [0, 2.5 * TRUCK_SCALE], [-0.6 * TRUCK_SCALE, 1.5 * TRUCK_SCALE], [0.9 * TRUCK_SCALE, 0.7 * TRUCK_SCALE], [-1 * TRUCK_SCALE, -0.9 * TRUCK_SCALE], [wheelX(0), wheelZ(0)], [wheelX(1), wheelZ(1)], [wheelX(2), wheelZ(2)], [wheelX(3), wheelZ(3)]];
 /** The gun on the bed, and what a gunner has at the belt besides: it comes and goes with the seat. */
 export const MOUNT: Loadout = loadout([encode(PRESETS[8].build), encode(STOCK[1]), encode(STOCK[2])])!;
 
@@ -198,13 +198,13 @@ export class Fleet implements TruckEnv {
       const q = p.s;
       if (!q.alive || !(onFoot(q.move) || q.move === Move.HEAD)) continue;
       const x = q.x - s[T.X], y = q.y + q.height * 0.5 - s[T.Y], z = q.z - s[T.Z];
-      if (x * x + z * z > 14 || Math.abs(y) > 2.4) continue;
+      if (x * x + z * z > 20 || Math.abs(y) > 2.8) continue;
       const lx = x * a[0] + y * a[1] + z * a[2], ly = x * a[3] + y * a[4] + z * a[5], lz = x * a[6] + y * a[7] + z * a[8], r = 0.38;
       // Up on the bed they stand on it, not before it.
-      const foot = ly - q.height * 0.5, onBed = foot > 0.02 && Math.abs(lx) < 0.86 && lz > -2.8 && lz < -1.1;
-      if (foot > 1.1 || ly + q.height * 0.5 < -0.3) continue;
+      const foot = ly - q.height * 0.5, onBed = foot > 0.02 && Math.abs(lx) < 0.86 * TRUCK_SCALE && lz > -2.8 * TRUCK_SCALE && lz < -1.1 * TRUCK_SCALE;
+      if (foot > 1.3 || ly + q.height * 0.5 < -0.4) continue;
       if (onBed) { if (q.grounded) { q.x += s[T.VX] * DT; q.y += s[T.VY] * DT; q.z += s[T.VZ] * DT; } continue; }
-      const ox = 0.92 + r - Math.abs(lx), oz = (lz > 0 ? 2.28 : 2.82) + r - Math.abs(lz);
+      const ox = 0.92 * TRUCK_SCALE + r - Math.abs(lx), oz = (lz > 0 ? 2.28 : 2.82) * TRUCK_SCALE + r - Math.abs(lz);
       if (ox <= 0 || oz <= 0) continue;
       // Out by the nearest side; at speed, always off the front.
       const v0 = speedOf(s), front = Math.abs(v0) > 3 && (lz > 0) === (v0 > 0) ? oz < 1.2 : oz < ox, sx = lx > 0 ? 1 : -1, sz = lz > 0 ? 1 : -1;
@@ -275,22 +275,22 @@ export class Fleet implements TruckEnv {
   }
   /** What a blow of that many kilojoules does to the parts behind the metal. */
   private harm(v: Vehicle, x: number, y: number, z: number, e: number): void {
-    const { s } = v, over = (from: number, full: number): number => Math.max(0, e - from) / full;
-    if (z > 1.5) {
-      if (Math.abs(x) < 0.75) this.hurtPart(v, Broke.RADIATOR, over(25, 260));
+    const { s } = v, over = (from: number, full: number): number => Math.max(0, e - from) / full, K = TRUCK_SCALE;
+    if (z > 1.5 * K) {
+      if (Math.abs(x) < 0.75 * K) this.hurtPart(v, Broke.RADIATOR, over(25, 260));
       this.hurtPart(v, Broke.ENGINE, over(110, 900));
-      if (y < 0.4 && e > 14) this.breakPane(v, x < 0 ? Pane.LAMP_L : Pane.LAMP_R, 3);
+      if (y < 0.4 * K && e > 14) this.breakPane(v, x < 0 ? Pane.LAMP_L : Pane.LAMP_R, 3);
     }
-    if (y < -0.15) this.hurtPart(v, Broke.SUMP, over(20, 160));
-    if (z < -1.9) this.hurtPart(v, Broke.TANK, over(70, 500));
+    if (y < -0.15 * K) this.hurtPart(v, Broke.SUMP, over(20, 160));
+    if (z < -1.9 * K) this.hurtPart(v, Broke.TANK, over(70, 500));
     if (e > 55) this.breakPane(v, Pane.WIND, e > 260 ? 3 : e > 130 ? 2 : 1);
-    if (e > 45 && Math.abs(x) > 0.5) this.breakPane(v, x < 0 ? Pane.LEFT : Pane.RIGHT, e > 90 ? 3 : 1);
-    if (e > 70 && z < -1.5) this.breakPane(v, Pane.BACK, 3);
-    if (y > 0.6) for (let i = 0; i < 4; i++) this.breakPane(v, i, e > 40 ? 3 : 1);
+    if (e > 45 && Math.abs(x) > 0.5 * K) this.breakPane(v, x < 0 ? Pane.LEFT : Pane.RIGHT, e > 90 ? 3 : 1);
+    if (e > 70 && z < -1.5 * K) this.breakPane(v, Pane.BACK, 3);
+    if (y > 0.6 * K) for (let i = 0; i < 4; i++) this.breakPane(v, i, e > 40 ? 3 : 1);
     for (let i = 0; i < 4; i++) {
       const o = W0 + i * WN, d = Math.hypot(wheelX(i) - x, wheelZ(i) - z);
-      if (d > 1.1 || y > 0.45) continue;
-      const k = 1 - d / 1.1;
+      if (d > 1.1 * K || y > 0.45 * K) continue;
+      const k = 1 - d / (1.1 * K);
       s[o + TW.BENT] = clamp(s[o + TW.BENT] + (wheelX(i) > 0 ? -1 : 1) * over(30, 1500) * k, -0.14, 0.14);
       s[o + TW.SPRUNG] = Math.min(1, s[o + TW.SPRUNG] + over(60, 500) * k);
     }
@@ -415,7 +415,7 @@ export class Fleet implements TruckEnv {
     s.move = Move.AIR; s.grounded = 0; s.height = 1.9; s.eye = 1.68;
     const f = Math.fround, d = PLACES[seat], a = axesOf(v.s, ax), h = s.height / 2;
     // The own side first, then the others, then on top.
-    const ways: readonly (readonly [number, number])[] = [[d.doorX, d.doorZ], [-1.45, -0.3], [1.45, -0.3], [-1.45, -2], [1.45, -2], [0, -3.4], [0, 3]];
+    const K = TRUCK_SCALE, ways: readonly (readonly [number, number])[] = [[d.doorX, d.doorZ], [-1.45 * K, -0.3 * K], [1.45 * K, -0.3 * K], [-1.45 * K, -2 * K], [1.45 * K, -2 * K], [0, -3.4 * K], [0, 3 * K]];
     w.col.skip = -1; this.pose(0);
     let ok = false;
     for (const [x, z] of ways) {
@@ -440,25 +440,26 @@ export class Fleet implements TruckEnv {
   }
 
   /** What a tap and a hold of interact would do here: the first in the low half, the second in the high. 0: nothing about trucks. */
-  choices(p: Player): number {
+  choices(p: Player, keep = -1): number {
     const { s } = p, own = this.of(p);
     if (!this.list.length || !s.alive) return 0;
     if (own) {
       const seat = placeOf(s.seat), fast = Math.hypot(own.s[T.VX], own.s[T.VZ]);
       let hold = 0;
-      for (const k of REACHES[seat]) if (this.state(own, k) > 0) { hold = useOf(Use.MEND, k); break; }
+      if (keep >= 0 && REACHES[seat].includes(keep) && this.state(own, keep) > 0) hold = useOf(Use.MEND, keep);
+      else for (const k of REACHES[seat]) if (this.state(own, k) > 0.12) { hold = useOf(Use.MEND, k); break; }
       if (!hold && fast < STILL) { const to = this.next(own, seat, p); if (to >= 0) hold = useOf(Use.SWAP, to); }
       return ((fast < SLOW ? useOf(Use.SEAT, 0) : 0) | (hold << 16)) >>> 0;
     }
     if (!onFoot(s.move) || (machine(p.team) && (isDown(s) || !(s.mask & LimbBit.HEAD)))) return 0;
     for (const v of this.list) {
-      if (!v.live || v.s[T.DEAD] || Math.hypot(v.s[T.X] - s.x, v.s[T.Z] - s.z) > 4.6 || Math.abs(v.s[T.Y] - s.y) > 2.5) continue;
+      if (!v.live || v.s[T.DEAD] || Math.hypot(v.s[T.X] - s.x, v.s[T.Z] - s.z) > 4.6 * TRUCK_SCALE || Math.abs(v.s[T.Y] - s.y) > 2.5 * TRUCK_SCALE) continue;
       const a = v.axes, x = s.x - v.s[T.X], z = s.z - v.s[T.Z], lx = x * a[0] + z * a[2], lz = x * a[6] + z * a[8], fast = Math.hypot(v.s[T.VX], v.s[T.VZ]);
       if (a[4] < 0.5) return fast < STILL ? (useOf(Use.RIGHT, v.id) << 16) >>> 0 : 0;
       if (fast > SLOW || v.seats.some((id) => { const o = id >= 0 ? this.w.byId(id) : undefined; return o && !allied(o.team, p.team); })) continue;
-      let seat = -1, best = 1.7, part = -1, near = 1.5;
+      let seat = -1, best = 1.7 * TRUCK_SCALE, part = -1, near = 1.5 * TRUCK_SCALE;
       for (let k = 0; k < SEATS; k++) { const q = PLACES[k], d = Math.hypot(q.doorX - lx, q.doorZ - lz) + (k === Seat.REAR ? 0.2 : 0); if (v.seats[k] < 0 && d < best) { best = d; seat = k; } }
-      if (fast < STILL) for (let k = 0; k < AT.length; k++) { const d = Math.hypot(AT[k][0] - lx, AT[k][1] - lz) - 0.6; if (d < near && this.state(v, k) > 0) { near = d; part = k; } }
+      if (fast < STILL) for (let k = 0; k < AT.length; k++) { const d = Math.hypot(AT[k][0] - lx, AT[k][1] - lz) - 0.6; if (d < near && this.state(v, k) > (k === keep ? 0 : 0.12)) { near = d; part = k; } }
       const tap = seat < 0 ? 0 : useOf(Use.SEAT, seatOf(v.id, seat) - 1) | 1 << 15, hold = part < 0 ? 0 : useOf(Use.MEND, part);
       if (tap || hold) return (tap | (hold << 16)) >>> 0;
     }
@@ -499,8 +500,8 @@ export class Fleet implements TruckEnv {
     }
     p.held += DT;
     if (p.held < 0.3 || !hold || !v) return true;
-    const kind = hold & 15, id = (hold >> 4) & 63, was = s.offer;
-    if (w.tick % 6 === 0 && this.choices(p) !== was) { const c = this.choices(p); if ((c >>> 16 & 15) !== kind) { p.using = RIDING; s.offer = c; s.useT = 0; p.held = 0.3; return true; } s.offer = c; }
+    const kind = hold & 15, id = (hold >> 4) & 63, was = s.offer, keep = kind === Use.MEND ? id : -1;
+    if (w.tick % 6 === 0 && this.choices(p, keep) !== was) { const c = this.choices(p, keep); if ((c >>> 16 & 15) !== kind) { p.using = RIDING; s.offer = c; s.useT = 0; p.held = 0.3; return true; } s.offer = c; }
     if (kind === Use.MEND) {
       const left = this.state(v, id);
       if (left <= 0) return true;
@@ -519,7 +520,7 @@ export class Fleet implements TruckEnv {
     return true;
   }
   private by(p: Player): Vehicle | null {
-    let best: Vehicle | null = null, d = 5;
+    let best: Vehicle | null = null, d = 5 * TRUCK_SCALE;
     for (const v of this.list) { const l = Math.hypot(v.s[T.X] - p.s.x, v.s[T.Z] - p.s.z); if (v.live && l < d) { d = l; best = v; } }
     return best;
   }

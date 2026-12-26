@@ -5,8 +5,8 @@ import { StandardMaterial } from '@babylonjs/core/Materials/standardMaterial';
 import { Color3 } from '@babylonjs/core/Maths/math.color';
 import { Quaternion } from '@babylonjs/core/Maths/math.vector';
 import type { Mesh } from '@babylonjs/core/Meshes/mesh';
-import type { TransformNode } from '@babylonjs/core/Meshes/transformNode';
-import { TRUCK, gearName } from '@shared/truck';
+import { TransformNode } from '@babylonjs/core/Meshes/transformNode';
+import { TRUCK, TRUCK_SCALE, gearName } from '@shared/truck';
 import { DARK, Forge } from './forge';
 import { toMesh, type Stage } from './stage';
 
@@ -86,7 +86,8 @@ export class Dash {
   private key = ''; private blink = 0;
   /** `x` is the driver's middle; the faces lean back like the binnacle they sit in. */
   constructor(stage: Stage, root: TransformNode, x: number) {
-    const { scene } = stage, glow = (t: DynamicTexture, name: string): StandardMaterial => { const m = new StandardMaterial(name, scene); m.disableLighting = true; m.emissiveTexture = t; m.emissiveColor = Color3.Black(); m.diffuseColor = Color3.Black(); m.specularColor = Color3.Black(); m.fogEnabled = false; return m; };
+    const { scene } = stage, anchor = new TransformNode('dashRoot', scene); anchor.parent = root; anchor.scaling.setAll(TRUCK_SCALE);
+    const glow = (t: DynamicTexture, name: string): StandardMaterial => { const m = new StandardMaterial(name, scene); m.disableLighting = true; m.emissiveTexture = t; m.emissiveColor = Color3.Black(); m.diffuseColor = Color3.Black(); m.specularColor = Color3.Black(); m.fogEnabled = false; return m; };
     this.still = new DynamicTexture('dials', { width: 1024, height: 768 }, scene, true); this.tex = new DynamicTexture('dash', { width: 512, height: 256 }, scene, true);
     faces(this.still.getContext() as unknown as CanvasRenderingContext2D); this.still.update(true); this.still.anisotropicFilteringLevel = this.tex.anisotropicFilteringLevel = 8;
     this.mats = [glow(this.still, 'dials'), glow(this.tex, 'dash')];
@@ -97,7 +98,7 @@ export class Dash {
         if (q.round) { const m = put(0, 0), ring = Array.from({ length: 33 }, (_, i) => put(sin((i / 32) * 2 * PI) / 2, cos((i / 32) * 2 * PI) / 2)); for (let i = 0; i < 32; i++) I.push(m, ring[i + 1], ring[i]); }
         else { const a = put(-0.5, -0.5), b = put(-0.5, 0.5), c = put(0.5, 0.5), d = put(0.5, -0.5); I.push(a, c, b, a, d, c); }
       }
-      const m = toMesh(name, scene, P, N, null, I, U); m.material = mat; m.parent = root; m.applyFog = false; this.meshes.push(m);
+      const m = toMesh(name, scene, P, N, null, I, U); m.material = mat; m.parent = anchor; m.applyFog = false; this.meshes.push(m);
     };
     const Z = 0.594;
     sheet('dials', this.mats[0], 1024, 768, DIALS.map((d) => ({ x: x + d.dx, y: d.y, z: Z, w: d.r * 2, h: d.r * 2, lean: LEAN, at: [d.at[0], d.at[1], d.at[2], d.at[2]] as [number, number, number, number], round: true })));
@@ -109,10 +110,10 @@ export class Dash {
     const c = new Forge();
     for (const d of DIALS) for (let i = 0; i < 32; i++) { const a = (i / 32) * 2 * PI, b = ((i + 1) / 32) * 2 * PI, p = (t: number, r: number, o: number): [number, number, number] => [x + d.dx + sin(t) * r, d.y + cos(t) * r * cos(LEAN) + o * sin(LEAN), Z + cos(t) * r * sin(LEAN) - o * cos(LEAN)]; c.quad(p(a, d.r, 0.0005), p(b, d.r, 0.0005), p(b, d.r + 0.003, 0.007), p(a, d.r + 0.003, 0.007), [0.5, 0.5, 0.5], 0, [-sin(a), -cos(a), -1]); c.quad(p(a, d.r + 0.003, 0.007), p(b, d.r + 0.003, 0.007), p(b, d.r + 0.007, 0), p(a, d.r + 0.007, 0), [0.3, 0.3, 0.31], 0, [sin(a), cos(a), -1]); }
     const s2 = new Forge(); s2.box([0, 0, 0.0145], [0.19, 0.12, 0.026], DARK, 0, 0.2, 0.3); for (const e of [-1, 1]) for (const f of [-1, 1]) s2.tube([e * 0.089, f * 0.054, 0.004 + f * 0.011], [e * 0.089, f * 0.054, -0.0005 + f * 0.011], 0.0035, 0.0035, 6, [0.5, 0.5, 0.5]); s2.tube([0, -0.05, 0.03], [0, -0.1, 0.07], 0.012, 0.016, 8, DARK);
-    const rim = c.mesh(stage, 'rims', root), box = s2.mesh(stage, 'screen-case', root); box.position.set(x + 0.345, 1.205, 0.62); box.rotationQuaternion = Quaternion.RotationYawPitchRoll(-0.42, 0, 0); this.meshes.push(rim, box);
+    const rim = c.mesh(stage, 'rims', anchor), box = s2.mesh(stage, 'screen-case', anchor); box.position.set(x + 0.345, 1.205, 0.62); box.rotationQuaternion = Quaternion.RotationYawPitchRoll(-0.42, 0, 0); this.meshes.push(rim, box);
     for (const d of DIALS) {
       const n = new Forge(), r = d.r; n.tri([-r * 0.035, -r * 0.18, 0], [r * 0.035, -r * 0.18, 0], [r * 0.012, r * 0.82, 0], [1, 0.45, 0.1], 0, [0, 0, -1]); n.tri([-r * 0.035, -r * 0.18, 0], [r * 0.012, r * 0.82, 0], [-r * 0.012, r * 0.82, 0], [1, 0.45, 0.1], 0, [0, 0, -1]); n.tube([0, 0, 0.002], [0, 0, -0.003], r * 0.13, r * 0.1, 12, DARK);
-      const k = n.mesh(stage, `needle-${d.name}`, root); k.position.set(x + d.dx, d.y + 0.003 * sin(LEAN), Z - 0.004); this.needles.push({ mesh: k, show: SHOWN[d.name], at: 0 }); this.meshes.push(k);
+      const k = n.mesh(stage, `needle-${d.name}`, anchor); k.position.set(x + d.dx, d.y + 0.003 * sin(LEAN), Z - 0.004); this.needles.push({ mesh: k, show: SHOWN[d.name], at: 0 }); this.meshes.push(k);
     }
     for (const k of this.meshes) { stage.shadows.removeShadowCaster(k); k.receiveShadows = k === rim || k === box; }
   }

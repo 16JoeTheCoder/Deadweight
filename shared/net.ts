@@ -867,7 +867,7 @@ export class ClientSession implements PlayerEnv {
   private ask = 0;
   private wished: Loadout | null = null;
   /** Other guns were asked for, but may only be picked up at a locker or a spawn. */
-  get waiting(): boolean { return !!this.wished && !this.want && this.wished.key !== this.loadoutOf(this.id).key; }
+  get waiting(): boolean { return !!this.wished && !this.want && !this.s.seat && this.wished.key !== this.loadoutOf(this.id).key; }
   /** Ask the server for these guns. */
   request(l: Loadout): void { this.want = this.wished = l; this.ask = (this.ask % 255) + 1; }
   readonly rules: Rules = { shoot: false, hurt: true, jams: true, heat: true };

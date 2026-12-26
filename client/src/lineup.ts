@@ -12,6 +12,7 @@ import { Cell } from './fx';
 import type { Game } from './game';
 import { icon, safe } from './icons';
 import { CALM, FIVE_MEET, FIVE_THROW, HEADLESS, IDLES, TRIP, type Act, type Actor } from './idles';
+import { TRUCK_SCALE } from '@shared/truck';
 import { buildPickup, type Pickup } from './pickup';
 import { Soldier } from './soldier';
 
@@ -75,9 +76,9 @@ export class Lineup {
   /** The truck stands behind them, on the ground as it is. */
   private park(side: number, on: number, turn: number): void {
     const { at, game } = this, t = (this.truck ??= buildPickup(game.stage)), yaw = at.yaw + turn, s = Math.sin(at.yaw), c = Math.cos(at.yaw), x = at.x + c * side + s * on, z = at.z - s * side + c * on, fx = Math.sin(yaw), fz = Math.cos(yaw);
-    const y = (a: number, b: number): number => game.floorAt(x + fx * a + fz * b, at.y, z + fz * a - fx * b), f = (y(1.7, -0.78) + y(1.7, 0.78)) / 2, b = (y(-1.4, -0.78) + y(-1.4, 0.78)) / 2, l = (y(1.7, -0.78) + y(-1.4, -0.78)) / 2, r = (y(1.7, 0.78) + y(-1.4, 0.78)) / 2;
+    const K = TRUCK_SCALE, y = (a: number, b: number): number => game.floorAt(x + fx * a + fz * b, at.y, z + fz * a - fx * b), f = (y(1.7 * K, -0.78 * K) + y(1.7 * K, 0.78 * K)) / 2, b = (y(-1.4 * K, -0.78 * K) + y(-1.4 * K, 0.78 * K)) / 2, l = (y(1.7 * K, -0.78 * K) + y(-1.4 * K, -0.78 * K)) / 2, r = (y(1.7 * K, 0.78 * K) + y(-1.4 * K, 0.78 * K)) / 2;
     t.root.position.set(x, b + ((f - b) * 1.4) / 3.1, z);
-    Quaternion.RotationYawPitchRollToRef(yaw, -Math.atan2(f - b, 3.1), Math.atan2(r - l, 1.56), t.root.rotationQuaternion!);
+    Quaternion.RotationYawPitchRollToRef(yaw, -Math.atan2(f - b, 3.1 * K), Math.atan2(r - l, 1.56 * K), t.root.rotationQuaternion!);
   }
   private empty(): void {
     for (const f of this.flights) this.land(f);
