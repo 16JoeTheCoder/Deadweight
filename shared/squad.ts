@@ -58,6 +58,8 @@ export class Squad implements Command {
     for (const [c, who] of this.claims) if (who === id) this.claims.delete(c);
   }
   mind(id: number): Mind | undefined { return this.minds.find((m) => m.p.id === id); }
+  /** Shift squad centre and every member's memory/goals after a frame rebase. */
+  shift(dx: number, dz: number): void { this.cx += dx; this.cz += dz; for (const m of this.minds) m.shift(dx, dz); }
 
   /** A few places every tick: can the enemy we worry about see it? The whole neighbourhood takes a few seconds. */
   private survey(w: World): void {

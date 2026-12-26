@@ -18,7 +18,7 @@ export const SPAN = [3.2, 2.6, 1.9, 2.4, 3.2, 3.4, 4.2, 2.8, 3.2, 1.7, 1.9, 1.9,
 /** The colour a layer has by nature, for where it shows through another. */
 const NATURE = [[153, 126, 89], [187, 174, 154], [147, 122, 100], [130, 101, 70], [141, 133, 111], [137, 131, 119], [186, 160, 122], [149, 115, 78], [84, 83, 80], [128, 84, 50], [120, 118, 116], [95, 74, 56], [150, 106, 70], [130, 104, 80], [130, 122, 104], [146, 133, 120], [130, 84, 58], [176, 143, 110]];
 /** What a corner belongs to. Leaf and cloth sway by the alpha of their colour; glow shines at night; far is painted, with its own share of haze. */
-export const Kind = { wall: 0, ground: 1, leaf: 2, glow: 3, glass: 4, rock: 5, gloss: 6, far: 7, plain: 8 } as const;
+export const Kind = { wall: 0, ground: 1, leaf: 2, glow: 3, glass: 4, rock: 5, gloss: 6, far: 7, plain: 8, land: 9 } as const;
 
 type V3 = [number, number, number];
 /** Everything the air is made of at a moment: written by the stage, read by every material here. */
@@ -27,6 +27,8 @@ export const air = {
   lamp: [0, 0, 0] as V3, cool: [0, 0, 0] as V3, density: 0.005, clouds: 0.5, night: 0, shade: 1, time: 0, wind: 1,
   /** Corner and one over the size of the box the light in the air is known for, and of the map of roads and stains. */
   at: [0, 0, 0] as V3, size: [1, 1, 1] as V3, map: [0, 0, 1] as V3,
+  /** Metres the open road's frame has moved, so that patterns stay where they are; 1 where the ground is not at height 0. */
+  moved: [0, 0] as [number, number], hills: 0,
 };
 
 /** Haze and sky in one place, so that the end of the world always melts into the sky behind it. */
@@ -49,18 +51,21 @@ const LIT = {
 const SAMPLE_AIR = 'vec4 airHere=airAt(vPositionW,normalW);float airOpen=mix(.55,1.,airHere.r)*mix(.7,1.,airHere.g);vec3 airSky=vec3(airOpen);float airSun=mix(smoothstep(.25,.7,airHere.g),1.,uSize.w);';
 
 const WORLD = `
-int kind=int(vSurf.z*255.+.5);
+int kind=int(vSurf.z*255.+.5);bool open=kind==9;if(open)kind=1;
 float la=floor(vSurf.x*255.+.5),lb=floor(vSurf.y*255.+.5);
 vec3 P=vPositionW,N0=normalW,tint=vColor.rgb;
 vec3 px=dFdx(P),py=dFdy(P),r1=cross(py,N0),r2=cross(N0,px);float det=dot(px,r1);float inv=sign(det)/max(abs(det),1e-12);
 #define GRAD(s) ((dFdx(s)*r1+dFdy(s)*r2)*inv)
 vec3 U=GRAD(vTuv.x),V=GRAD(vTuv.y);U/=max(length(U),1e-6);V/=max(length(V),1e-6);
 // Turned off the grid of the town, or straight edges in the noise would line up with its walls.
-vec2 W1=mat2(.857,.515,-.515,.857)*(P.xz+P.y*vec2(.73,.41)),W2=mat2(.622,-.783,.783,.622)*(P.xz+P.y*vec2(.61,-.83));
+vec2 Q=P.xz+uTime.zw;vec2 W1=mat2(.857,.515,-.515,.857)*(Q+P.y*vec2(.73,.41)),W2=mat2(.622,-.783,.783,.622)*(Q+P.y*vec2(.61,-.83));
 vec4 n1=texture(noiseMap,W1*.041),n2=texture(noiseMap,W2*.29);
 vec3 col=tint;vec3 nm=vec3(0.,0.,.62);vec3 glowing=vec3(0.);float cut=1.;
 if(kind==1){
-  vec4 s=texture(splatMap,(P.xz-uMap.xy)*uMap.z);
+  vec4 s=vec4(0.);float o=abs(vEdge.x);
+  // The open road knows itself: metres from its middle and along it, gravel and rock. No picture could be sharp for thirty kilometres.
+  if(open){s.r=clamp(.5+(4.4-o)*.9,0.,1.);s.b=smoothstep(.42,.12,abs(abs(o-2.15)-.78))*step(o,4.6)*(.25+.35*n1.r);s.g=smoothstep(.62,.9,n2.r*.6+n1.g*.4)*step(o,4.4)*.55;}
+  else s=texture(splatMap,(P.xz-uMap.xy)*uMap.z);
   float wb=smoothstep(.44,.6,n1.b*.62+n2.b*.38);
   float road=smoothstep(.38,.62,s.r+(n2.a-.5)*.7*(1.-abs(s.r*2.-1.)));
   road*=1.-smoothstep(.55,.7,n1.a*.7+n2.r*.3+(1.-s.r)*.2)*.85*uMap.w;
@@ -71,11 +76,19 @@ if(kind==1){
   float dry=smoothstep(.3,.7,n1.r);
   col=mix(tint*a*mix(.93,1.07,n1.g),tint*vec3(.84,.8,.76)*b,wb);
   nm=mix(na,nb,wb);
-  if(road>.01){vec3 c=texture(surfMap,vec3(P.xz*.31,8.)).rgb*2.318,c2=texture(surfMap,vec3(P.zx*.083+.2,8.)).rgb*2.318;vec3 nr=texture(bumpMap,vec3(P.xz*.31,8.)).rgb;
+  if(road>.01){vec3 c=texture(surfMap,vec3(Q*.31,8.)).rgb*2.318,c2=texture(surfMap,vec3(Q.yx*.083+.2,8.)).rgb*2.318;vec3 nr=texture(bumpMap,vec3(Q*.31,8.)).rgb;
     c=mix(vec3(1.),mix(vec3(dot(c,vec3(.333))),c,.35),.8);c2=vec3(dot(c2,vec3(.333)));
     vec3 rc=uRoad*c*mix(vec3(1.),c2,.6)*mix(.85,1.15,n1.b);rc=mix(rc,uDust*.8,smoothstep(.35,.7,n2.b*.5+n1.r*.5)*.5*uMap.w+.3*uMap.w);
+    if(open){float w=fwidth(vEdge.x),d=fwidth(vEdge.y),worn=smoothstep(.75,.35,n2.g*.55+n1.b*.45),q=abs(fract(vEdge.y/8.)-.5)*8.;
+      float dash=smoothstep(.075+w,.075-w*.3,o)*smoothstep(1.5+d,1.5-d,q),side=smoothstep(.06+w,.06-w*.3,abs(o-3.95));
+      rc=mix(rc,vec3(.74,.7,.6)*mix(.8,1.1,c.r),max(dash,side*.8)*worn*clamp(.1/max(w,.001),0.,1.));}
     col=mix(col,rc,road);nm=mix(nm,nr,road);}
-  if(s.b>.02){vec2 e=vec2(.0,.09);float gx=texture(splatMap,(P.xz+e.yx-uMap.xy)*uMap.z).b-s.b,gz=texture(splatMap,(P.xz+e.xy-uMap.xy)*uMap.z).b-s.b;
+  if(open){float g=max(vEdge.z*smoothstep(.2,.65,n2.b*.5+n1.a*.5+vEdge.z*.3),smoothstep(3.9,4.8,o)*smoothstep(8.6,6.2,o)*.85)*(1.-road),k=max(vEdge.w,smoothstep(.87,.74,N0.y+(n2.g-.5)*.12))*(1.-road);
+    if(g>.01){vec3 e=texture(surfMap,vec3(vTuv*1.6,15.)).rgb*2.318;col=mix(col,mix(tint,vec3(.5,.45,.38),.6)*e,g);nm=mix(nm,texture(bumpMap,vec3(vTuv*1.6,15.)).rgb,g);}
+    if(k>.01){vec2 rk1=vTuv*.8+P.y*.07,rk2=mat2(.8,-.6,.6,.8)*vTuv*.23+vec2(.37,.19)+P.y*.025;float rf=smoothstep(45.,220.,length(vEyePosition.xyz-P));vec3 e1=texture(surfMap,vec3(rk1,13.)).rgb*2.318,e2=texture(surfMap,vec3(rk2,13.)).rgb*2.318,e=mix(mix(e1,e2,.42),mix(e2,vec3(1.),.55),rf);float band=texture(noiseMap,vec2(P.y*.085+n1.r*.12,.4)).b;col=mix(col,tint*vec3(.92,.84,.78)*e*mix(.78,1.18,band),k);nm=mix(nm,mix(texture(bumpMap,vec3(rk1,13.)).rgb,texture(bumpMap,vec3(rk2,13.)).rgb,.42),k*(1.-rf*.7));}
+    // Slow changes of colour over hundreds of metres.
+    float vast=texture(noiseMap,Q*.0021).b,vast2=texture(noiseMap,Q.yx*.0067+.3).g;col*=mix(vec3(.9,.86,.84),vec3(1.1,1.06,.98),vast*.6+vast2*.4);}
+  if(s.b>.02&&open)col*=1.-s.b*.5;else if(s.b>.02){vec2 e=vec2(.0,.09);float gx=texture(splatMap,(P.xz+e.yx-uMap.xy)*uMap.z).b-s.b,gz=texture(splatMap,(P.xz+e.xy-uMap.xy)*uMap.z).b-s.b;
     float tread=.5+.5*sin((P.x+P.z)*21.);nm.xy+=vec2(gx,-gz)*1.2*(1.-road*.8);col*=1.-s.b*mix(.2+.1*tread,.42,road);}
   col*=1.-.62*s.g*(.6+.4*n2.g);
   vec2 w=(n1.rg-.5)*.55+(n2.rg-.5)*.28;normalW=normalize(normalW+vec3(w.x,0.,w.y)*(1.-road*.7));
@@ -94,8 +107,8 @@ else{
   if(kind==5){float band=texture(noiseMap,vec2(P.y*.105+n1.r*.09,.31+la*.1)).b;col*=mix(.74,1.24,band);col=mix(col,uDust,smoothstep(.55,.95,N0.y)*.55*smoothstep(.25,.6,n2.b));}
   if(kind==0||kind==5||kind==6){
     float up=vEdge.w;
-    float foot=(1.-smoothstep(0.,1.35,P.y+(n2.g-.5)*1.3))*upright*.6;
-    float run=smoothstep(.5,.78,texture(noiseMap,vec2((P.x+P.z)*.55,P.y*.03+n1.g*.1)).g)*upright*(up<90.?exp(-up*.45):.18);
+    float foot=(1.-smoothstep(0.,1.35,mix(P.y,vEdge.w,uAt.w)+(n2.g-.5)*1.3))*upright*.6;
+    float run=smoothstep(.5,.78,texture(noiseMap,vec2((Q.x+Q.y)*.55,P.y*.03+n1.g*.1)).g)*upright*(up<90.?exp(-up*.45):.18);
     float top=smoothstep(.6,.95,N0.y)*smoothstep(.3,.75,n2.b*.6+n1.a*.4)*.6;
     float dirty=vColor.a;
     col=mix(col,uDust*mix(.62,.95,n2.a),clamp(foot+top,0.,.8)*dirty);
@@ -149,7 +162,7 @@ class AirPlugin extends MaterialPluginBase {
     const e = sub.effect, t = this.tex; if (!e) return;
     const four = (n: string, v: V3, w: number) => { e.setFloat4(n, v[0], v[1], v[2], w); };
     four('uHaze', air.haze, air.density); four('uZenith', air.zenith, air.night); four('uGlow', air.glow, air.clouds); e.setFloat3('uSun', air.sun[0], air.sun[1], air.sun[2]);
-    four('uAt', air.at, 0); four('uSize', air.size, air.shade); four('uLamp', air.lamp, 0); four('uCool', air.cool, 0); e.setFloat4('uTime', air.time, air.wind, 0, 0);
+    four('uAt', air.at, air.hills); four('uSize', air.size, air.shade); four('uLamp', air.lamp, 0); four('uCool', air.cool, 0); e.setFloat4('uTime', air.time, air.wind, air.moved[0], air.moved[1]);
     e.setTexture('airMap', t.air);
     if (this.mode !== 'body') { e.setTexture('noiseMap', t.noise); e.setFloat3('uDust', air.dust[0], air.dust[1], air.dust[2]); }
     if (this.mode === 'world') { four('uMap', air.map, air.wind); e.setFloat3('uRoad', air.road[0], air.road[1], air.road[2]); e.setTexture('surfMap', t.colour); e.setTexture('bumpMap', t.bump); e.setTexture('splatMap', t.splat); }

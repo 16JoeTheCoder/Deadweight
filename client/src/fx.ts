@@ -57,6 +57,8 @@ export class Quads {
     const u0 = (cell & 3) / 4 + 0.004, v1 = 1 - (cell >> 2) / 4 - 0.004, u1 = u0 + 0.242, v0 = v1 - 0.242;
     u[q] = u0; u[q + 1] = v0; u[q + 2] = u1; u[q + 3] = v0; u[q + 4] = u1; u[q + 5] = v1; u[q + 6] = u0; u[q + 7] = v1;
   }
+  /** Everything along by that much; unused quads stay collapsed. */
+  move(dx: number, dz: number): void { for (let i = 0; i < this.pos.length; i += 3) { this.pos[i] += dx; this.pos[i + 2] += dz; } }
   /** Upload after a frame's worth of puts; quads no longer used collapse to nothing. */
   flush(): void {
     if (this.used === 0 && this.last === 0) { this.mesh.setEnabled(false); return; }
@@ -132,6 +134,8 @@ export class Effects {
   }
   private ropes = 0;
 
+  /** The world's frame was moved. */
+  move(dx: number, dz: number): void { for (let i = 0; i < this.n; i++) { this.x[i] += dx; this.z[i] += dz; } this.decals.move(dx, dz); this.decalsDirty = true; }
   /** Forget every particle and mark, for a new level. */
   clear(): void {
     this.n = 0;

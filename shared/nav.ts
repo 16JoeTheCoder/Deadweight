@@ -76,8 +76,8 @@ export class Nav {
   /** Bounds of each brush, min then max. */
   private readonly bb: Float64Array;
   // Tiles 1 m wide, centred on whole metres, listing the brushes that matter there. Columns stand every 0.5 m.
-  private readonly ox: number;
-  private readonly oz: number;
+  private ox: number;
+  private oz: number;
   private readonly tw: number;
   private readonly td: number;
   private readonly tileStart: Int32Array;
@@ -620,6 +620,14 @@ export class Nav {
   // ---------------------------------------------------------------- lookups
 
   /** Standing node near a point that can be walked to from there, -1 if none within about 3 m. */
+  /** Keep every node and cover point aligned after a local-frame rebase. */
+  shift(dx: number, dz: number): void {
+    const { x, z, n, covers } = this;
+    for (let i = 0; i < n; i++) { x[i] += dx; z[i] += dz; }
+    for (const c of covers) { c.x += dx; c.z += dz; }
+    this.ox += dx; this.oz += dz;
+  }
+
   nearest(x: number, y: number, z: number): number {
     const i0 = Math.round((x - this.ox) * 2), k0 = Math.round((z - this.oz) * 2), f = this.floorAt(x, y, z, 4), fy = f === f ? f : y;
     let rest = -1, low = -1;
@@ -740,12 +748,12 @@ const FY = new Float64Array(16);
 /** Time in the air until a body thrown up at vy is h higher (or lower) on its way down. */
 const airTime = (vy: number, h: number): number => (vy + Math.sqrt(Math.max(0, vy * vy - 2 * G * h))) / G;
 
-const cmd: Cmd = { seq: 0, mx: 0, mz: 0, yaw: 0, pitch: 0, buttons: 0, slot: 0, op: 0, opArg: 0, viewTick: -1 };
+const cmd: Cmd = { seq: 0, mx: 0, mz: 0, yaw: 0, pitch: 0, buttons: 0, slot: 0, op: 0, opArg: 0, drive: 0, viewTick: -1 };
 const FRESH = newPlayerState();
 /** Just enough of a world to fly one body through the level. */
 function tryout(level: Level, col: Collider): PlayerEnv {
   const none = () => {};
-  return { col, level, emit: none, fire: none, kick: none, spear: none, sling: none, tap: none, see: () => NONE, guns: WEAPONS, team: 0, rules: { shoot: false, hurt: false, jams: false, heat: false }, bodies: new Float64Array(4), bodyCount: 0 };
+  return { col, level, emit: none, fire: none, kick: none, spear: none, sling: none, tap: none, see: () => NONE, ride: () => null, guns: WEAPONS, team: 0, rules: { shoot: false, hurt: false, jams: false, heat: false }, bodies: new Float64Array(4), bodyCount: 0 };
 }
 
 // ---------------------------------------------------------------- moving along a link

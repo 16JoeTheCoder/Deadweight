@@ -36,7 +36,24 @@ export class Sound {
     const n = this.ctx.sampleRate * 2, rain = this.ctx.createBuffer(1, n, this.ctx.sampleRate), d = rain.getChannelData(0);
     for (let i = 0, y = 0; i < n; i++) { y += 0.32 * (Math.random() * 2 - 1 - y); d[i] = y * Math.min(1, i / 2000, (n - i) / 2000); }
     this.bank.set('rain', [rain]);
+    this.motor();
     this.air(this.weather);
+  }
+  /** The truck's voice, made of numbers: a four-cylinder at 1500 turns a minute, the same under load, tyres on the road, and a skid. */
+  private motor(): void {
+    const ctx = this.ctx!, R = ctx.sampleRate, put = (name: string, secs: number, f: (t: number, i: number) => number): void => {
+      const n = Math.round(R * secs), b = ctx.createBuffer(1, n, R), d = b.getChannelData(0), fade = Math.min(2400, n >> 3);
+      for (let i = 0; i < n + fade; i++) { const v = f(i / R, i); if (i < n) d[i] = v; else { const k = (i - n) / fade; d[i - n] = d[i - n] * k + v * (1 - k); } }
+      this.bank.set(name, [b]);
+    };
+    // Two strokes a turn; each cylinder a little different, so that it beats instead of humming.
+    const fire = 50, uneven = [1, 0.82, 0.94, 0.76], TAU = Math.PI * 2;
+    let low = 0, mid = 0, hiss = 0;
+    const pulse = (t: number, sharp: number): number => { const c = t * fire, k = Math.floor(c) & 3, u = c - Math.floor(c); return uneven[k] * (Math.exp(-u * sharp) * Math.sin(TAU * u * 1.6) - 0.25 * Math.exp(-u * 3)); };
+    put('engine', 0.96, (t) => { hiss += 0.12 * (Math.random() * 2 - 1 - hiss); low += 0.09 * (pulse(t, 5) + 0.18 * Math.sin(TAU * 25 * t) - low); return low * 1.9 + hiss * 0.16; });
+    put('engine_load', 0.96, (t) => { hiss += 0.5 * (Math.random() * 2 - 1 - hiss); mid += 0.3 * (pulse(t, 11) - mid); return Math.tanh(mid * 3.2 + hiss * 0.22 * (0.5 + Math.abs(pulse(t, 6)))) * 0.62; });
+    let a = 0, b = 0; put('tyres', 2, () => { a += 0.06 * (Math.random() * 2 - 1 - a); b += 0.25 * (Math.random() * 2 - 1 - b); return a * 2.4 + b * 0.25; });
+    let p = 0, w = 0; put('skid', 1.5, (t) => { w += 0.02 * (Math.random() * 2 - 1 - w); p += (TAU * (760 + 900 * w)) / R; b += 0.4 * (Math.random() * 2 - 1 - b); return (Math.sin(p) * 0.35 + Math.sin(p * 1.51 + t) * 0.2) * (0.7 + b) + b * 0.4; });
   }
   /** Wind and rain for the weather. */
   air(w: 'clear' | 'dust' | 'rain'): void { this.weather = w; this.loop('ambience', w === 'dust' ? 0.7 : 0.32, w === 'dust' ? 0.82 : 1); this.loop('rain', w === 'rain' ? 0.16 : 0); }

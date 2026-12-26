@@ -40,6 +40,7 @@ export class Arsenal {
     if (!machine(p.team) || !s.alive || isHead(p) || (!out && (!(s.mask & LimbBit.HEAD) || p.integrity[0] <= 0))) return false;
     this.letGo(p);
     this.release(p);
+    w.fleet.leave(p, true);
     w.event(Ev.POP, p.id, by, s.mask & ~LimbBit.HEAD, 0, s.x, s.y, s.z, s.yaw, 0);
     if (out) { p.integrity[0] = out.hp; s.x = out.x; s.y = out.y - HEAD.height / 2; s.z = out.z; s.vx = out.vx; s.vy = out.vy; s.vz = out.vz; out.live = false; out.changed = w.tick; }
     else {
@@ -291,6 +292,8 @@ export class Arsenal {
     const { w } = this, s = p.s, held = (cmd.buttons & Btn.USE) !== 0;
     if (cmd.op) this.request(p, cmd.op);
     if (s.gear & Kit.HUNTER) { if (held) w.foes.grab(p); return; }
+    if (w.fleet.use(p, held)) return;
+    if (p.using > 1 << 19) p.using = 0;
     if (p.using === 0) {
       if (!held) { if (!p.brain && (w.tick + p.id) % 6 === 0) s.offer = this.offer(p); s.useT = 0; return; }
       p.using = this.offer(p) || -1;

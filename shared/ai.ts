@@ -1,6 +1,8 @@
 // One fighter's senses, memory and decisions. A mind knows only what it saw, heard or was told,
 // and it acts only by filling in the same command a player sends.
-import { Act, Btn, Ev, Kit, LimbBit, Move, Op, allied, bitIndex, machine, type Cmd, Rope } from './contracts.ts';
+import { Act, Btn, Ev, Kit, LimbBit, Move, Op, allied, bitIndex, machine, placeOf, type Cmd, Rope } from './contracts.ts';
+import { Pilot, rideShoot } from './driver.ts';
+import { Seat } from './truck.ts';
 import { newTrace } from './collide.ts';
 import { clamp, nextSeed, rand, wrapAngle } from './math.ts';
 import { LinkKind, PathQuery, arrived, steer, type CoverPoint, type Nav } from './nav.ts';
@@ -108,6 +110,19 @@ export class Mind {
   }
   private rnd(): number { this.seed = nextSeed(this.seed); return rand(this.seed); }
   get kind() { return this.robot ? KIND.robot : KIND.human; }
+  /** Driver controller used whenever this mind sits behind a wheel. */
+  readonly pilot = new Pilot();
+  private readonly seatAim = { yaw: 0, pitch: 0, burst: 0, rest: 0 };
+
+  /** Shift remembered positions and goals after a local-frame rebase. */
+  shift(dx: number, dz: number): void {
+    for (const k of this.known) { k.x += dx; k.z += dz; }
+    this.odd.x += dx; this.odd.z += dz;
+    this.ax += dx; this.az += dz; this.ox += dx; this.oz += dz; this.gx += dx; this.gz += dz;
+    if (this.job) { this.job.x += dx; this.job.z += dz; }
+    if (this.exit) { this.exit.x += dx; this.exit.z += dz; }
+  }
+
   /** Forget everything: a new body, a new fight. */
   reset(): void {
     for (const k of this.known) { k.at = NEVER; k.aware = 0; k.visible = false; k.since = 0; }
@@ -468,6 +483,16 @@ export class Mind {
     this.pinned = Math.max(0, this.pinned - DT * 0.35);
     this.listen(w);
     if ((w.tick + p.id) % LOOK === 0) { this.drowse(w); if (this.doze === 1 || (w.tick + p.id) % (LOOK * DOZE) === 0) { this.look(w); this.pick(w); } }
+    if (s.move === Move.SEAT) {
+      const v = w.fleet.of(p);
+      if (v && placeOf(s.seat) === Seat.DRIVER) { this.pilot.step(p, v, w, c); this.yaw = c.yaw; this.pitch = c.pitch; return; }
+      if (v) {
+        this.seatAim.yaw = this.yaw; this.seatAim.pitch = this.pitch;
+        rideShoot(p, v, w, c, this.seatAim, this.skill, this.target, this.known);
+        this.yaw = this.seatAim.yaw; this.pitch = this.seatAim.pitch;
+        return;
+      }
+    }
     const busy = this.fetch >= 0 && !(this.target >= 0 && this.known[this.target].visible) ? this.errand(w, c) : this.job ? this.bring(w, c) : s.gear & Kit.HUNTER && this.pinned < 0.6 ? this.scavenge(w, c) : 0;
     if (busy === 2) return;
     if (w.tick >= this.decideAt && !this.rooted && !busy) this.decide(w);

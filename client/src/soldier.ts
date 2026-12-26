@@ -7,7 +7,10 @@ import { SubMesh } from '@babylonjs/core/Meshes/subMesh';
 import { TransformNode } from '@babylonjs/core/Meshes/transformNode';
 import { StandardMaterial } from '@babylonjs/core/Materials/standardMaterial';
 import { VertexData } from '@babylonjs/core/Meshes/mesh.vertexData';
-import { originOf, Act, FULL_BODY_MASK, LimbBit, isPlate, Move, Rope, bitIndex } from '@shared/contracts';
+import { originOf, Act, FULL_BODY_MASK, LimbBit, isPlate, Move, Rope, bitIndex, armed as onDuty, placeOf } from '@shared/contracts';
+import { BEHIND, MODEL_Y, PLACES, Seat, TRUCK_SCALE } from '@shared/truck';
+import { GUN_Y, WHEEL_Z } from './pickup';
+import type { Riding } from './trucks';
 import { LEAN, bodyYaw } from '@shared/poses';
 import { clamp, smooth, wrapAngle } from '@shared/math';
 import { legCount } from '@shared/player';
@@ -129,6 +132,7 @@ export class GunRig {
         const m = meshes[g] = this.models.copy(from[g], `${this.name}-${g}`, this.node);
         m.material = g === 'glass' ? stage.glass : stage.gun;
         m.renderingGroupId = this.group;
+        if (this.group === 1) m.layerMask = 0x2;
         m.receiveShadows = g !== 'glass' && this.group === 0;
         m.setEnabled(false);
       }
@@ -398,6 +402,9 @@ class Launcher {
   }
 }
 
+const seatQ: number[] = [0, 0, 0, 1], grip3 = [0, 0, 0];
+/** In the space of somebody on a front seat: hips, and the middle of the wheel with its lean. */
+const SEAT_AT = { y: 0.96, z: -0.16 }, WHEEL_AT = { y: 0.99 * TRUCK_SCALE, z: WHEEL_Z + 0.15 * TRUCK_SCALE }, TILT = 0.38;
 const shareW = new Float32Array(8);
 const S = { ground: 0, crouch: 1, air: 2, slide: 3, hang: 4, climb: 5, crawl: 6, dead: 7 } as const;
 const ease = (rate: number, dt: number) => 1 - Math.exp(-rate * dt);
@@ -415,6 +422,10 @@ export class Soldier {
   readonly id: number;
   /** Parts drawn as attached; the game clears bits while a returning part docks. */
   shownMask = FULL_BODY_MASK;
+  /** Parts left out because these are our own eyes. */
+  veil = 0;
+  /** The seat this body is in; the game sets it before every update. */
+  ride: Riding | null = null;
   private readonly clips: Record<string, Clip>;
   private readonly w = new Float32Array(8);
   private readonly time = new Float32Array(8);
@@ -501,14 +512,15 @@ export class Soldier {
   glide(v: View, dt: number, every: number): void {
     this.owed = Math.min(this.owed + dt, 0.1);
     // What starts or ends here (a fall, a fresh body) is never put off.
-    const due = every === 1 || (every > 0 && (++this.frame + this.id) % every === 0) || this.rag !== null || this.living !== (v.alive === 1 && v.move < Move.HEAD);
+    const due = every === 1 || (every > 0 && (++this.frame + this.id) % every === 0) || this.rag !== null || this.living !== (v.alive === 1 && onDuty(v.move));
     if (due) { this.update(v, this.owed); this.owed = 0; }
     else { const p = this.skin.root.position; p.x += v.x - this.lx; p.y += v.y - this.ly; p.z += v.z - this.lz; }
     this.lx = v.x; this.ly = v.y; this.lz = v.z;
   }
   update(v: View, dt: number): void {
     // Hidden, a body stands with its back quarter to the wall; the rest of the figure follows from that.
-    const { yaw, vx, vz } = v, tucked = { yaw, cover: v.cover, peek: 0, cnx: v.cnx, cnz: v.cnz, cside: v.cside };
+    const { yaw, vx, vz } = v; if (this.ride && v.alive) v.vx = v.vz = 0;
+    const tucked = { yaw, cover: v.cover, peek: 0, cnx: v.cnx, cnz: v.cnz, cside: v.cside };
     if (v.cover) { const to = bodyYaw(tucked); this.hugYaw = this.hug < 0.02 ? to : this.hugYaw + wrapAngle(to - this.hugYaw) * ease(9, dt); }
     this.hug += ((v.cover ? 1 : 0) - this.hug) * ease(v.cover ? 13 : 9, dt);
     if (!v.cover && this.hug < 0.01) this.hug = 0;
@@ -526,8 +538,8 @@ export class Soldier {
     const { pose } = this.skin, { J } = pose, c = this.clips;
     this.hitT -= dt;
     if (v.alive) { if (this.rag) { this.rag.stop(); this.rag = null; } }
-    else if (this.living && Ragdoll.col && v.move < Move.HEAD) { const r = this.skin.root, q = r.rotationQuaternion!, e = r.position; this.rag = new Ragdoll(pose, [q.x, q.y, q.z, q.w], e.x, e.y, e.z, v.vx, v.vy, v.vz, this.hitT > 0 ? this.shove : null); }
-    this.living = v.alive === 1 && v.move < Move.HEAD;
+    else if (this.living && Ragdoll.col && onDuty(v.move)) { const r = this.skin.root, q = r.rotationQuaternion!, e = r.position; this.rag = new Ragdoll(pose, [q.x, q.y, q.z, q.w], e.x, e.y, e.z, v.vx, v.vy, v.vz, this.hitT > 0 ? this.shove : null); }
+    this.living = v.alive === 1 && onDuty(v.move);
     const sin = Math.sin(v.yaw), cos = Math.cos(v.yaw);
     const lx = v.vx * cos - v.vz * sin, lz = v.vz * cos + v.vx * sin;
     const raw = Math.hypot(v.vx, v.vz);
@@ -535,7 +547,7 @@ export class Soldier {
     const legs = legCount(v.mask), climbing = v.move === Move.MANTLE;
     const wall = v.move === Move.WALLRUN, roped = v.rope === Rope.ATTACHED && !v.grounded;
     const state = !v.alive ? S.dead : legs === 0 ? S.crawl : climbing ? S.climb : v.move === Move.SLIDE ? S.slide : roped ? S.hang
-      : wall ? S.ground : !v.grounded ? S.air : v.crouched ? S.crouch : S.ground;
+      : wall ? S.ground : !v.grounded ? S.air : v.crouched || (this.ride && placeOf(v.seat) > Seat.GUNNER) ? S.crouch : S.ground;
     if (state !== this.state) { this.state = state; if (this.w[state] < 0.2) this.time[state] = 0; }
     const rate = state === S.climb || state === S.slide ? 16 : state === S.dead ? 14 : 11;
     let sum = 0;
@@ -584,7 +596,8 @@ export class Soldier {
     this.hvx += (-this.hx * 190 - this.hvx * 17) * dt; this.hvz += (-this.hz * 190 - this.hvz * 17) * dt;
     this.hx += this.hvx * dt; this.hz += this.hvz * dt;
 
-    const armed = v.alive === 1 && v.move < Move.HEAD && state !== S.climb && state !== S.crawl && (v.mask & (LimbBit.ARM_L | LimbBit.ARM_R)) !== 0 && this.idle?.armed !== false;
+    const ride = v.alive ? this.ride : null, place = ride ? placeOf(v.seat) : -1, sits = place === Seat.DRIVER || place === Seat.PASSENGER, held = place === Seat.DRIVER || place === Seat.GUNNER;
+    const armed = v.alive === 1 && onDuty(v.move) && !held && state !== S.climb && state !== S.crawl && (v.mask & (LimbBit.ARM_L | LimbBit.ARM_R)) !== 0 && this.idle?.armed !== false;
     const long = v.weapon !== 2, blade = armed ? (long ? 0.42 : 0.12) * (1 - v.sprintT * 0.6) : 0;
     const crawl = shareW[S.crawl], up = armed ? 1 : 0.3;
     const move = g * (1 - idleW) + cr;
@@ -594,7 +607,8 @@ export class Soldier {
     }
     pose.turn(J.pelvis, 0, this.warp * move, 0);
     const twist = -this.warp * move + blade;
-    const pitch = v.alive ? v.pitch * up : 0;
+    const pitch = v.alive ? v.pitch * (sits ? 0.35 : up) : 0;
+    if (ride) this.sitDown(v, ride, place, sits);
     pose.turn(J.spine_01, pitch * 0.15 + this.hz * 0.4, twist * 0.34, -this.hx * 0.4);
     pose.turn(J.spine_02, pitch * 0.25 + this.hz * 0.5, twist * 0.33, -this.hx * 0.5);
     pose.turn(J.spine_03, pitch * 0.3 + this.hz * 0.4, twist * 0.33, -this.hx * 0.4);
@@ -608,17 +622,18 @@ export class Soldier {
       pose.turn(J.spine_01, -0.07 * hidden, turn * 0.1, 0); pose.turn(J.spine_02, -0.05 * hidden, turn * 0.12, 0); pose.turn(J.spine_03, 0, turn * 0.13, 0);
       pose.turn(J.neck_01, 0.05 * hidden, turn * 0.25, -edge * v.cside * 0.05); pose.turn(J.Head, 0, turn * 0.3, -edge * 0.12 * hidden);
     }
-    if (this.tuck > 0.01) { pose.pelvis[1] -= 0.12 * this.tuck; pose.turn(J.spine_01, 0.25 * this.tuck, 0, 0); pose.turn(J.neck_01, -0.2 * this.tuck, 0, 0); }
+    if (this.tuck > 0.01) { pose.turn(J.spine_01, 0.25 * this.tuck, 0, 0); pose.turn(J.neck_01, -0.2 * this.tuck, 0, 0); }
     if (armed && long && v.ads > 0.01) pose.turn(J.Head, 0.06 * v.ads, 0, -0.16 * v.ads);
     if (crawl > 0.01) pose.pelvis[1] += (0.2 - pose.pelvis[1]) * crawl;
-    if (legs === 1 && state === S.ground) pose.pelvis[1] += Math.abs(Math.sin(this.phase * Math.PI * 2)) * 0.07 * clamp(raw, 0, 1) - 0.03;
+    if (legs === 1 && state === S.ground) pose.pelvis[1] += (Math.abs(Math.sin(this.phase * Math.PI * 2)) * 0.07 - 0.02) * clamp(raw, 0, 1);
 
     this.idle?.before(pose);
     pose.solve();
     // Keep the feet where the clip put them while the hips dip or a kick shifts the weight.
     this.kickT += dt;
-    const kicking = this.kickT < 0.5, dip = this.landDip * (state === S.ground || state === S.crouch ? 1 : 0);
-    if ((dip > 0.004 || kicking) && legs > 0 && v.alive) this.legs(v, dip, kicking);
+    const kicking = this.kickT < 0.5, dip = this.landDip * (state === S.ground ? 1 : state === S.crouch ? 0.35 : 0) + 0.12 * this.tuck;
+    if ((dip > 0.004 || kicking) && legs > 0 && v.alive && !ride) this.legs(v, dip, kicking);
+    if (ride && sits) this.feet(v, ride, place);
 
     // Whole-body roll: lean off the wall, or swing under the rope.
     let roll = 0;
@@ -630,6 +645,7 @@ export class Soldier {
     root.position.set(v.x - v.cnz * step, v.y, v.z + v.cnx * step);
     qEuler(tmpQ, state === S.hang ? clamp(lz * 0.03, -0.35, 0.35) : 0, v.yaw, this.roll);
     root.rotationQuaternion!.set(tmpQ[0], tmpQ[1], tmpQ[2], tmpQ[3]);
+    if (ride) this.seat(v, ride, place, sits);
 
     this.gun.shot += dt;
     const useLeft = v.rope !== Rope.IDLE && (v.mask & LimbBit.ARM_L) !== 0;
@@ -641,16 +657,76 @@ export class Soldier {
       if (armed) this.holdGun(v, long, useLeft, hidden);
       if (v.alive) this.hadGun = armed;
     }
+    if (ride && held) this.grab(v, ride, place, dt);
     if (useLeft && v.alive) this.reachRope(v, sin, cos);
     this.act(v, dt);
     this.idle?.after(pose);
     if (this.rag) { this.rag.update(dt, v.x, v.y, v.z); this.rag.write(pose, tmpQ4(root.rotationQuaternion!), root.position.x, root.position.y, root.position.z); }
     if (v.move === Move.HEAD || v.move === Move.CARRIED) this.loosely(v, raw, dt);
     this.skin.paint(v);
-    this.launcher?.update(pose, (v.mask & this.shownMask & LimbBit.ARM_L) !== 0);
-    this.gear.update(v, pose, v.mask & this.shownMask);
-    this.skin.setMask(v.mask & this.shownMask);
+    const shown = v.mask & this.shownMask & ~this.veil;
+    this.launcher?.update(pose, (shown & LimbBit.ARM_L) !== 0);
+    this.gear.update(v, pose, shown);
+    this.skin.setMask(shown);
     this.skin.upload();
+  }
+
+  /** Where the aim points as seen by a body that leans with its truck. */
+  private toBody(v: View): void { const q = this.skin.root.rotationQuaternion!; qEuler(tmpQ, v.pitch, v.yaw, 0); seatQ[0] = -q.x; seatQ[1] = -q.y; seatQ[2] = -q.z; seatQ[3] = q.w; qMul(aimQ, 0, seatQ, 0, tmpQ, 0); }
+  /** Before the pose is solved: hips down on the cushion, back against the rest, the chest turned to where the eyes go. */
+  private sitDown(v: View, r: Riding, place: number, sits: boolean): void {
+    const { pose } = this.skin, { J } = pose;
+    if (place === Seat.GUNNER) { pose.turn(J.spine_01, 0.1, 0, 0); pose.turn(J.spine_02, 0.1, 0, 0); return; }
+    if (!sits) return;
+    const drives = place === Seat.DRIVER, rel = clamp(wrapAngle(v.yaw - r.yaw), -2.2, 2.2), chest = drives ? clamp(rel * 0.12, -0.2, 0.2) : clamp(rel, -1.9, 1.9);
+    pose.pelvis[0] = 0; pose.pelvis[1] = SEAT_AT.y; pose.pelvis[2] = SEAT_AT.z;
+    pose.turn(J.pelvis, -0.2, drives ? 0 : chest * 0.15, 0);
+    pose.turn(J.spine_01, 0.02, chest * 0.27, 0); pose.turn(J.spine_02, 0.04, chest * 0.29, 0); pose.turn(J.spine_03, 0.06, chest * 0.29, 0);
+    pose.turn(J.neck_01, 0.05, (rel - chest) * 0.4, 0); pose.turn(J.Head, 0.03 + (drives ? v.pitch * 0.5 : 0), clamp((rel - chest) * 0.6, -1, 1), 0);
+  }
+  /** On the pedals, or flat on the floor in front of the seat. */
+  private feet(v: View, r: Riding, place: number): void {
+    const { pose } = this.skin, { J } = pose, drives = place === Seat.DRIVER, down = drives ? smooth(1 - r.lever / 0.35) : 0, right = drives ? r.brake : 0, K = TRUCK_SCALE;
+    const lx = (drives ? -0.17 + 0.03 * down : -0.13) * K, lz = (0.58 + 0.02 * down) * K, rx = (drives ? 0.15 - 0.14 * right : 0.13) * K, rz = (drives ? 0.6 + 0.03 * Math.max(r.gas, right) : 0.56) * K;
+    if (v.mask & LimbBit.LEG_L) pose.reach(J.thigh_l, J.calf_l, J.foot_l, J.thigh_r, lx, 0.56 * K + 0.03 * down, lz, -0.12, 1, 0.3, null);
+    if (v.mask & LimbBit.LEG_R) pose.reach(J.thigh_r, J.calf_r, J.foot_r, pose.n, rx, 0.56 * K, rz, 0.12, 1, 0.3, null);
+  }
+  /** Stand the body on its seat: it leans and rolls with the truck. */
+  private seat(v: View, r: Riding, place: number, sits: boolean): void {
+    const root = this.skin.root, a = r.axes, p = PLACES[place], h = sits ? p.y - MODEL_Y : p.eye, q = r.q, y = sits ? 0 : wrapAngle(v.yaw - Math.atan2(a[6], a[8]));
+    root.position.set(v.x - a[3] * h, v.y + p.eye - a[4] * h, v.z - a[5] * h);
+    qEuler(tmpQ, 0, y, 0); seatQ[0] = q.x; seatQ[1] = q.y; seatQ[2] = q.z; seatQ[3] = q.w; qMul(aimQ, 0, seatQ, 0, tmpQ, 0);
+    root.rotationQuaternion!.set(aimQ[0], aimQ[1], aimQ[2], aimQ[3]);
+  }
+  /** Where on the rim each hand is, clockwise from the top; it lets go and takes hold again as the wheel goes round. */
+  private readonly rim = [-1.2, 1.2];
+  /** The driver's hands on wheel and lever, the gunner's on the grips. */
+  private grab(v: View, r: Riding, place: number, dt: number): void {
+    const { pose } = this.skin, { J } = pose, arm = (side: number, x: number, y: number, z: number, palm: number[], fingers: number[], px: number, py: number, pz: number): void => {
+      if (!(v.mask & (side > 0 ? LimbBit.ARM_R : LimbBit.ARM_L))) return;
+      qHand(tmpQ, side, palm, fingers);
+      pose.reach(side > 0 ? J.upperarm_r : J.upperarm_l, side > 0 ? J.lowerarm_r : J.lowerarm_l, side > 0 ? J.hand_r : J.hand_l, side > 0 ? J.thigh_l : J.clavicle_r, x, y, z, px, py, pz, tmpQ);
+    };
+    if (place === Seat.GUNNER) {
+      this.toBody(v);
+      for (const side of [-1, 1]) {
+        qRot(c3, 0, aimQ, 0, side * 0.062, 0.075, -0.415);
+        qRot(dir3, 0, aimQ, 0, side * 0.1, 0.25, 1); qRot(grip3, 0, aimQ, 0, -side, 0, 0);
+        arm(side, c3[0], c3[1] + GUN_Y - (PLACES[place].y - MODEL_Y - PLACES[place].eye), c3[2] + BEHIND, [grip3[0], grip3[1], grip3[2]], [dir3[0], dir3[1], dir3[2]], side * 0.9, -0.7, -0.3);
+      }
+      return;
+    }
+    const lift = r.lever < 0.55 ? smooth(r.lever / 0.12) * (1 - smooth((r.lever - 0.36) / 0.19)) : 0, sin = Math.sin(TILT), cos = Math.cos(TILT);
+    for (let i = 0; i < 2; i++) {
+      const side = i ? 1 : -1, span = 1.3, slip = ((r.wheel + span / 2) % span + span) % span - span / 2, to = side * 1.2 + (Math.abs(r.wheel) < span / 2 ? r.wheel : slip);
+      this.rim[i] += (to - this.rim[i]) * ease(Math.abs(to - this.rim[i]) > 0.35 ? 13 : 40, dt);
+      const a = this.rim[i], x = Math.sin(a), y = Math.cos(a), R = 0.2 * TRUCK_SCALE, K = TRUCK_SCALE;
+      // The wrist lies behind and outside the rim, the fingers close over it from the front.
+      let hx = x * (R + 0.012), hy = WHEEL_AT.y + y * (R + 0.012) * cos + 0.068 * sin, hz = WHEEL_AT.z + y * (R + 0.012) * sin - 0.068 * cos;
+      let palm = [-x, -y * cos, -y * sin], fingers = [side * -0.12, 0.35 - sin * 0.9, cos];
+      if (i && lift > 0.01) { const k = lift; hx += (0.36 * K - hx) * k; hy += (1.03 * K - hy) * k + Math.sin(k * Math.PI) * 0.04; hz += (0.42 * K - hz) * k; palm = [palm[0] * (1 - k) - 0.2 * k, palm[1] * (1 - k) - k, palm[2] * (1 - k) + 0.2 * k]; fingers = [fingers[0] * (1 - k), fingers[1] * (1 - k) - 0.45 * k, fingers[2]]; }
+      arm(side, hx, hy, hz, palm, fingers, side * 0.75, -1, -0.15);
+    }
   }
 
   /** 1 high five, 2 salute, 3 wave, 4 shrug; and how long it has run. */
@@ -718,7 +794,7 @@ export class Soldier {
     h0.y -= 0.07 * this.gun.work;
     if (v.switchT > 0) { const t = 1 - Math.abs(v.switchT / GUN.switchTime - 0.5) * 2; mixHold(h0, scratch(0.02, -0.4, 0.16, 1, -0.4, 0), smooth(t)); }
     if (useLeft) mixHold(h0, scratch(0.02, -0.3, 0.2, 0.5, 0.15, 0), 0.8);
-    qEuler(aimQ, v.pitch, 0, 0);
+    if (this.ride && v.alive) this.toBody(v); else qEuler(aimQ, v.pitch, 0, 0);
     this.gun.apply(pose, h0, aimQ, ox, oy, oz, v, useLeft);
   }
 
@@ -817,12 +893,14 @@ export class Arms {
 
   constructor(models: Models, kind: number) {
     this.skin = new Skin(models, 'arms', kind, 1);
+    this.skin.mesh.layerMask = 0x2;
     this.gun = new GunRig(models, 'fpgun', this.skin.root, 1, true);
     this.launcher = new Launcher(models, 'fplauncher', this.skin.root, 1);
+    this.launcher.mesh.layerMask = 0x2;
     this.gauges = [0, 1].map((i) => {
       const bar = models.copy(models.light, `gauge${i}`, this.launcher.mesh), tint = models.stage.ember.clone(`gauge${i}`);
       const box = this.launcher.mesh.getBoundingInfo().boundingBox;
-      bar.material = tint; bar.renderingGroupId = 1; bar.receiveShadows = false;
+      bar.material = tint; bar.renderingGroupId = 1; bar.layerMask = 0x2; bar.receiveShadows = false;
       bar.position.set(i ? -0.012 : 0.004, box.maximum.y + 0.002, box.minimum.z + 0.02);
       return { bar, tint, full: (box.maximum.z - box.minimum.z) * (i ? 0.22 : 0.44) };
     });

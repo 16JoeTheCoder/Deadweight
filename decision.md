@@ -181,3 +181,14 @@ Items 4 (reloads, jams, heat) and 5 (recoil, high-ready run) landed in one commi
 - **Far fighters think four times less often.** 200 legs per act each way showed no difference in who wins.
 - **Not drawn is better than drawn cheaply:** what is out of the picture or too far to make out is switched off, sooner on Low.
 - **Rooms are kept on the server's disk now** (this replaces "Nothing is stored on the server" from Slice 6), so a restart does not end a run: code, names, the run and a hash of each seat's key, no addresses.
+
+# Decisions: Slice 8
+
+- **Open Road is the main mode** (Short ~15.4 km / ~30 min and Long ~30.7 km / ~60 min); existing Road Trip legs, Extraction, Holdout, and Skirmish stay playable.
+- **Floating local frame** rebases every ~1 km in whole 128 m chunks; snapshot carries the origin chunk so clients shift immediately on the same tick with zero drift past 30 km.
+- **240 Hz rigid-body suspension** runs inside the 60 Hz tick (4 substeps, 1 ray/wheel/tick, zero allocations) identically on server and driver prediction; passengers shoot from the server's truck pose history at their view tick.
+- **Truck scaled to 1.18x** (`6.25 × 2.18 × 2.12 m`, `2650 kg`, `1.94 × 2.03 m` bed) so six robots fit cleanly onto one vehicle when an emergency destroys the second truck, while keeping the mounted gun and robot bodies 1:1.
+- **Crash damage split**: server owns authoritative impacts (8-byte dents, max 32, saved in Save v3 and synced to late joiners) and mechanical wear/glass breakage; client runs a ~200-node / ~800-beam crumple cage (54-node on Low, max 1 active) that sleeps after 0.34 s at 0 ms/frame.
+- **Old paper map on `M`** is generated from the seed with out-of-date blocked forks still drawn open and **no GPS line**, preserving desert navigation.
+- **Trucks per squad**: 1–4 players start with 1 truck, 5–6 with 2 (`?trucks=2` forces 2 for testing). Losing one of two piles the crew into the survivor; losing the last truck or restarting the server resumes at the last checkpoint (Save v3, migrating v1 & v2).
+- **Redeploy rule**: `SIGTERM` waits until every occupied room is at a truck, lobby, or checkpoint, or up to 10 minutes (`NOTICE=600`).

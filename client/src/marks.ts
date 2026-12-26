@@ -8,6 +8,7 @@ export class Marks {
   private readonly all: Mark[] = [];
   private readonly parent: HTMLElement;
   constructor(parent: HTMLElement) { this.parent = parent; }
+  move(dx: number, dz: number): void { for (const m of this.all) { m.x += dx; m.z += dz; } }
   clear(): void { for (const m of this.all) m.el.remove(); this.all.length = 0; }
   /** `who`: an enemy's id, or 255 for a place. */
   add(who: number, x: number, y: number, z: number): void {

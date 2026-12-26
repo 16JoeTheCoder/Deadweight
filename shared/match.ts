@@ -14,11 +14,13 @@ import { YARD } from './yard.ts';
 import { makeLeg, type Leg, type LegKind } from './gen/leg.ts';
 import { Loopback, ServerHost, type Client, type Transport } from './net.ts';
 import type { Rules } from './player.ts';
+import { Land } from './land.ts';
+import { Open, openLevel, type OpenSpec } from './open.ts';
 import { DT, TICK_HZ, TUNING } from './tuning.ts';
 import { Brains, World, type Player } from './world.ts';
 
-export type Mode = 'range' | 'yard' | 'sandbox' | 'skirmish' | 'road';
-export const MODES: readonly Mode[] = ['range', 'yard', 'sandbox', 'skirmish', 'road'];
+export type Mode = 'range' | 'yard' | 'sandbox' | 'skirmish' | 'road' | 'open';
+export const MODES: readonly Mode[] = ['range', 'yard', 'sandbox', 'skirmish', 'road', 'open'];
 /** Names a generated leg: both sides build it from this. */
 export interface LegSpec { seed: number; node: number; kind: LegKind; act: 1 | 2 }
 export type DummyKind = 'still' | 'walking' | 'armoured' | 'friend';
@@ -35,7 +37,7 @@ export function legOf(s: LegSpec): Leg {
   }
   return made.leg;
 }
-export const levelOf = (mode: Mode, leg?: LegSpec): Level => (leg ? legOf(leg).level : mode === 'yard' ? YARD : COMPOUND);
+export const levelOf = (mode: Mode, leg?: LegSpec, open?: OpenSpec): Level => (open ? openLevel(open) : leg ? legOf(leg).level : mode === 'yard' ? YARD : COMPOUND);
 
 export interface MatchOptions {
   mode: Mode; rttMs: number; lossPct: number;
@@ -46,6 +48,8 @@ export interface MatchOptions {
   wave?: number;
   /** The generated leg to play on, instead of a fixed level. */
   leg?: LegSpec;
+  /** The open road: which one, and how many trucks. */
+  open?: OpenSpec;
   /** What drives onto that leg; a fresh crew when left out. */
   road?: RoadSetup;
   /** Played on a server: nobody sits at the controls until `attach`. */
@@ -84,15 +88,18 @@ export class Match {
   now = 0;
   readonly skirmish: Skirmish | null = null;
   readonly road: Road | null = null;
+  readonly open: Open | null = null;
 
   constructor(o: MatchOptions) {
     this.mode = o.mode;
     for (const [g, values] of Object.entries(o.tuning)) for (const [k, v] of Object.entries(values)) tune(g, k, v);
-    const level = levelOf(o.mode, o.leg), w = this.world = new World(level);
+    const level = levelOf(o.mode, o.leg, o.open), land = o.open ? new Land() : undefined, w = this.world = new World(level, land);
     Object.assign(w.rules, o.rules);
     const leg = o.leg && legOf(o.leg);
     this.sight = Mind.sight = leg ? SIGHT[leg.time] * SIGHT[leg.weather] : 1;
+    if (land) this.open = new Open(w, land, o.open!);
     this.host = new ServerHost(w);
+    if (this.open?.trip) this.host.road = this.open.trip.view;
     this.link = new Loopback(o.rttMs / 2000, o.lossPct / 100);
     const me = o.online ? w.add(0, level.spawn) : this.host.join(this.link.server, 0, level.spawn);
     if (o.bots) for (let i = 0; i < o.bots; i++) w.add(i % 2 ? 1 : 2, { x: -8 + (i % 8) * 2.6, y: 0, z: -7 + (i % 3) * 3 + (i >> 3) * 5, yaw: 0 }, endless);
@@ -102,7 +109,7 @@ export class Match {
       this.road = new Road(w, me, leg, setup, (o.seed ?? o.leg!.seed) + o.leg!.node * 7919);
       this.host.road = this.road.view;
       w.onOp = this.orders((p, op, arg) => { if (isOrder(op)) command(w, this.road!.squads.slice(0, 1), p, op, arg); });
-    } else if (o.mode !== 'sandbox') level.dummies.forEach((d, i) => w.add(1, d, Brains.dummy(i === 2), true));
+    } else if (o.mode !== 'sandbox' && o.mode !== 'open') level.dummies.forEach((d, i) => w.add(1, d, Brains.dummy(i === 2), true));
     if (o.online) this.seats();
   }
 
@@ -116,7 +123,18 @@ export class Match {
   }
   /** Sit somebody down: in the body they had, or the machine of that crew slot, if nobody else has it; otherwise in the best machine there is, a head at worst, or a new one. */
   attach(link: Transport, slot = -1, own: Player | null = null): Client {
-    const sk = this.sides!, q = sk.squads[0], { road } = this;
+    const sk = this.sides;
+    if (!sk) {
+      // Open road / sandbox online room: reuse player 0 or spawn a new friendly robot beside the lead truck.
+      let p = own && this.world.byId(own.id) ? own : undefined;
+      if (!p && slot === 0 && !this.host.clients.some((c) => c.player === this.world.players[0])) p = this.world.players[0];
+      if (!p) {
+        const ref = this.host.clients.find((c) => c.player.s.alive)?.player.s ?? this.world.level.spawn;
+        p = this.world.add(0, { x: ref.x + (slot & 1 ? 1.8 : -1.8), y: ref.y + 0.2, z: ref.z - 2, yaw: ref.yaw });
+      }
+      return this.host.attach(link, p);
+    }
+    const q = sk.squads[0], { road } = this;
     const m = (own ? q.minds.find((n) => n.p === own && own.s.alive) : undefined) ?? (road && slot >= 0 ? q.minds.find((n) => n.p.s.alive && road.slotOf(n.p) === slot) : undefined)
       ?? q.minds.filter((n) => n.p.s.alive).sort((a, b) => fitness(b.p) - fitness(a.p))[0];
     let p = m?.p ?? own ?? undefined;
@@ -132,8 +150,9 @@ export class Match {
   }
   /** They left: the machine carries on by itself. */
   detach(c: Client): void {
-    const sk = this.sides!;
+    const sk = this.sides;
     this.host.detach(c);
+    if (!sk) return;
     if (this.world.byId(c.player.id)) sk.squads[0].add(c.player, sk.nav, 1).leash = 9;
     this.follow();
   }
@@ -165,6 +184,7 @@ export class Match {
     Mind.sight = this.sight;
     this.skirmish?.tick();
     this.road?.tick();
+    this.open?.tick();
     this.host.tick(this.now);
     this.now += DT;
   }

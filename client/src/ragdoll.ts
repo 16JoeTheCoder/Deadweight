@@ -51,6 +51,8 @@ const falling: Ragdoll[] = [];
 export class Ragdoll {
   /** The world it falls in; the game sets it with every map. */
   static col: Collider | null = null;
+  /** The world's frame was moved. */
+  static move(dx: number, dz: number): void { for (const r of falling) { r.x += dx; r.z += dz; for (const a of [r.p, r.o, r.was, r.p0, r.start]) for (let i = 0; i < a.length; i += 3) { a[i] += dx; a[i + 2] += dz; } } }
   static clear(): void { for (const r of falling) r.asleep = true; falling.length = 0; }
   asleep = false;
   /** Its pool has been laid. */

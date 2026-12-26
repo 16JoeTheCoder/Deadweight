@@ -30,6 +30,12 @@ const SLIDING: Pose = {
   shoulder: [0.2, 0.7, -0.22], elbow: [0.28, 0.5, -0.1], hand: [0.1, 0.68, 0.16],
   thigh: [0.1, 0.24, 0.04], knee: [0.14, 0.34, 0.44], foot: [0.14, 0.1, 0.82],
 };
+/** In a seat, feet on the floor in front of it. */
+const SEATED: Pose = {
+  head: [0, 1.12, 0.02], neck: [0, 0.9, -0.02], hip: [0, 0.3, -0.04],
+  shoulder: [0.2, 0.86, -0.02], elbow: [0.27, 0.66, 0.14], hand: [0.08, 0.78, 0.38],
+  thigh: [0.11, 0.3, 0.02], knee: [0.14, 0.42, 0.36], foot: [0.14, 0.04, 0.5],
+};
 const PRONE: Pose = {
   head: [0, 0.38, 0.6], neck: [0, 0.28, 0.4], hip: [0, 0.16, -0.15],
   shoulder: [0.2, 0.26, 0.36], elbow: [0.3, 0.1, 0.55], hand: [0.12, 0.22, 0.8],
@@ -113,7 +119,7 @@ export function nearLimb(p: PoseInput, x: number, y: number, z: number): number 
 
 export function poseCapsules(p: PoseInput | PlayerState, to: Float64Array): void {
   const ball = p.move === Move.HEAD || (p.move === Move.CARRIED && p.mask === LimbBit.HEAD), low = legCount(p.mask) === 0 || p.move === Move.CARRIED;
-  const q = ball ? BALL : low ? PRONE : p.move === Move.SLIDE ? SLIDING : isLow(p) ? (p.cover === 1 ? TUCK : CROUCH) : STAND;
+  const q = ball ? BALL : low ? PRONE : p.move === Move.SLIDE ? SLIDING : p.move === Move.SEAT && isLow(p) ? SEATED : isLow(p) ? (p.cover === 1 ? TUCK : CROUCH) : STAND;
   out = to;
   ox = p.x; oy = p.y; oz = p.z;
   const yaw = bodyYaw(p);

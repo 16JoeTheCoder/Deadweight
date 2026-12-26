@@ -1,0 +1,170 @@
+// The open road as drawn: chunks of ground from the same seed the rules use, fine near by and coarse far off, what stands on them, and
+// scrub that is only there around the eye.
+import { Quaternion, Matrix, Vector3 } from '@babylonjs/core/Maths/math.vector';
+import type { Mesh } from '@babylonjs/core/Meshes/mesh';
+import '@babylonjs/core/Meshes/thinInstanceMesh';
+import { CHUNK } from '@shared/frame';
+import { CELL, Highway } from '@shared/gen/highway';
+import { furnish } from '@shared/gen/roadside';
+import type { Art } from '@shared/gen/kit';
+import type { Land } from '@shared/land';
+import { bush, horizon, SOIL, tuft } from './scenery-land';
+import { air, Kind, L, SPAN } from './scenery-material';
+import { Dice, dim, mix, Shape, type P3, type RGB } from './scenery-shape';
+import { DARK, drawThing, scree, type Place } from './scenery-things';
+import type { Stage } from './stage';
+
+/** Chunks behind and ahead that are drawn: fine ones, coarse ones on High, on Low. */
+const FINE = [-1, 2], FAR = { high: [-4, 10], low: [-2, 5] };
+/** Metres to each side of the road that are drawn. */
+const WIDE = 520, COARSE = 16;
+/** Size of a patch of scrub, and how far patches reach. */
+const PATCH = 8, SCRUB = { high: 96, low: 34 };
+interface Tile { index: number; cx: number; fine: boolean; meshes: Mesh[]; small: Mesh[]; caster: boolean }
+
+export class Ground {
+  private readonly stage: Stage;
+  private readonly road: Highway;
+  private readonly land: Land;
+  private readonly tiles = new Map<string, Tile>();
+  private job: Generator<void, Tile> | null = null; private jobKey = '';
+  private readonly hills: Mesh;
+  private readonly patches: { mesh: Mesh; to: Float32Array }[] = [];
+  private px = NaN; private pz = NaN; private wasLow = false;
+  constructor(stage: Stage, road: Highway, land: Land) {
+    this.stage = stage; this.road = road; this.land = land;
+    const s = new Shape(); horizon(s, [], 1, 'open', 0, 0, road.seed);
+    this.hills = s.mesh('hills', stage.scene)!; this.hills.material = stage.world; this.hills.unfreezeWorldMatrix(); this.hills.alwaysSelectAsActiveMesh = true; this.hills.applyFog = false;
+    for (let i = 0; i < 7; i++) this.patches.push({ mesh: this.patch(i), to: new Float32Array(16 * 640) });
+    stage.tex.level(null, null);
+    this.moved();
+  }
+  /** The frame was moved: everything drawn goes along. */
+  moved(): void {
+    air.moved = [this.land.originX * CHUNK, this.land.originZ * CHUNK]; air.hills = 1;
+    for (const t of this.tiles.values()) this.place(t);
+    this.px = NaN;
+  }
+  private place(t: Tile): void {
+    for (const m of t.meshes) { m.unfreezeWorldMatrix(); m.position.set((t.cx - this.land.originX) * CHUNK, 0, (t.index - this.land.originZ) * CHUNK); m.freezeWorldMatrix(); }
+  }
+  /** Once a frame. `all` builds everything at once, behind a loading screen. */
+  update(x: number, y: number, z: number, low: boolean, all = false): void {
+    const { land } = this, here = Math.floor(z / CHUNK) + land.originZ, far = low ? FAR.low : FAR.high;
+    this.hills.position.set(x, y * 0.6, z);
+    for (const [k, t] of this.tiles) {
+      const d = t.index - here, gone = t.fine ? d < FINE[0] - 1 || d > FINE[1] + 1 : d < far[0] - 1 || d > far[1] + 1;
+      if (gone) { this.drop(t); this.tiles.delete(k); continue; }
+      const covered = !t.fine && this.tiles.has(`${t.index}f`), near = Math.max(0, t.index * CHUNK - (z + land.originZ * CHUNK), z + land.originZ * CHUNK - (t.index + 1) * CHUNK);
+      for (const m of t.meshes) { const on = !covered && (!t.small.includes(m) || near < (low ? 60 : 190)); if (m.isEnabled() !== on) m.setEnabled(on); }
+      const cast = t.fine && !low && near < 60;
+      if (cast !== t.caster) { t.caster = cast; for (const m of t.meshes.slice(1)) if (cast) this.stage.shadows.addShadowCaster(m, false); else this.stage.shadows.removeShadowCaster(m, false); }
+    }
+    for (;;) {
+      if (!this.job) {
+        const want = this.next(here, far);
+        if (!want) break;
+        this.jobKey = want.key; this.job = this.build(want.index, want.fine);
+      }
+      const r = this.job.next();
+      if (r.done) { this.job = null; this.tiles.set(this.jobKey, r.value); this.place(r.value); }
+      if (!all) break;
+    }
+    if (Math.hypot(x - this.px, z - this.pz) > PATCH / 2 || Number.isNaN(this.px) || low !== this.wasLow) { this.px = x; this.pz = z; this.wasLow = low; this.scatter(x, z, low ? SCRUB.low : SCRUB.high); }
+  }
+  /** What is missing most: ground underfoot, then ahead. */
+  private next(here: number, far: number[]): { index: number; fine: boolean; key: string } | null {
+    for (const d of [0, 1, -1, 2]) if (!this.tiles.has(`${here + d}f`)) return { index: here + d, fine: true, key: `${here + d}f` };
+    for (let d = 0; d <= far[1]; d++) for (const e of [d, -d]) if (e >= far[0] && !this.tiles.has(`${here + e}c`)) return { index: here + e, fine: false, key: `${here + e}c` };
+    return null;
+  }
+  private drop(t: Tile): void { for (const m of t.meshes) { this.stage.shadows.removeShadowCaster(m, false); m.dispose(); } }
+
+  /** One chunk, a few rows of points at a time, in coordinates of its own. */
+  private *build(index: number, fine: boolean): Generator<void, Tile> {
+    const { road, stage } = this, z0 = index * CHUNK, cx = Math.round(road.x((index + 0.5) * CHUNK) / CHUNK), x0 = cx * CHUNK, step = fine ? CELL : COARSE, rows = CHUNK / step;
+    const xs: number[] = [], mid0 = Math.round((road.x(z0 + CHUNK / 2) - x0) / COARSE) * COARSE;
+    // Exactly the points the rules use where they have ground; coarse beyond.
+    for (let x = mid0 - WIDE; x <= mid0 + WIDE; x += fine && Math.abs(x + 0.1) < 320 ? CELL : COARSE) xs.push(x);
+    const n = xs.length, w = n, H = new Float32Array((rows + 3) * n), s = new Shape();
+    const soil = SOIL[1]; s.paint(soil, L.sand, { kind: Kind.land, under: L.dirt });
+    const u0 = (x0 / SPAN[L.sand]) % 1 * SPAN[L.sand], v0 = (z0 / SPAN[L.sand]) % 1 * SPAN[L.sand];
+    for (let j = 0; j < rows + 3; j++) {
+      const z = z0 + (j - 1) * step, mid = road.x(z), sl = road.slope(z), k = 1 / Math.sqrt(1 + sl * sl), y = road.y(z);
+      for (let i = 0; i < n; i++) { const x = x0 + xs[i]; H[j * w + i] = road.lie(x, z, Math.abs(x - mid) * k, y); }
+      if (fine && j % 5 === 4) yield;
+    }
+    const base = s.count, row = (j: number, drop: number): void => {
+      const z = z0 + j * step, mid = road.x(z), sl = road.slope(z), k = 1 / Math.sqrt(1 + sl * sl), o = (j + 1) * w;
+      for (let i = 0; i < n; i++) {
+        const x = x0 + xs[i], l = Math.max(0, i - 1), r = Math.min(n - 1, i + 1), gx = (H[o + r] - H[o + l]) / (xs[r] - xs[l]), gz = (H[o + w + i] - H[o - w + i]) / (2 * step), q = 1 / Math.sqrt(1 + gx * gx + gz * gz), off = (x - mid) * k, wild = road.wild(x, z);
+        s.v(xs[i], H[o + i] - drop, j * step, -gx * q, q, -gz * q, xs[i] + u0, j * step + v0, off, j * step, Math.max(0, Math.min(1, (wild - 0.3) * 4)), Math.max(0, Math.min(1, (-wild - 0.5) * 5)));
+      }
+    };
+    // A skirt at both ends hides the seam between fine and coarse.
+    row(0, 4); for (let j = 0; j <= rows; j++) { row(j, 0); if (fine && j % 8 === 7) yield; } row(rows, 4);
+    for (let j = 0; j < rows + 2; j++) for (let i = 0; i < n - 1; i++) { const a = base + j * n + i, b = a + 1, c = a + n, d = c + 1; s.tri(a, d, b); s.tri(a, c, d); }
+    yield;
+    const meshes: Mesh[] = [], small: Mesh[] = [], add = (shape: Shape, name: string): Mesh | null => {
+      const m = shape.mesh(name, stage.scene); if (!m) return null;
+      m.doNotSyncBoundingInfo = false; m.material = stage.world; m.receiveShadows = fine; m.applyFog = false; meshes.push(m); return m;
+    };
+    add(s, 'land');
+    yield;
+    const main = new Shape(), little = new Shape(), p: Place = { act: 1, main, small: little, lamps: [], sparks: [], poles: [], stain: () => {} }, things = new Map<Art, ReturnType<typeof furnish>>();
+    const matStyle: Record<string, [RGB, number]> = { plaster: [[0.76, 0.67, 0.54], L.plaster], concrete: [[0.58, 0.56, 0.52], L.concrete], metal: [[0.38, 0.36, 0.34], L.rusty], wood: [[0.48, 0.36, 0.25], L.dirt], sand: [[0.64, 0.54, 0.38], L.sand] };
+    for (const b of furnish(road, index, cx)) {
+      if (b.art) { const l = things.get(b.art); if (l) l.push(b); else things.set(b.art, [b]); }
+      else { const [c, lay] = matStyle[b.mat] ?? matStyle.concrete; main.paint(c, lay).box(b.x, b.y, b.z, b.hx * 2, b.hy * 2, b.hz * 2); }
+    }
+    for (const [a, l] of things) { if (fine || a.kind === 'pole' || a.kind === 'boulder' || a.kind === 'truck') drawThing(p, a, l); if (fine) yield; }
+    // Wires run on into the next chunk, whose first pole follows from the seed as well.
+    if (fine) {
+      const next = Math.round(road.x((index + 1.5) * CHUNK) / CHUNK), more: Place = { ...p, main: new Shape(), small: new Shape(), poles: [] };
+      const first = furnish(road, index + 1, next).filter((b) => b.art?.kind === 'pole'), a = first[0]?.art;
+      if (a) { drawThing(more, a, first.filter((b) => b.art === a)); for (const q of more.poles) p.poles.push([q[0] + (next - cx) * CHUNK, q[1], q[2] + CHUNK]); }
+      little.paint(DARK, L.concrete);
+      for (let i = 0; i + 3 < p.poles.length; i += 2) for (const e of [0, 1]) { const q: P3 = p.poles[i + e], r: P3 = p.poles[i + 2 + e]; little.cable(q, r, 0.9, 0.016, 10); }
+    }
+    add(main, 'roadside');
+    const m = add(little, 'roadside-small'); if (m) small.push(m);
+    return { index, cx, fine, meshes, small, caster: false };
+  }
+
+  /** A clump of dry things, about six metres across, on flat ground around 0. */
+  private patch(i: number): Mesh {
+    const d = new Dice(900 + i), s = new Shape(), dry: RGB = [0.62, 0.51, 0.29], green: RGB = [0.42, 0.43, 0.24], at = (): [number, number] => { const a = d.f() * 6.28, r = 3 * Math.sqrt(d.f()); return [Math.sin(a) * r, Math.cos(a) * r]; };
+    for (let k = [9, 6, 3, 12, 2, 1, 0][i]; k > 0; k--) { const [x, z] = at(); tuft(s, x, -0.03, z, d.in(0.2, 0.55), mix(dry, green, d.f() * (i % 3 === 0 ? 0.8 : 0.3)), d, d.int(6, 11)); }
+    for (let k = [0, 1, 2, 0, 1, 0, 0][i]; k > 0; k--) { const [x, z] = at(); bush(s, x, -0.05, z, d.in(0.45, 0.9), mix([0.4, 0.38, 0.24], green, d.f()), d); }
+    for (let k = [1, 0, 1, 0, 3, 4, 2][i]; k > 0; k--) { const [x, z] = at(); scree(s, x, -0.02, z, 0.5, d.int(2, 5), dim(SOIL[1], d.in(0.8, 1)), d, L.rock, 0.2); }
+    const m = s.mesh(`scrub${i}`, this.stage.scene)!;
+    m.unfreezeWorldMatrix(); m.position.setAll(0); m.material = this.stage.world; m.receiveShadows = true; m.applyFog = false; m.alwaysSelectAsActiveMesh = true; m.freezeWorldMatrix();
+    return m;
+  }
+  /** Which clump stands where follows from the place alone, so nothing changes when somebody comes back. */
+  private scatter(x: number, z: number, reach: number): void {
+    const { land, road } = this, ax = land.originX * CHUNK, az = land.originZ * CHUNK, i0 = Math.floor((x + ax - reach) / PATCH), i1 = Math.ceil((x + ax + reach) / PATCH), j0 = Math.floor((z + az - reach) / PATCH), j1 = Math.ceil((z + az + reach) / PATCH), used = this.patches.map(() => 0);
+    for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) {
+      let h = Math.imul(i, 73856093) ^ Math.imul(j, 19349663); h = Math.imul(h ^ (h >>> 13), 0x5bd1e995); h = (h ^ (h >>> 15)) >>> 0;
+      const wx = (i + 0.2 + 0.6 * ((h & 255) / 255)) * PATCH, wz = (j + 0.2 + 0.6 * (((h >> 8) & 255) / 255)) * PATCH, far = Math.hypot(wx - ax - x, wz - az - z);
+      if (far > reach) continue;
+      const off = road.off(wx, wz), wild = road.wild(wx, wz), dice = ((h >> 16) & 255) / 255;
+      // Thick along the ditch, where water runs off the tarmac; thin on gravel, stones on rock.
+      if (off < 9.6 || dice > (off < 17 ? 0.85 : wild < -0.4 ? 0.7 : 0.5 - wild * 0.35)) continue;
+      const kind = wild < -0.5 ? 4 + (h % 3) : wild > 0.45 ? [1, 5, 6, 2][h % 4] : [0, 1, 2, 3, 0, 4][h % 6], p = this.patches[kind];
+      if (used[kind] >= 640) continue;
+      const lx = wx - ax, lz = wz - az, y = road.height(wx, wz), gx = (road.height(wx + 1.5, wz) - road.height(wx - 1.5, wz)) / 3, gz = (road.height(wx, wz + 1.5) - road.height(wx, wz - 1.5)) / 3;
+      const size = (0.75 + 0.6 * (((h >> 24) & 255) / 255)) * Math.min(1, (reach - far) / 12);
+      up.set(-gx, 1, -gz).normalize(); Quaternion.FromUnitVectorsToRef(Vector3.UpReadOnly, up, tilt); Quaternion.RotationAxisToRef(Vector3.UpReadOnly, (h & 1023) * 0.00614, turn); tilt.multiplyToRef(turn, turn);
+      scale.setAll(size); spot.set(lx, y, lz); Matrix.ComposeToRef(scale, turn, spot, mat); mat.copyToArray(p.to, used[kind]++ * 16);
+    }
+    this.patches.forEach((p, k) => {
+      p.mesh.setEnabled(used[k] > 0);
+      if (!used[k]) return;
+      if (p.mesh.thinInstanceCount === 0) p.mesh.thinInstanceSetBuffer('matrix', p.to, 16, false); else p.mesh.thinInstanceBufferUpdated('matrix');
+      p.mesh.thinInstanceCount = used[k];
+    });
+  }
+  dispose(): void { for (const t of this.tiles.values()) this.drop(t); this.tiles.clear(); this.hills.dispose(); for (const p of this.patches) p.mesh.dispose(); air.moved = [0, 0]; air.hills = 0; }
+}
+const up = new Vector3(), tilt = new Quaternion(), turn = new Quaternion(), scale = new Vector3(), spot = new Vector3(), mat = new Matrix();

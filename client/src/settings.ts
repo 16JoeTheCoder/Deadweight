@@ -1,6 +1,7 @@
 // Player preferences, kept in this browser only.
 import { STOCK_LOADOUT } from '@shared/gunsmith';
 import { BINDS, mergeBinds, upgradeBinds } from '@shared/binds';
+import { DRIVE_KEYS, DRIVE_LIST, type DriveKey } from '@shared/driving';
 import { GRAPPLE } from '@shared/tuning';
 
 export const ACTIONS = {
@@ -22,6 +23,10 @@ const defaults = () => ({
   binds: Object.fromEntries(ACTION_LIST.map((a) => [a, ACTIONS[a][1]])) as Record<Action, string>,
   /** Which set of default keys the binds were made for. */
   bindsV: BINDS,
+  /** The driver's own keys: they hold only behind the wheel, so they may be the same as those on foot. */
+  drive: Object.fromEntries(DRIVE_LIST.map((k) => [k, DRIVE_KEYS[k][1]])) as Record<DriveKey, string>,
+  /** The gears change by themselves. */
+  autoGears: false,
   /** Vertical field of view in degrees; the menu shows the horizontal angle. */
   fov: 63,
   sensitivity: 1,
@@ -58,7 +63,7 @@ function load(): Settings {
     newKeys = !!saved.binds && saved.bindsV !== BINDS;
     for (const k of Object.keys(d) as (keyof Settings)[]) {
       if (typeof saved[k] !== typeof d[k] || saved[k] === null) continue;
-      if (k === 'binds') d.binds = mergeBinds(d.binds, upgradeBinds(saved.binds, Number(saved.bindsV) || 0, d.binds)); else (d as Record<string, unknown>)[k] = saved[k];
+      if (k === 'binds') d.binds = mergeBinds(d.binds, upgradeBinds(saved.binds, Number(saved.bindsV) || 0, d.binds)); else if (k === 'drive') d.drive = mergeBinds(d.drive, saved.drive); else (d as Record<string, unknown>)[k] = saved[k];
     }
   } catch { /* private window or damaged data: use the defaults */ }
   d.bindsV = BINDS;
@@ -75,7 +80,7 @@ export function ropeFor(own: boolean): void {
   if (own) for (const [k, v] of Object.entries(settings.grapple)) if (k in GRAPPLE && Number.isFinite(v)) (GRAPPLE as Record<string, number>)[k] = v;
 }
 export function save(): void { try { localStorage.setItem(KEY, JSON.stringify(settings)); } catch { /* nothing to do */ } }
-export function resetBinds(): void { settings.binds = defaults().binds; save(); }
+export function resetBinds(): void { settings.binds = defaults().binds; settings.drive = defaults().drive; save(); }
 
 /** Ctrl closes tabs together with W, Esc is the menu: neither can be bound. */
 export const canBind = (code: string): boolean => !/^(Control|Meta|Escape|F\d|Backquote|ContextMenu)/.test(code) && code !== '';
@@ -85,6 +90,15 @@ export function bind(action: Action, code: string): boolean {
   const old = settings.binds[action], other = ACTION_LIST.find((a) => settings.binds[a] === code);
   if (other) settings.binds[other] = old;
   settings.binds[action] = code;
+  save();
+  return true;
+}
+/** The same for the driver's table, which has conflicts only with itself. */
+export function bindDrive(key: DriveKey, code: string): boolean {
+  if (!canBind(code) || code.startsWith('Mouse')) return false;
+  const other = DRIVE_LIST.find((k) => settings.drive[k] === code);
+  if (other) settings.drive[other] = settings.drive[key];
+  settings.drive[key] = code;
   save();
   return true;
 }
