@@ -838,16 +838,69 @@ export function steer(nav: Nav, from: number, to: number, kind: number, s: Playe
 
 // ---------------------------------------------------------------- paths
 
-/** One resumable A* search, so that a path can be spread across ticks. Nothing is allocated after the constructor. */
+/** One path asked for: a resumable A* search. It works in tables of its own, or in those of the desk that serves a whole fight. */
 export class PathQuery {
-  /** 0 idle, 1 running, 2 found, 3 failed. */
+  /** 0 idle, 1 waiting or running, 2 found, 3 failed. */
   state = 0;
+  /** How far the asker is from the nearest person: the desk serves the closest first. */
+  near = 0;
+  from = -1; goal = -1; robot = false; danger: Float32Array | null = null;
   /** From start to goal. A longer path is cut off at 256 nodes: walk it, then ask again. */
   readonly nodes = new Int32Array(256);
   /** Kind of the link into nodes[i]. */
   readonly kinds = new Uint8Array(256);
   length = 0;
-  private readonly nav: Nav;
+  private own: Search | null = null;
+  readonly nav: Nav;
+  constructor(nav: Nav) { this.nav = nav; }
+
+  /** Robots may use WALLRUN and GRAPPLE. `danger` is an extra cost per node, in seconds. */
+  begin(from: number, to: number, robot: boolean, danger: Float32Array | null = null): void {
+    const nav = this.nav, reach = robot ? nav.byRope : nav.byFoot;
+    this.length = 0; this.from = from; this.goal = to; this.robot = robot; this.danger = danger;
+    this.state = from < 0 || to < 0 || from >= nav.n || to >= nav.n || (reach[from] && !reach[to]) || (!robot && nav.region[from] !== nav.region[to]) ? 3 : 1;
+    if (this.own) this.own.query = null;
+  }
+  /** Search on without a desk. */
+  step(maxExpansions: number): number {
+    if (this.state !== 1) return this.state;
+    const s = (this.own ??= new Search(this.nav));
+    if (s.query !== this) s.begin(this);
+    s.step(maxExpansions);
+    return this.state;
+  }
+}
+
+/** All the searches of a fight, one after another in one set of tables, for a fixed amount of work per tick. */
+export class PathDesk {
+  private readonly waiting: PathQuery[] = [];
+  private search: Search | null = null;
+  ask(q: PathQuery): void { if (!this.waiting.includes(q)) this.waiting.push(q); }
+  run(most: number): void {
+    const { waiting } = this;
+    while (most > 0 && waiting.length) {
+      let q = this.search?.query ?? null;
+      // Asked for something else meanwhile: start over, in its turn.
+      if (!q || q.state !== 1 || !this.search!.serves(q)) {
+        let best = -1;
+        for (let i = waiting.length - 1; i >= 0; i--) {
+          if (waiting[i].state !== 1) { waiting.splice(i, 1); if (best > i) best--; } else if (best < 0 || waiting[i].near <= waiting[best].near) best = i;
+        }
+        if (best < 0) return;
+        q = waiting[best];
+        if (this.search?.nav !== q.nav) this.search = new Search(q.nav);
+        this.search!.begin(q);
+      }
+      most -= this.search!.step(most);
+      if ((q.state as number) !== 1) { waiting.splice(waiting.indexOf(q), 1); this.search!.query = null; }
+    }
+  }
+}
+
+/** The tables a search works in. Nothing is allocated after the constructor. */
+class Search {
+  query: PathQuery | null = null;
+  readonly nav: Nav;
   private readonly g: Float32Array;
   private readonly f: Float32Array;
   private readonly prev: Int32Array;
@@ -859,6 +912,7 @@ export class PathQuery {
   private readonly heap: Int32Array;
   private size = 0;
   private pass = 0;
+  private from = -1;
   private goal = -1;
   private most = 0;
   private scale = 0;
@@ -871,13 +925,10 @@ export class PathQuery {
     this.mark = new Int32Array(nav.n); this.place = new Int32Array(nav.n); this.heap = new Int32Array(nav.n + 1);
   }
 
-  /** Robots may use WALLRUN and GRAPPLE. `danger` is an extra cost per node, in seconds. */
-  begin(from: number, to: number, robot: boolean, danger: Float32Array | null = null): void {
-    const nav = this.nav, reach = robot ? nav.byRope : nav.byFoot;
-    this.length = this.size = 0;
-    this.state = 3;
-    if (from < 0 || to < 0 || from >= nav.n || to >= nav.n || (reach[from] && !reach[to]) || (!robot && nav.region[from] !== nav.region[to])) return;
-    this.state = 1;
+  serves(q: PathQuery): boolean { return q.from === this.from && q.goal === this.goal; }
+  begin(q: PathQuery): void {
+    const { from, goal: to, robot, danger } = q;
+    this.query = q; this.from = from; this.size = 0;
     this.pass++;
     this.goal = to;
     this.most = robot ? LinkKind.GRAPPLE : LinkKind.MANTLE;
@@ -893,15 +944,16 @@ export class PathQuery {
     this.heap[this.size++] = from;
   }
 
+  /** Look at up to so many nodes; returns how many it was. */
   step(maxExpansions: number): number {
-    if (this.state !== 1) return this.state;
+    const q = this.query!;
     const { nav, g, f, mark, prev, via, goal, danger, scale, most } = this, { start, to, kind, cost, x, y, z } = nav;
     const open = this.pass * 2, gx = x[goal], gy = y[goal], gz = z[goal];
     for (let left = maxExpansions; left > 0; left--) {
-      if (!this.size) return (this.state = 3);
+      if (!this.size) { q.state = 3; return maxExpansions - left + 1; }
       const a = this.pop();
       mark[a] = open + 1;
-      if (a === goal) { this.trace(); return (this.state = 2); }
+      if (a === goal) { this.trace(q); q.state = 2; return maxExpansions - left + 1; }
       for (let l = start[a], end = start[a + 1]; l < end; l++) {
         const b = to[l];
         // The winch needs its rest: never one flight straight after another.
@@ -915,7 +967,7 @@ export class PathQuery {
         this.rise(this.place[b]);
       }
     }
-    return this.state;
+    return maxExpansions;
   }
 
   private rise(i: number): void {
@@ -942,10 +994,10 @@ export class PathQuery {
     heap[i] = n; place[n] = i;
     return top;
   }
-  private trace(): void {
+  private trace(q: PathQuery): void {
     let n = 0;
     for (let a = this.goal; a >= 0; a = this.prev[a]) n++;
-    this.length = Math.min(n, this.nodes.length);
-    for (let a = this.goal, i = n - 1; a >= 0; a = this.prev[a], i--) if (i < this.length) { this.nodes[i] = a; this.kinds[i] = this.via[a]; }
+    q.length = Math.min(n, q.nodes.length);
+    for (let a = this.goal, i = n - 1; a >= 0; a = this.prev[a], i--) if (i < q.length) { q.nodes[i] = a; q.kinds[i] = this.via[a]; }
   }
 }

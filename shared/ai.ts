@@ -22,6 +22,8 @@ export const Role = { FREE: 0, SUPPRESS: 1, FLANK: 2, ADVANCE: 3, HOLD: 4, FALLB
 const LOOKX = Array.from({ length: 8 }, (_, a) => Math.sin(a * 0.7854)), LOOKZ = Array.from({ length: 8 }, (_, a) => Math.cos(a * 0.7854)), around = newTrace();
 /** Ticks between two looks around. Each mind takes its own turn. */
 const LOOK = 6;
+/** Nobody near and nobody watching: look and decide this many times less often. */
+const DOZE = 4, DOZE_FAR = 60;
 const NEVER = -1e6;
 const sec = (s: number): number => Math.round(s * TICK_HZ);
 
@@ -132,13 +134,30 @@ export class Mind {
     return fresh;
   }
 
+  private doze = 1;
+  /** Is anybody about who could tell the difference? People count as watching when they face this way. */
+  private drowse(w: World): void {
+    const s = this.p.s; let foe = Infinity, person = Infinity, seen = this.target >= 0;
+    for (const o of w.players) {
+      if (o === this.p || !o.s.alive) continue;
+      const dx = s.x - o.s.x, dz = s.z - o.s.z, d = Math.hypot(dx, dz);
+      if (!allied(o.team, this.p.team)) foe = Math.min(foe, d);
+      if (o.brain || o.dummy) continue;
+      person = Math.min(person, d);
+      if ((dx * Math.sin(o.s.yaw) + dz * Math.cos(o.s.yaw)) > d * 0.5) seen = true;
+    }
+    this.path.near = person === Infinity ? foe : person;
+    const was = this.doze; this.doze = !seen && Math.min(foe, person) > DOZE_FAR ? DOZE : 1;
+    if (was > this.doze) this.decideAt = Math.min(this.decideAt, w.tick + sec(0.5));
+  }
+
   private look(w: World): void {
     const s = this.p.s, { kind } = this, ex = eyeX(s), ey = s.y + s.eye, ez = eyeZ(s), fx = Math.sin(s.yaw), fz = Math.cos(s.yaw);
     const range = kind.sight * Mind.sight, blind = (s.parts & 3) >= 2 ? 0.5 : 1;
     for (const o of w.players) {
       if (o === this.p || allied(o.team, this.p.team)) continue;
       const k = this.known[o.id], t = o.s;
-      if (o.markedBy >= 0 && allied(o.markedBy, this.p.team) && w.tick - o.marked < LOOK) this.tell(o.id, t.x, t.y, t.z, w.tick, 0.9);
+      if (o.markedBy >= 0 && allied(o.markedBy, this.p.team) && w.tick - o.marked < LOOK * this.doze) this.tell(o.id, t.x, t.y, t.z, w.tick, 0.9);
       if (!t.alive || t.move === Move.CARRIED) {
         // Seeing somebody fall, or having had them in sight: they are no longer a worry.
         if (k.visible || (k.at > NEVER && w.tick - k.at > sec(2) && w.col.clear(ex, ey, ez, t.x, t.y + 0.3, t.z))) { k.at = NEVER; k.aware = 0; }
@@ -159,13 +178,13 @@ export class Mind {
       }
       if (sees > 0) {
         const showy = (t.sinceShot < 0.3 ? 3 : 1) * (Math.hypot(t.vx, t.vz) > 6 ? 1.5 : t.height < 1.5 ? 0.6 : 1);
-        k.aware = Math.min(1, k.aware + (LOOK / TICK_HZ) * sees * showy * kind.quick * this.skill * (o.disguise ? disguised(d) : 1) / (0.12 + (d / kind.sight) * 0.9));
+        k.aware = Math.min(1, k.aware + ((LOOK * this.doze) / TICK_HZ) * sees * showy * kind.quick * this.skill * (o.disguise ? disguised(d) : 1) / (0.12 + (d / kind.sight) * 0.9));
       } else if (w.tick - k.at > sec(2)) k.aware = Math.max(0, k.aware - 0.03);
       const now = sees > 0 && k.aware >= 1;
       if (now) {
         if (!k.visible && w.tick - k.at > sec(6)) this.bark(w, Bark.CONTACT);
         k.x = t.x; k.y = t.y; k.z = t.z; k.vx = t.vx; k.vz = t.vz; k.at = w.tick;
-        k.since += LOOK;
+        k.since += LOOK * this.doze;
       } else k.since = 0;
       k.visible = now;
       if (!now && k.at > NEVER && w.tick - k.at > sec(25)) {
@@ -333,7 +352,7 @@ export class Mind {
 
   private decide(w: World): void {
     const s = this.p.s, k = this.target >= 0 ? this.known[this.target] : null, { role } = this;
-    this.decideAt = w.tick + sec(1.2 + this.rnd());
+    this.decideAt = w.tick + sec(1.2 + this.rnd()) * this.doze;
     this.ponder(w, k);
     const fromPost = this.leash ? Math.hypot(s.x - this.ax, s.z - this.az) : 0;
     if (k) {
@@ -448,11 +467,11 @@ export class Mind {
     if (!s.alive || (this.robot && isDown(s)) || s.move === Move.CARRIED || s.move === Move.HEAD) { c.yaw = s.yaw; c.pitch = s.pitch; if (!s.alive && this.cover >= 0) this.leaveCover(); this.walking = false; this.fetch = -1; if (s.alive && isHead(p) && !s.on) { if ((this.bare += DT) > 45) { c.op = Op.GIVE_UP; this.bare = 0; } } else this.bare = 0; return; }
     this.pinned = Math.max(0, this.pinned - DT * 0.35);
     this.listen(w);
-    if ((w.tick + p.id) % LOOK === 0) { this.look(w); this.pick(w); }
+    if ((w.tick + p.id) % LOOK === 0) { this.drowse(w); if (this.doze === 1 || (w.tick + p.id) % (LOOK * DOZE) === 0) { this.look(w); this.pick(w); } }
     const busy = this.fetch >= 0 && !(this.target >= 0 && this.known[this.target].visible) ? this.errand(w, c) : this.job ? this.bring(w, c) : s.gear & Kit.HUNTER && this.pinned < 0.6 ? this.scavenge(w, c) : 0;
     if (busy === 2) return;
     if (w.tick >= this.decideAt && !this.rooted && !busy) this.decide(w);
-    if (this.path.state === 1) this.path.step(120);
+    if (this.path.state === 1) w.paths.ask(this.path);
 
     const k = this.target >= 0 ? this.known[this.target] : null, sees = !!k?.visible, fresh = !!k && w.tick - k.at < sec(4);
     // Off the wall before going anywhere.

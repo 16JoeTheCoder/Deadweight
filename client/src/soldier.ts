@@ -495,6 +495,17 @@ export class Soldier {
   private hug = 0; private hugYaw = 0; private stepWas = 0;
   /** What the head has to turn to look where the player looks. */
   private glance = 0;
+  /** Time not yet drawn, and where the body was drawn last. */
+  private owed = 0; private lx = 0; private ly = 0; private lz = 0; private frame = 0;
+  /** Like `update`, but limbs move only every `every` frames (0: not at all); the body itself is always where it should be. */
+  glide(v: View, dt: number, every: number): void {
+    this.owed = Math.min(this.owed + dt, 0.1);
+    // What starts or ends here (a fall, a fresh body) is never put off.
+    const due = every === 1 || (every > 0 && (++this.frame + this.id) % every === 0) || this.rag !== null || this.living !== (v.alive === 1 && v.move < Move.HEAD);
+    if (due) { this.update(v, this.owed); this.owed = 0; }
+    else { const p = this.skin.root.position; p.x += v.x - this.lx; p.y += v.y - this.ly; p.z += v.z - this.lz; }
+    this.lx = v.x; this.ly = v.y; this.lz = v.z;
+  }
   update(v: View, dt: number): void {
     // Hidden, a body stands with its back quarter to the wall; the rest of the figure follows from that.
     const { yaw, vx, vz } = v, tucked = { yaw, cover: v.cover, peek: 0, cnx: v.cnx, cnz: v.cnz, cside: v.cside };

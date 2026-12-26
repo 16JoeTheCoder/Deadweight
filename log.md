@@ -263,6 +263,9 @@ Resume from the first item not listed here.
 - 15 done: `client/src/idles.ts`, ten idles (eight anybody can do, plus sitting on a crate and leaning on one) and three gags (a head that falls off and is caught, a high five with a thrown arm, a trip over a tin); `lineup.ts` hands them out, never two the same at once, 10 to 20 s each, a gag every 30 to 60 s. A camp with a fire, crates, tools and the truck, and a slow drift of the camera.
 - 14 done: in the truck the crew stands in 3D in the columns of the page, the pickup behind them. Damaged parts glow red; a click on the body repairs all of it; a dragged limb flies across and is snapped on with sparks. Only `TRUCK` actions, all still there. Checked with a real mouse.
 - The pickup is built (`client/src/pickup.ts`, sizes in millimetres, 31k triangles, own pieces for doors, bonnet, tailgate, glass, steering wheel, five needles, gun and wheels). Slice 8 item 10 goes on from it; `forge.ts` holds the shapes that robots' kit, camp and truck share.
+- 21 done: one queue of searches per fight (`PathDesk` in `shared/nav.ts`), nearest to a person first, 480 places looked at per tick at most, in one set of tables instead of 1 MB for every fighter. Beyond 60 m and with nobody facing them, fighters look and decide four times less often: 200 legs per act each way, act 1 66% against 67%, act 2 38% against 40%, so it stays.
+- 21, not built: shared distance fields. Measured first: only 6% of the search work goes to places three or more head for, and one field costs up to 45,000 places against 120 for the median search.
+- 19 done: limbs move every frame up to 35 m, every second to 75 m, every third beyond (a scope counts as nearer), and not at all out of the picture; the body itself always moves.
 - To do in item 22: since the ruined-arm fix machines win too often, 19/24 in act 1 (wanted 45-60%) and 11/24 in act 2 (wanted 25-35%); skirmish 5/12.
 
 ## Slice 8 amendment (26 Dec 2026)

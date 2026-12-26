@@ -1,4 +1,5 @@
 // The authoritative game: every player, bullet and loose limb. Only a server runs this.
+import { PathDesk } from './nav.ts';
 import {
   Btn, Ev, FULL_BODY_MASK, Kit, LIMB_COUNT, LimbBit, Move, PARENT_LIMB, PartMode, Rope, Upgrade, upgradeOn, allied, bitIndex, isPlate, machine, originOf, setOrigin, type Cmd, type GameEvent,
 } from './contracts.ts';
@@ -42,6 +43,8 @@ export interface Part {
   yaw: number; pitch: number; aimYaw: number; aimPitch: number; weapon: number; ammo: number; wait: number; seen: number; seed: number;
 }
 
+/** Places looked at per tick, all searches of a fight together. */
+const WAYS = 480;
 export interface Noise { x: number; y: number; z: number; range: number; who: number; team: number; dx: number; dy: number; dz: number }
 /** Metres at which things other than shots and steps are heard. */
 const HEARD: Record<number, number> = { [Ev.LAND]: 12, [Ev.SLIDE]: 14, [Ev.ROPE_HIT]: 22, [Ev.KICK]: 12, [Ev.RELOAD]: 9, [Ev.TEAR]: 25, [Ev.SEVER]: 14, [Ev.DOWN]: 12 };
@@ -146,6 +149,8 @@ export class World implements PlayerEnv {
   onOp: ((p: Player, op: number, arg: number) => void) | null = null;
   extra: Extra | null = null;
   readonly arsenal = new Arsenal(this);
+  /** Where every fighter's way is looked for. */
+  readonly paths = new PathDesk();
   readonly foes = new Foes(this);
   private actor!: Player;
   private rewind = 0;
@@ -696,6 +701,7 @@ export class World implements PlayerEnv {
       p.cmd.seq++;
       this.stepPlayer(p, p.cmd, 0);
     }
+    this.paths.run(WAYS);
     for (let k = this.bullets.count - 1; k >= 0; k--) if (!this.bullets.advance(k, this.col, this.strike, null)) this.bullets.remove(k);
     this.stepParts();
     this.arsenal.step();

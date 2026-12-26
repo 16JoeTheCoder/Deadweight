@@ -377,7 +377,7 @@ export class Game {
       if (!r.view.present) { if (q) { this.stopCasting(q); q.dispose(); this.soldiers.delete(id); } continue; }
       if (!q) { q = new Soldier(this.models, id, machine(r.view.team) ? 0 : 1); this.soldiers.set(id, q); }
       q.equip(s.loadoutOf(id)); if (r.view.team === 0) q.skin.wear(lookOfBody(id));
-      q.update(r.view, dt);
+      q.glide(r.view, dt, this.paceOf(r.view));
       this.drawRope(q, r.view, false, dt);
     }
     if (this.lineup.on) {
@@ -429,6 +429,14 @@ export class Game {
       this.fx.spawn(Cell.SMOKE, true, v.x + (dx / d) * 0.6, v.y + v.height - 0.14, v.z + (dz / d) * 0.6, 0, 0, 0, 0.12 + d * 0.006, 0.4, 0.26, 1, 0.95, 0.8, 1, 0, 0);
     }
     if (me.alive && isDown(this.session.s) && this.beep <= 0) { this.beep = 1.1; this.sound.play('dry_fire', 0.4, 2.2); }
+  }
+  /** Every how many frames somebody's limbs are worth moving, seen from here; 0 is not at all. */
+  private paceOf(v: View): number {
+    if (this.orbit && !this.fly) return 1;
+    const c = this.cam, { camera } = this.stage, dx = v.x - c.x, dy = v.y + 1 - c.y, dz = v.z - c.z, d = Math.hypot(dx, dy, dz), seen = d * (camera.fov / 1.1);
+    // Out of the picture; close by, the shadow may still be in it.
+    if (d > 14) { const cp = Math.cos(c.pitch), ahead = dx * Math.sin(c.yaw) * cp - dy * Math.sin(c.pitch) + dz * Math.cos(c.yaw) * cp, t = Math.tan(camera.fov / 2), half = Math.atan(t * Math.hypot(1, this.stage.engine.getAspectRatio(camera))); if (ahead < d * Math.cos(Math.min(3, half + 3 / d + 0.05))) return 0; }
+    return seen > 75 ? 3 : seen > 35 ? 2 : 1;
   }
   stopCasting(q: Soldier): void { for (const m of q.meshes) this.stage.shadows.removeShadowCaster(m); }
 
