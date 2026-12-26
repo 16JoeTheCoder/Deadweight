@@ -286,7 +286,7 @@ export class Game {
   /** The open road's frame was moved: everything that is only drawn goes along. */
   private shift(dx: number, dz: number): void {
     if (!this.land) return;
-    this.land.origin(this.session.originX, this.session.originZ); this.ground!.moved();
+    this.land.origin(this.session.originX, this.session.originZ); this.ground!.moved(); this.trucks.shift(dx, dz);
     this.fx.move(dx, dz); this.gore.move(dx, dz); this.marks.move(dx, dz); this.rockets.move(dx, dz); Ragdoll.move(dx, dz);
     for (const l of this.loose.values()) { l.x += dx; l.z += dz; }
     for (const p of [...this.tails.values(), ...this.lastHook.values(), ...this.husks.map((h) => h.view), this.cam]) { p.x += dx; p.z += dz; }
@@ -379,7 +379,8 @@ export class Game {
     const away = v.alive === 1 && machine(s.team) && !(v.mask & LimbBit.HEAD);
     v.yaw = away ? s.s.faceYaw : this.input.yaw;
     v.pitch = away ? 0 : this.input.pitch;
-    this.trucks.update(s, this.cam, v, (this.cmd.drive & 8) !== 0, dt, this.held && !this.online, settings.graphics === 'high' && !this.third && !this.orbit && !this.fly);
+    this.trucks.floorAt = (x, z) => (this.land ? this.land.height(x, z) : 0);
+    this.trucks.update(s, this.cam, v, (this.cmd.drive & 8) !== 0, dt, this.held && !this.online, settings.graphics === 'high' && !this.third && !this.orbit && !this.fly, settings.graphics === 'low');
     const ride = this.trucks.riding(v);
     this.turnWith(v, ride);
     this.moveCamera(v, alpha, dt, ride);
@@ -1018,7 +1019,7 @@ export class Game {
     const line = (i: Icon, text: string, u = -1): string => `<span>${key}${icon(i)}<b>${safe(text)}</b>${u >= 0 ? `<i class="hold" style="--v:${u.toFixed(2)}"></i>` : ''}</span>`;
     const out: string[] = [];
     if (tap && (tap & 15) === Use.SEAT) out.push(s.seat ? line('exit', 'Get out') : line('road', SEAT_NAMES[seat] ?? 'Get in'));
-    if (hold) out.push(what === Use.MEND ? line('repair', `Hold: mend ${PARTS[id].toLowerCase()}`, s.useT) : what === Use.SWAP ? line('move', `Hold: ${(SEAT_NAMES[id] ?? 'move over').toLowerCase()}`, s.useT) : line('road', 'Hold: heave it over'));
+    if (hold) out.push(what === Use.MEND ? (id === 10 ? line('arm', 'Hold: plug arm in engine', s.useT) : id === 11 ? line('arm', 'Hold: take arm back', s.useT) : line('repair', `Hold: mend ${(PARTS[id] ?? 'part').toLowerCase()}`, s.useT)) : what === Use.SWAP ? line('move', `Hold: ${(SEAT_NAMES[id] ?? 'move over').toLowerCase()}`, s.useT) : line('road', 'Hold: heave it over'));
     return out.join('');
   }
   private emote = 0;

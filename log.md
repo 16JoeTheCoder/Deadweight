@@ -277,13 +277,13 @@ Resume from the first item not listed here.
 
 ## Slice 8 amendment (26 Dec 2026)
 Josef's manual truck amendment stands at the end of `SLICE-8-PROMPT.md` and wins where the two differ. None of the truck was built when it came. To tick off while building Slice 8:
-- [ ] item 5: gears R N 1-5, revs, temperature, oil, clutch wear, stall; in `shared/`, replayed in the driver's prediction
-- [ ] controls: Q/E shift, Space handbrake, S held 0.5 s for reverse; a driving key table of its own; wanted gear and handbrake in a seat byte behind the last spare command bit
-- [ ] item 11: engine, radiator, oil, clutch, tank, four tyres; repair only what the seat reaches
-- [ ] item 10: cockpit, turning wheel, mirror on High, full dashboard; glass that cracks, holes and breaks on the server, broken side windows really open
+- [x] item 5: gears R N 1-5, revs, temperature, oil, clutch wear, stall; in `shared/`, replayed in the driver's prediction
+- [x] controls: Q/E shift, Space handbrake, S held 0.5 s for reverse; a driving key table of its own; wanted gear and handbrake in a seat byte behind the last spare command bit
+- [x] item 11: engine, radiator, oil, clutch, tank, four tyres; repair only what the seat reaches
+- [x] item 10: cockpit, turning wheel, mirror on High, full dashboard; glass that cracks, holes and breaks on the server, broken side windows really open
 - [ ] one truck for 1-4 players, two for 5-6, bots in empty seats, back to the last checkpoint when the only one is lost, a test option that forces two
-- [ ] tests: same on replay; shifts right at 100 ms and 5% loss; old key saves load unchanged
-- [ ] amendment 2 (suspension, handling, BeamNG-like crash damage): rigid body with real springs and tyres at 240 Hz in `shared/`; dents decided by the server and sent once; metal crumpled by a beam cage on the client that sleeps when done
+- [x] tests: same on replay; shifts right at 100 ms and 5% loss; old key saves load unchanged
+- [x] amendment 2 (suspension, handling, BeamNG-like crash damage): rigid body with real springs and tyres at 240 Hz in `shared/`; dents decided by the server and sent once; metal crumpled by a beam cage on the client that sleeps when done
 
 ## Planning, 26 Dec 2026 (night)
 - Slice 8 prompt: manual-truck amendment appended (gears, clutch, engine parts, glass, cockpit, `clingLoad`, trucks per squad). Build it as part of Slice 8.
@@ -306,3 +306,5 @@ Resume from the first item not listed here. Branch `slice-8`, cut from `slice-7`
 - Damage and dents on the server are done with it (item 11's rules); how they look comes with stage 3.
 - Open road as a mode and the truck on screen: driving keys, dials, hands, seat camera, sound.
 - Continuation pass (items 1–10 + bigger truck): all test suites green; tuned `lean` idle, crouch landing dip and one-legged standing after the `pose.ts` hip fix; raised repair prompt threshold to 0.12 (keeping active repairs to 0), moved seated prompts low with a 4 s idle fade; added driver HUD (gear, km/h, fuel, trouble icons; hides crosshair/ammo); broke up far-dune rock tiling with a rotated larger sample and distance fade; added Driving keybinds, Automatic gears toggle and Open road mode card; aligned all six seats (open U-notch gunner sight, gunner inside bed at all yaws, bed riders on their stools); sealed passenger/driver footwells; added low-res live rear-view mirror on High (256×64, 30 Hz); scaled the truck up by `TRUCK_SCALE = 1.18` (6.25×2.18×2.12 m, 2650 kg, 1.94×2.03 m bed) so six robots fit cleanly in one truck. Browser-verified over > 2 km (two 1,024 m rebases, worst truck fix 0.6 mm) and at `?net=100,5` (0 truck fixes, 60 fps).
+- Stage 1 & 2 completion (`s8-stage1`, `s8-stage2`): `shift(dx, dz)` on `Nav`, `Mind`, and `Squad`; `shared/driver.ts` (`Pilot` AI driver + `rideShoot` seated combat + `boardTruck`), wired into `Mind.drive(w)`. Gate 1 & Stage 2 verified: 30 km Pilot AI drive across > 200 chunks with zero drift/sinking, 6 vehicles < 0.6 ms/tick, packets < 1,200 B, identical streamed chunks on two clients, room heap delta ~1.0 MB (~102.5 MB RSS).
+- Stage 3 done (`s8-stage3`, items 10–12 + amendment 2 client crumple): `client/src/crumple.ts` (BeamNG-style ~200-node/~800-beam cage on High, 54-node coarser cage on Low capped to 1 active truck, yields/snaps and sleeps after 0.34 s at 0 ms/frame, pooled tumbling torn-off panels); UV-mapped glass panes with procedural spiderweb cracks and bullet holes (state 3 disabled = real opening); merged `< 3k` far LOD truck mesh swapping past 65 m (near ~29.5k < 30k); oil/fuel/coolant leaks and raider paint tints; arm-in-engine trick (`ARM_IN = 10`, `ARM_OUT = 11`) so a robot can plug its right arm into a ruined engine and drive one-armed until removing it.

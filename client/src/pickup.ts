@@ -32,7 +32,7 @@ export const GUN_Y = 2.27;
 /** How far ahead the wheel sits (scaled). */
 export const WHEEL_Z = 0.36 * TRUCK_SCALE;
 
-export interface Pickup { root: TransformNode; body: Mesh; parts: Record<string, Mesh>; wheels: (Mesh | InstancedMesh)[]; glass: Mesh[]; mirror: StandardMaterial; triangles: number; dispose(): void }
+export interface Pickup { root: TransformNode; body: Mesh; far: Mesh; parts: Record<string, Mesh>; wheels: (Mesh | InstancedMesh)[]; glass: Mesh[]; mirror: StandardMaterial; triangles: number; farTriangles: number; dispose(): void }
 
 function wheel(): Forge {
   const f = new Forge(), w = m('tread') / 2, n = 26, r = m('rim') / 2;
@@ -169,10 +169,15 @@ export function buildPickup(stage: Stage, tint: V = [0.29, 0.41, 0.4]): Pickup {
     // Mirror on two arms.
     d.tube([s * 0.87, 1.09, 0.8], [s * 1.05, 1.16, 0.83], 0.011, 0.011, 7, TRIM); d.tube([s * 0.85, 1.19, 0.79], [s * 1.05, 1.31, 0.83], 0.011, 0.011, 7, TRIM); d.box([s * 1.07, 1.25, 0.83], [0.17, 0.25, 0.06], TRIM, 0, 0, 0.5); d.box([s * 1.07, 1.25, 0.798], [0.145, 0.22, 0.006], [0.5, 0.56, 0.62]);
     done(s < 0 ? 'doorL' : 'doorR', d);
-    const g = new Forge(); g.quad(W[0], W[1], W[2], W[3], [1, 1, 1], 0, [s, 0.3, 0]); done(s < 0 ? 'glassL' : 'glassR', g);
+    const gl = toMesh(s < 0 ? 'glassL' : 'glassR', stage.scene, [W[0][0] * K, W[0][1] * K, W[0][2] * K, W[1][0] * K, W[1][1] * K, W[1][2] * K, W[2][0] * K, W[2][1] * K, W[2][2] * K, W[3][0] * K, W[3][1] * K, W[3][2] * K], [s, 0.3, 0, s, 0.3, 0, s, 0.3, 0, s, 0.3, 0], null, s > 0 ? [0, 1, 2, 0, 2, 3] : [0, 2, 1, 0, 3, 2], [0, 0, 0, 1, 1, 1, 1, 0]);
+    gl.parent = root; parts[s < 0 ? 'glassL' : 'glassR'] = gl; tris += 2;
   }
   const t = new Forge(); t.sheet(steps(0.62, BELT, 6).map((y) => steps(-0.785, 0.785, 14).map((x): V => [x, y, TAIL + 0.012 * (abs(y - 0.88) < 0.14 && abs(x) < 0.6 ? 1 : 0)])), body, [0, 0, -1]); t.sheet([FLOOR, BELT].map((y) => [-0.785, 0, 0.785].map((x): V => [x, y, TAIL + 0.05])), inner, [0, 0, 1]); t.box([0, BELT + 0.006, TAIL + 0.025], [1.57, 0.028, 0.06], TRIM); t.box([0, 1.03, TAIL - 0.008], [0.2, 0.05, 0.025], TRIM); done('tailgate', t);
-  const pane = (name: string, q: V[], out: V): void => { const g = new Forge(); g.quad(q[0], q[1], q[2], q[3], [1, 1, 1], 0, out); done(name, g); };
+  const pane = (name: string, q: V[], out: V): void => {
+    const flip = out[2] < 0;
+    const gm = toMesh(name, stage.scene, [...q[0].map((v) => v * K), ...q[1].map((v) => v * K), ...q[2].map((v) => v * K), ...q[3].map((v) => v * K)], [...out, ...out, ...out, ...out], null, flip ? [0, 2, 1, 0, 3, 2] : [0, 1, 2, 0, 2, 3], [0, 0, 1, 0, 1, 1, 0, 1]);
+    gm.parent = root; parts[name] = gm; tris += 2;
+  };
   pane('screen', [[-0.775, BELT + 0.03, 0.945], [0.775, BELT + 0.03, 0.945], [0.625, 1.72, 0.345], [-0.625, 1.72, 0.345]], [0, 0.5, 1]);
   pane('rear', [[-0.72, BELT + 0.03, BACK + 0.012], [0.72, BELT + 0.03, BACK + 0.012], [0.6, 1.69, BACK + 0.045], [-0.6, 1.69, BACK + 0.045]], [0, 0, -1]);
   for (const k of ['glassL', 'glassR', 'screen', 'rear']) { const g = parts[k]; g.material = stage.glass; g.visibility = 2.4; g.receiveShadows = false; stage.shadows.removeShadowCaster(g); glass.push(g); }
@@ -231,5 +236,21 @@ export function buildPickup(stage: Stage, tint: V = [0.29, 0.41, 0.4]): Pickup {
     const k = i ? W0.createInstance(`wheel${i}`) : W0; if (i) { k.parent = root; stage.shadows.addShadowCaster(k); }
     k.position.set(x, y, z); k.rotationQuaternion = i === 4 ? Quaternion.RotationYawPitchRoll(PI / 2, 0, 0) : Quaternion.RotationYawPitchRoll(x < 0 ? PI : 0, i * 1.1, 0); wheels.push(k);
   });
-  return { root, body: parts.body, parts, wheels, glass, mirror: mirrorMat, triangles: tris, dispose: () => { for (const k of [...Object.values(parts), ...wheels]) stage.shadows.removeShadowCaster(k); mirrorMat.dispose(); root.dispose(false, false); } };
+  // ------------------------------------------------ far LOD (< 3k tris, 1 draw call past 65 m)
+  const lf = new Forge();
+  lf.box([0, 0.78, 0.0], [1.82, 0.68, 5.1], tint);
+  lf.box([0, 1.44, -0.18], [1.46, 0.68, 1.38], tint);
+  lf.box([0, 1.45, 0.5], [1.36, 0.54, 0.06], [0.28, 0.34, 0.38]);
+  lf.box([0, 1.45, -0.86], [1.36, 0.54, 0.06], [0.28, 0.34, 0.38]);
+  lf.box([0, 0.48, 2.52], [1.52, 0.24, 0.16], TRIM);
+  lf.box([0, 0.5, -2.62], [1.62, 0.18, 0.14], TRIM);
+  lf.tube([0, 0.74, -1.55], [0, 2.0, -1.55], 0.05, 0.045, 6, TRIM);
+  lf.box([0, 2.05, -1.45], [0.65, 0.38, 0.22], OLIVE);
+  lf.tube([0, 2.05, -1.3], [0, 2.05, -0.2], 0.025, 0.02, 6, DARK);
+  for (const [wx, wz] of [[-0.78, FRONT], [0.78, FRONT], [-0.78, REAR], [0.78, REAR]]) lf.tube([wx - 0.12, R, wz], [wx + 0.12, R, wz], R, R, 10, RUBBER);
+  for (let i = 0; i < lf.p.length; i++) lf.p[i] *= K;
+  const farTriangles = lf.p.length / 9, far = lf.mesh(stage, 'pickup-far', root);
+  far.setEnabled(false);
+
+  return { root, body: parts.body, far, parts, wheels, glass, mirror: mirrorMat, triangles: tris, farTriangles, dispose: () => { for (const k of [...Object.values(parts), ...wheels, far]) stage.shadows.removeShadowCaster(k); mirrorMat.dispose(); root.dispose(false, false); } };
 }

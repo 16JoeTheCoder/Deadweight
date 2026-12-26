@@ -1,6 +1,9 @@
 // Trucks as seen and heard: stands each model where the session says, turns what turns, and gives riders the pose of their seat.
 import { FreeCamera } from '@babylonjs/core/Cameras/freeCamera';
+import { StandardMaterial } from '@babylonjs/core/Materials/standardMaterial';
+import { DynamicTexture } from '@babylonjs/core/Materials/Textures/dynamicTexture';
 import { RenderTargetTexture } from '@babylonjs/core/Materials/Textures/renderTargetTexture';
+import { Color3 } from '@babylonjs/core/Maths/math.color';
 import { Quaternion, Vector3 } from '@babylonjs/core/Maths/math.vector';
 import { TransformNode } from '@babylonjs/core/Meshes/transformNode';
 import { Move, placeOf, truckOf } from '@shared/contracts';
@@ -8,6 +11,7 @@ import { clamp, lerp, wrapAngle } from '@shared/math';
 import { TRUCK_POSE as P, type ClientSession, type TruckView, type View } from '@shared/net';
 import { Gear, HANG, MODEL_Y, MODEL_Z, PLACES, Pane, Seat, TRUCK, TRUCK_SCALE, newAxes, onTruck } from '@shared/truck';
 import type { Sound } from './audio';
+import { CrumpleCage, DebrisPanels } from './crumple';
 import { Dash, type Reading } from './dash';
 import { Cell, type Effects } from './fx';
 import { buildPickup, type Pickup } from './pickup';
@@ -24,27 +28,76 @@ export interface Riding {
 const RATIO = 4.6;
 /** Where the gate of the lever is for each gear: sideways and ahead, radians. */
 const GATE: Record<number, [number, number]> = { [Gear.R]: [-0.3, 0.24], [Gear.N]: [0, 0], 2: [-0.1, 0.24], 3: [-0.1, -0.24], 4: [0.1, 0.24], 5: [0.1, -0.24], 6: [0.28, 0.24], [Gear.BACK]: [-0.3, 0.24] };
-const TINTS: [number, number, number][] = [[0.29, 0.41, 0.4], [0.52, 0.42, 0.27], [0.4, 0.33, 0.27], [0.34, 0.36, 0.33]];
+const TINTS: [number, number, number][] = [[0.29, 0.41, 0.4], [0.52, 0.42, 0.27], [0.4, 0.33, 0.27], [0.34, 0.36, 0.33], [0.22, 0.21, 0.19], [0.36, 0.22, 0.16]];
+
+/** Procedural spiderweb crack & bullet-hole glass overlays, created once. */
+function makeGlassMat(stage: Stage, holed: boolean): StandardMaterial {
+  const tex = new DynamicTexture(holed ? 'glassHole' : 'glassCrack', { width: 128, height: 128 }, stage.scene, false);
+  const g = tex.getContext() as unknown as CanvasRenderingContext2D;
+  g.clearRect(0, 0, 128, 128);
+  g.fillStyle = holed ? 'rgba(210,224,230,0.22)' : 'rgba(210,224,230,0.14)';
+  g.fillRect(0, 0, 128, 128);
+  const cx = 64, cy = 62;
+  g.strokeStyle = 'rgba(245,250,255,0.85)'; g.lineWidth = holed ? 2 : 1.5;
+  for (let i = 0; i < (holed ? 16 : 11); i++) {
+    const a = (i / (holed ? 16 : 11)) * Math.PI * 2 + (i % 3) * 0.15;
+    g.beginPath(); g.moveTo(cx + Math.cos(a) * (holed ? 12 : 2), cy + Math.sin(a) * (holed ? 12 : 2));
+    g.lineTo(cx + Math.cos(a + 0.08) * 32, cy + Math.sin(a + 0.08) * 32);
+    g.lineTo(cx + Math.cos(a - 0.06) * 60, cy + Math.sin(a - 0.06) * 60);
+    g.stroke();
+  }
+  for (const r of holed ? [16, 28, 42] : [14, 30]) {
+    g.beginPath(); g.arc(cx, cy, r, 0, Math.PI * 2); g.stroke();
+  }
+  if (holed) {
+    g.globalCompositeOperation = 'destination-out';
+    g.beginPath(); g.arc(cx, cy, 13, 0, Math.PI * 2); g.fill();
+    g.globalCompositeOperation = 'source-over';
+  }
+  tex.hasAlpha = true; tex.update(false);
+  const m = new StandardMaterial(holed ? 'glassHoleMat' : 'glassCrackMat', stage.scene);
+  m.diffuseTexture = tex; m.useAlphaFromDiffuseTexture = true; m.backFaceCulling = false;
+  m.emissiveColor = new Color3(0.18, 0.2, 0.22); m.specularColor = new Color3(0.5, 0.5, 0.5);
+  return m;
+}
 
 class Shown {
-  readonly look: Pickup; readonly dash: Dash;
+  readonly look: Pickup; readonly dash: Dash; readonly cage: CrumpleCage;
   private readonly hubs: TransformNode[] = [];
   private readonly spin = [0, 0, 0, 0];
   private stick: [number, number] = [0, 0]; private gear = -1; lever = 9; private hand = 0;
   readonly riding: Riding = { axes: newAxes(), q: new Quaternion(), yaw: 0, place: 0, wheel: 0, gas: 0, brake: 0, lever: 9 };
   /** Metres driven, for the counter on the screen. */
-  km = 0; private dustAt = 0; private smokeAt = 0;
+  km = 0; private dustAt = 0; private smokeAt = 0; private leakAt = 0;
+  private farMode = false;
   kind: number;
-  constructor(stage: Stage, kind: number) {
-    this.kind = kind; this.look = buildPickup(stage, TINTS[kind % TINTS.length]);
+  constructor(stage: Stage, kind: number, low: boolean) {
+    this.kind = kind; this.look = buildPickup(stage, TINTS[kind % TINTS.length]); this.cage = new CrumpleCage(low);
     const { root, wheels } = this.look;
     this.dash = new Dash(stage, root, -0.38);
     for (let i = 0; i < 4; i++) { const h = new TransformNode(`hub${i}`, stage.scene); h.parent = root; h.position.copyFrom(wheels[i].position); h.rotationQuaternion = Quaternion.Identity(); wheels[i].parent = h; wheels[i].position.setAll(0); this.hubs.push(h); }
   }
-  update(v: TruckView, dt: number, near: number, hand: boolean): void {
-    const { root, parts, wheels } = this.look, n = v.now, a = v.axes, q = root.rotationQuaternion!;
+  update(v: TruckView, dt: number, near: number, hand: boolean, glassMats: [StandardMaterial, StandardMaterial, StandardMaterial], debris: DebrisPanels, allowCrumple: boolean): void {
+    const { root, parts, wheels, far } = this.look, n = v.now, a = v.axes, q = root.rotationQuaternion!;
     onTruck(n, a, 0, MODEL_Y, MODEL_Z, root.position); q.set(n[P.QX], n[P.QX + 1], n[P.QX + 2], n[P.QX + 3]);
     const ahead = n[P.VX] * a[6] + n[P.VX + 1] * a[7] + n[P.VX + 2] * a[8];
+    const isFar = near > 65;
+    if (isFar !== this.farMode) {
+      this.farMode = isFar;
+      far.setEnabled(isFar);
+      for (const [k, m] of Object.entries(parts)) if (k !== 'glassL' && k !== 'glassR' && k !== 'screen' && k !== 'rear') m.setEnabled(!isFar && !(k === 'bonnet' && this.cage.torn[0]) && !(k === 'doorL' && this.cage.torn[1]) && !(k === 'doorR' && this.cage.torn[2]) && !(k === 'tailgate' && this.cage.torn[3]));
+      for (const w of wheels) w.setEnabled(!isFar);
+      if (isFar) { parts.glassL.setEnabled(false); parts.glassR.setEnabled(false); parts.screen.setEnabled(false); parts.rear.setEnabled(false); this.dash.visible = false; }
+    }
+    this.km += (Math.abs(ahead) * dt) / 1000;
+    const r = this.riding;
+    r.axes = a; r.q.copyFrom(q); r.yaw = Math.atan2(a[6], a[8]); r.wheel = n[P.STEER] * RATIO; r.gas = n[P.GAS]; r.brake = Number(v.braking); r.lever = this.lever;
+    if (v.gear !== this.gear) { if (this.gear >= 0) this.lever = 0; this.gear = v.gear; }
+    this.lever += dt;
+    if (isFar) return;
+    // Sync dents & crumple cage (sleeps after 0.34 s -> 0 ms/frame).
+    if (v.dents.length) this.cage.sync(v.dents, parts, (panel, e) => debris.spawn(parts[panel], n[P.VX], n[P.VX + 1], n[P.VX + 2], e));
+    if (allowCrumple && this.cage.active) this.cage.step(dt);
     for (let i = 0; i < 4; i++) {
       const front = i < 2, h = this.hubs[i], steer = (front ? n[P.STEER] : 0) + v.bent[i], left = !(i & 1);
       this.spin[i] = (this.spin[i] + ((n[P.SLIP + i] + ahead) / TRUCK.radius) * dt) % (Math.PI * 2);
@@ -54,13 +107,9 @@ class Shown {
       // The left wheels are the same shape turned round, so they roll the other way about their own axle.
       Quaternion.RotationYawPitchRollToRef(left ? Math.PI : 0, left ? -this.spin[i] : this.spin[i], 0, wheels[i].rotationQuaternion!);
     }
-    parts.glassL.setEnabled(v.glass[Pane.LEFT] < 3); parts.glassR.setEnabled(v.glass[Pane.RIGHT] < 3); parts.screen.setEnabled(v.glass[Pane.WIND] < 3); parts.rear.setEnabled(v.glass[Pane.BACK] < 3);
-    if (v.gear !== this.gear) { if (this.gear >= 0) this.lever = 0; this.gear = v.gear; }
-    this.lever += dt;
-    this.km += (Math.abs(ahead) * dt) / 1000;
-    const r = this.riding;
-    r.axes = a; r.q.copyFrom(q); r.yaw = Math.atan2(a[6], a[8]); r.wheel = n[P.STEER] * RATIO; r.gas = n[P.GAS]; r.brake = Number(v.braking); r.lever = this.lever;
-    if (near > 16) { this.dash.visible = false; return; }
+    const pane = (m: typeof parts.screen, st: number): void => { m.setEnabled(st < 3); if (st < 3) m.material = glassMats[st]; };
+    pane(parts.glassL, v.glass[Pane.LEFT]); pane(parts.glassR, v.glass[Pane.RIGHT]); pane(parts.screen, v.glass[Pane.WIND]); pane(parts.rear, v.glass[Pane.BACK]);
+    if (near > 18) { this.dash.visible = false; return; }
     this.dash.visible = true;
     Quaternion.RotationYawPitchRollToRef(0, 0.38, -r.wheel, parts.steering.rotationQuaternion!);
     const gate = GATE[v.gear] ?? [0, 0], k = 1 - Math.exp(-dt * 13); this.stick[0] += (gate[0] - this.stick[0]) * k; this.stick[1] += (gate[1] - this.stick[1]) * k;
@@ -101,6 +150,16 @@ class Shown {
         if (v.fire) fx.spawn(Cell.GLOW, true, at.x, at.y - 0.05, at.z, n[P.VX], 1.4 + rnd() * 1.5, n[P.VX + 2], 0.28 + rnd() * 0.2, -0.3, 0.3 + rnd() * 0.25, 1, 0.45, 0.12, 0.9, -1, 0.5);
       }
     }
+    // Fluid leaks from damaged sump (oil), tank (fuel) or radiator (coolant steam/drops).
+    if (v.sump > 0.25 || v.tank > 0.25 || v.radiator > 0.25) {
+      this.leakAt += dt * 10;
+      while (this.leakAt > 1) {
+        this.leakAt--;
+        if (v.sump > 0.25 && rnd() < v.sump) { onTruck(n, a, 0, 0.34 * TRUCK_SCALE + MODEL_Y, 1.5 * TRUCK_SCALE + MODEL_Z, at); fx.spawn(Cell.SMOKE, false, at.x, at.y, at.z, n[P.VX] * 0.3, -1.2, n[P.VX + 2] * 0.3, 0.06, 0.05, 0.45, 0.06, 0.05, 0.04, 0.85, -7, 0.2); }
+        if (v.tank > 0.25 && rnd() < v.tank) { onTruck(n, a, -0.62 * TRUCK_SCALE, 0.36 * TRUCK_SCALE + MODEL_Y, -0.5 * TRUCK_SCALE + MODEL_Z, at); fx.spawn(Cell.SMOKE, false, at.x, at.y, at.z, n[P.VX] * 0.3, -1.2, n[P.VX + 2] * 0.3, 0.05, 0.04, 0.4, 0.58, 0.44, 0.14, 0.75, -7, 0.2); }
+        if (v.radiator > 0.25 && rnd() < v.radiator) { onTruck(n, a, (rnd() - 0.5) * 0.4, 1.05 * TRUCK_SCALE + MODEL_Y, 2.25 * TRUCK_SCALE + MODEL_Z, at); fx.spawn(Cell.SMOKE, false, at.x, at.y, at.z, n[P.VX] * 0.5, 1.5 + rnd(), n[P.VX + 2] * 0.5, 0.16, 0.9, 0.9, 0.88, 0.92, 0.9, 0.35, -0.4, 0.9); }
+      }
+    }
   }
   dispose(): void { this.dash.dispose(); this.look.dispose(); for (const h of this.hubs) h.dispose(); }
 }
@@ -110,14 +169,18 @@ const aim = new Quaternion(), back = new Quaternion(), at = { x: 0, y: 0, z: 0 }
 export class Trucks {
   private readonly stage: Stage; private readonly fx: Effects; private readonly sound: Sound;
   private readonly shown = new Map<number, Shown>();
+  private readonly debris = new DebrisPanels();
+  private readonly glassMats: [StandardMaterial, StandardMaterial, StandardMaterial];
   /** Low-resolution rear mirror (High only, inside a cab). */
   private mirrorTex: RenderTargetTexture | null = null;
   private mirrorCam: FreeCamera | null = null;
   private mirrorOn: Shown | null = null;
   /** 0 on hard ground to 1 on loose sand: how much dust comes up. */
   soft: (x: number, z: number) => number = () => 0.4;
-  constructor(stage: Stage, fx: Effects, sound: Sound) { this.stage = stage; this.fx = fx; this.sound = sound; }
-  clear(): void { this.setMirror(null, null); for (const s of this.shown.values()) s.dispose(); this.shown.clear(); this.hush(); }
+  floorAt: (x: number, z: number) => number = () => 0;
+  constructor(stage: Stage, fx: Effects, sound: Sound) { this.stage = stage; this.fx = fx; this.sound = sound; this.glassMats = [stage.glass, makeGlassMat(stage, false), makeGlassMat(stage, true)]; }
+  clear(): void { this.setMirror(null, null); this.debris.clear(); for (const s of this.shown.values()) s.dispose(); this.shown.clear(); this.hush(); }
+  shift(dx: number, dz: number): void { this.debris.shift(dx, dz); }
   private hush(): void { for (const k of ['engine', 'engine_load', 'tyres', 'skid']) this.sound.loop(k, 0); }
   private setMirror(t: Shown | null, v: TruckView | null): void {
     const { scene } = this.stage;
@@ -144,15 +207,17 @@ export class Trucks {
     t.riding.q.multiplyToRef(rearQ, this.mirrorCam!.rotationQuaternion!);
   }
   /** Before anybody is drawn. `me` is whose eyes these are. */
-  update(s: ClientSession, cam: { x: number; y: number; z: number }, me: View, hand: boolean, dt: number, held: boolean, mirror = false): void {
-    let best: TruckView | null = null, nearest = 90, cab: [Shown, TruckView] | null = null;
+  update(s: ClientSession, cam: { x: number; y: number; z: number }, me: View, hand: boolean, dt: number, held: boolean, mirror = false, low = false): void {
+    let best: TruckView | null = null, nearest = 90, cab: [Shown, TruckView] | null = null, crumpling = 0;
     for (const v of s.trucks) {
       let t = this.shown.get(v.id);
       if (!v.present) { if (t) { if (this.mirrorOn === t) this.setMirror(null, null); t.dispose(); this.shown.delete(v.id); } continue; }
       if (t && t.kind !== v.kind) { if (this.mirrorOn === t) this.setMirror(null, null); t.dispose(); t = undefined; }
-      if (!t) this.shown.set(v.id, (t = new Shown(this.stage, v.kind)));
+      if (!t) this.shown.set(v.id, (t = new Shown(this.stage, v.kind, low)));
       const d = Math.hypot(v.now[0] - cam.x, v.now[1] - cam.y, v.now[2] - cam.z), mine = me.move === Move.SEAT && truckOf(me.seat) === v.id;
-      t.update(v, held ? 0 : dt, d, v.own && hand);
+      const allow = !low || crumpling < 1;
+      t.update(v, held ? 0 : dt, d, v.own && hand, this.glassMats, this.debris, allow);
+      if (t.cage.active) crumpling++;
       let gunner: View | null = null;
       for (const q of [me, ...[...s.remotes.values()].map((r) => r.view)]) if ((q === me || q.present) && q.alive && q.move === Move.SEAT && q.seat && truckOf(q.seat) === v.id && placeOf(q.seat) === Seat.GUNNER) gunner = q;
       t.gun(gunner, dt);
@@ -160,6 +225,7 @@ export class Trucks {
       if (mine && mirror && placeOf(me.seat) <= Seat.PASSENGER) cab = [t, v];
       if (mine || d < nearest) { best = v; nearest = mine ? -1 : d; }
     }
+    if (!held) this.debris.update(dt, this.floorAt);
     this.setMirror(cab?.[0] ?? null, cab?.[1] ?? null);
     this.hear(best, Math.max(0, nearest));
   }
@@ -189,5 +255,7 @@ export class Trucks {
     return true;
   }
   get triangles(): number { return [...this.shown.values()][0]?.look.triangles ?? 0; }
+  get farTriangles(): number { return [...this.shown.values()][0]?.look.farTriangles ?? 0; }
+  get crumpleMs(): number { let m = 0; for (const s of this.shown.values()) m += s.cage.lastMs; return m; }
 }
 const poses: Riding[] = Array.from({ length: 32 }, () => ({ axes: newAxes(), q: new Quaternion(), yaw: 0, place: 0, wheel: 0, gas: 0, brake: 0, lever: 9 }));

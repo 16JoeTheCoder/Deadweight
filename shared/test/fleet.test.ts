@@ -208,3 +208,18 @@ test('shot to pieces it burns, throws everybody out and is a wreck; on foot one 
   hold(w, foe, 11, {});
   assert.equal(v.s[T.DEAD], 1); assert.equal(a.s.seat, 0); assert.equal(w.fleet.enter(a, v, Seat.DRIVER), false);
 });
+
+test('arm-in-engine trick keeps a ruined engine running one-armed and returns the arm when removed', () => {
+  const w = open(plain()), v = w.fleet.add(0, 0, 0, 0), p = w.add(0, { x: 0, y: 0, z: 9, yaw: 0 });
+  w.fleet.enter(p, v, Seat.DRIVER);
+  v.s[T.ENGINE] = 0.95; v.s[T.STALL] = 1;
+  hold(w, p, 0.2, {});
+  assert.equal((w.fleet.choices(p) >>> 16) & 15, Use.MEND);
+  hold(w, p, 2.2, { buttons: Btn.USE }); hold(w, p, 0.2, {});
+  assert.equal(v.armOwner, p.id);
+  assert.equal(p.s.mask & LimbBit.ARM_R, 0, 'right arm is in the engine');
+  assert.ok(v.s[T.ENGINE] < 0.6 && v.s[T.STALL] === 0, 'truck runs with arm plugged in');
+  hold(w, p, 2.2, { buttons: Btn.USE }); hold(w, p, 0.2, {});
+  assert.equal(v.armOwner, -1);
+  assert.ok((p.s.mask & LimbBit.ARM_R) !== 0, 'right arm returned');
+});
