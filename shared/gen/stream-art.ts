@@ -141,6 +141,12 @@ export function dressChunk(road: Highway, index: number, at: (off: number, z: nu
 /** The houses of each country, and half their depth (from the road) and half their length (along it), yard included. */
 const HOUSES: Record<TrackId, readonly HouseKind[]> = { desert: ['mud-house', 'cafe', 'shell-house', 'shop-row', 'depot', 'garage'], europe: ['farmhouse', 'brick-shop', 'barn', 'terrace', 'mill', 'panel-block'] };
 const ROOM: Record<HouseKind, readonly [number, number]> = { 'mud-house': [6.5, 6.5], 'shop-row': [6, 7], garage: [6.5, 7], 'shell-house': [5.5, 6], farmhouse: [6, 7], barn: [7.5, 8.5], 'brick-shop': [6, 6], 'panel-block': [7, 9], cafe: [7, 7], depot: [7.2, 9.5], terrace: [6.2, 8], mill: [8.6, 9.5] };
+/** The `n`-th house in turn, its front `front` metres from the middle of the road: for the main street of a town. */
+export function townHouse(track: TrackId, n: number, side: number, front: number, z: number, at: (off: number, z: number, size: number) => Kit, room: (off: number, z: number, halfX: number, halfZ: number) => boolean): void {
+  const kind = HOUSES[track][n % HOUSES[track].length], [hx, hz] = ROOM[kind];
+  if (!room(side * (front + hx), z, hx - 1, hz - 1)) return;
+  standArt(at(side * (front + ROOM[kind][0]), z, 4.4), kind, side < 0);
+}
 /** Buildings beside an ordinary stretch: a hamlet, a pair or one alone, fronts to the road. `clear` says whether a place is free, level and off every road. */
 export function houseChunk(road: Highway, index: number, at: (off: number, z: number, size: number) => Kit, clear: (off: number, z: number, halfX: number, halfZ: number) => boolean): void {
   const r = makeRng((Math.imul(road.seed ^ 0x3b0d, 52361) + Math.imul(index, 74797)) >>> 0), list = HOUSES[road.track], roll = r.cm(0, 1), n = roll < 0.4 ? 3 : roll < 0.75 ? 2 : roll < 0.95 ? 1 : 0;
