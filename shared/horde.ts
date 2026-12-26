@@ -5,7 +5,7 @@
 import { isHead } from './arsenal.ts';
 import type { Brush, Collider } from './collide.ts';
 import { newTrace } from './collide.ts';
-import { Btn, Ev, LimbBit, Move, Note, PartMode, bitIndex, onFoot } from './contracts.ts';
+import { Broke, Btn, Ev, LimbBit, Move, Note, PartMode, bitIndex, onFoot } from './contracts.ts';
 import { clamp, nextSeed, rand, segSeg, wrapAngle } from './math.ts';
 import { DT } from './tuning.ts';
 import { Pane, Seat, T, TRUCK_SCALE, onTruck, push, speedOf } from './truck.ts';
@@ -13,6 +13,8 @@ import type { Vehicle } from './fleet.ts';
 import type { Part, Player, World } from './world.ts';
 
 export const ZOMBIE_MIN = 64, ZOMBIE_SLOTS = 80, ZOMBIE_CAP = 60, MAX_PILES = 3, MAX_PILE_HEIGHT = 6, MAX_CLING = 8;
+/** Share of a radiator that one body hit at speed costs. */
+const BODY_COST = 0.014;
 const ZMASK_FULL = 0x3f; // HEAD | TORSO | ARM_L | ARM_R | LEG_L | LEG_R
 const HN = 16, HF = 6; // 16 ticks of rewind history: x, y, z, yaw, state, animT
 
@@ -208,6 +210,9 @@ export class FlowField {
       this.originZ = Math.floor(tz / this.cell) * this.cell - (this.size * this.cell) * 0.5;
     }
     const end = Math.min(this.size, this.row + 6);
+    // Waist height above the ground there, or a hill would count as a wall.
+    const land = col as Collider & { height?: (x: number, z: number) => number };
+    const waist = (x: number, z: number): number => 1.1 + (land.height ? land.height(x, z) : 0);
     for (let j = this.row; j < end; j++) {
       const wz = this.originZ + (j + 0.5) * this.cell;
       for (let i = 0; i < this.size; i++) {
@@ -216,10 +221,11 @@ export class FlowField {
         const d = Math.hypot(dx, dz) || 1;
         dx /= d; dz /= d;
         // Quick obstacle deflection if blocked 3 m ahead at waist height.
-        if (d > 4 && !col.clear(wx, 1.1, wz, wx + dx * 3.5, 1.1, wz + dz * 3.5)) {
+        const wy = d > 4 ? waist(wx, wz) : 0;
+        if (d > 4 && !col.clear(wx, wy, wz, wx + dx * 3.5, waist(wx + dx * 3.5, wz + dz * 3.5), wz + dz * 3.5)) {
           // Rotate 60° toward clearer side.
           const lx = -dz, lz = dx;
-          const leftClear = col.clear(wx, 1.1, wz, wx + lx * 3.5, 1.1, wz + lz * 3.5);
+          const leftClear = col.clear(wx, wy, wz, wx + lx * 3.5, waist(wx + lx * 3.5, wz + lz * 3.5), wz + lz * 3.5);
           dx = leftClear ? lx : -lx;
           dz = leftClear ? lz : -lz;
         }
@@ -740,10 +746,18 @@ export class Horde {
         const along = (ox * a[6] + oz * a[8]) * (speedOf(ts) < 0 ? -1 : 1), across = Math.abs(ox * a[0] + oz * a[2]);
         const struck = sp > 6.5 && across < 1.05 * TRUCK_SCALE && along > 1.2 * TRUCK_SCALE && along < 2.75 * TRUCK_SCALE + sp * DT;
         if (z.kind <= ZKind.LEAPER) {
+          // A leaper meets it in the air and may land on it, whatever its speed.
+          if (z.kind === ZKind.LEAPER && sp < 30 && struck && targetTruck.s[T.CLING] < MAX_CLING && this.rnd() < 0.4 && this.tryCling(z, targetTruck)) { this.crack(targetTruck, 1); return; }
           if (struck) {
             // They never push the truck back; it throws them.
             this.blow(Math.atan2(ts[T.VX], ts[T.VZ]), Math.min(14, sp * 0.7));
             this.hurtZombie(z, 200, LimbBit.TORSO, -1, false);
+            // Every body at speed costs the front of the truck something: driving round a pack is cheaper than through it.
+            if (sp > 13) {
+              w.fleet.setPart(targetTruck, Broke.RADIATOR, Math.min(1, w.fleet.state(targetTruck, Broke.RADIATOR) + BODY_COST));
+              ts[T.VX] *= 0.985; ts[T.VZ] *= 0.985;
+              if (this.rnd() < 0.08) this.crack(targetTruck, 2);
+            }
             return;
           }
           if (sp < 13 && across < 1.5 * TRUCK_SCALE && targetTruck.s[T.CLING] < MAX_CLING && this.tryCling(z, targetTruck)) return;
@@ -850,6 +864,7 @@ export class Horde {
     return true;
   }
 
+  private crack(v: Vehicle, most: number): void { const g = v.glass[Pane.WIND]; if (g < most) this.w.fleet.breakPane(v, Pane.WIND, g + 1); }
   private tryCling(z: Zombie, v: Vehicle): boolean {
     // Pick first free cling slot 0..7 on this truck.
     let used = 0;

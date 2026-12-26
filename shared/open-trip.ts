@@ -2,7 +2,7 @@
 // home gate holdout), checkpoints (Save v3), truck loss handling, enemy vehicles (raider technicals & light bikes/buggies),
 // and heat-driven pursuit. Deterministic from seed, 60 Hz, runs in shared/ on the server.
 import { isHead } from './arsenal.ts';
-import { awaits, handOver, takeWheel } from './crew.ts';
+import { awaits, catchUp, handOver, patchUp, takeWheel } from './crew.ts';
 import { Ev, FULL_BODY_MASK, Move, Note, placeOf } from './contracts.ts';
 import { Pilot, boardTruck, rideShoot, type PilotRole } from './driver.ts';
 import { CHUNK } from './frame.ts';
@@ -420,7 +420,7 @@ export class OpenTrip {
     }
 
     // 2. Somebody takes an empty wheel while a person rides.
-    takeWheel(w, lead, this.crewBots);
+    catchUp(w, lead, this.crewBots); takeWheel(w, lead, this.crewBots); patchUp(w, lead, this.crewBots, !!lead && w.tick % 6 === 0 && !!this.nearestEnemy(lead.s[T.X], lead.s[T.Z], 40));
 
     // 3. Stops & checkpoints along the highway.
     if (this.view.phase < RoadPhase.WON) {

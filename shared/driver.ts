@@ -118,7 +118,8 @@ export class Pilot {
       const ahead = (dx * a[6] + dz * a[8]) / d, side = (dx * a[0] + dz * a[2]) / d;
       if (ahead > 0.7 && Math.abs(side) < 0.45 && this.role !== 'ram') {
         const od = w.fleet.driver(o);
-        if (!od || allied(od.team, p.team)) { wantSpeed = Math.min(wantSpeed, Math.max(0, speedOf(o.s) - 3)); aimX -= a[0] * Math.sign(side || 1) * 3; }
+        if (!od || allied(od.team, p.team)) { // One with nobody in it will not move on: round it, slowly.
+          wantSpeed = Math.min(wantSpeed, od ? Math.max(0, speedOf(o.s) - 3) : 5); aimX -= a[0] * Math.sign(side || 1) * (od ? 3 : 6); aimZ -= od ? 0 : a[2] * Math.sign(side || 1) * 6; }
       }
     }
 

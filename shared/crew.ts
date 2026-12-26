@@ -1,6 +1,6 @@
 // The rest of the crew on roads full of the dead: they fill the seats, get rescues done first, and step aside for people.
 import { isHead } from './arsenal.ts';
-import { Btn, placeOf, truckOf } from './contracts.ts';
+import { Broke, Btn, Ev, LimbBit, placeOf, truckOf } from './contracts.ts';
 import { Pilot, boardTruck } from './driver.ts';
 import type { Vehicle } from './fleet.ts';
 import type { Highway } from './gen/highway.ts';
@@ -20,10 +20,41 @@ export function awaits(w: World, v: Vehicle): boolean {
   for (const p of w.players) if (person(p) && p.s.alive && !p.s.seat && Math.hypot(p.s.x - v.s[T.X], p.s.z - v.s[T.Z]) < WAIT) return true;
   return false;
 }
-/** Nobody at the wheel while a person rides: somebody climbs over, unless the person on foot may want it. */
+/** Metres behind the truck at which one of the crew is out of the fight and out of sight, and simply back aboard. */
+const LEFT = 90;
+/** Machines thrown off and left behind are back on the truck, or they would walk after it for the rest of the run. */
+export function catchUp(w: World, v: Vehicle | null, bots: readonly { p: Player }[]): void {
+  if (!v || w.tick % 60) return;
+  for (const { p } of bots) {
+    if (!p.s.alive || p.s.seat || p.s.pinned > 0 || Math.hypot(p.s.x - v.s[T.X], p.s.z - v.s[T.Z]) < LEFT) continue;
+    const k = v.seats.findIndex((q) => q < 0);
+    if (k < 0) return;
+    if (isHead(p)) w.restore(p);
+    w.fleet.enter(p, v, k);
+  }
+}
+/** Seconds a machine needs for a whole part: half as fast as a person who answers well. */
+const CREW_MEND = 20;
+const MEND_FIRST = [Broke.TANK, Broke.RADIATOR, Broke.SUMP, Broke.ENGINE, Broke.CLUTCH, Broke.TYRE, Broke.TYRE + 1, Broke.TYRE + 2, Broke.TYRE + 3];
+/** A truck that can go no further is patched up by one of its riders, unless a person is at work on it and three times slower with somebody hostile `near`. */
+export function patchUp(w: World, v: Vehicle | null, bots: readonly { p: Player }[], near: boolean): void {
+  if (!v || w.tick % 6 || Math.hypot(v.s[T.VX], v.s[T.VZ]) > 1 || v.armOwner >= 0) return;
+  // Whatever leaks comes first: an engine mended over a dry radiator is dead again within a minute.
+  let part = -1;
+  for (const k of MEND_FIRST) if (w.fleet.state(v, k) > (v.fixing === k ? 0 : 0.3)) { part = k; break; }
+  v.fixing = part;
+  if (part < 0 || w.mechanics?.workersOn(v.id) || !bots.some(({ p }) => p.s.alive && p.s.seat && truckOf(p.s.seat) === v.id && (p.s.mask & LimbBit.ARM_R))) return;
+  const step = 0.1 / CREW_MEND / (near ? 3 : 1), to = Math.max(0, w.fleet.state(v, part) - step);
+  if (part === Broke.SUMP) v.s[T.OIL] = Math.min(1, v.s[T.OIL] + 0.1 / CREW_MEND);
+  w.fleet.setPart(v, part, to);
+  if (part === Broke.ENGINE || part === Broke.RADIATOR) v.s[T.TEMP] = Math.max(80, v.s[T.TEMP] - 0.6);
+  if (to <= 0) w.event(Ev.BROKE, 255, v.id, Broke.MENDED | part, 0, v.s[T.X], v.s[T.Y] + 1, v.s[T.Z], 0, 0);
+}
+/** Nobody at the wheel while a person rides, or with no person left: somebody climbs over, unless the person on foot may want it. */
 export function takeWheel(w: World, v: Vehicle | null, bots: readonly { p: Player }[]): void {
   if (!v || v.seats[Seat.DRIVER] >= 0 || w.tick % 30 || awaits(w, v)) return;
-  if (!w.players.some((p) => person(p) && p.s.alive && p.s.seat && truckOf(p.s.seat) === v.id)) return;
+  const people = w.players.filter((p) => person(p) && p.s.alive);
+  if (people.length && !people.some((p) => p.s.seat && truckOf(p.s.seat) === v.id)) return;
   const b = bots.find((q) => q.p.s.alive && q.p.s.seat && truckOf(q.p.s.seat) === v.id);
   if (b) w.fleet.enter(b.p, v, Seat.DRIVER);
 }
@@ -74,7 +105,8 @@ export class Crew {
   }
   tick(): void {
     const { w } = this;
-    takeWheel(w, this.lead(), this.bots);
+    const v = this.lead();
+    catchUp(w, v, this.bots); takeWheel(w, v, this.bots); patchUp(w, v, this.bots, !!v && !!this.target(v.s[T.X], v.s[T.Z], 35));
     // Down to a head: a person on foot nearby picks them up.
     const by = w.players.find((p) => person(p) && p.s.alive && !p.s.seat);
     if (by) for (const { p } of this.bots) if (p.s.alive && isHead(p) && Math.hypot(p.s.x - by.s.x, p.s.z - by.s.z) < 6) w.arsenal.lift(by, p);
@@ -90,17 +122,29 @@ export class Crew {
       const lead = this.lead(), behind = lead && lead.id !== v.id;
       b.pilot.role = behind ? 'convoy' : this.hold || awaits(w, v) ? 'stop' : 'road';
       if (behind) b.pilot.target = lead.id;
-      b.pilot.speed = behind ? 27 : 24;
+      // Into a pack with a worn radiator: slow enough that bodies cost it nothing.
+      const worn = w.fleet.state(v, Broke.RADIATOR) > 0.5 && this.packAhead(v);
+      b.pilot.speed = behind ? 27 : worn ? 11.5 : 24;
       b.pilot.step(p, v, w, cmd);
       return;
     }
     if (!v) { const t = this.lead(); if (t && t.seats.some((s) => s < 0) && boardTruck(p, t, w, cmd)) return; }
+    if ((p.s.jam || p.s.ammo0 === 0) && p.s.reloadT === 0 && w.tick % 20 === 0) cmd.buttons |= Btn.RELOAD;
     const z = this.target(p.s.x, p.s.z, v ? 95 : 75);
     if (!z) return;
     const dx = z.x - p.s.x, dy = z.y - p.s.y - 0.2, dz = z.z - p.s.z, d = Math.hypot(dx, dz) || 1;
     cmd.yaw = b.yaw = wrapAngle(Math.atan2(dx, dz)); cmd.pitch = b.pitch = clamp(-Math.atan2(dy, d), -0.9, 0.8);
     if (v && d < 2.8 && z.state === ZState.CLING && w.tick % 18 === 0) cmd.buttons |= Btn.KICK;
     else if (w.tick % 8 < 5) cmd.buttons |= Btn.FIRE;
+  }
+  private packAhead(v: Vehicle): boolean {
+    let n = 0;
+    for (const q of this.horde.list) {
+      if (!q.live) continue;
+      const dx = q.x - v.s[T.X], dz = q.z - v.s[T.Z], along = dx * v.axes[6] + dz * v.axes[8];
+      if (along > 4 && along < 60 && Math.abs(dx * v.axes[0] + dz * v.axes[2]) < 7) n++;
+    }
+    return n > 1;
   }
   /** Those holding a friend down first, then those on the truck, then the big ones, then the nearest. */
   private target(x: number, z: number, range: number): Horde['list'][number] | null {
