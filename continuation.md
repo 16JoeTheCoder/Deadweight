@@ -14,6 +14,7 @@ Written 26 Dec 2026, when the usage limit stopped the work. The order is: qualit
 - Two-window runs at 100 ms and 5% loss: **Dead Road ended at 13.0 min, no console errors.** Open Road and Long Haul were stopped before they ended, so the gate is still open.
   - Open Road: first truck wrecked at z 4653. The log only follows truck 0, so whether the squad moved on in the other is unknown.
   - Long Haul: at 11.4 km after 10 min; window B's corrections went from 5 to 94 in its last samples. Not looked into.
+  - An earlier scripted Open Road run (100 ms, 5%) also never ended: its browser closed at 21 min. The passenger's corrections rose from 33 to 955 in 10 min while the driver's stayed near 125, and the passenger's distance once rose about 1,250 m in a minute. With Long Haul's jump above, look at **passenger corrections** first.
 - Then `PLAYTEST.md` entry, `log.md`, `SETUP.md` check, push, PR into `main`.
 
 ## Slice 11: what is left
