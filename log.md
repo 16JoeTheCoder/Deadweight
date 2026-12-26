@@ -489,3 +489,18 @@ Branch `slice-15` stacked on `quality-14`.
     - 3 rooms: p50 1.94 ms, p99 4.28 ms, p99 worst 10s 6.06 ms, worst 8.7 ms (-28%), rss 284 MB, heap 35 MB, 14.9 KB/s, max 853 B
     - 4 rooms: p50 1.89 ms, p99 4.10 ms, worst 8.7 ms, rss 348 MB, heap 35 MB, 14.9 KB/s, max 810 B
 - **Stage 4 (`s15-stage4`) — Polish & full sweep**: Verified rebindable keys, `reduceFlashes`, colourblind-readable ping icons, readable 3-dial dashboard, quick reconnect, 40 MB raw / 30.6 MB gzip first-download build, `npm run typecheck` clean, `npm run test:server` (9/9), and `shared/test/*.test.ts`. Ready for PR on `quality-14`.
+
+## Post-Slice 15 Gameplay & Optimization Pass (`slice-15`, `aeb3531` + `084373f`)
+- **Dev startup fixes (`aeb3531`)**: Replaced `stage.solid.clone()` in `client/src/crate-view.ts` & `client/src/wild-machines.ts` with fresh `StandardMaterial` + `breathe()` (eliminating Babylon 9 `Scenerybody` plugin lookup crash), patched Babylon 9's `vertexColorMixing` `#ifdef INSTANCESCOLOR` guard in `client/src/stage.ts`, and clamped `ringMesh.thinInstanceCount >= 1` in `client/src/rig.ts`.
+- **Gameplay & feel (`084373f`)**:
+  - Fixed cover shooting (`muzzleOrigin()` in `shared/aim.ts`, synced `s.lean`/`s.eye` and low-cover `LMB` peek in `shared/player.ts`, 9/9 `cover.test.ts`).
+  - Added toggleable two-layer tactical Enemy Outline HUD (`client/src/outline.ts`: 0-draw-call post-fog Fresnel rim + occluded-only `depthFunction = GREATER` contour on living hostile humans).
+  - Added `Easy` / `Medium` (default) / `Hard` difficulty selector with tougher robot frames and slower bleed across Start Menu, Settings, and Online Room Lobby.
+  - Raised simultaneous ragdoll budget `8 → 18` with 3.2 m human ragdoll freedom, 1.85× knockback, adaptive 4→2 solver iterations, sparse sweeps, sleeping-ragdoll bone-upload freeze, and corpse shadow culling (> 22 m).
+  - Restored smooth grapple upward liftoff (`tug = 0.85`, `reel = 14`, `reelAccel = 68`, `maxSpeed = 20`, 0.55× gravity only while reeling; 13/13 `grapple.test.ts`, 10/10 `net.test.ts`).
+  - Removed per-frame hot-loop allocations in `client/src/soldier.ts`, `client/src/game.ts`, and `client/src/crowd.ts`. User now comfortably runs max FPS.
+- **Verification**: `npm run typecheck`, `npm run build`, `npm run test:server` (9/9), `shared/test/*.test.ts`, and live Chromium WebGL check (`ERRORS: []` on Start Menu, Skirmish, Dead Road).
+
+## Slice 16 planned & handed off (`SLICE-16-PROMPT.md`)
+- Captured Josef's next-phase scope across `SLICE-16-PROMPT.md`, `continuation.md`, `PLAN.md`, `HANDOFF.md`, `MAPS.md`, and `decision.md`: hold-`X` car seat selector, night longer than day, stronger zombies, more frequent truck breakdowns, slower/easier overclock quiz questions, realistic 250 km/h truck physics + engine parts/field fixing, city gas stations & power stations with 2-person co-op heavy battery carry (while still shooting), and dense Sculta 3D surroundings built by parallel Neon 4 High agents.
+

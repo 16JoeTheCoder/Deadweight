@@ -1,5 +1,16 @@
 # Maps: what is left to make better
 
+## Priority (Slice 16): Dense Surroundings with Sculta 3D (High-FPS Budget)
+After the Slice 15 + post-Slice 15 optimization passes (`084373f`), the client comfortably holds max FPS, giving substantial GPU/CPU headroom to cure empty surroundings. Full build spec is in `SLICE-16-PROMPT.md` (Stage 4):
+- **Workflow**: Spawn parallel **Neon 4 High** (`Gemini Neon (High)`) builder agents using **Sculta 3D** (`sculta_eval`, `sculta_inspect`, `sculta_export`, `tools/sculta/`) to craft modular, vertex-coloured environment props and merge/thin-instance them into `client/src/scenery-things.ts`, `client/src/ground.ts`, and `shared/gen/roadside.ts` so High stays 60+ fps and Low scales density gracefully.
+- **Highway & roadside dressing**: billboards, overhead highway gantries, rusted guardrails, sagging power pylons & utility poles, concrete barriers, roadside shacks, bus stops, streetlamps, wrecked cars/vans/semi-trailers, and debris clusters along empty stretches.
+- **City pit-stop set pieces**:
+  - **Gas Stations**: overhead canopy, fuel islands & pumps, convenience store shell, signage, oil drums, tire stacks, and refuel interaction zones.
+  - **Power Stations / Substations**: transformer banks, ceramic insulators, floodlight towers, fenced yard, battery charging bays, and the **heavy two-person co-op battery prop** (dual side handles).
+- **Biome density**: Desert mesas, layered boulders, scrub clusters, dead palms, water towers, pumpjacks, silos; Europe pine/dead-oak groves, stone walls, bus shelters, industrial chimneys, rail crossings, containers, and ruined facades.
+
+---
+
 Sorted by what a player would notice most. Cost is rough: S under an hour, M half a day, L a day or more. The picture is made in `client/src/scenery*.ts` from the finished brushes; `shared/gen/` only says what each brush stands for (`Kit.tag`).
 
 ## Seen in every match

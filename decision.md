@@ -269,3 +269,20 @@ Items 4 (reloads, jams, heat) and 5 (recoil, high-ready run) landed in one commi
 - **WebGPU stays behind `?webgpu=1` flag (`client/src/stage.ts`)**: WebGL2 remains the default renderer across all browsers so visual parity and shader compilation stay predictable; `probeWebGpu()` exposes WebGPU readiness behind `?webgpu=1` for future opt-in benchmarking.
 - **Server hot-path zero-alloc loops (`shared/horde.ts`, `shared/net.ts`)**: Replaced per-tick `.some()`/`.find()` closure allocations and `Math.hypot()` inner-loop distance checks with indexed loops and squared-distance comparisons, trimming worst-case 3-room tick spikes by 28% (12.1 ms -> 8.7 ms) while keeping 4-room RSS flat at 348 MB and bandwidth at 14.9 KB/s/player (max packet 853 B).
 
+# Decisions: Post-Slice 15 Polish & Slice 16 Plan
+
+## Shipped in Post-Slice 15 Polish (`084373f`)
+- **Deterministic cover muzzle clearance (`shared/aim.ts`, `shared/player.ts`, `shared/world.ts`)**: `muzzleOrigin()` clears low-cover lips and high-cover corners via swept `col.sweep()` probes used identically by `solveAim`, `lineOfFire`, and `world.fire`; low cover peeks on `LMB` or `RMB`, and `s.lean` advances in lockstep with `s.peek` so shots never clip cover.
+- **Two-layer tactical enemy outline HUD (`client/src/outline.ts`)**: Live-toggleable via `settings.enemyOutlines` (default on). Layer 1 (`EnemyRimPlugin`, priority 245, 0 extra draw calls) injects a crisp post-fog Fresnel IFF rim on enemy soldiers, zombies, and wild machines. Layer 2 (`EnemyXrayPlugin`, `depthFunction = GREATER`) renders an occluded-only contour behind cover for living hostile humans using their shared geometry/skeleton (zero extra skinning CPU, disabled on death and on Low graphics).
+- **Difficulty multipliers (`shared/tuning.ts`)**: `Easy` / `Medium` (default gameplay) / `Hard` (raw 1× baseline kept as `World` default for exact unit tests). Scales robot incoming damage, fluid bleed rate, horde damage, and damage dealt to enemies.
+- **Adaptive 18-ragdoll budget (`client/src/ragdoll.ts`, `client/src/soldier.ts`)**: Humans ragdoll freely up to 3.2 m with 1.85× fatal knockback; downed robots stay within 0.55 m for carry/weld accuracy. Adaptive 4→2 solver iterations, sparse collider sweeps, sleeping-ragdoll skeleton freeze, and corpse shadow culling (>22 m) cut per-ragdoll cost ~3–4×.
+- **Smooth grapple lift (`shared/tuning.ts`, `shared/player.ts`)**: Longer `tug` (0.85 s), stronger `reel` (14 m/s) & `reelAccel` (68), capped `maxSpeed` (20 m/s), 5.8 m/s ground liftoff bump, and 0.55× gravity *only while actively hoisting/reeling* so free pendulum swings still obey full `g = 18`.
+
+## Planned for Slice 16 (`SLICE-16-PROMPT.md`, handed off)
+- **Car mode seat selection**: Hold `X` inside a vehicle opens a position picker (Driver, Passenger, Gunner, Bed, Roof, Exit) without disturbing fast tap-`X` actions.
+- **Longer night & harder survival pressure**: Night lasts longer than day (~60–65% night); zombies are stronger; vehicles break down more frequently (especially at night or under high-speed strain); repair/overclock questions get a slower timer and clearer, less punishing prompts.
+- **Realistic 250 km/h truck + engine parts**: Multi-gear transmission, aero drag, speed-sensitive steering, high-speed stability, and scavengeable/installable engine parts for midnight breakdown defense & field repair.
+- **City pit-stops & 2-person co-op heavy battery carry**: Cities feature Gas Stations (fuel) and Power Stations (heavy recharged battery). Carrying the heavy battery requires two carriers coordinating their movement direction while retaining one-handed weapon fire to fight off hordes (with AI bot co-carry support in solo play).
+- **Sculta 3D dense surroundings**: Dedicated **Neon 4 High** (`Gemini Neon (High)`) agents sculpt modular roadside, city, gas station, power station, and biome props via Sculta 3D (`tools/sculta/`) and render them via thin-instancing / chunk batching within our high-FPS budget.
+
+
