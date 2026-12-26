@@ -543,6 +543,8 @@ export interface PileView { id: number; live: boolean; x: number; y: number; z: 
 const newZombieView = (slot: number): ZombieView => ({ id: ZOMBIE_MIN + slot, slot, present: false, kind: 0, state: 0, mask: 0x3f, x: 0, y: 0, z: 0, yaw: 0, tx: 0, ty: 0, tz: 0, tyaw: 0, high: false, animT: (slot * 0.37) % 1 });
 const newPileView = (id: number): PileView => ({ id, live: false, x: 0, y: 0, z: 0, nx: 0, nz: 1, height: 0, feed: 0 });
 
+/** How far behind a truck may have been drawn when its wheel is taken, metres: 28 m/s and 0.4 s. */
+const HANDOVER = 12;
 /** One truck as others draw it: place, turn, speed, wheel angle, revs, pedal, four springs, how far each tyre's speed is off the road's. */
 const POSE = 21;
 const P = { X: 0, QX: 3, VX: 7, STEER: 10, REV: 11, GAS: 12, SPRING: 13, SLIP: 17 } as const;
@@ -981,6 +983,10 @@ export class ClientSession implements PlayerEnv {
   truckFixes = 0; truckWorst = 0;
   /** The truck's state came with this packet, so everything after it is worked out again. */
   private redrive = false;
+  /** The wheel was taken with this packet. */
+  private tookWheel = false;
+  /** Seconds left in which what is hidden fades slowly. */
+  private handover = 0;
   private someTrucks = false;
   private readonly wheel = newDrive();
   private readonly rideNow = newRide();
@@ -1084,8 +1090,9 @@ export class ClientSession implements PlayerEnv {
     if (this.own) this.ownPrev.set(this.own);
     this.run(c);
     this.remember(this.seq);
-    const k = Math.exp(-10 * DT);
-    for (let i = 0; i < 7; i++) this.slip[i] *= k;
+    const k = Math.exp(-10 * DT), soft = this.handover > 0 ? Math.exp(-3.5 * DT) : k;
+    if (this.handover > 0) this.handover -= DT;
+    for (let i = 0; i < 7; i++) this.slip[i] *= soft;
     this.ex *= k; this.ey *= k; this.ez *= k;
     this.sendCmds(Math.min(24, this.seq - this.acked));
     this.play();
@@ -1381,14 +1388,21 @@ export class ClientSession implements PlayerEnv {
     if (this.own) this.ownBefore.set(this.own);
     const fresh = !this.own;
     readOwn(b, (this.own ??= newTruck()));
-    if (fresh) { this.ownBefore.set(this.own); this.ownPrev.set(this.own); this.slip.fill(0); }
+    if (fresh) {
+      // Taking the wheel of a rolling truck: it was drawn where it was a moment ago, and goes on from there instead of jumping ahead.
+      const o = this.own, n = this.trucks[truckOf(this.s.seat)]?.now;
+      this.ownBefore.set(o); this.slip.fill(0); this.tookWheel = true; this.handover = 1;
+      if (n && Math.hypot(n[0] - o[0], n[1] - o[1], n[2] - o[2]) < HANDOVER) for (let i = 0; i < 7; i++) this.ownBefore[i] = n[i];
+      this.ownPrev.set(this.ownBefore);
+    }
     this.redrive = true;
   }
   /** What the new answer differs by is hidden and fades. */
   private settle(): void {
-    const s = this.own!, was = this.ownBefore, d = Math.hypot(was[0] - s[0], was[1] - s[1], was[2] - s[2]);
-    if (d > 1e-4) { this.truckFixes++; this.truckWorst = Math.max(this.truckWorst, d); }
-    if (d > 6) { this.slip.fill(0); this.ownPrev.set(s); return; }
+    const s = this.own!, was = this.ownBefore, d = Math.hypot(was[0] - s[0], was[1] - s[1], was[2] - s[2]), took = this.tookWheel;
+    this.tookWheel = false;
+    if (d > 1e-4 && !took) { this.truckFixes++; this.truckWorst = Math.max(this.truckWorst, d); }
+    if (d > (took ? HANDOVER * 1.5 : 6)) { this.slip.fill(0); this.ownPrev.set(s); return; }
     const same = was[3] * s[3] + was[4] * s[4] + was[5] * s[5] + was[6] * s[6] < 0 ? -1 : 1;
     for (let i = 0; i < 7; i++) { const e = was[i] * (i > 2 ? same : 1) - s[i]; this.slip[i] += e; this.ownPrev[i] -= e; }
   }
