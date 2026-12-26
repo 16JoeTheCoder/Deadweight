@@ -21,6 +21,7 @@ import { Broke, placeOf, armed as onDuty } from '@shared/contracts';
 import { PLACES, Seat, TRUCK, gearName } from '@shared/truck';
 import { Ground } from './ground';
 import { Crowd } from './crowd';
+import { UltFx } from './ult-fx';
 import { Trucks, type Riding } from './trucks';
 import { Color3 } from '@babylonjs/core/Maths/math.color';
 import { Quaternion, Vector3 } from '@babylonjs/core/Maths/math.vector';
@@ -30,7 +31,7 @@ import { handOf, lineOfFire, newAim, shoulder, solveAim } from '@shared/aim';
 import { Bullets } from '@shared/bullets';
 import { Collider, newTrace, type Level, type Mat } from '@shared/collide';
 import { legOf, levelOf, type LegSpec, tune, type DummyKind, type Mode } from '@shared/match';
-import { Act, Btn, DARK, Ev, Kit, Upgrade, FULL_BODY_MASK, LimbBit, MOVE_NAMES, Move, Op, PartMode, Rope, Use, isPlate, type GameEvent, machine, allied } from '@shared/contracts';
+import { Act, Btn, DARK, Ev, Kit, Note, Upgrade, FULL_BODY_MASK, LimbBit, MOVE_NAMES, Move, Op, PartMode, Rope, Use, isPlate, type GameEvent, machine, allied } from '@shared/contracts';
 import { clamp, lerp, smooth, wrapAngle } from '@shared/math';
 import { ClientSession, TRUCK_POSE, newView, type View } from '@shared/net';
 import { aimPitch, aimYaw, ammoOf, faint, findCover, findHook, isDown, newHook, newSpot, partState, wallSide } from '@shared/player';
@@ -88,6 +89,7 @@ export class Game {
   private land: Land | null = null; private stream: Stream | null = null; private ground: Ground | null = null;
   readonly trucks: Trucks;
   readonly crowd: Crowd;
+  readonly ultFx: UltFx;
   private col!: Collider;
   /** Third person when true. */
   third = false;
@@ -164,6 +166,7 @@ export class Game {
     this.rockets = new RocketsView(this.fx, this.sound);
     this.trucks = new Trucks(stage, this.fx, this.sound);
     this.crowd = new Crowd(stage, this.fx);
+    this.ultFx = new UltFx(stage, this.fx, this.sound);
     this.road = new RoadHud(document.querySelector('#hud')!, this.models, this.fx);
     this.roadmap = new RoadMap(document.querySelector('#hud')!);
     this.link.onResult = (q) => { const { gen } = this; setTimeout(() => { if (gen === this.gen) this.onLeg(q); }, 2600); };
@@ -180,6 +183,7 @@ export class Game {
       else if (a === 'command' && this.squad.on && this.bare) input.op(Op.TAKE_OVER);
       else if (a === 'command') { if (this.squad.on && this.session.self.alive) { this.closeWheels(); this.squad.show(this.now); ring(this.squad.wheel); } }
       else if (a === 'map') { if (this.mode === 'open') this.roadmap.toggle(this.stream?.road ?? null, this.stream?.road.length ?? 'short'); else this.road.showMap(); }
+      else if (a === 'power') { if (this.session.self.alive) input.op(Op.POWER_FIRE); }
       else if (a === 'interact') { if (this.squad.on && !this.session.self.alive) input.op(Op.TAKE_OVER); }
       else if (a === 'ping' && this.session.self.alive && !this.squad.open) this.askAt = performance.now();
     };
@@ -251,7 +255,7 @@ export class Game {
     this.acc = 0;
     this.message = '';
     const { net } = this, leg = mode === 'road' ? trip?.leg ?? net.leg ?? { seed: 1, node: 0, kind: 'town' as const, act: 1 as const } : undefined, open = mode === 'open' ? trip?.open ?? net.open ?? { seed: 1 + Math.floor(Math.random() * 1e6), trucks: 1, length: 'short', trip: true } : undefined, level = levelOf(mode, leg, open);
-    this.trucks.clear(); this.crowd.clear(); this.ground?.dispose(); this.ground = null; this.land = null; this.stream = null; this.input.drive(null); this.roadmap.hide();
+    this.trucks.clear(); this.crowd.clear(); this.ultFx.clear(); this.ground?.dispose(); this.ground = null; this.land = null; this.stream = null; this.input.drive(null); this.roadmap.hide();
     if (level !== this.level) {
       this.view?.dispose();
       this.view = open ? null : new LevelView(this.stage, [...level.brushes, ...propsOf(level)]);
@@ -292,7 +296,7 @@ export class Game {
   /** The open road's frame was moved: everything that is only drawn goes along. */
   private shift(dx: number, dz: number): void {
     if (!this.land) return;
-    this.land.origin(this.session.originX, this.session.originZ); this.ground!.moved(); this.trucks.shift(dx, dz); this.crowd.shift(dx, dz);
+    this.land.origin(this.session.originX, this.session.originZ); this.ground!.moved(); this.trucks.shift(dx, dz); this.crowd.shift(dx, dz); this.ultFx.shift(dx, dz);
     this.fx.move(dx, dz); this.gore.move(dx, dz); this.marks.move(dx, dz); this.rockets.move(dx, dz); Ragdoll.move(dx, dz);
     for (const l of this.loose.values()) { l.x += dx; l.z += dz; }
     for (const p of [...this.tails.values(), ...this.lastHook.values(), ...this.husks.map((h) => h.view), this.cam]) { p.x += dx; p.z += dz; }
@@ -388,6 +392,8 @@ export class Game {
     this.trucks.floorAt = this.crowd.floorAt = (x, z) => (this.land ? this.land.height(x, z) : 0);
     this.trucks.update(s, this.cam, v, (this.cmd.drive & 8) !== 0, dt, this.held && !this.online, settings.graphics === 'high' && !this.third && !this.orbit && !this.fly, settings.graphics === 'low');
     this.crowd.update(s, dt);
+    this.ultFx.reduceFlashes = settings.reduceFlashes;
+    this.ultFx.update(dt, s.id, s.driving);
     const ride = this.trucks.riding(v);
     this.turnWith(v, ride);
     this.moveCamera(v, alpha, dt, ride);
@@ -980,6 +986,9 @@ export class Game {
         this.clearLimbs(e.who, body);
         body?.soak(false);
         if (mine) { this.input.yaw = e.yaw; this.input.pitch = 0; this.message = ''; }
+        break;
+      case Ev.NOTE:
+        if (e.bits === Note.CELL && e.other >= 1 && e.other <= 12) this.ultFx.spawn(e.other, e.who, e.x, e.y, e.z, e.yaw, Math.max(1, e.value / 100));
         break;
     }
   }

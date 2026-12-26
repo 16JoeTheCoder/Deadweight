@@ -1,12 +1,14 @@
 // The authoritative game: every player, bullet and loose limb. Only a server runs this.
 import { PathDesk } from './nav.ts';
 import {
-  Btn, Ev, FULL_BODY_MASK, onFoot, placeOf, truckOf, Kit, LIMB_COUNT, LimbBit, Move, PARENT_LIMB, PartMode, Rope, Upgrade, upgradeOn, allied, bitIndex, isPlate, machine, originOf, setOrigin, type Cmd, type GameEvent,
+  Btn, Ev, FULL_BODY_MASK, onFoot, Op, placeOf, truckOf, Kit, LIMB_COUNT, LimbBit, Move, PARENT_LIMB, PartMode, Rope, Upgrade, upgradeOn, allied, bitIndex, isPlate, machine, originOf, setOrigin, type Cmd, type GameEvent,
 } from './contracts.ts';
 import { Arsenal, isHead } from './arsenal.ts';
 import { Foes } from './foes.ts';
 import { Fleet } from './fleet.ts';
 import { Horde } from './horde.ts';
+import { Mechanics } from './mechanics.ts';
+import { Ultimates } from './ultimates.ts';
 import type { Ride } from './truck.ts';
 import { Collider, newTrace, type Level } from './collide.ts';
 import { Targets, bodyHit, castBody } from './aim.ts';
@@ -159,6 +161,10 @@ export class World implements PlayerEnv {
   readonly fleet: Fleet;
   /** Slice 9: zombie & abomination crowd simulation (active in Dead Road & zombie mixer modes). */
   horde: Horde | null = null;
+  /** Slice 10: 12 Ultimates, cores, battery feeding, and damage/nav volumes. */
+  ultimates: Ultimates | null = null;
+  /** Slice 10: 2-mechanic quick-fire repair & overclock quiz jobs. */
+  mechanics: Mechanics | null = null;
   private actor!: Player;
   private rewind = 0;
   /** The same without a limit: only for the seat a player sits in, which is nobody else's business. */
@@ -192,6 +198,7 @@ export class World implements PlayerEnv {
     for (const r of this.foes.rockets) shiftSpot(r, dx, dz);
     this.fleet.shift(dx, dz);
     this.horde?.shift(dx, dz);
+    this.ultimates?.shift(dx, dz);
     this.seenFor = -1;
     for (const f of this.onShift) f(dx, dz);
   }
@@ -473,13 +480,18 @@ export class World implements PlayerEnv {
       const got = this.arsenal.struck(team, px, py, pz, dx * maxT, dy * maxT, dz * maxT);
       if (got && got.t * maxT < best) { const t = got.t * maxT; this.arsenal.hurt(got.q, owner, w.damage, px + dx * t, py + dy * t, pz + dz * t, Math.atan2(dx, dz)); return true; }
     }
+    if (this.ultimates && team === 0 && this.ultimates.catchStasisBullet(px, py, pz, dx * maxT, dy * maxT, dz * maxT, w.damage, owner)) {
+      return true;
+    }
     if (this.horde) {
       const zt = this.horde.struck(px, py, pz, dx * maxT, dy * maxT, dz * maxT, this.catchUp);
       const zDist = zt * maxT;
       // Shots aimed at a pile on a pinned teammate hit the pinning zombies first!
       const saveAlly = !!v && v.s.pinned > 0 && allied(team, v.team);
       if (zt <= 1 && (zDist < best || (saveAlly && zDist < best + 0.85))) {
+        const hitZ = this.horde.hit.z;
         this.horde.takeHit(w.damage, owner);
+        if (hitZ && from && this.ultimates && from.s.chainT > 0) this.ultimates.onChainHit(from, hitZ, w.damage);
         return true;
       }
     }
@@ -522,7 +534,10 @@ export class World implements PlayerEnv {
     this.wounds(p);
     const kills = k < 2 && p.integrity[k] <= 0;
     this.event(Ev.HIT, p.id, by, bit, kills ? 1 : 0, x, y, z, Math.atan2(dx, dz), -Math.asin(Math.max(-1, Math.min(1, dy))));
-    if (kills && k === 1 && this.arsenal.pop(p, by, dx * 2, 4, dz * 2)) return;
+    if (kills && k === 1) {
+      this.ultimates?.onTorsoDestroyed(p);
+      if (this.arsenal.pop(p, by, dx * 2, 4, dz * 2)) return;
+    }
     // Bullets ruin a person's arm or leg; only a blast, a kick or the hook takes it off.
     const off = !human || isPlate(bit) || (bit === LimbBit.HEAD ? p.integrity[k] < -COMBAT.overkill : amount > 60);
     if (p.integrity[k] <= 0 && bit !== LimbBit.TORSO && off) this.sever(p, bit, dx * 3, 2.5, dz * 3);
@@ -744,7 +759,14 @@ export class World implements PlayerEnv {
     stepPlayer(p.s, cmd, this);
     this.col.skip = -1;
     if (this.rewind) fleet.pose(0);
-    if (cmd.op) this.onOp?.(p, cmd.op, cmd.opArg);
+    if (cmd.op) {
+      if (cmd.op === Op.POWER_FIRE) this.ultimates?.fire(p);
+      else if (cmd.op === Op.TAKE_CORE) this.ultimates?.takeCore(p);
+      else if (cmd.op === Op.FEED) { const mate = this.byId(cmd.opArg); if (mate) this.ultimates?.feed(p, mate); }
+      else if (cmd.op === Op.REPAIR_ANSWER) this.mechanics?.answer(p, cmd.opArg, this.tick, this.behind, 0);
+      else if (cmd.op === Op.OVERCLOCK_JOB) { const v = this.fleet.of(p); if (v) this.mechanics?.start(p, v, 'overclock', 0, this.tick); }
+      else this.onOp?.(p, cmd.op, cmd.opArg);
+    }
     this.arsenal.use(p, cmd);
     if (p.s.alive && isDown(p.s)) this.drained(p); else if (p.s.alive) p.s.respawnT = 0;
     if (!p.s.seat && (p.s.y < this.depth || Math.abs(p.s.x) > this.edge || Math.abs(p.s.z) > this.edge)) this.respawn(p);
@@ -778,6 +800,8 @@ export class World implements PlayerEnv {
     this.extra?.step();
     if (this.level.resupply) for (const p of this.players) if (p.s.alive && this.atLocker(p)) this.resupply(p);
     this.horde?.tick();
+    this.ultimates?.tick();
+    this.mechanics?.tick();
     this.record();
     this.tick++;
   }

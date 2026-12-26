@@ -4,7 +4,7 @@ import type { OpenSpec } from './open.ts';
 import type { LegResult, RoadSetup, RunState } from './road-types.ts';
 
 export const ROOM = { most: 6, fill: 5, code: 6, name: 14, letters: 'ABCDEFGHJKMNPQRSTUVWXYZ23456789' } as const;
-export const ROOM_MODES = ['dead', 'dead-long', 'open', 'open-long', 'road', 'extract', 'holdout', 'skirmish'] as const;
+export const ROOM_MODES = ['haul', 'dead', 'dead-long', 'open', 'open-long', 'road', 'extract', 'holdout', 'skirmish'] as const;
 export type RoomMode = (typeof ROOM_MODES)[number];
 /** `here`: connected now. An empty seat is null; the number of a seat is the number of the machine in the crew. */
 export interface Seat { name: string; ready: boolean; here: boolean }
