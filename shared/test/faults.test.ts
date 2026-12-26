@@ -9,6 +9,9 @@ import { Faults, FAULT_EVERY, FAULT_GRACE, canThump, thump } from '../faults.ts'
 import { ahead } from '../crew.ts';
 import { gearFor } from '../driving.ts';
 import { World, newCmd } from '../world.ts';
+import { Land } from '../land.ts';
+import { levelOf } from '../match.ts';
+import { Open } from '../open.ts';
 import { THUMP } from '../workshop.ts';
 
 const field = (mat: Material = 'concrete'): TruckEnv => ({ col: new Collider([box(mat, 0, -1, 0, 4000, 2, 4000)]), wet: 1, crash() {} }) as never;
@@ -106,4 +109,14 @@ test('an empty truck that stands ahead leads nobody (after a restore the crew wa
   assert.ok(ahead(far, v) && !ahead(v, far));
   w.fleet.enter(p, v, Seat.DRIVER);
   assert.ok(ahead(v, far) && !ahead(far, v));
+});
+test('a heatwave makes the engine run hotter, but never hot enough to hurt it by itself', () => {
+  const heat = (conditions: 'heatwave'[]): number => {
+    const spec = { seed: 7, trucks: 1, length: 'short' as const, trip: true, dead: true, track: 'europe' as const, conditions }, land = new Land(), w = new World(levelOf('open', undefined, spec), land), o = new Open(w, land, spec), v = w.fleet.list[0];
+    let top = 0;
+    for (let t = 0; t < 60 * 100; t++) { v.s[T.RADIATOR] = v.s[T.ENGINE] = 0; o.tick(); w.step(); top = Math.max(top, v.s[T.TEMP]); }
+    return top;
+  };
+  const cool = heat([]), hot = heat(['heatwave']);
+  assert.ok(hot > cool + 5 && hot < 112, `${cool.toFixed(1)} against ${hot.toFixed(1)} degrees`);
 });

@@ -28,6 +28,9 @@ import type { Player, World } from './world.ts';
 import type { Vehicle } from './fleet.ts';
 import { T, TRUCK, rpmOf, speedOf } from './truck.ts';
 
+/** Degrees a second the sun adds at speed, and up to where: a desert, a heatwave. */
+const SUN = [{ rate: 1.2, most: 101 }, { rate: 2.4, most: 107 }] as const;
+
 /** One road, how many trucks start on it, trip length, and optional Dead Road / Long Haul / checkpoint flags. */
 export interface OpenSpec {
   seed: number;
@@ -232,11 +235,9 @@ export class Open {
       const wx = v.s[T.X] + w.originX * CHUNK;
       const sp = Math.abs(speedOf(v.s));
       const reg = trackRegionAt(this.track, this.stream.road.seed, wz);
-      // Desert heat rule & Heatwave condition: engines run hotter under sustained speed.
+      // Desert sun and the heatwave: the engine settles hotter, so a worn radiator shows sooner. Never hot enough by itself to hurt it.
       const heatwave = this.conditions.includes('heatwave');
-      if (purse && (reg.rule === 'heat' || heatwave) && sp > 12 && v.s[T.TEMP] < (heatwave ? 0.92 : 0.78)) {
-        v.s[T.TEMP] = Math.min(heatwave ? 0.92 : 0.78, v.s[T.TEMP] + (heatwave ? 0.012 : 0.008) * DT);
-      }
+      if (purse && (reg.rule === 'heat' || heatwave) && sp > 12 && v.s[T.TEMP] < SUN[Number(heatwave)].most) v.s[T.TEMP] += SUN[Number(heatwave)].rate * DT;
       // Troubles brew faster with revs, heat and darkness.
       if (purse) {
         const cyc = dayCycle(w.tick * DT);
