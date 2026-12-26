@@ -398,6 +398,7 @@ class Skin {
       this.level = level;
       // Out of the picture until now: nothing to fade from.
       if (this.seen) this.leaveGhost();
+      else if (this.fade < 1) { this.fade = 1; this.ghost?.setEnabled(false); this.paintFinish(); }
       this.change();
     }
     this.seen = true;
@@ -408,6 +409,7 @@ class Skin {
   }
   private leaveGhost(): void {
     const g = (this.ghost ??= this.models.copy(this.mesh, `${this.mesh.name}-ghost`, this.root)), was = g.geometry;
+    g.setEnabled(true);
     g.renderingGroupId = this.mesh.renderingGroupId; g.layerMask = this.mesh.layerMask; g.numBoneInfluencers = 1; g.skeleton = this.skeleton; g.receiveShadows = this.mesh.receiveShadows;
     this.mesh.geometry!.applyToMesh(g);
     if (was && !was.meshes.length) was.dispose();
