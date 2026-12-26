@@ -83,9 +83,10 @@ test('Gate 1: 30 km by vehicle with Pilot AI, two clients stream identical chunk
     o2.tick(); host.tick(t * DT);
   }
   const msPerTick = (performance.now() - t0) / 300;
-  // Measure pure 6-vehicle stepTruck cost directly.
+  // Measure pure 6-vehicle stepTruck cost directly (with JIT warm-up).
   const trucks6 = Array.from({ length: 6 }, (_, i) => newTruck(i * 4, 0.2, 40 + i * 10)), env = { col: l2, wet: 1, crash() {} }, drv6 = newDrive();
   drv6.gas = 0.8; drv6.gear = Gear.FIRST;
+  for (let t = 0; t < 40; t++) for (let i = 0; i < 6; i++) stepTruck(trucks6[i], drv6, env);
   const v0 = performance.now();
   for (let t = 0; t < 300; t++) for (let i = 0; i < 6; i++) stepTruck(trucks6[i], drv6, env);
   const vehMs = (performance.now() - v0) / 300;

@@ -32,7 +32,7 @@ function sheet(seed: number, x: number, z: number): number {
 export class Highway {
   readonly seed: number;
   readonly length: TripLength;
-  constructor(seed: number, length: TripLength = 'short') { this.seed = seed >>> 0; this.length = length; }
+  constructor(seed: number, length: TripLength = 'long') { this.seed = seed >>> 0; this.length = length; }
   /** Distance to secondary fork spur centreline, or Infinity if none at z. */
   forkOff(x: number, z: number): number {
     const f = networkOf(this, this.length).forkAt(z);
