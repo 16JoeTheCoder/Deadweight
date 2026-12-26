@@ -429,9 +429,11 @@ export class Crowd {
     let range = c.walk, phase = (w.phase += w.speed > 0.4 ? went / (STRIDE[a.def.key] * a.def.scale) : dt * 0.03), pitch = w.fp * 0.3;
     // Somebody within reach is slammed at.
     if (w.attack <= 0 && s === ZState.RUN) {
-      const reach = 2.1 * def.scale + 0.5, me = session.self;
-      let close = me.alive === 1 && Math.hypot(me.x - w.x, me.z - w.z) < reach;
-      for (const r of session.remotes.values()) close ||= r.view.present && r.view.team === 0 && Math.hypot(r.view.x - w.x, r.view.z - w.z) < reach;
+      const reach = 2.1 * def.scale + 0.5, reach2 = reach * reach, me = session.self;
+      let close = me.alive === 1 && (me.x - w.x) ** 2 + (me.z - w.z) ** 2 < reach2;
+      if (!close) for (const r of session.remotes.values()) {
+        if (r.view.present && r.view.team === 0 && (r.view.x - w.x) ** 2 + (r.view.z - w.z) ** 2 < reach2) { close = true; break; }
+      }
       if (close) w.attack = 1e-3;
     }
     if (s === ZState.KNEEL && c.kneel) { range = c.kneel; phase = t / c.kneel.duration; w.attack = 0; }

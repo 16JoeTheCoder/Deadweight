@@ -168,6 +168,8 @@ export interface PlayerEnv {
   readonly guns: readonly WeaponDef[];
   readonly team: number;
   readonly rules: Rules;
+  /** Optional difficulty bleed multiplier for friendly machines (default 1). */
+  readonly leakScale?: number;
   /** Bodies to keep out of: x, feet y, z, height per entry. */
   bodies: Float64Array;
   bodyCount: number;
@@ -316,7 +318,8 @@ function move(s: PlayerState, c: Cmd, env: PlayerEnv): void {
 
   const legs = legCount(s.mask);
   const eye = legs === 0 ? MOVE.eyeProne : isLow(s) ? (s.cover === 1 ? COVER.eye : MOVE.eyeCrouch) : MOVE.eyeStand;
-  s.eye += (eye - s.eye) * Math.min(1, MOVE.eyeRate * DT);
+  const eyeRate = s.cover === 1 && !isLow(s) ? MOVE.eyeRate * 2.8 : MOVE.eyeRate;
+  s.eye += (eye - s.eye) * Math.min(1, eyeRate * DT);
   roundState(s);
 }
 
@@ -385,6 +388,7 @@ function bleed(s: PlayerState, env: PlayerEnv): void {
   let rate = 0;
   // A head sent out is not a wound.
   for (let i = machine(env.team) ? 1 : 0; i < 6; i++) rate += !(s.mask & (1 << i)) ? k.gone : partState(s.parts, i) >= 2 ? (i === 1 ? k.torso : k.limb) : 0;
+  if (machine(env.team)) rate *= env.leakScale ?? 1;
   s.fluid = Math.max(0, s.fluid - rate * DT);
 }
 
@@ -501,7 +505,8 @@ function inCover(s: PlayerState, c: Cmd, pressed: number, env: PlayerEnv): boole
     if (!spot.near) env.emit(Ev.COVER, s, 2, s.x, s.y, s.z);
   }
   const sin = Math.sin(s.yaw), cos = Math.cos(s.yaw), l = Math.max(1, Math.hypot(c.mx, c.mz));
-  const wx = (c.mx * cos + c.mz * sin) / l, wz = (c.mz * cos - c.mx * sin) / l, moving = Math.abs(wx) + Math.abs(wz) > 0.01, out = (c.buttons & Btn.ADS) !== 0;
+  const wx = (c.mx * cos + c.mz * sin) / l, wz = (c.mz * cos - c.mx * sin) / l, moving = Math.abs(wx) + Math.abs(wz) > 0.01;
+  const out = (c.buttons & Btn.ADS) !== 0 || (s.cover === 1 && (c.buttons & Btn.FIRE) !== 0);
   s.move = Move.GROUND;
 
   if (s.cgt > 0) {
@@ -569,11 +574,12 @@ function settle(s: PlayerState, c: Cmd, env: PlayerEnv): void {
     if (!s.lean && !s.peek && s.csh === 1 && !s.cup) { if (s.cgt <= 0) s.cnx = s.cnz = 0; return; }
     open = 0;
   }
-  const side = s.cover === 2 && open & (s.cside > 0 ? 1 : 2) ? s.cside : 0, out = s.cover > 0 && (c.buttons & Btn.ADS) !== 0 && (s.cover === 1 || side !== 0);
+  const side = s.cover === 2 && open & (s.cside > 0 ? 1 : 2) ? s.cside : 0;
+  const out = s.cover > 0 && (((c.buttons & Btn.ADS) !== 0 && (s.cover === 1 || side !== 0)) || (s.cover === 1 && (c.buttons & Btn.FIRE) !== 0));
   s.peek = approach(s.peek, out ? 1 : 0, step);
   s.csh = approach(s.csh, s.cover === 2 ? s.cside : 1, step);
   s.cup = approach(s.cup, s.cover === 1 && !out ? 1 : 0, step * 0.6);
-  let lean = approach(s.lean, side ? (out ? side : -COVER.tuck * side) : 0, step);
+  let lean = approach(s.lean, side ? (out ? side : -COVER.tuck * side) : 0, step * (out ? 1 + COVER.tuck : 1));
   if (lean !== 0) {
     const d = lean * LEAN;
     env.col.sweep(s.x, s.y + s.eye, s.z, -s.cnz * d, 0, s.cnx * d, 0.12, 0, tr);
@@ -731,7 +737,8 @@ function movement(s: PlayerState, c: Cmd, pressed: number, env: PlayerEnv): void
       s.vz += uz * add;
     }
   }
-  integrate(s, env, roped ? GRAPPLE.gravityScale : 1);
+  const reeling = roped && (s.rt > 0 || c.mz > 0);
+  integrate(s, env, reeling ? 0.55 : roped ? GRAPPLE.gravityScale : 1);
 }
 
 function beginJump(s: PlayerState): void {
@@ -1260,9 +1267,9 @@ function grapple(s: PlayerState, c: Cmd, pressed: number, env: PlayerEnv): boole
   const ux = dx / dist, uy = dy / dist, uz = dz / dist, reel = s.rt > 0 ? Math.max(1, c.mz) : Math.max(0, c.mz);
   s.rt = Math.max(0, s.rt - DT);
   if (s.grounded) {
-    // Standing at the end of a slack rope one can walk; the winch lifts you off.
+    // Standing at the end of a slack rope one can walk; the winch lifts you off cleanly.
     if (!reel) { s.rlen = Math.min(GRAPPLE.range, Math.max(s.rlen, dist)); return false; }
-    s.vy = Math.max(s.vy, 4.5);
+    s.vy = Math.max(s.vy, 5.8);
     s.grounded = 0;
     s.sinceJump = 0;
   }
@@ -1411,8 +1418,9 @@ function weapons(s: PlayerState, c: Cmd, pressed: number, env: PlayerEnv): void 
   if (shaky > 0 && s.ads > 0.5) { s.recY += Math.cos(c.seq * 0.045) * BODY.sway * shaky * DT; s.recP += Math.sin(c.seq * 0.072) * BODY.sway * 0.6 * shaky * DT; }
 
   const trigger = s.trig > 0 || (w.auto && firing);
-  // Behind cover the gun has nothing to shoot at but the cover.
-  if (!trigger || (s.cover > 0 && s.peek < COVER.fire) || arms === 0 || (roped && !(s.mask & LimbBit.ARM_R)) || s.switchT > 0 || s.reloadT > 0 || s.move === Move.MANTLE || s.fireCd > 0 || s.sprintT > GUN.ready) return;
+  // Behind cover the gun waits until the body has cleared the top lip or corner edge.
+  const coverBlocked = s.cover > 0 && (s.peek < COVER.fire || (s.cover === 1 && s.eye < MOVE.eyeStand - 0.04) || (s.cover === 2 && Math.abs(s.lean) < 0.85));
+  if (!trigger || coverBlocked || arms === 0 || (roped && !(s.mask & LimbBit.ARM_R)) || s.switchT > 0 || s.reloadT > 0 || s.move === Move.MANTLE || s.fireCd > 0 || s.sprintT > GUN.ready) return;
   if (ammo === 0 || jammed || s.hot & bit) {
     if (pressed & Btn.FIRE) env.emit(Ev.DRY, s, jammed ? 1 : s.hot & bit ? 2 : 0, s.x, s.y, s.z);
     s.trig = 0;

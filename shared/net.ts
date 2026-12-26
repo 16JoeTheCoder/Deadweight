@@ -1038,6 +1038,7 @@ export class ClientSession implements PlayerEnv {
   /** Ask the server for these guns. */
   request(l: Loadout): void { this.want = this.wished = l; this.ask = (this.ask % 255) + 1; }
   readonly rules: Rules = { shoot: false, hurt: true, jams: true, heat: true };
+  leakScale = 1;
   kick(): void { /* the server deals the damage */ }
   sling(): void { /* and throws friends about */ }
   spear(): void { /* and tears the limbs */ }

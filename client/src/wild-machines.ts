@@ -8,6 +8,7 @@ import { VertexData } from '@babylonjs/core/Meshes/mesh.vertexData';
 import '@babylonjs/core/Meshes/thinInstanceMesh';
 import { Cell, type Effects } from './fx';
 import { Forge, type V } from './forge';
+import { attachEnemyRim } from './outline';
 import { breathe } from './scenery-material';
 import type { Stage } from './stage';
 import { Swarm } from './swarm';
@@ -58,6 +59,7 @@ function forgeSwarmMesh(stage: Stage, name: string, f: Forge): Mesh {
   mat.specularColor = new Color3(0.12, 0.12, 0.12);
   mat.specularPower = 24;
   breathe(mat, stage.tex);
+  attachEnemyRim(mat, [1.0, 0.32, 0.12], 0.95);
   m.material = mat;
   m.hasVertexAlpha = false;
   m.receiveShadows = true;

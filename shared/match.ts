@@ -21,7 +21,7 @@ import { Mechanics } from './mechanics.ts';
 import { T } from './truck.ts';
 import { Ultimates } from './ultimates.ts';
 import { Open, openLevel, type OpenSpec } from './open.ts';
-import { DT, TICK_HZ, TUNING } from './tuning.ts';
+import { DT, TICK_HZ, TUNING, type Difficulty } from './tuning.ts';
 import { Brains, World, type Player } from './world.ts';
 
 export type Mode = 'range' | 'yard' | 'sandbox' | 'skirmish' | 'road' | 'open';
@@ -61,6 +61,8 @@ export interface MatchOptions {
   online?: boolean;
   /** Slice 9: zombie mixer on Holdout / Road legs. */
   zombies?: boolean;
+  /** Combat difficulty ('easy' | 'medium' | 'hard'); defaults to 'hard' (1×) when omitted by tests. */
+  difficulty?: Difficulty;
   rules: Partial<Rules>;
   /** Numbers of `TUNING` that differ from the shipped ones. */
   tuning: Record<string, Record<string, number>>;
@@ -68,6 +70,7 @@ export interface MatchOptions {
 /** What the page may ask of a running match, besides sending commands. */
 export type Control =
   | { k: 'rules'; rules: Partial<Rules> }
+  | { k: 'difficulty'; difficulty: Difficulty }
   | { k: 'respawn' } | { k: 'reset' } | { k: 'clear' }
   | { k: 'dummy'; kind: DummyKind; x: number; y: number; z: number; yaw: number }
   | { k: 'sever'; id: number; bit: number } | { k: 'hurt'; bit: number; amount: number }
@@ -103,6 +106,7 @@ export class Match {
     this.mode = o.mode;
     for (const [g, values] of Object.entries(o.tuning)) for (const [k, v] of Object.entries(values)) tune(g, k, v);
     const level = levelOf(o.mode, o.leg, o.open), land = o.open ? new Land() : undefined, w = this.world = new World(level, land);
+    w.difficulty = o.difficulty ?? 'hard';
     Object.assign(w.rules, o.rules);
     const leg = o.leg && legOf(o.leg);
     this.sight = Mind.sight = leg ? SIGHT[leg.time] * SIGHT[leg.weather] : 1;
@@ -205,6 +209,7 @@ export class Match {
     const w = this.world, me = this.host.clients[0].player;
     switch (m.k) {
       case 'rules': Object.assign(w.rules, m.rules); break;
+      case 'difficulty': w.difficulty = m.difficulty; break;
       case 'respawn': if (w.autoRespawn) w.respawn(me); break;
       case 'reset': for (const p of w.players) w.respawn(p); break;
       case 'clear': for (const p of [...w.players]) if (p !== me) w.remove(p.id); break;

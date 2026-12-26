@@ -6,6 +6,7 @@ import { answer, choices, depart, enlist, finishLeg, load, newRun, save, setupFo
 import { isWeeklySave, loadSaveText, reassignGroup, type SaveEnvelope } from '../../shared/saves.ts';
 import { trucksFor } from '../../shared/open.ts';
 import { cleanConditions, weeklyInfo, type FallenWreck, type RoadConditionId } from '../../shared/conditions.ts';
+import { DIFFICULTIES, type Difficulty } from '../../shared/tuning.ts';
 import type { TrackId } from '../../shared/gen/tracks.ts';
 import type { LegResult, OpenCheckpoint, RunState } from '../../shared/road-types.ts';
 import { HOST_BIN_TAG, RemoteFight } from './remote-fight.ts';
@@ -42,6 +43,7 @@ export class Room {
   private mode: RoomMode = 'road';
   private track: TrackId = 'desert';
   private conditions: RoadConditionId[] = [];
+  private difficulty: Difficulty = 'medium';
   /** Slice 14 Stage 4: true when the host browser simulates the room (only toggled at lobby/truck/checkpoint). */
   private hostMode = false;
   private phase: RoomState['phase'] = 'lobby';
@@ -158,6 +160,7 @@ export class Room {
       case 'mode': if (!first || this.phase !== 'lobby' || !ROOM_MODES.includes(m.mode)) return; this.mode = m.mode; break;
       case 'track': if (!first || this.phase !== 'lobby' || (m.track !== 'desert' && m.track !== 'europe')) return; this.track = m.track; break;
       case 'conditions': if (!first || this.phase !== 'lobby') return; this.conditions = cleanConditions(m.conditions); break;
+      case 'difficulty': if (!first || this.phase !== 'lobby' || !DIFFICULTIES.includes(m.difficulty)) return; this.difficulty = m.difficulty; break;
       case 'host-mode': if (!first || this.playing) return; this.hostMode = Boolean(m.on); this.news = this.hostMode ? 'Host mode enabled — extra delay for guests; saves marked unverified' : ''; break;
       case 'host-who':
       case 'host-checkpoint':
@@ -274,7 +277,7 @@ export class Room {
     const gen = ++this.gen, here = this.seats.flatMap((p, i) => (p?.here ? [i] : [])), mine = (f: () => void) => { if (gen === this.gen) f(); };
     this.start = { gen, ...s }; this.phase = 'play'; this.bodies = []; this.checkpointAt = 0;
     for (const p of this.seats) { if (p) p.ready = false; p?.line?.say({ t: 'start', start: this.start }); }
-    const opts: MatchOptions = { mode: s.mode, rttMs: 0, lossPct: 0, bots: 0, seed: s.seed, leg: s.leg, road: s.road, open: s.open, online: true, rules: RULES, tuning: {} };
+    const opts: MatchOptions = { mode: s.mode, rttMs: 0, lossPct: 0, bots: 0, seed: s.seed, leg: s.leg, road: s.road, open: s.open, online: true, difficulty: this.difficulty, rules: RULES, tuning: {} };
     const events: FightEvents = {
       out: (seat, data) => mine(() => this.seats[seat]?.line?.game(data)),
       who: (bodies) => mine(() => { this.bodies = bodies; this.all({ t: 'who', bodies }); }),
@@ -328,7 +331,7 @@ export class Room {
   private tell(): void {
     this.onChange();
     const seats = this.seats.map((p) => p && { name: p.name, ready: p.ready, here: p.here });
-    this.all({ t: 'room', room: { code: this.code, mode: this.mode, track: this.track, conditions: this.conditions, hostMode: this.hostMode, host: this.host, seats, phase: this.phase, run: this.run, news: this.news } });
+    this.all({ t: 'room', room: { code: this.code, mode: this.mode, track: this.track, conditions: this.conditions, difficulty: this.difficulty, hostMode: this.hostMode, host: this.host, seats, phase: this.phase, run: this.run, news: this.news } });
   }
 }
 
