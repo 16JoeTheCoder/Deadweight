@@ -10,6 +10,7 @@ export class RocketsView {
   private readonly fx: Effects;
   private readonly sound: Sound;
   constructor(fx: Effects, sound: Sound) { this.fx = fx; this.sound = sound; }
+  move(dx: number, dz: number): void { for (const r of this.all.values()) { r.x += dx; r.z += dz; } }
   clear(): void { this.all.clear(); }
   launch(e: GameEvent): void {
     const cp = Math.cos(e.pitch), v = FOES.rocketSpeed;

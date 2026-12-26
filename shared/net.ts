@@ -824,7 +824,7 @@ export class ClientSession implements PlayerEnv {
     if (!v) return null;
     if (place === Seat.DRIVER && this.own) { rideOf(this.own, axesOf(this.own, axes), place, r); speedAt(this.own, T.VX, r); return r; }
     if (!truckAt(v, this.seeAt, this.rough)) return null;
-    rideOf(this.rough, axesOf(this.rough, axes), place, r); speedAt(this.rough, P.VX, r);
+    rideOf(this.rough, axesOf(this.rough, axes), place, r, s.yaw); speedAt(this.rough, P.VX, r);
     return r;
   }
   /** Somebody in a seat is wherever that seat was at the moment looked at. */
@@ -833,7 +833,7 @@ export class ClientSession implements PlayerEnv {
     if (!t || !truckAt(t, this.seeAt, this.rough)) return;
     const k = placeOf(v.seat);
     if (k >= SEATS) return;
-    const r = rideOf(this.rough, axesOf(this.rough, axes), k, sitting);
+    const r = rideOf(this.rough, axesOf(this.rough, axes), k, sitting, v.yaw);
     v.x = r.x; v.y = r.y - PLACES[k].eye; v.z = r.z;
   }
   private run(c: Cmd): void {
@@ -1144,11 +1144,12 @@ export class ClientSession implements PlayerEnv {
     }
   }
 
-  private carry(v: View): void {
+  /** Put a drawn body where its seat or its carrier is drawn. */
+  carry(v: View): void {
     if (v.move === Move.SEAT && v.seat) {
       const t = this.trucks[truckOf(v.seat)], k = placeOf(v.seat);
       if (!t?.present || k >= SEATS) return;
-      const r = rideOf(t.now, t.axes, k, sitting);
+      const r = rideOf(t.now, t.axes, k, sitting, v.yaw);
       v.x = r.x; v.y = r.y - PLACES[k].eye; v.z = r.z; v.vx = t.now[P.VX]; v.vy = t.now[P.VX + 1]; v.vz = t.now[P.VX + 2];
       return;
     }

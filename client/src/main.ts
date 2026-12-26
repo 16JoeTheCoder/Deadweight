@@ -18,7 +18,7 @@ async function main(): Promise<void> {
   load.firstElementChild!.outerHTML = logo();
   const stage = createStage(canvas);
   const assets = await loadAssets((p) => bar(p * 0.8));
-  const game = new Game(stage, assets, new Hud(document.getElementById('hud')!), new Input(canvas), { rttMs: rttMs || 0, lossPct: lossPct || 0, bots: Number(q.get('bots') ?? 0), wave: Number(q.get('wave') ?? 1), leg: q.has('leg') ? { seed: Number(q.get('leg')), node: 0, kind: (q.get('kind') ?? 'town') as LegKind, act: q.get('act') === '2' ? 2 : 1 } : undefined });
+  const game = new Game(stage, assets, new Hud(document.getElementById('hud')!), new Input(canvas), { rttMs: rttMs || 0, lossPct: lossPct || 0, bots: Number(q.get('bots') ?? 0), wave: Number(q.get('wave') ?? 1), leg: q.has('leg') ? { seed: Number(q.get('leg')), node: 0, kind: (q.get('kind') ?? 'town') as LegKind, act: q.get('act') === '2' ? 2 : 1 } : undefined, open: q.has('road') ? { seed: Number(q.get('road')), trucks: Number(q.get('trucks') ?? 1) } : undefined });
   installDebug(game);
   const menu = new Menu(game), mode = q.get('mode');
   // Tests and links can skip the menu with ?mode=range, yard or sandbox.

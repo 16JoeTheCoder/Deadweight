@@ -86,7 +86,7 @@ export class Dash {
   private key = ''; private blink = 0;
   /** `x` is the driver's middle; the faces lean back like the binnacle they sit in. */
   constructor(stage: Stage, root: TransformNode, x: number) {
-    const { scene } = stage, glow = (t: DynamicTexture, name: string): StandardMaterial => { const m = new StandardMaterial(name, scene); m.disableLighting = true; m.emissiveTexture = t; m.diffuseColor = Color3.Black(); m.specularColor = Color3.Black(); m.fogEnabled = false; return m; };
+    const { scene } = stage, glow = (t: DynamicTexture, name: string): StandardMaterial => { const m = new StandardMaterial(name, scene); m.disableLighting = true; m.emissiveTexture = t; m.emissiveColor = Color3.Black(); m.diffuseColor = Color3.Black(); m.specularColor = Color3.Black(); m.fogEnabled = false; return m; };
     this.still = new DynamicTexture('dials', { width: 1024, height: 768 }, scene, true); this.tex = new DynamicTexture('dash', { width: 512, height: 256 }, scene, true);
     faces(this.still.getContext() as unknown as CanvasRenderingContext2D); this.still.update(true); this.still.anisotropicFilteringLevel = this.tex.anisotropicFilteringLevel = 8;
     this.mats = [glow(this.still, 'dials'), glow(this.tex, 'dash')];
@@ -94,8 +94,8 @@ export class Dash {
       const P: number[] = [], U: number[] = [], I: number[] = [], N: number[] = [];
       for (const q of quads) {
         const put = (a: number, b: number): number => { const s = sin(q.yaw ?? 0), c = cos(q.yaw ?? 0), u = a * q.w, v = b * q.h, z = v * sin(q.lean); P.push(q.x + u * c + z * s, q.y + v * cos(q.lean), q.z - u * s + z * c); N.push(0, 0, -1); U.push((q.at[0] + (a + 0.5) * q.at[2]) / W, 1 - (q.at[1] + (0.5 - b) * q.at[3]) / H); return P.length / 3 - 1; };
-        if (q.round) { const m = put(0, 0), ring = Array.from({ length: 33 }, (_, i) => put(sin((i / 32) * 2 * PI) / 2, cos((i / 32) * 2 * PI) / 2)); for (let i = 0; i < 32; i++) I.push(m, ring[i], ring[i + 1]); }
-        else { const a = put(-0.5, -0.5), b = put(-0.5, 0.5), c = put(0.5, 0.5), d = put(0.5, -0.5); I.push(a, b, c, a, c, d); }
+        if (q.round) { const m = put(0, 0), ring = Array.from({ length: 33 }, (_, i) => put(sin((i / 32) * 2 * PI) / 2, cos((i / 32) * 2 * PI) / 2)); for (let i = 0; i < 32; i++) I.push(m, ring[i + 1], ring[i]); }
+        else { const a = put(-0.5, -0.5), b = put(-0.5, 0.5), c = put(0.5, 0.5), d = put(0.5, -0.5); I.push(a, c, b, a, d, c); }
       }
       const m = toMesh(name, scene, P, N, null, I, U); m.material = mat; m.parent = root; m.applyFog = false; this.meshes.push(m);
     };
@@ -122,7 +122,7 @@ export class Dash {
     for (const n of this.needles) { n.at += (max(-0.02, min(1.03, n.show(r))) - n.at) * min(1, dt * 14); n.mesh.rotationQuaternion = Quaternion.RotationYawPitchRollToRef(0, LEAN, -(-A + 2 * A * n.at), n.mesh.rotationQuaternion!); }
     const past = (r.rpm - (TRUCK.light - 900)) / 900, leds = r.rpm > TRUCK.light ? (this.blink < 0.12 ? 10 : 0) : max(0, min(9, Math.ceil(past * 9))), lamps = [r.stall, r.oil < 0.3 || r.sump > 0.66, r.temp > 108, r.wear > 0.5, r.hand];
     const key = `${leds}${lamps}${r.gear}${r.km.toFixed(1)}${[r.engine, 1 - r.hull, r.radiator, r.sump, r.wear, r.tank, r.flat[0], r.flat[1], r.flat[2], r.flat[3], r.bent[0] * 4, r.bent[1] * 4].map(state)}${r.fuel < 0.13}`;
-    this.mats[0].emissiveColor.setAll(0.82 - 0.2 * night); this.mats[1].emissiveColor.setAll(1 - 0.15 * night);
+    this.still.level = 0.82 - 0.2 * night; this.tex.level = 1 - 0.15 * night;
     if (key === this.key) return;
     this.key = key; live(this.tex.getContext() as unknown as CanvasRenderingContext2D, r, leds, lamps); this.tex.update(true);
   }

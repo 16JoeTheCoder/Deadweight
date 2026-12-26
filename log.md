@@ -304,3 +304,4 @@ Resume from the first item not listed here. Branch `slice-8`, cut from `slice-7`
 - 8 done: a rider's shots start at the seat where their screen showed it, within 0.3 cm at 25 m/s, 100 ms, 5% loss. Two faults came out: a client that looks past its newest snapshot was cut off by a tick (now 16 ticks of room), and the 12-tick limit on looking back no longer applies to one's own seat.
 - 9 done: `Collider.movers`. Trucks are in the predicted sweeps of people on foot, standing where that player saw them; the server uses the same tick. Bullets meet trucks in `Fleet.struck` with glass, tyres and parts, not in the collider.
 - Damage and dents on the server are done with it (item 11's rules); how they look comes with stage 3.
+- Open road as a mode and the truck on screen: driving keys, dials, hands, seat camera, sound. Only the driver's seat has been seen so far. Next steps and file map: `continuation.md`.

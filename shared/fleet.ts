@@ -107,7 +107,7 @@ export class Fleet implements TruckEnv {
     const v = this.of(p);
     if (!v) return null;
     const seat = placeOf(p.s.seat), q = this.at(v, seat === Seat.DRIVER ? 0 : back), r = this.seen;
-    rideOf(q, axesOf(q, ax), seat, r);
+    rideOf(q, axesOf(q, ax), seat, r, p.s.yaw);
     this.pull(v, r);
     return r;
   }
@@ -183,7 +183,7 @@ export class Fleet implements TruckEnv {
       const p = v.seats[k] >= 0 ? this.w.byId(v.seats[k]) : undefined;
       if (!p) { v.seats[k] = -1; continue; }
       if (p.s.seat !== seatOf(v.id, k)) { v.seats[k] = -1; continue; }
-      const r = rideOf(v.s, v.axes, k, this.seen), f = Math.fround;
+      const r = rideOf(v.s, v.axes, k, this.seen, p.s.yaw), f = Math.fround;
       this.pull(v, r);
       p.s.x = f(r.x); p.s.y = f(r.y - PLACES[k].eye); p.s.z = f(r.z); p.s.vx = f(r.vx); p.s.vy = f(r.vy); p.s.vz = f(r.vz);
     }

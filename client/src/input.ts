@@ -108,7 +108,7 @@ export class Input {
     for (const a of this.down) c.buttons |= HOLD[a] ?? 0;
     this.tapped = 0;
     c.slot = this.slot; c.drive = 0;
-    if (this.truck) this.hands.step(this.truck, settings.autoGears, c);
+    if (this.truck && !(this.script && this.script.drive !== undefined)) this.hands.step(this.truck, settings.autoGears, c);
     if (this.script) {
       if (this.script.op) { c.op = this.script.op; c.opArg = this.script.opArg ?? 0; this.script = { ...this.script, op: 0 }; }
       const { yaw, pitch, slot } = this.script;

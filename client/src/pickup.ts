@@ -188,7 +188,7 @@ export function buildPickup(stage: Stage, tint: V = [0.29, 0.41, 0.4]): Pickup {
   // Column, pedals, both levers, the inside mirror, visors.
   c.tube([X, 0.93, 0.76], [X, 0.985, 0.39], 0.032, 0.026, 10, DARK); c.tube([X - 0.03, 0.968, 0.45], [X - 0.17, 0.993, 0.43], 0.006, 0.008, 6, DARK); c.tube([X + 0.03, 0.968, 0.45], [X + 0.17, 0.993, 0.43], 0.006, 0.008, 6, DARK);
   c.tube([0, 0.62, 0.42], [0, 0.665, 0.42], 0.07, 0.045, 12, TRIM); 
-  c.box([0, 1.64, 0.4], [0.25, 0.07, 0.025], DARK); c.box([0, 1.64, 0.386], [0.23, 0.055, 0.004], [0.5, 0.56, 0.62]); c.tube([0, 1.66, 0.41], [0, 1.71, 0.39], 0.008, 0.008, 6, DARK); for (const x of [X, -X]) c.box([x, 1.69, 0.24], [0.42, 0.015, 0.15], [0.33, 0.3, 0.25], -0.1);
+  c.box([0, 1.64, 0.4], [0.25, 0.07, 0.025], DARK); c.box([0, 1.64, 0.386], [0.23, 0.055, 0.004], [0.5, 0.56, 0.62]); c.tube([0, 1.66, 0.41], [0, 1.71, 0.39], 0.008, 0.008, 6, DARK); for (const x of [X, -X]) c.box([x, 1.725, 0.2], [0.4, 0.014, 0.13], [0.33, 0.3, 0.25], 0.05);
   done('cab', c);
   // Pedals, gear lever and handbrake swing about their own feet.
   const lever = (name: string, at: V, f: Forge): void => { done(name, f).position.set(...at); };

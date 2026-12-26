@@ -463,9 +463,13 @@ export function onTruck(s: ArrayLike<number>, a: ArrayLike<number>, x: number, y
 /** What the body of a rider needs to know of the seat: the eye, how fast it goes, which way the truck points, and the place. */
 export interface Ride { x: number; y: number; z: number; vx: number; vy: number; vz: number; yaw: number; place: number }
 export const newRide = (): Ride => ({ x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, yaw: 0, place: 0 });
-export function rideOf(s: ArrayLike<number>, a: ArrayLike<number>, seat: number, r: Ride): Ride {
+/** Metres the gunner stands behind the mount, on whichever side of it. */
+export const BEHIND = 0.66;
+/** Where a seat is; `yaw` is where its rider looks, since the gunner walks round the mount. */
+export function rideOf(s: ArrayLike<number>, a: ArrayLike<number>, seat: number, r: Ride, yaw = 0): Ride {
   const p = PLACES[seat];
   onTruck(s, a, p.x, p.y, p.z, r);
+  if (seat === Seat.GUNNER) { r.x -= Math.sin(yaw) * BEHIND; r.z -= Math.cos(yaw) * BEHIND; }
   r.yaw = Math.atan2(a[6], a[8]); r.place = seat;
   return r;
 }
