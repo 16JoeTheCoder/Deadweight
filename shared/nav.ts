@@ -740,12 +740,12 @@ const FY = new Float64Array(16);
 /** Time in the air until a body thrown up at vy is h higher (or lower) on its way down. */
 const airTime = (vy: number, h: number): number => (vy + Math.sqrt(Math.max(0, vy * vy - 2 * G * h))) / G;
 
-const cmd: Cmd = { seq: 0, mx: 0, mz: 0, yaw: 0, pitch: 0, buttons: 0, slot: 0, op: 0, opArg: 0, viewTick: -1 };
+const cmd: Cmd = { seq: 0, mx: 0, mz: 0, yaw: 0, pitch: 0, buttons: 0, slot: 0, op: 0, opArg: 0, drive: 0, viewTick: -1 };
 const FRESH = newPlayerState();
 /** Just enough of a world to fly one body through the level. */
 function tryout(level: Level, col: Collider): PlayerEnv {
   const none = () => {};
-  return { col, level, emit: none, fire: none, kick: none, spear: none, sling: none, tap: none, see: () => NONE, guns: WEAPONS, team: 0, rules: { shoot: false, hurt: false, jams: false, heat: false }, bodies: new Float64Array(4), bodyCount: 0 };
+  return { col, level, emit: none, fire: none, kick: none, spear: none, sling: none, tap: none, see: () => NONE, ride: () => null, guns: WEAPONS, team: 0, rules: { shoot: false, hurt: false, jams: false, heat: false }, bodies: new Float64Array(4), bodyCount: 0 };
 }
 
 // ---------------------------------------------------------------- moving along a link

@@ -1,6 +1,7 @@
 // The pickup as a machine: one rigid body on four sprung wheels, an engine, a clutch and five gears. Stepped 240 times a second
 // inside the 60 Hz tick. Server and the driver's own prediction run exactly this; the whole state is one array of 32-bit floats.
-import { newTrace, type Collider, type Mat } from './collide.ts';
+import { Collider, MOVER, box, newTrace, type Mat } from './collide.ts';
+import type { Cmd } from './contracts.ts';
 import { clamp } from './math.ts';
 import { DT, MOVE } from './tuning.ts';
 
@@ -68,12 +69,20 @@ const GROUND: Record<Mat, readonly [number, number]> = { concrete: [1, 1], plast
 
 /** What a driver wants this tick. */
 export interface Drive { gas: number; brake: number; steer: number; gear: number; hand: number }
+/** The command of whoever holds the wheel. Without a word about gears it stays in the one it is in. */
+export function driveOf(c: Cmd, s: TruckState, d: Drive): Drive {
+  d.gas = Math.max(0, c.mz); d.brake = Math.max(0, -c.mz); d.steer = c.mx;
+  d.gear = c.drive & 16 ? c.drive & 7 : s[T.GEAR]; d.hand = c.drive & 8 ? 1 : 0;
+  return d;
+}
 export const newDrive = (): Drive => ({ gas: 0, brake: 0, steer: 0, gear: Gear.N, hand: 0 });
 export interface TruckEnv {
   col: Collider;
   /** 1 dry, less in the rain. */
   wet: number;
   /** The body hit something: where on it and from which way (its own axes), and how hard (joules). */
+  /** What a box of `movers` belongs to, if it can be shoved: thrown back with the same force. */
+  other?(brush: number): TruckState | null;
   crash(s: TruckState, x: number, y: number, z: number, nx: number, ny: number, nz: number, energy: number): void;
 }
 const RPM = 60 / (2 * Math.PI), SUB = 4, H = DT / SUB;
@@ -88,7 +97,7 @@ export function newTruck(x = 0, y = 0, z = 0, yaw = 0): TruckState {
 }
 /** The body's own axes in the frame: right, up, ahead. */
 export const newAxes = (): Float64Array => new Float64Array(9);
-export function axesOf(s: TruckState, o: Float64Array): Float64Array {
+export function axesOf(s: ArrayLike<number>, o: Float64Array): Float64Array {
   const x = s[T.QX], y = s[T.QY], z = s[T.QZ], w = s[T.QW];
   o[0] = 1 - 2 * (y * y + z * z); o[1] = 2 * (x * y + w * z); o[2] = 2 * (x * z - w * y);
   o[3] = 2 * (x * y - w * z); o[4] = 1 - 2 * (x * x + z * z); o[5] = 2 * (y * z + w * x);
@@ -106,7 +115,8 @@ export const HANG = TRUCK.radius - TRUCK.stand - 0.13;
 const HULL: readonly (readonly [number, number, number, number])[] = (() => {
   const l: [number, number, number, number][] = [], y = (h: number): number => h - TRUCK.stand;
   for (const x of [-0.66, -0.22, 0.22, 0.66]) l.push([x, y(0.7), 2.1, 0.23], [x, y(0.75), -2.58, 0.23]);
-  for (const x of [-0.7, 0.7]) for (let k = 0; k < 9; k++) l.push([x, y(0.72), 1.65 - k * 0.47, 0.23]);
+  // Two rows along each flank, so that it can lie on its side.
+  for (const x of [-0.7, 0.7]) { for (let k = 0; k < 9; k++) l.push([x, y(k > 1 && k < 6 ? 0.52 : 0.64), 1.65 - k * 0.47, 0.23]); for (const z of [1.6, 0.4, -0.8, -2.3]) l.push([x + Math.sign(x) * 0.02, y(1.0), z, 0.2]); }
   for (const x of [-0.55, 0.55]) for (const z of [0.3, -0.35, -0.9]) l.push([x, y(1.66), z, 0.12]);
   for (const z of [0.9, -0.6]) l.push([0, y(0.4), z, 0.1]);
   return l;
@@ -299,27 +309,62 @@ function twist(s: TruckState, tx: number, ty: number, tz: number): void {
   s[T.WX] += A[0] * a + A[3] * b + A[6] * c; s[T.WY] += A[1] * a + A[4] * b + A[7] * c; s[T.WZ] += A[2] * a + A[5] * b + A[8] * c;
 }
 const P = new Float64Array(3);
-/** Points of the shell against walls, wrecks and, on its side or roof, the ground. */
+/** What the shell touches this tick: which feeler, the place, the way out, how deep, and what it was. */
+const TOUCHED = { n: 0, i: new Uint8Array(HULL.length), o: new Float64Array(HULL.length * 7), e: new Float64Array(HULL.length), who: new Array<TruckState | null>(HULL.length).fill(null) };
+/** Feelers of the shell against walls, wrecks and, on its side or roof, the ground. */
 function shell(s: TruckState, env: TruckEnv): void {
   axesOf(s, A); B.set(A);
-  let worst = 0, wi = -1, wx = 0, wy = 0, wz = 0;
+  const C = TOUCHED, { o } = C;
+  C.n = 0;
   for (let i = 0; i < HULL.length; i++) {
-    const o = i * 3;
+    const k = i * 3, r = HULL[i][3];
     at(s, A, HULL[i], P, 0);
-    const dx = P[0] - OLD[o], dy = P[1] - OLD[o + 1], dz = P[2] - OLD[o + 2];
+    const dx = P[0] - OLD[k], dy = P[1] - OLD[k + 1], dz = P[2] - OLD[k + 2];
     if (dx * dx + dy * dy + dz * dz < 1e-10) continue;
-    const r = HULL[i][3];
-    env.col.sweep(OLD[o], OLD[o + 1], OLD[o + 2], dx, dy, dz, r, 0, tr);
+    env.col.sweep(OLD[k], OLD[k + 1], OLD[k + 2], dx, dy, dz, r, 0, tr);
     if (tr.brush < 0) continue;
-    const { nx, ny, nz } = tr, deep = -(dx * nx + dy * ny + dz * nz) * (1 - tr.t);
-    const e = strike(s, P[0] - nx * r - s[T.X], P[1] - ny * r - s[T.Y], P[2] - nz * r - s[T.Z], nx, ny, nz, 0, 0, 0, 0, 0.12);
-    if (e > worst) { worst = e; wi = i; wx = nx; wy = ny; wz = nz; }
-    if (deep > 0) { s[T.X] += nx * deep; s[T.Y] += ny * deep; s[T.Z] += nz * deep; }
+    const c = C.n++, q = c * 7;
+    C.i[c] = i; C.e[c] = 0; C.who[c] = tr.brush >= MOVER ? env.other?.(tr.brush) ?? null : null;
+    o[q] = P[0] - tr.nx * r; o[q + 1] = P[1] - tr.ny * r; o[q + 2] = P[2] - tr.nz * r; o[q + 3] = tr.nx; o[q + 4] = tr.ny; o[q + 5] = tr.nz;
+    o[q + 6] = -(dx * tr.nx + dy * tr.ny + dz * tr.nz) * (1 - tr.t);
   }
-  if (worst > 1500) { const h = HULL[wi]; env.crash(s, h[0], h[1], h[2], wx * B[0] + wy * B[1] + wz * B[2], wx * B[3] + wy * B[4] + wz * B[5], wx * B[6] + wy * B[7] + wz * B[8], worst); }
+  if (!C.n) return;
+  // All of them share the blow: a little from each, a few times over, from both ends in turn.
+  for (let pass = 0; pass < 6; pass++) for (let m = 0; m < C.n; m++) {
+    const c = pass & 1 ? C.n - 1 - m : m, q = c * 7, w = C.who[c], x = o[q], y = o[q + 1], z = o[q + 2], nx = o[q + 3], ny = o[q + 4], nz = o[q + 5];
+    if (!w) { C.e[c] += strike(s, x - s[T.X], y - s[T.Y], z - s[T.Z], nx, ny, nz, 0, 0, 0, 0, 0.12, 0.4); continue; }
+    const qx = x - w[T.X], qy = y - w[T.Y], qz = z - w[T.Z];
+    const e = strike(s, x - s[T.X], y - s[T.Y], z - s[T.Z], nx, ny, nz, w[T.VX] + w[T.WY] * qz - w[T.WZ] * qy, w[T.VY] + w[T.WZ] * qx - w[T.WX] * qz, w[T.VZ] + w[T.WX] * qy - w[T.WY] * qx, 1 / TRUCK.mass, 0.12, 0.4);
+    C.e[c] += e;
+    if (e > 0) { push(w, qx, qy, qz, -hitBack[0], -hitBack[1], -hitBack[2]); axesOf(s, A); }
+  }
+  let ox = 0, oy = 0, oz = 0, all = 0, worst = 0;
+  for (let c = 0; c < C.n; c++) {
+    const q = c * 7, deep = o[q + 6] - ox * o[q + 3] - oy * o[q + 4] - oz * o[q + 5];
+    if (deep > 0) { ox += o[q + 3] * deep; oy += o[q + 4] * deep; oz += o[q + 5] * deep; }
+    all += C.e[c];
+    if (C.e[c] > C.e[worst]) worst = c;
+  }
+  s[T.X] += ox; s[T.Y] += oy; s[T.Z] += oz;
+  // Lying still on its metal it comes to rest.
+  if (Math.abs(s[T.VX]) + Math.abs(s[T.VY]) + Math.abs(s[T.VZ]) + Math.abs(s[T.WX]) + Math.abs(s[T.WY]) + Math.abs(s[T.WZ]) < 0.6) for (let i = T.VX; i <= T.WZ; i++) s[i] *= 0.85;
+  if (all <= 1500) return;
+  // Reported where it was hardest, a little towards the others.
+  let hx = 0, hy = 0, hz = 0;
+  for (let c = 0; c < C.n; c++) { const h = HULL[C.i[c]], k = C.e[c] / all; hx += h[0] * k; hy += h[1] * k; hz += h[2] * k; }
+  const h = HULL[C.i[worst]], q = worst * 7, wx = o[q + 3], wy = o[q + 4], wz = o[q + 5];
+  env.crash(s, (hx + h[0]) / 2, (hy + h[1]) / 2, (hz + h[2]) / 2, wx * B[0] + wy * B[1] + wz * B[2], wx * B[3] + wy * B[4] + wz * B[5], wx * B[6] + wy * B[7] + wz * B[8], all);
+}
+/** The last push `strike` gave, for whoever it was hit by. */
+const hitBack = new Float64Array(3);
+/** A push (kg m/s) at a point, from its middle. */
+export function push(s: TruckState, rx: number, ry: number, rz: number, ix: number, iy: number, iz: number): void {
+  axesOf(s, A);
+  s[T.VX] += ix / TRUCK.mass; s[T.VY] += iy / TRUCK.mass; s[T.VZ] += iz / TRUCK.mass;
+  twist(s, ry * iz - rz * iy, rz * ix - rx * iz, rx * iy - ry * ix);
 }
 /** Throw the truck back at a point (from its middle) off something moving at (ux, uy, uz) with 1/mass `other`. Returns the energy that went into metal. */
-export function strike(s: TruckState, rx: number, ry: number, rz: number, nx: number, ny: number, nz: number, ux: number, uy: number, uz: number, other: number, bounce: number): number {
+export function strike(s: TruckState, rx: number, ry: number, rz: number, nx: number, ny: number, nz: number, ux: number, uy: number, uz: number, other: number, bounce: number, share = 1): number {
   axesOf(s, A);
   const vx = s[T.VX] + s[T.WY] * rz - s[T.WZ] * ry - ux, vy = s[T.VY] + s[T.WZ] * rx - s[T.WX] * rz - uy, vz = s[T.VZ] + s[T.WX] * ry - s[T.WY] * rx - uz, into = vx * nx + vy * ny + vz * nz;
   if (into >= 0) return 0;
@@ -328,15 +373,17 @@ export function strike(s: TruckState, rx: number, ry: number, rz: number, nx: nu
     const cx = ry * z - rz * y, cy = rz * x - rx * z, cz = rx * y - ry * x, I = TRUCK.inertia, a = cx * A[0] + cy * A[1] + cz * A[2], b = cx * A[3] + cy * A[4] + cz * A[5], c = cx * A[6] + cy * A[7] + cz * A[8];
     return m + other + (a * a) / I[0] + (b * b) / I[1] + (c * c) / I[2];
   };
-  const j = (-(1 + bounce) * into) / give(nx, ny, nz);
+  const j = (-share * (1 + bounce) * into) / give(nx, ny, nz);
   let tx = vx - nx * into, ty = vy - ny * into, tz = vz - nz * into;
   const l = Math.hypot(tx, ty, tz);
   let f = 0;
-  if (l > 1e-4) { tx /= l; ty /= l; tz /= l; f = Math.min(0.45 * j, l / give(tx, ty, tz)); }
+  if (l > 1e-4) { tx /= l; ty /= l; tz /= l; f = Math.min(0.45 * j, (share * l) / give(tx, ty, tz)); }
   const ix = nx * j - tx * f, iy = ny * j - ty * f, iz = nz * j - tz * f;
+  hitBack[0] = ix; hitBack[1] = iy; hitBack[2] = iz;
   s[T.VX] += ix * m; s[T.VY] += iy * m; s[T.VZ] += iz * m;
   twist(s, ry * iz - rz * iy, rz * ix - rx * iz, rx * iy - ry * ix);
-  return (0.5 * into * into) / give(nx, ny, nz);
+  // What this push took out of the movement.
+  return (into * into * share * (1 - share / 2)) / give(nx, ny, nz);
 }
 
 /** Heat, oil, fuel, and what neglect does to an engine. */
@@ -354,4 +401,76 @@ function wearAndTear(s: TruckState, dead: boolean): void {
     if (s[T.ENGINE] >= 1 || s[T.FUEL] <= 0) { s[T.STALL] = 1; s[T.CRANK] = 0; }
   }
   s[T.FUEL] = Math.max(0, s[T.FUEL] - s[T.TANK] * 0.004 * DT);
+}
+
+// ---------------------------------------------------------------- who sits where, and what a shot goes through
+
+/** The model's own measures start on the ground under the middle of the wheels' box; the machine's at its middle of mass. */
+export const MODEL_Y = -TRUCK.stand, MODEL_Z = TRUCK.front - 1.7;
+export const Seat = { DRIVER: 0, PASSENGER: 1, GUNNER: 2, LEFT: 3, RIGHT: 4, REAR: 5 } as const;
+export const SEATS = 6;
+/** Eye, from the middle of mass; feet to eye and to crown; which way it fires, how far to each side, how far up and down; where one gets in. */
+export interface Place { x: number; y: number; z: number; eye: number; height: number; arc: number; half: number; up: number; down: number; doorX: number; doorZ: number }
+const place = (x: number, y: number, z: number, arc: number, half: number, down: number, doorX: number, doorZ: number, stands = false): Place =>
+  ({ x, y: y + MODEL_Y, z: z + MODEL_Z, eye: stands ? 1.68 : 1.1, height: stands ? 1.9 : 1.35, arc, half, up: 1.1, down, doorX, doorZ: doorZ + MODEL_Z });
+export const PLACES: readonly Place[] = [
+  place(-0.38, 1.5, -0.15, 0, 0, 0, -1.35, -0.1),
+  place(0.38, 1.5, -0.15, 1.3, 1.25, 0.5, 1.35, -0.1),
+  place(0, 2.42, -1.2, 0, 9, 0.34, 0, -3.1, true),
+  place(-0.52, 1.8, -1.65, -Math.PI / 2, 1.4, 0.7, -1.35, -1.8),
+  place(0.52, 1.8, -1.65, Math.PI / 2, 1.4, 0.7, 1.35, -1.8),
+  place(0, 1.8, -2.15, Math.PI, 1.3, 0.7, 0, -3.1),
+];
+export const Pane = { WIND: 0, LEFT: 1, RIGHT: 2, BACK: 3, LAMP_L: 4, LAMP_R: 5 } as const;
+/** What a box of the shell is: plain metal, a part (`Broke`), a tyre from 5 on, or a pane from 16 on. */
+export const METAL = 15, PANE = 16;
+export interface Box { what: number; lo: readonly [number, number, number]; hi: readonly [number, number, number] }
+const b = (what: number, x0: number, x1: number, y0: number, y1: number, z0: number, z1: number): Box => ({ what, lo: [x0, y0 + MODEL_Y, z0 + MODEL_Z], hi: [x1, y1 + MODEL_Y, z1 + MODEL_Z] });
+const tyre = (i: number): Box => { const x = wheelX(i), z = wheelZ(i) - MODEL_Z; return b(5 + i, x - 0.14, x + 0.14, 0, 0.76, z - 0.37, z + 0.37); };
+export const BOXES: readonly Box[] = [
+  tyre(0), tyre(1), tyre(2), tyre(3),
+  b(1, -0.62, 0.62, 0.5, 1.02, 2.12, 2.48), b(2, -0.3, 0.3, 0.3, 0.47, 1.2, 1.8), b(3, -0.2, 0.2, 0.35, 0.6, 0.55, 1.0), b(0, -0.55, 0.55, 0.47, 1.06, 1.1, 2.1), b(4, -0.84, -0.3, 0.4, 0.62, -1, -0.45),
+  b(METAL, -0.92, 0.92, 0.43, 1.11, 0.95, 2.48), b(METAL, -0.92, -0.84, 0.43, 1.13, -0.9, 0.95), b(METAL, 0.84, 0.92, 0.43, 1.13, -0.9, 0.95), b(METAL, -0.84, 0.84, 0.43, 0.5, -0.9, 0.95),
+  b(METAL, -0.84, 0.84, 0.5, 1.13, -0.92, -0.86), b(METAL, -0.84, 0.84, 0.5, 1.11, 0.88, 0.95), b(METAL, -0.75, 0.75, 1.72, 1.78, -0.86, 0.35),
+  b(METAL, -0.9, 0.9, 0.6, 0.74, -2.62, -0.92), b(METAL, -0.92, -0.86, 0.6, 1.11, -2.62, -0.92), b(METAL, 0.86, 0.92, 0.6, 1.11, -2.62, -0.92), b(METAL, -0.9, 0.9, 0.6, 1.11, -2.62, -2.56),
+  b(PANE, -0.72, 0.72, 1.12, 1.72, 0.4, 0.75), b(PANE + 1, -0.9, -0.78, 1.13, 1.72, -0.7, 0.55), b(PANE + 2, 0.78, 0.9, 1.13, 1.72, -0.7, 0.55), b(PANE + 3, -0.66, 0.66, 1.16, 1.68, -0.9, -0.84),
+  b(PANE + 4, -0.86, -0.6, 0.72, 0.95, 2.4, 2.5), b(PANE + 5, 0.6, 0.86, 0.72, 0.95, 2.4, 2.5),
+];
+/** The same as something to walk against and hide behind. */
+export const SHELL = new Collider([
+  [-0.92, 0.92, 0.43, 1.11, 0.95, 2.48], [-0.92, 0.92, 0.43, 1.13, -0.9, 0.95], [-0.75, 0.75, 1.72, 1.78, -0.86, 0.35],
+  [-0.92, 0.92, 0.6, 0.74, -2.62, -0.9], [-0.92, -0.86, 0.74, 1.11, -2.62, -0.9], [0.86, 0.92, 0.74, 1.11, -2.62, -0.9], [-0.86, 0.86, 0.74, 1.11, -2.62, -2.56],
+].map(([x0, x1, y0, y1, z0, z1]) => box('metal', (x0 + x1) / 2, (y0 + y1) / 2 + MODEL_Y, (z0 + z1) / 2 + MODEL_Z, x1 - x0, y1 - y0, z1 - z0)));
+export const REACH = 3.3;
+/** Where a segment in the machine's own axes enters a box (0 to 1), or 9. */
+export function enters(q: Box, x: number, y: number, z: number, dx: number, dy: number, dz: number): number {
+  let lo = 0, hi = 1;
+  for (let i = 0; i < 3; i++) {
+    const p = i === 0 ? x : i === 1 ? y : z, d = i === 0 ? dx : i === 1 ? dy : dz;
+    if (Math.abs(d) < 1e-9) { if (p < q.lo[i] || p > q.hi[i]) return 9; continue; }
+    const u = (q.lo[i] - p) / d, v = (q.hi[i] - p) / d;
+    lo = Math.max(lo, Math.min(u, v)); hi = Math.min(hi, Math.max(u, v));
+    if (lo > hi) return 9;
+  }
+  return lo;
+}
+
+/** A place on the truck in the frame, given its axes. */
+export function onTruck(s: ArrayLike<number>, a: ArrayLike<number>, x: number, y: number, z: number, to: { x: number; y: number; z: number }): void {
+  to.x = s[0] + a[0] * x + a[3] * y + a[6] * z; to.y = s[1] + a[1] * x + a[4] * y + a[7] * z; to.z = s[2] + a[2] * x + a[5] * y + a[8] * z;
+}
+
+/** What the body of a rider needs to know of the seat: the eye, how fast it goes, which way the truck points, and the place. */
+export interface Ride { x: number; y: number; z: number; vx: number; vy: number; vz: number; yaw: number; place: number }
+export const newRide = (): Ride => ({ x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, yaw: 0, place: 0 });
+export function rideOf(s: ArrayLike<number>, a: ArrayLike<number>, seat: number, r: Ride): Ride {
+  const p = PLACES[seat];
+  onTruck(s, a, p.x, p.y, p.z, r);
+  r.yaw = Math.atan2(a[6], a[8]); r.place = seat;
+  return r;
+}
+/** Whether this seat can point a gun that way: turned from ahead, and down. */
+export function fires(seat: number, turn: number, pitch: number): boolean {
+  const p = PLACES[seat], d = turn - p.arc;
+  return seat !== Seat.DRIVER && Math.abs(Math.atan2(Math.sin(d), Math.cos(d))) <= p.half && pitch <= p.down && pitch >= -p.up;
 }

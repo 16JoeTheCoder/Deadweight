@@ -1,13 +1,15 @@
 // Multiplayer plumbing, independent of any real network: wire format, server host, client session
 // (prediction, reconciliation, interpolation) and an in-process link with fake latency and loss.
 import { newRoadView, type RoadView } from './road-types.ts';
-import { allied, Ev, FULL_BODY_MASK, LimbBit, Move, PREDICTED, PartMode, Rope, originOf, setOrigin, type Cmd, type GameEvent } from './contracts.ts';
+import { allied, onFoot, placeOf, truckOf, Ev, FULL_BODY_MASK, LimbBit, Move, PREDICTED, PartMode, Rope, originOf, setOrigin, type Cmd, type GameEvent } from './contracts.ts';
 import { Targets } from './aim.ts';
-import { Collider, type Level } from './collide.ts';
+import { Collider, type Level, type Mover } from './collide.ts';
 import { CHUNK, pack, shiftSpot, shiftState, unpack } from './frame.ts';
 import { clamp, lerp, lerpAngle, nextSeed, rand } from './math.ts';
-import { STATE_KEYS, STATE_U32, copyState, heatOf, newPlayerState, quantiseCmd, stepPlayer, type PlayerEnv, type PlayerState, type Rules } from './player.ts';
+import { STATE_KEYS, STATE_U32, copyState, heatOf, isDown, newPlayerState, quantiseCmd, stepPlayer, type PlayerEnv, type PlayerState, type Rules } from './player.ts';
 import { PARTS, newCmd, type Player, type World } from './world.ts';
+import { DENTS, TRUCKS, type Dent, type Vehicle } from './fleet.ts';
+import { PLACES, REACH, SEATS, SHELL, Seat, T, TRUCK, TRUCK_SIZE, TW, W0, WN, axesOf, driveOf, newAxes, newDrive, newRide, newTruck, rideOf, rpmOf, stepTruck, type Ride, type TruckEnv, type TruckState } from './truck.ts';
 import { newSocket, socket } from './poses.ts';
 import { CODE_MAX, STOCK_LOADOUT, loadout, type Loadout } from './gunsmith.ts';
 import { BODY, COMBAT, DT, MOVE, NET, TICK_HZ, type WeaponDef } from './tuning.ts';
@@ -158,7 +160,7 @@ export interface Client {
   /** The 32 snapshots before `ackTick`, newest first, as bits: which of them arrived. */
   ackBits: number;
   /** Per body (loadouts) and per loose part: tick it was last sent, and tick of the newest copy known to have arrived. */
-  gunSent: Int32Array; gunOk: Int32Array; partSent: Int32Array; partOk: Int32Array;
+  gunSent: Int32Array; gunOk: Int32Array; partSent: Int32Array; partOk: Int32Array; dentSent: Int32Array; dentOk: Int32Array;
   /** Where to start when not everything fits in one packet. */
   turn: number;
 }
@@ -196,7 +198,7 @@ export class ServerHost {
   attach(link: Transport, player: Player): Client {
     player.brain = null;
     player.cmd.buttons = player.cmd.mx = player.cmd.mz = player.cmd.op = 0;
-    const c: Client = { player, link, queue: [], lastSeq: 0, budget: 0, ackEvent: this.world.eventCount, sentEvent: this.world.eventCount, lastCount: this.world.eventCount, dueEvent: 0, dueTick: 0, ackTick: 0, asked: 0, op: 0, epoch: 1, ackBits: 0, gunSent: new Int32Array(64).fill(-1), gunOk: new Int32Array(64).fill(-1), partSent: new Int32Array(PARTS).fill(-1), partOk: new Int32Array(PARTS).fill(-1), turn: 0 };
+    const c: Client = { player, link, queue: [], lastSeq: 0, budget: 0, ackEvent: this.world.eventCount, sentEvent: this.world.eventCount, lastCount: this.world.eventCount, dueEvent: 0, dueTick: 0, ackTick: 0, asked: 0, op: 0, epoch: 1, ackBits: 0, gunSent: new Int32Array(64).fill(-1), gunOk: new Int32Array(64).fill(-1), partSent: new Int32Array(PARTS).fill(-1), partOk: new Int32Array(PARTS).fill(-1), dentSent: new Int32Array(TRUCKS * DENTS).fill(-1), dentOk: new Int32Array(TRUCKS * DENTS).fill(-1), turn: 0 };
     this.clients.push(c);
     return c;
   }
@@ -261,8 +263,8 @@ export class ServerHost {
       cmd.op = cmd.opArg = 0;
       let id = 0;
       if (bits & OP_BIT) { id = b.ru8(); cmd.op = b.ru8(); cmd.opArg = b.ru8(); }
-      const back = b.ru8();
-      cmd.viewTick = c.ackTick - back;
+      cmd.drive = bits & DRIVE_BIT ? 16 | (b.ru8() & 15) : 0;
+      cmd.viewTick = ack + AHEAD - b.ru8();
       if (cmd.seq > newest && c.queue.length < 60) {
         // Repeated until confirmed, applied once.
         if (id && id !== c.op) c.op = id; else cmd.op = 0;
@@ -322,6 +324,7 @@ export class ServerHost {
     }
 
     if (this.road) { b.bytes[rules] |= ROAD_BIT; writeRoad(b, this.road); }
+    if (w.fleet.list.length) b.bytes[rules] |= FLEET_BIT | (this.writeFleet(b, c) ? OWN_BIT : 0);
 
     // Who exists, then those near, then every second time those far. What does not fit goes first next time.
     let lo = 0, hi = 0;
@@ -353,10 +356,78 @@ export class ServerHost {
     }
     c.link.send(b.bytes.subarray(0, b.at));
   }
+
+  /** The trucks about, what is wrong with them, new dents, and for a driver the whole machine. */
+  private writeFleet(b: Buf, c: Client): boolean {
+    const { world: w } = this, { fleet } = w, me = c.player.s;
+    b.u8(fleet.wet * 200);
+    const count = b.at;
+    b.u8(0);
+    for (const v of fleet.list) {
+      if (!v.live || Math.hypot(v.s[T.X] - me.x, v.s[T.Z] - me.z) > 500) continue;
+      // News of its parts goes out for a while after each change, and now and then in any case.
+      writeTruck(b, v, w.tick - v.changed < 8 || (w.tick / NET.snapshotEvery + v.id * 2) % 12 === 0);
+      b.bytes[count]++;
+    }
+    const dents = b.at;
+    b.u8(0);
+    for (const v of fleet.list) for (let i = 0; v.live && i < v.dents.length && b.bytes[dents] < 10; i++) {
+      const k = v.id * DENTS + i, d = v.dents[i];
+      if (c.dentSent[k] > c.dentOk[k] && arrived(c, c.dentSent[k])) c.dentOk[k] = c.dentSent[k];
+      if (!due(d.at + 1, c.dentSent[k], c.dentOk[k], w.tick)) continue;
+      b.u8(k); writeDent(b, d); b.bytes[dents]++; c.dentSent[k] = w.tick;
+    }
+    const own = fleet.of(c.player);
+    if (!own || placeOf(me.seat) !== Seat.DRIVER || ((w.tick / NET.snapshotEvery) & 1 && w.tick - own.touched > 4)) return false;
+    writeOwn(b, own.s);
+    return true;
+  }
 }
 /** Rules byte: older events were dropped, do not wait for them. Command bits: an op follows. */
-const SKIPPED = 16, ROAD_BIT = 32, OP_BIT = 1 << 15;
+const SKIPPED = 16, ROAD_BIT = 32, FLEET_BIT = 64, OWN_BIT = 128, OP_BIT = 1 << 15, DRIVE_BIT = 1 << 14;
+/** While a snapshot is late a client looks a little past the last one it has. */
+const AHEAD = 16;
 const spareCmds: Cmd[] = [];
+
+/** One truck as others draw it: place, turn, speed, wheel angle, revs, pedal, four springs, how far each tyre's speed is off the road's. */
+const POSE = 21;
+const P = { X: 0, QX: 3, VX: 7, STEER: 10, REV: 11, GAS: 12, SPRING: 13, SLIP: 17 } as const;
+const axes = newAxes();
+function writeTruck(b: Buf, v: Vehicle, news: boolean): void {
+  const { s } = v;
+  b.u8(v.id | (v.kind << 3) | (news ? 128 : 0));
+  b.u8(s[T.GEAR] | (s[T.DEAD] ? 8 : 0) | (v.fire > 0 ? 16 : 0) | (s[T.STALL] ? 32 : 0) | (v.drive.brake > 0.1 || v.drive.hand ? 64 : 0) | (s[T.CRANK] > 0 ? 128 : 0));
+  b.spot(s[T.X], s[T.Y], s[T.Z]);
+  for (let i = 0; i < 4; i++) b.i16(s[T.QX + i] * 32767);
+  for (let i = 0; i < 3; i++) b.i16(s[T.VX + i] * VEL);
+  b.i8((s[T.STEER] / TRUCK.lock) * 127); b.u8(Math.min(255, rpmOf(s) / 25)); b.u8(s[T.GAS] * 255);
+  axesOf(s, axes);
+  const ahead = s[T.VX] * axes[6] + s[T.VY] * axes[7] + s[T.VZ] * axes[8];
+  for (let i = 0; i < 4; i++) b.u8((s[W0 + i * WN] / TRUCK.travel) * 255);
+  for (let i = 0; i < 4; i++) b.i8((s[W0 + i * WN + TW.SPIN] * TRUCK.radius - ahead) * 8);
+  if (!news) return;
+  b.u8(s[T.TEMP]); b.u8(v.hull * 255); b.u8(v.belt); b.u8(v.dents.length);
+  for (const k of SHARES) b.u8(s[k] * 255);
+  for (let i = 0; i < 4; i++) { const o = W0 + i * WN; b.u8(s[o + TW.FLAT] * 255); b.i8(s[o + TW.BENT] * 800); b.u8(s[o + TW.SPRUNG] * 255); }
+  let glass = 0;
+  for (let i = 0; i < 6; i++) glass |= v.glass[i] << (i * 2);
+  b.u16(glass);
+}
+const SHARES = [T.OIL, T.FUEL, T.WEAR, T.ENGINE, T.RADIATOR, T.SUMP, T.TANK] as const;
+function writeDent(b: Buf, d: Dent): void { b.i8(d.x * 40); b.i8(d.y * 40); b.i8(d.z * 40); b.i8(d.nx * 127); b.i8(d.ny * 127); b.i8(d.nz * 127); b.u16(d.e * 60); }
+function readDent(b: Buf): Dent { return { x: b.ri8() / 40, y: b.ri8() / 40, z: b.ri8() / 40, nx: b.ri8() / 127, ny: b.ri8() / 127, nz: b.ri8() / 127, e: b.ru16() / 60, at: 0 }; }
+/** Bit for bit, as `writeSelf`: what sits at zero is left out. */
+export function writeOwn(b: Buf, s: TruckState): void {
+  const mask = b.at;
+  b.at += Math.ceil(TRUCK_SIZE / 8);
+  b.bytes.fill(0, mask, b.at);
+  for (let i = 0; i < TRUCK_SIZE; i++) if (s[i] !== 0) { b.bytes[mask + (i >> 3)] |= 1 << (i & 7); b.f32(s[i]); }
+}
+export function readOwn(b: Buf, s: TruckState): void {
+  const mask = b.at;
+  b.at += Math.ceil(TRUCK_SIZE / 8);
+  for (let i = 0; i < TRUCK_SIZE; i++) s[i] = b.bytes[mask + (i >> 3)] & (1 << (i & 7)) ? b.rf32() : 0;
+}
 
 function writeLoadout(b: Buf, l: Loadout): void {
   for (const code of l.codes) { b.u8(code.length); for (let i = 0; i < code.length; i++) b.u8(code[i]); }
@@ -471,7 +542,7 @@ function writeRemote(b: Buf, p: Player): void {
     if (extra & X.FOREIGN) { b.u8(foreign); for (let i = 0; i < 6; i++) if (foreign & (1 << i)) b.u8(originOf(s, i, p.id)); }
     if (extra & X.ON) b.u8(s.on);
   }
-  if (s.move === Move.WALLRUN) b.i16(Math.atan2(s.wnx, s.wnz) * ANG);
+  if (s.move === Move.WALLRUN) b.i16(Math.atan2(s.wnx, s.wnz) * ANG); else if (s.move === Move.SEAT) b.u8(s.seat);
   if (s.rope) b.spot(s.rx, s.ry, s.rz);
 }
 
@@ -494,6 +565,8 @@ export interface View {
   gear: number; weak: number; parts: number; disguise: number;
   /** Who carries this body: id + 1, and the place in the bag from bit 6. */
   on: number;
+  /** Its seat in a truck (`seatOf`). */
+  seat: number;
   /** Limbs worn from another body, and whose they are (six bits each, head first, in two numbers). */
   foreign: number; from0: number; from1: number;
   /** False once the server stops sending this body. */
@@ -502,7 +575,7 @@ export interface View {
 export const newView = (id: number): View => ({
   id, team: 0, x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, yaw: 0, pitch: 0, move: 0, alive: 1, grounded: 1, crouched: 0,
   weapon: 0, mask: 0xfff, mass: 90, ads: 0, sprintT: 0, act: 0, actU: 0, actT: 1, heat: 0, jam: 0, switchT: 0, height: 1.9, wsgn: 1, wallYaw: 0, recalling: 0,
-  rope: Rope.IDLE, rx: 0, ry: 0, rz: 0, cover: 0, peek: 0, lean: 0, cnx: 0, cnz: 0, cside: 1, gear: 0, weak: 0, parts: 0, disguise: 0, on: 0, foreign: 0, from0: 0, from1: 0, present: true,
+  rope: Rope.IDLE, rx: 0, ry: 0, rz: 0, cover: 0, peek: 0, lean: 0, cnx: 0, cnz: 0, cside: 1, gear: 0, weak: 0, parts: 0, disguise: 0, on: 0, seat: 0, foreign: 0, from0: 0, from1: 0, present: true,
 });
 const VIEW_KEYS = Object.keys(newView(0)) as (keyof View)[];
 const copyView = (a: View, b: View) => { for (const k of VIEW_KEYS) (a as unknown as Record<string, unknown>)[k] = b[k]; };
@@ -538,13 +611,55 @@ function readRemote(b: Buf, v: View): void {
   v.parts = extra & X.PARTS ? b.ru16() : 0;
   if (extra & X.FOREIGN) { const worn = b.ru8(); for (let i = 0; i < 6; i++) if (worn & (1 << i)) setOrigin(v, i, b.ru8(), -1); }
   v.on = extra & X.ON ? b.ru8() : 0;
-  if (v.move === Move.WALLRUN) v.wallYaw = b.ri16() / ANG;
+  v.seat = 0;
+  if (v.move === Move.WALLRUN) v.wallYaw = b.ri16() / ANG; else if (v.move === Move.SEAT) v.seat = b.ru8();
   if (v.rope) { b.rspot(place); v.rx = place.x; v.ry = place.y; v.rz = place.z; }
 }
 
 // ---------------------------------------------------------------- client
 
 const RING = 32;
+/** A truck as this client knows it. `now` is what is drawn: see `P` for the places in it. */
+export interface TruckView {
+  id: number; kind: number; present: boolean;
+  now: Float64Array; axes: Float64Array;
+  gear: number; dead: boolean; fire: boolean; stall: boolean; braking: boolean; cranking: boolean;
+  temp: number; hull: number; belt: number; oil: number; fuel: number; wear: number; engine: number; radiator: number; sump: number; tank: number;
+  flat: Float64Array; bent: Float64Array; sprung: Float64Array; glass: Uint8Array;
+  dents: Dent[]; /** Goes up with every new or changed dent. */ marks: number;
+  /** Driven by the player here. */
+  own: boolean;
+  readonly snaps: Float64Array[]; readonly ticks: Float64Array; head: number;
+}
+export const TRUCK_POSE = P;
+const newTruckView = (id: number): TruckView => ({
+  id, kind: 0, present: false, now: new Float64Array(POSE), axes: newAxes(), gear: 1, dead: false, fire: false, stall: false, braking: false, cranking: false,
+  temp: 70, hull: 1, belt: 0, oil: 1, fuel: 1, wear: 0, engine: 0, radiator: 0, sump: 0, tank: 0, flat: new Float64Array(4), bent: new Float64Array(4), sprung: new Float64Array(4), glass: new Uint8Array(6), dents: [], marks: 0, own: false,
+  snaps: Array.from({ length: RING }, () => new Float64Array(POSE)), ticks: new Float64Array(RING).fill(-1), head: -1,
+});
+/** A truck at time `t` between what the server sent; carried on for a moment where that ends. */
+function truckAt(v: TruckView, t: number, out: Float64Array): boolean {
+  let lo = -1, hi = -1;
+  for (let i = 0; i < RING; i++) {
+    const k = v.ticks[i];
+    if (k < 0) continue;
+    if (k <= t && (lo < 0 || k > v.ticks[lo])) lo = i;
+    if (k > t && (hi < 0 || k < v.ticks[hi])) hi = i;
+  }
+  if (lo < 0) lo = hi;
+  if (hi < 0) hi = lo;
+  if (lo < 0) return false;
+  const A = v.snaps[lo], B = v.snaps[hi], span = v.ticks[hi] - v.ticks[lo], u = span > 0 ? (t - v.ticks[lo]) / span : 0;
+  if (Math.abs(A[0] - B[0]) + Math.abs(A[2] - B[2]) > Math.max(6, span)) { out.set(u > 0.5 ? B : A); return true; }
+  const same = A[3] * B[3] + A[4] * B[4] + A[5] * B[5] + A[6] * B[6] < 0 ? -1 : 1;
+  for (let i = 0; i < POSE; i++) out[i] = A[i] + (B[i] * (i >= 3 && i < 7 ? same : 1) - A[i]) * u;
+  const n = 1 / Math.sqrt(out[3] * out[3] + out[4] * out[4] + out[5] * out[5] + out[6] * out[6]);
+  for (let i = 3; i < 7; i++) out[i] *= n;
+  // Between two snapshots a truck speeds up or slows down: the speeds at both ends bend the line.
+  if (span > 0) { const w = u * (1 - u) * (span / TICK_HZ); for (let i = 0; i < 3; i++) { const m = ((B[i] - A[i]) / span) * TICK_HZ; out[i] += w * ((A[7 + i] - m) * (1 - u) - (B[7 + i] - m) * u); } }
+  if (v.ticks[hi] < t) { const k = Math.min(9, t - v.ticks[hi]) / TICK_HZ; for (let i = 0; i < 3; i++) out[i] += B[7 + i] * k; }
+  return true;
+}
 interface Remote { view: View; snaps: View[]; ticks: Float64Array; head: number }
 export interface PartView { id: number; mode: number; owner: number; origin: number; bit: number; x: number; y: number; z: number; /** Where a sentry points. */ yaw: number }
 
@@ -662,16 +777,84 @@ export class ClientSession implements PlayerEnv {
     for (const r of this.remotes.values()) {
       if (!r.view.present || out.n === out.list.length || !viewAt(r, this.seeAt, v) || !v.alive) continue;
       const t = out.list[out.n++];
+      this.sitAt(v);
       t.id = r.view.id; t.foe = !allied(v.team, this.team); t.mass = v.mass;
       t.x = v.x; t.y = v.y; t.z = v.z; t.vx = v.vx; t.vy = v.vy; t.vz = v.vz;
       t.yaw = v.yaw; t.pitch = v.pitch; t.move = v.move; t.height = v.height; t.mask = v.mask; t.cover = v.cover; t.peek = v.peek; t.lean = v.lean; t.cnx = v.cnx; t.cnz = v.cnz; t.cside = v.cside;
     }
     return out;
   }
+  // ---- trucks
+
+  readonly trucks: TruckView[] = Array.from({ length: TRUCKS }, (_, i) => newTruckView(i));
+  /** The machine this player drives, as predicted: now, a tick ago, and after each of the last commands. */
+  own: TruckState | null = null;
+  readonly ownPrev: TruckState = newTruck();
+  private readonly ownBefore: TruckState = newTruck();
+  private readonly ownPast = Array.from({ length: 128 }, () => new Float32Array(TRUCK_SIZE));
+  /** Left over from corrections: place and turn. */
+  private readonly slip = new Float64Array(7);
+  /** Corrections of the truck so far, and the worst in metres. */
+  truckFixes = 0; truckWorst = 0;
+  /** The truck's state came with this packet, so everything after it is worked out again. */
+  private redrive = false;
+  private someTrucks = false;
+  private readonly wheel = newDrive();
+  private readonly rideNow = newRide();
+  private readonly movers: Mover[] = this.trucks.map(() => ({ on: false, x: 0, y: 0, z: 0, axes: newAxes(), col: SHELL, reach: REACH }));
+  private readonly env: TruckEnv = { col: null as unknown as Collider, wet: 1, crash() { /* the server tells what broke */ } };
+  private readonly rough = new Float64Array(POSE);
+  /** The truck this player sits in, and whether they hold its wheel. */
+  get truck(): TruckView | null { return this.s.seat ? this.trucks[truckOf(this.s.seat)] : null; }
+  get driving(): boolean { return this.s.move === Move.SEAT && placeOf(this.s.seat) === Seat.DRIVER; }
+
+  /** Stand every truck where it was drawn at that tick. */
+  private park(t: number): void {
+    this.col.movers = this.movers;
+    for (const v of this.trucks) {
+      const m = this.movers[v.id];
+      m.on = v.present && truckAt(v, t, this.rough);
+      if (!m.on) continue;
+      m.x = this.rough[0]; m.y = this.rough[1]; m.z = this.rough[2]; axesOf(this.rough, m.axes);
+    }
+  }
+  /** PlayerEnv: the seat of the acting player. */
+  ride(s: PlayerState): Ride | null {
+    const v = s.seat ? this.trucks[truckOf(s.seat)] : null, place = placeOf(s.seat), r = this.rideNow;
+    if (!v) return null;
+    if (place === Seat.DRIVER && this.own) { rideOf(this.own, axesOf(this.own, axes), place, r); speedAt(this.own, T.VX, r); return r; }
+    if (!truckAt(v, this.seeAt, this.rough)) return null;
+    rideOf(this.rough, axesOf(this.rough, axes), place, r); speedAt(this.rough, P.VX, r);
+    return r;
+  }
+  /** Somebody in a seat is wherever that seat was at the moment looked at. */
+  private sitAt(v: View): void {
+    const t = v.move === Move.SEAT && v.seat ? this.trucks[truckOf(v.seat)] : null;
+    if (!t || !truckAt(t, this.seeAt, this.rough)) return;
+    const k = placeOf(v.seat);
+    if (k >= SEATS) return;
+    const r = rideOf(this.rough, axesOf(this.rough, axes), k, sitting);
+    v.x = r.x; v.y = r.y - PLACES[k].eye; v.z = r.z;
+  }
   private run(c: Cmd): void {
     this.seeAt = c.viewTick;
     this.seenAt = -1;
-    stepPlayer(this.s, c, this);
+    const { s, col } = this;
+    if (this.someTrucks) this.park(c.viewTick);
+    if (s.seat) col.skip = truckOf(s.seat);
+    if (this.own && s.alive && placeOf(s.seat) === Seat.DRIVER) {
+      const past = this.ownPast[c.seq % 128];
+      if (!this.replaying || this.redrive) {
+        const off = isDown(s) || !(s.mask & LimbBit.HEAD);
+        driveOf(c, this.own, this.wheel);
+        if (off) this.wheel.gas = this.wheel.brake = this.wheel.steer = 0;
+        this.env.col = col;
+        stepTruck(this.own, this.wheel, this.env);
+        past.set(this.own);
+      } else this.own.set(past);
+    }
+    stepPlayer(s, c, this);
+    col.skip = -1;
   }
   /** Our own team, sent by the server. */
   team = 0;
@@ -705,7 +888,7 @@ export class ClientSession implements PlayerEnv {
     const c = this.cmds[++this.seq % 128];
     c.mx = input.mx; c.mz = input.mz; c.yaw = input.yaw; c.pitch = input.pitch; c.buttons = input.buttons; c.slot = input.slot;
     if (input.op) this.ops.push(input.op, input.opArg);
-    c.op = c.opArg = 0;
+    c.op = c.opArg = 0; c.drive = input.drive;
     c.seq = this.seq;
     c.viewTick = Math.round(this.renderTick);
     if (this.opSeq < 0 && this.ops.length) {
@@ -714,9 +897,11 @@ export class ClientSession implements PlayerEnv {
     }
     quantiseCmd(c);
     copyState(this.prev, this.s);
+    if (this.own) this.ownPrev.set(this.own);
     this.run(c);
     this.remember(this.seq);
     const k = Math.exp(-10 * DT);
+    for (let i = 0; i < 7; i++) this.slip[i] *= k;
     this.ex *= k; this.ey *= k; this.ez *= k;
     this.sendCmds(Math.min(24, this.seq - this.acked));
     this.play();
@@ -742,9 +927,10 @@ export class ClientSession implements PlayerEnv {
       b.u16(Math.round(c.yaw * (65536 / (2 * Math.PI))));
       b.i16(c.pitch * 20000);
       const asks = this.opSeq >= 0 && i >= this.opSeq;
-      b.u16(c.buttons | (c.slot << 12) | (asks ? OP_BIT : 0));
+      b.u16(c.buttons | (c.slot << 12) | (asks ? OP_BIT : 0) | (c.drive ? DRIVE_BIT : 0));
       if (asks) { b.u8(this.opId); b.u8(this.op); b.u8(this.opArg); }
-      b.u8(clamp(this.serverTickAck - c.viewTick, 0, 255));
+      if (c.drive) b.u8(c.drive);
+      b.u8(clamp(this.serverTickAck + AHEAD - c.viewTick, 0, 255));
     }
     b.u8(this.want ? this.ask : 0);
     if (this.want) writeLoadout(b, this.want);
@@ -803,6 +989,10 @@ export class ClientSession implements PlayerEnv {
     else this.serverTick += (est - this.serverTick) * 0.02;
 
     if (r & ROAD_BIT) readRoad(b, this.road ??= newRoadView());
+    this.redrive = false;
+    if (r & FLEET_BIT) this.readFleet(b, tick, (r & OWN_BIT) !== 0); else if (this.someTrucks) for (const v of this.trucks) v.present = false;
+    this.someTrucks = (r & FLEET_BIT) !== 0;
+    if (!this.driving) this.own = null;
     const lo = b.ru32(), hi = b.ru32();
     for (const [id, r] of this.remotes) if (!(((id < 32 ? lo : hi) >>> (id & 31)) & 1)) { r.view.present = false; r.ticks.fill(-1); }
     this.bodyCount = 0;
@@ -818,7 +1008,7 @@ export class ClientSession implements PlayerEnv {
       const v = r.snaps[r.head];
       readRemote(b, v);
       r.view.present = true;
-      if (v.alive && v.move < Move.HEAD && this.bodyCount < 64) {
+      if (v.alive && onFoot(v.move) && this.bodyCount < 64) {
         const o = this.bodyCount++ * 4;
         this.bodies[o] = v.x; this.bodies[o + 1] = v.y; this.bodies[o + 2] = v.z; this.bodies[o + 3] = v.height;
       }
@@ -847,7 +1037,8 @@ export class ClientSession implements PlayerEnv {
       this.remember(i);
     }
     this.replaying = false;
-    if (moved) { copyState(this.prev, s); this.ex = this.ey = this.ez = 0; } else if (s.move === Move.CARRIED) this.ex = this.ey = this.ez = 0; else if (off > 1e-5 && seq > 0) {
+    if (this.redrive && this.own) this.settle();
+    if (moved) { copyState(this.prev, s); this.ex = this.ey = this.ez = 0; } else if (s.move === Move.CARRIED || s.move === Move.SEAT) this.ex = this.ey = this.ez = 0; else if (off > 1e-5 && seq > 0) {
       this.corrections++;
       this.worst = Math.max(this.worst, off);
       const dx = this.before.x - s.x, dy = this.before.y - s.y, dz = this.before.z - s.z;
@@ -871,8 +1062,74 @@ export class ClientSession implements PlayerEnv {
     for (const r of this.remotes.values()) for (const v of [r.view, ...r.snaps]) { shiftSpot(v, dx, dz); v.rx += dx; v.rz += dz; }
     for (const q of this.parts) if (q.mode >= 0) shiftSpot(q, dx, dz);
     for (const e of this.pending) shiftSpot(e, dx, dz);
+    for (const v of this.trucks) { v.now[0] += dx; v.now[2] += dz; for (const q of v.snaps) { q[0] += dx; q[2] += dz; } }
+    for (const q of [this.ownPrev, ...(this.own ? [this.own] : []), ...this.ownPast]) { q[T.X] += dx; q[T.Z] += dz; }
     this.seenAt = -1;
     this.onShift(dx, dz);
+  }
+
+  private readFleet(b: Buf, tick: number, mine: boolean): void {
+    this.env.wet = b.ru8() / 200;
+    let here = 0;
+    for (let n = b.ru8(); n > 0; n--) {
+      const k = b.ru8(), f = b.ru8(), v = this.trucks[k & 7];
+      here |= 1 << v.id;
+      if (!v.present) { v.ticks.fill(-1); v.present = true; }
+      v.kind = (k >> 3) & 15; v.gear = f & 7; v.dead = !!(f & 8); v.fire = !!(f & 16); v.stall = !!(f & 32); v.braking = !!(f & 64); v.cranking = !!(f & 128);
+      v.head = (v.head + 1) % RING; v.ticks[v.head] = tick;
+      const q = v.snaps[v.head];
+      b.rspot(place); q[0] = place.x; q[1] = place.y; q[2] = place.z;
+      for (let i = 0; i < 4; i++) q[P.QX + i] = b.ri16() / 32767;
+      for (let i = 0; i < 3; i++) q[P.VX + i] = b.ri16() / VEL;
+      q[P.STEER] = (b.ri8() / 127) * TRUCK.lock; q[P.REV] = b.ru8() * 25; q[P.GAS] = b.ru8() / 255;
+      for (let i = 0; i < 4; i++) q[P.SPRING + i] = (b.ru8() / 255) * TRUCK.travel;
+      for (let i = 0; i < 4; i++) q[P.SLIP + i] = b.ri8() / 8;
+      if (!(k & 128)) continue;
+      v.temp = b.ru8(); v.hull = b.ru8() / 255; v.belt = b.ru8();
+      const dents = b.ru8();
+      if (dents < v.dents.length) { v.dents.length = dents; v.marks++; }
+      v.oil = b.ru8() / 255; v.fuel = b.ru8() / 255; v.wear = b.ru8() / 255; v.engine = b.ru8() / 255; v.radiator = b.ru8() / 255; v.sump = b.ru8() / 255; v.tank = b.ru8() / 255;
+      for (let i = 0; i < 4; i++) { v.flat[i] = b.ru8() / 255; v.bent[i] = b.ri8() / 800; v.sprung[i] = b.ru8() / 255; }
+      const glass = b.ru16();
+      for (let i = 0; i < 6; i++) v.glass[i] = (glass >> (i * 2)) & 3;
+    }
+    for (const v of this.trucks) if (!((here >> v.id) & 1)) { v.present = false; v.dents.length = 0; }
+    for (let n = b.ru8(); n > 0; n--) { const k = b.ru8(), v = this.trucks[k >> 5]; v.dents[k & 31] = readDent(b); v.marks++; }
+    if (!mine) return;
+    if (this.own) this.ownBefore.set(this.own);
+    const fresh = !this.own;
+    readOwn(b, (this.own ??= newTruck()));
+    if (fresh) { this.ownBefore.set(this.own); this.ownPrev.set(this.own); this.slip.fill(0); }
+    this.redrive = true;
+  }
+  /** What the new answer differs by is hidden and fades. */
+  private settle(): void {
+    const s = this.own!, was = this.ownBefore, d = Math.hypot(was[0] - s[0], was[1] - s[1], was[2] - s[2]);
+    if (d > 1e-4) { this.truckFixes++; this.truckWorst = Math.max(this.truckWorst, d); }
+    if (d > 6) { this.slip.fill(0); this.ownPrev.set(s); return; }
+    const same = was[3] * s[3] + was[4] * s[4] + was[5] * s[5] + was[6] * s[6] < 0 ? -1 : 1;
+    for (let i = 0; i < 7; i++) { const e = was[i] * (i > 2 ? same : 1) - s[i]; this.slip[i] += e; this.ownPrev[i] -= e; }
+  }
+  /** Every truck as drawn now; the one driven here from its own prediction. */
+  private drawTrucks(t: number, alpha: number): void {
+    const o = this.own, mine = o ? truckOf(this.s.seat) : -1;
+    for (const v of this.trucks) {
+      if (!v.present) continue;
+      v.own = v.id === mine;
+      const n = v.now;
+      if (v.own && o) {
+        const a = this.ownPrev, same = a[3] * o[3] + a[4] * o[4] + a[5] * o[5] + a[6] * o[6] < 0 ? -1 : 1;
+        for (let i = 0; i < 7; i++) n[i] = a[i] * (i > 2 ? same : 1) * (1 - alpha) + o[i] * alpha + this.slip[i];
+        const k = 1 / Math.sqrt(n[3] * n[3] + n[4] * n[4] + n[5] * n[5] + n[6] * n[6]);
+        for (let i = 3; i < 7; i++) n[i] *= k;
+        for (let i = 0; i < 3; i++) n[P.VX + i] = o[T.VX + i];
+        n[P.STEER] = lerp(a[T.STEER], o[T.STEER], alpha); n[P.REV] = lerp(rpmOf(a), rpmOf(o), alpha); n[P.GAS] = o[T.GAS];
+        axesOf(n, v.axes);
+        const ahead = o[T.VX] * v.axes[6] + o[T.VY] * v.axes[7] + o[T.VZ] * v.axes[8];
+        for (let i = 0; i < 4; i++) { const w = W0 + i * WN; n[P.SPRING + i] = lerp(a[w], o[w], alpha); n[P.SLIP + i] = o[w + TW.SPIN] * TRUCK.radius - ahead; v.flat[i] = o[w + TW.FLAT]; }
+        v.gear = o[T.GEAR]; v.stall = o[T.STALL] > 0; v.cranking = o[T.CRANK] > 0; v.temp = o[T.TEMP]; v.oil = o[T.OIL]; v.fuel = o[T.FUEL]; v.wear = o[T.WEAR];
+      } else if (truckAt(v, t, n)) axesOf(n, v.axes);
+    }
   }
 
   /** Release remote events when the world being drawn reaches them; hits by or on us show at once. */
@@ -887,7 +1144,14 @@ export class ClientSession implements PlayerEnv {
     }
   }
 
-  private ride(v: View): void {
+  private carry(v: View): void {
+    if (v.move === Move.SEAT && v.seat) {
+      const t = this.trucks[truckOf(v.seat)], k = placeOf(v.seat);
+      if (!t?.present || k >= SEATS) return;
+      const r = rideOf(t.now, t.axes, k, sitting);
+      v.x = r.x; v.y = r.y - PLACES[k].eye; v.z = r.z; v.vx = t.now[P.VX]; v.vy = t.now[P.VX + 1]; v.vz = t.now[P.VX + 2];
+      return;
+    }
     if (!v.on || v.move !== Move.CARRIED) return;
     const id = (v.on & 63) - 1, c = id === this.id ? this.self : this.remotes.get(id)?.view;
     if (!c || c === v || !c.present) return;
@@ -916,11 +1180,15 @@ export class ClientSession implements PlayerEnv {
     for (const r of this.remotes.values()) {
       viewAt(r, t, r.view);
     }
-    v.on = s.move === Move.CARRIED ? s.on : 0;
+    v.on = s.move === Move.CARRIED ? s.on : 0; v.seat = s.move === Move.SEAT ? s.seat : 0;
+    if (this.someTrucks) this.drawTrucks(t, alpha);
     // Whoever is carried is drawn on the body that carries them, wherever that is drawn.
-    this.ride(v);
-    for (const r of this.remotes.values()) this.ride(r.view);
+    this.carry(v);
+    for (const r of this.remotes.values()) this.carry(r.view);
   }
 }
+const sitting = newRide();
+/** Speed at a place on something that moves; how it turns is left out. */
+function speedAt(s: ArrayLike<number>, at: number, r: Ride): void { r.vx = s[at]; r.vy = s[at + 1]; r.vz = s[at + 2]; }
 const newEvent = (): GameEvent => ({ type: 0, tick: 0, who: 0, other: 0, bits: 0, value: 0, x: 0, y: 0, z: 0, yaw: 0, pitch: 0 });
 export const TICK_SECONDS = 1 / TICK_HZ;

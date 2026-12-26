@@ -1,6 +1,6 @@
 // The ground of the long road as a collider: chunks come and go, and each keeps coordinates of its own. Moving the frame
 // only changes where they are looked up.
-import { Collider, SKIN, TOUCH, newTrace, type Mat, type Trace } from './collide.ts';
+import { Collider, MOVER, SKIN, TOUCH, newTrace, type Mat, type Trace } from './collide.ts';
 import { CHUNK } from './frame.ts';
 import { CELL, COLS, HALF, ROWS, Surface, type Chunk } from './gen/highway.ts';
 
@@ -111,6 +111,7 @@ export class Land extends Collider {
       if (one.stuck) out.stuck = true;
       if (one.brush >= 0 && (out.brush < 0 || one.t < out.t)) { out.t = one.t; out.nx = one.nx; out.ny = one.ny; out.nz = one.nz; out.brush = (c.chunk.index % 1000) * MANY + one.brush; }
     }
+    if (this.movers.length) this.moving(px, py, pz, dx, dy, dz, r, hh, out);
     return out;
   }
   private readonly dug = newTrace();
@@ -118,7 +119,7 @@ export class Land extends Collider {
     if (this.dig(ax, ay, az, bx - ax, by - ay, bz - az, this.dug) <= 1) return false;
     const lo = Math.min(az, bz), hi = Math.max(az, bz);
     for (const c of this.tiles) if (c.col && c.z - c.over <= hi && c.z + CHUNK + c.over >= lo && !c.col.clear(ax - c.x, ay, az - c.z, bx - c.x, by, bz - c.z)) return false;
-    return true;
+    return this.past(ax, ay, az, bx, by, bz);
   }
   override unstick(p: { x: number; y: number; z: number }, r: number, hh: number): void {
     const h = this.height(p.x, p.z) + r + hh;
@@ -127,8 +128,10 @@ export class Land extends Collider {
       if (!c.col || c.z - c.over > p.z + r || c.z + CHUNK + c.over < p.z - r) continue;
       p.x -= c.x; p.z -= c.z; c.col.unstick(p, r, hh); p.x += c.x; p.z += c.z;
     }
+    if (this.movers.length) this.shove(p, r, hh);
   }
   override mat(brush: number, x: number, z: number): Mat {
+    if (brush >= MOVER) return 'metal';
     if (brush === GROUND) return MATS[this.surface(x, z)];
     for (const t of this.tiles) if (t.chunk.index % 1000 === Math.floor(brush / MANY)) return t.chunk.brushes[brush % MANY]?.mat ?? 'sand';
     return 'sand';
