@@ -15,7 +15,10 @@ import { makeLeg, type Leg, type LegKind } from './gen/leg.ts';
 import { Loopback, ServerHost, type Client, type Transport } from './net.ts';
 import type { Rules } from './player.ts';
 import { Land } from './land.ts';
-import { Horde } from './horde.ts';
+import { Horde, ZKind } from './horde.ts';
+import { Mechanics } from './mechanics.ts';
+import { T } from './truck.ts';
+import { Ultimates } from './ultimates.ts';
 import { Open, openLevel, type OpenSpec } from './open.ts';
 import { DT, TICK_HZ, TUNING } from './tuning.ts';
 import { Brains, World, type Player } from './world.ts';
@@ -69,6 +72,8 @@ export type Control =
   | { k: 'sever'; id: number; bit: number } | { k: 'hurt'; bit: number; amount: number }
   | { k: 'teleport'; x: number; y: number; z: number; /** Bring the crew. */ all?: boolean }
   | { k: 'net'; rttMs: number; lossPct: number }
+  /** For tests: an ultimate in hand, a core at our feet, a broken part (0 to 8) on the nearest truck, some of the dead `far` metres ahead (or in a ring of `spread`), no more of them by themselves. */
+  | { k: 'give'; ult?: number; core?: number; part?: number; dead?: number; kind?: number; far?: number; spread?: number; calm?: boolean; power?: number }
   | { k: 'tune'; group: string; key: string; value: number };
 
 const round = (n: number) => +n.toFixed(3);
@@ -107,7 +112,7 @@ export class Match {
     else if (this.open?.haul) this.host.road = this.open.haul.view;
     else if (o.zombies && !w.horde) w.horde = new Horde(w, o.seed ?? 7);
     this.link = new Loopback(o.rttMs / 2000, o.lossPct / 100);
-    const me = o.online ? w.add(0, level.spawn) : this.host.join(this.link.server, 0, level.spawn);
+    const me = o.online ? (this.open && w.players[0]) || w.add(0, level.spawn) : this.host.join(this.link.server, 0, level.spawn);
     if (o.bots) for (let i = 0; i < o.bots; i++) w.add(i % 2 ? 1 : 2, { x: -8 + (i % 8) * 2.6, y: 0, z: -7 + (i % 3) * 3 + (i >> 3) * 5, yaw: 0 }, endless);
     else if (o.mode === 'skirmish') { this.skirmish = new Skirmish(w, me, o.seed ?? 1); this.skirmish.wave = Math.max(0, Math.min(4, (o.wave ?? 1) - 1)); w.onOp = this.orders(w.onOp!); }
     else if (o.mode === 'road' && leg) {
@@ -131,9 +136,9 @@ export class Match {
   attach(link: Transport, slot = -1, own: Player | null = null): Client {
     const sk = this.sides;
     if (!sk) {
-      // Open road / sandbox online room: reuse player 0 or spawn a new friendly robot beside the lead truck.
-      let p = own && this.world.byId(own.id) ? own : undefined;
-      if (!p && slot === 0 && !this.host.clients.some((c) => c.player === this.world.players[0])) p = this.world.players[0];
+      // Open road or sandbox online: one of the crew becomes theirs, or with none left a new machine beside them.
+      let p = this.open?.take(own);
+      if (!p && slot === 0 && !this.host.clients.some((c) => c.player === this.world.players[0]) && !this.world.players[0]?.brain) p = this.world.players[0];
       if (!p) {
         const ref = this.host.clients.find((c) => c.player.s.alive)?.player.s ?? this.world.level.spawn;
         p = this.world.add(0, { x: ref.x + (slot & 1 ? 1.8 : -1.8), y: ref.y + 0.2, z: ref.z - 2, yaw: ref.yaw });
@@ -158,7 +163,7 @@ export class Match {
   detach(c: Client): void {
     const sk = this.sides;
     this.host.detach(c);
-    if (!sk) return;
+    if (!sk) { if (this.world.byId(c.player.id)) this.open?.give(c.player); return; }
     if (this.world.byId(c.player.id)) sk.squads[0].add(c.player, sk.nav, 1).leash = 9;
     this.follow();
   }
@@ -213,6 +218,19 @@ export class Match {
       case 'hurt': w.damage(me, me.id, m.bit, m.amount, me.s.x, me.s.y + 1.3, me.s.z, 0, 0, -1, 0); break;
       case 'teleport': for (const p of m.all ? this.road?.crew ?? [me] : [me]) if (p === me || standing(p)) { Object.assign(p.s, { x: m.x, y: m.y, z: m.z, vx: 0, vy: 0, vz: 0, move: p.s.move >= Move.HEAD ? p.s.move : Move.GROUND, grounded: 0, rope: 0 }); } break;
       case 'net': this.link.latency = m.rttMs / 2000; this.link.loss = m.lossPct / 100; break;
+      case 'give': {
+        const s = me.s, u = w.ultimates ??= new Ultimates(w, 1), sy = Math.sin(s.yaw), cy = Math.cos(s.yaw);
+        w.mechanics ??= new Mechanics(w, 1);
+        if (m.ult !== undefined) { s.powerId = m.ult; s.powerCd = 0; s.powerFeed = 0; s.power = m.power ?? 100; }
+        if (m.core !== undefined) u.dropCore(s.x + sy * 2, s.y, s.z + cy * 2, m.core);
+        if (m.part !== undefined) { const v = w.fleet.list.filter((q) => q.live).sort((a, b) => Math.hypot(a.s[T.X] - s.x, a.s[T.Z] - s.z) - Math.hypot(b.s[T.X] - s.x, b.s[T.Z] - s.z))[0]; if (v) w.fleet.setPart(v, m.part, 1); }
+        if (m.dead || m.calm) {
+          const h = w.horde ??= new Horde(w, 7), far = m.far ?? 20, wide = m.spread ?? 5;
+          if (m.calm) { h.directorOn = false; h.clear(); }
+          for (let i = 0; i < (m.dead ?? 0); i++) { const a = i * 2.4, r = wide * Math.sqrt((i + 0.5) / m.dead!), x = s.x + sy * far + Math.cos(a) * r, z = s.z + cy * far + Math.sin(a) * r; h.spawn(x, w.floor(x, s.y + 6, z), z, m.kind ?? ZKind.RUNNER, s.yaw + Math.PI, true); }
+        }
+        break;
+      }
       case 'tune': tune(m.group, m.key, m.value); break;
     }
   }

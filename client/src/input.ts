@@ -33,6 +33,8 @@ export class Input {
   /** While set, so does the mouse wheel. */
   onScroll: ((by: number) => void) | null = null;
   onLetGo: (a: Action) => void = () => {};
+  /** While set, the keys 1 to 4 answer a repair question and do nothing else; the gun stays as it is. */
+  answer: ((choice: number) => void) | null = null;
   private readonly down = new Set<Action>();
   /** Buttons tapped since the last tick, so quick presses are never lost. */
   private tapped = 0;
@@ -64,7 +66,7 @@ export class Input {
       this.yaw += e.movementX * k;
       this.pitch = clamp(this.pitch + e.movementY * k, -MOVE.pitchLimit, MOVE.pitchLimit);
     });
-    window.addEventListener('wheel', (e) => { if (this.active && this.onScroll) this.onScroll(Math.sign(e.deltaY)); else if (this.active && e.target === canvas) this.slot = (this.slot + (e.deltaY > 0 ? 1 : WEAPONS.length - 1)) % WEAPONS.length; }, { passive: true });
+    window.addEventListener('wheel', (e) => { if (this.active && this.onScroll) this.onScroll(Math.sign(e.deltaY)); else if (this.active && !this.answer && e.target === canvas) this.slot = (this.slot + (e.deltaY > 0 ? 1 : WEAPONS.length - 1)) % WEAPONS.length; }, { passive: true });
     window.addEventListener('keydown', (e) => {
       if (!this.active || e.target instanceof HTMLInputElement) return;
       if (['Space', 'Tab', 'AltLeft'].includes(e.code)) e.preventDefault();
@@ -84,6 +86,7 @@ export class Input {
   clear(): void { this.onClear(); this.down.clear(); this.hands.down.clear(); this.tapped = 0; this.ops.length = 0; }
 
   private press(code: string): void {
+    if (this.answer && /^Digit[1-4]$/.test(code)) { this.answer(Number(code[5]) - 1); return; }
     if (this.truck) for (const k of DRIVE_LIST) if (settings.drive[k] === code) { this.hands.press(k); return; }
     for (const a of ACTION_LIST) {
       if (settings.binds[a] !== code) continue;

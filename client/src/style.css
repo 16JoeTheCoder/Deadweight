@@ -13,6 +13,7 @@ canvas { display: block; width: 100%; height: 100%; outline: none; }
 .blocked { width: 16px; height: 16px; margin: -8px; }
 .blocked::before, .blocked::after { content: ''; position: absolute; left: 7px; width: 2px; height: 16px; background: #ff5a36; box-shadow: 0 0 2px #000; transform: rotate(45deg); }
 .blocked::after { transform: rotate(-45deg); }
+.blaze { position: fixed; inset: 0; opacity: 0; background: #fff4e2; pointer-events: none; }
 .hurt { inset: 0; opacity: 0; background: radial-gradient(ellipse at center, #0000 55%, #6b1f0aa0 100%); }
 .from { left: 50%; top: 50%; width: 0; height: 0; opacity: 0; }
 .from::before { content: ''; position: absolute; left: -45px; top: -170px; width: 90px; height: 14px; border-top: 5px solid #e8542c; border-radius: 50%; }
@@ -23,7 +24,7 @@ canvas { display: block; width: 100%; height: 100%; outline: none; }
 .drive { right: 28px; bottom: 24px; display: grid; gap: 5px; justify-items: end; }
 .drive .lamps { display: flex; gap: 7px; font-size: 18px; min-height: 20px; } .drive .lamps .warn { color: var(--amber); } .drive .lamps .bad { color: var(--rust); }
 .drive .row { display: flex; align-items: baseline; gap: 14px; font-variant-numeric: tabular-nums; }
-.drive .gear { font-size: 42px; line-height: 1; font-weight: 800; min-width: .7em; text-align: center; } .drive .gear.shift { color: var(--amber); } .drive .gear.bad { color: var(--rust); }
+.drive .gear { font-size: 42px; line-height: 1; font-weight: 800; min-width: .7em; text-align: center; } .drive .gear.bad { color: var(--rust); }
 .drive .spd { display: inline-flex; align-items: baseline; gap: 4px; } .drive .spd b { font-size: 28px; line-height: 1; } .drive .spd small { font-size: 12px; opacity: .75; }
 .drive .fuel { display: flex; align-items: center; gap: 7px; font-size: 15px; } .drive .fuel .bar { width: 96px; height: 6px; margin: 0; } .drive .fuel.low { color: var(--rust); } .drive .fuel.low .bar div { background: var(--rust); }
 .vitals { left: 28px; bottom: 24px; display: flex; gap: 14px; align-items: flex-end; }
@@ -239,3 +240,44 @@ body.home-up .hud, body.home-up #hud { visibility: hidden; }
 .roadmap { position: fixed; inset: 0; z-index: 45; display: grid; place-items: center; background: rgba(10, 8, 6, 0.45); pointer-events: none; }
 .roadmap[hidden] { display: none; }
 .roadmap canvas { max-width: 88vw; max-height: 84vh; width: auto; height: auto; border-radius: 3px; box-shadow: 0 24px 60px rgba(0, 0, 0, 0.72), 0 0 0 1px rgba(80, 58, 34, 0.5); transform: rotate(-0.6deg); }
+
+/* ---- the power slot, cores lying about, the repair panel and the gearbox's hints */
+.power { left: 106px; bottom: 24px; display: grid; gap: 5px; justify-items: start; }
+.power ~ .squad .mates { transition: left .2s; } .power:not([hidden]) ~ .squad .mates { left: 264px; }
+.power .tile { --cd: 0; --feed: 0; position: relative; width: 66px; height: 66px; display: grid; place-items: center; background: #17110bd9; color: var(--cream); box-shadow: 0 0 0 calc(var(--feed) * 7px) var(--teal), inset 0 0 0 2px var(--seam); }
+.power .pico .i { width: 42px; height: 42px; display: block; }
+.power .wipe { position: absolute; inset: 0; background: conic-gradient(#0000 calc((1 - var(--cd)) * 1turn), #0d090699 0); }
+.power .secs { position: absolute; font-size: 24px; font-weight: 800; font-variant-numeric: tabular-nums; text-shadow: 0 0 4px #000, 0 1px 3px #000; }
+.power .flat { position: absolute; right: -5px; top: -7px; display: none; padding: 1px 3px; background: var(--ink); color: var(--rust); font-size: 17px; line-height: 1; }
+.power .cap { display: flex; align-items: center; gap: 7px; font-size: 13px; white-space: nowrap; }
+.power[data-state=wait] .pico { opacity: .45; }
+.power[data-state=ready] .tile { background: var(--amber); color: var(--ink); animation: armed 1.1s var(--out) infinite alternate; }
+.power[data-state=aim] .tile { background: var(--cream); color: var(--ink); box-shadow: 0 0 0 3px var(--amber); animation: armed .35s linear infinite alternate; } .power[data-state=aim] .cap { color: var(--amber); }
+.power[data-state=bad] .tile { color: var(--rust); box-shadow: inset 0 0 0 3px var(--rust); } .power[data-state=bad] .cap { color: var(--rust); }
+.power.low .tile { color: #857663; } .power.low .flat { display: block; }
+@keyframes armed { from { filter: brightness(.86); } to { filter: brightness(1.14) drop-shadow(0 0 9px #ffd894); } }
+.core { left: 0; top: 0; width: 0; height: 0; color: var(--amber); }
+.core .i { position: absolute; left: -15px; top: -50px; width: 20px; height: 20px; padding: 5px; background: #17110bd9; box-shadow: inset 0 0 0 2px var(--amber); }
+.core.mid { opacity: .5; }
+.core b { position: absolute; top: -18px; left: -30px; width: 60px; text-align: center; font-size: 13px; }
+.job { left: 50%; bottom: 96px; width: 540px; margin-left: -270px; box-sizing: border-box; padding: 9px 12px 12px; display: grid; gap: 7px; background: #17110bee; box-shadow: inset 0 0 0 1px var(--seam); text-shadow: none; }
+.job[hidden] { display: none; }
+.jobhead { display: flex; align-items: center; gap: 12px; font-size: 22px; color: var(--amber); }
+.jobbar { flex: 1; height: 11px; background: var(--seam); } .jobbar div, .jobtime div { height: 100%; transform-origin: left; background: var(--amber); }
+.jobhead .streak { display: flex; align-items: center; gap: 3px; color: var(--rust); } .jobhead .streak:empty { display: none; }
+.jobhead .quit { display: flex; align-items: center; gap: 4px; font-size: 13px; color: var(--dust); }
+.jobtime { height: 4px; background: var(--seam); } .jobtime div { background: var(--cream); } .jobtime.late { background: #6d5a40; }
+.jobq { min-height: 56px; display: grid; place-items: center; text-align: center; font-size: 23px; line-height: 1.22; font-weight: 700; color: #fff; text-wrap: balance; }
+.jobans { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+.jobans span { display: flex; align-items: center; gap: 11px; min-height: 46px; box-sizing: border-box; padding: 6px 10px; background: var(--hide); box-shadow: inset 0 0 0 2px var(--seam); }
+.jobans kbd { font-size: 20px; padding: 1px 8px; }
+.jobans b { font-size: 22px; line-height: 1.15; color: #fff; font-weight: 700; }
+.jobans span.right { background: #2f6b34; box-shadow: inset 0 0 0 3px #a6d47c; } .jobans span.wrong { background: #7a2410; box-shadow: inset 0 0 0 3px var(--rust); }
+.job .wire { width: 260px; height: 40px; display: block; } .job .plug { width: 82px; height: 38px; display: block; } .job .gauge8 { display: block; width: 58px; height: 52px; }
+.job .jobq .gauge8 { width: 78px; height: 78px; }
+.job.hands .jobans { grid-template-columns: repeat(4, 1fr); } .job.hands .jobans span { flex-direction: column; gap: 6px; padding: 8px 4px; }
+.job.locked { box-shadow: inset 0 0 0 3px var(--rust); animation: spark .45s linear; } .job.locked .jobans { opacity: .35; }
+@keyframes spark { 0% { translate: 0; filter: brightness(2.4) drop-shadow(0 0 16px #ffd894); } 15% { translate: -11px 2px; } 32% { translate: 10px -2px; } 50% { translate: -7px; filter: brightness(1.3); } 70% { translate: 5px; } 100% { translate: 0; } }
+.drive .shift { display: flex; align-items: center; gap: 5px; align-self: center; font-size: 24px; color: var(--amber); } .drive .shift kbd { font-size: 17px; }
+.drive .gear.due { color: var(--amber); }
+.drive .auto { font-size: 15px; color: var(--amber); } .drive .auto[hidden] { display: none; }

@@ -40,8 +40,28 @@ export const ICONS = {
   oil: 'M5 6h7v2H9.5v2H14l7-4 1.5 2-6 5.5V19H3V10h4.5V8H5zM21.5 13c1 2 1.5 3 1.5 4a1.5 1.5 0 0 1-3 0c0-1 .5-2 1.5-4z',
   tyre: `${DOT(12, 12, 10)}${DOT(12, 12, 4.5)}`,
   brake: `${DOT(12, 12, 7.5)}${DOT(12, 12, 5)}M10.8 8h2.4v5h-2.4zM10.8 14h2.4v2h-2.4zM3.5 5a11 11 0 0 0 0 14l2-1.5a8.5 8.5 0 0 1 0-11zM20.5 5l-2 1.5a8.5 8.5 0 0 1 0 11l2 1.5a11 11 0 0 0 0-14z`,
+  // The twelve ultimates, a flat battery, and the truck's other parts
+  orbital: 'M9 0h6v11h4l-7 8-7-8h4zM1 20h6v3H1zM9 20.500h6v3H9zM17 20h6v3h-6z',
+  arc: `${DOT(5, 12, 4.500)}M10.500 9L23 3v18l-12.500-6zM12 12l6-4-1 3 5-.5-7 5.500 1-3.500z`,
+  storm: 'M3 2h6v10a3 3 0 0 0 6 0V2h6v10a9 9 0 0 1-18 0zM3 5.500h6V7H3zM15 5.500h6V7h-6z',
+  titan: 'M9 1h6v5H9zM1 7h22v5H1zM6 13h12v4H6zM1 13h4v7H1zM19 13h4v7h-4zM6 18h5v6H6zM13 18h5v6h-5z',
+  hole: `${DOT(12, 12, 4.5)}M12 1a11 11 0 0 1 11 11l-3 3a8 8 0 0 0-8-11.500zM12 23A11 11 0 0 1 1 12l3-3a8 8 0 0 0 8 11.500z`,
+  cryo: 'M10.9 8.6L10.9 0.4L13.1 0.4L13.1 8.6zM10.9 5.0L8.4 2.8L8.4 1.2L10.9 3.2zM13.1 5.0L15.6 2.8L15.6 1.2L13.1 3.2zM14.4 9.3L21.5 5.2L22.6 7.2L15.5 11.3zM17.5 7.5L18.2 4.3L19.6 3.5L19.1 6.6zM18.6 9.5L21.8 10.5L23.2 9.7L20.2 8.6zM15.5 12.7L22.6 16.8L21.5 18.8L14.4 14.7zM18.6 14.5L21.8 13.5L23.2 14.3L20.2 15.4zM17.5 16.5L18.2 19.7L19.6 20.5L19.1 17.4zM13.1 15.4L13.1 23.6L10.9 23.6L10.9 15.4zM13.1 19.0L15.6 21.2L15.6 22.8L13.1 20.8zM10.9 19.0L8.4 21.2L8.4 22.8L10.9 20.8zM9.6 14.7L2.5 18.8L1.4 16.8L8.5 12.7zM6.5 16.5L5.8 19.7L4.4 20.5L4.9 17.4zM5.4 14.5L2.2 13.5L0.8 14.3L3.8 15.4zM8.5 11.3L1.4 7.2L2.5 5.2L9.6 9.3zM5.4 9.5L2.2 10.5L0.8 9.7L3.8 8.6zM6.5 7.5L5.8 4.3L4.4 3.5L4.9 6.6z' + DOT(12, 12, 2.4),
+  chain: `${DOT(4, 5, 3.2)}${DOT(20, 7, 3.2)}${DOT(10, 20, 3.2)}M7.500 4l5 2 .5-2 4 2.500-.5 2-4-1.500-.5 2-5-2.500zM18.500 10.500l-2 4.500 2 .5-5 5-1-1.500 2.500-3-2-.5 3.500-6z`,
+  rail: 'M0 10.500h3v3H0zM4 7h3v10H4zM8.500 7h3v10h-3zM13 10.500h3V6l8 6-8 6v-4.500h-3z',
+  fault: 'M1 10h9l-2.500 4 4 3-3 7H1zM14 10h9v14H11.500l3-7-4-3.500zM8 2h4v4H8zM14.500 4h3v3h-3zM4 5h2v2H4z',
+  swarm: 'M2 2h7v5H2zM14 1l7 3.500-2.500 4.500-7-3.500zM9 10h6v6H9zM18 12h5v7h-5zM2 12l5 2-2.500 7-4-1.500zM10 18h6v5h-6z',
+  rebirth: 'M10.500 0l7 5.500-7 5.500V7.500a6 6 0 1 0 7.500 5h3.500a9.500 9.500 0 1 1-11-9zM10.500 11h3v2.500H16v3h-2.500V19h-3v-2.500H8v-3h2.500z',
+  stasis: 'M1 20a11 11 0 0 1 22 0h-3a8 8 0 0 0-16 0zM0 21.500h24V24H0zM6 14h5v2.500H6zM12.500 13l4 2.200-4 2.300zM10 18h4v2.500h-4z',
+  battery: 'M1 6h19v4h3v4h-3v4H1zM3.500 8.500v7h14v-7zM5 10h3v4H5z',
+  engine: 'M7 3h8v2.500h-2.500V7H17l2 3h2V8h2v10h-2v-2h-2v4H8l-3-3H3v2H1v-9h2v3h2V7h4.500V5.500H7z',
+  radiator: 'M2 4h20v16H2zM5 7v10h2V7zM9 7v10h2V7zM13 7v10h2V7zM17 7v10h2V7zM4 1h5v2H4zM15 21h5v2h-5z',
+  clutch: `${DOT(12, 12, 11)}${DOT(12, 12, 7)}${DOT(12, 12, 3)}M11 5.500h2v3h-2zM11 15.500h2v3h-2zM5.500 11h3v2h-3zM15.500 11h3v2h-3z`,
+  shiftUp: 'M12 3l11 12h-6.500v6h-9v-6H1z', shiftDown: 'M12 21L1 9h6.500V3h9v6H23z',
 } as const;
 export type Icon = keyof typeof ICONS;
+/** By ultimate id (`Ult`), from 1. */
+export const ULT_ICONS: readonly Icon[] = ['cell', 'orbital', 'arc', 'storm', 'titan', 'hole', 'cryo', 'chain', 'rail', 'fault', 'swarm', 'rebirth', 'stasis'];
 export const icon = (name: Icon, cls = ''): string => `<svg class="i ${cls}" viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" fill-rule="evenodd" d="${ICONS[name]}"/></svg>`;
 export const safe = (s: string): string => s.replace(/[&<>"]/g, (c) => `&#${c.charCodeAt(0)};`);
 

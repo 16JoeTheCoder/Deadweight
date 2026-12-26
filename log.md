@@ -333,3 +333,34 @@ Resume from the first item not listed here. Branch `slice-8`, cut from `slice-7`
 - Slices 8 to 10 merged into `main` from branch `slice-7` (pull requests 11 to 13 had been merged into the stacked branches). Only `log.md` clashed; both halves kept.
 - Checked after the merge: typecheck clean; 223 Node tests, 221 pass in one parallel run and the 2 timing tests (nav build time, tick p99) pass when their files run alone; 8 of 8 server tests pass. The game was not run.
 - Added `QUALITY-PASS-A.md` (fix Slices 8 to 10 before Slice 11, ultimates two at a time) and `QUALITY-PASSES.md` (one pass after each slice).
+
+## Quality pass A progress
+Resume from the first item not listed here. Branch `quality-a`, cut from `main`.
+
+### Defects, worst first
+Found by reading the code against what a player can see, by drives in all three modes and by a two-window playtest at 100 ms and 5% loss. How to see each is in brackets. "Fixed" means fixed on this branch.
+
+Breaks the game:
+- B1 fixed. In an online open-road room the first person got a crew machine whose own mind kept running, so machine and person fought over every key: firing, braking and steering did nothing [create a room, Open 30m]. Later people got a new body on foot behind the truck, and a leaver's body stood still. Now `Open.take/give`: joining takes a place in the crew, leaving gives it back.
+- B2 fixed. The machine at the wheel drove off while a person was still on foot [same room, second window].
+- B3 fixed. In Dead Road nobody took an empty wheel while people rode [Dead 30m room, stay at the gun].
+- B4 fixed. No ultimate was ever drawn: a second `case Ev.NOTE` could not be reached [any mode, key 4].
+- B5 fixed. Cores, feeding, repair answers and overclock could not be reached with any key; the question pack was never loaded in play.
+- B6 open. Long Haul: encounters, regions, places and the Giant are numbers only, nothing is drawn; bullets cannot hurt the Giant; its place is in the wrong coordinates after 1 km.
+- B7 fixed. Long Haul had no crew, and losing the truck did not end the run.
+- B8 fixed on the server, drawing under way. Shots at the dead gave no sign of a hit or a kill.
+- B9 fixed. A core was lost with the torso and wiped when put back on one's feet.
+- B10 open. The dead walk through walls; Dead Road's garage upgrades and tanker cannot be reached; nests burn by driving past.
+
+Looks bad:
+- L1 under way. The dead are boxes, and dead on hills are drawn at the player's height.
+- L2 open. Side mirrors are blank; the rear mirror shows mostly the crew.
+- L3 open. A cracked windscreen is a flat white sheet over half the view [Long Haul, hit something at speed].
+
+Feels bad:
+- F1 hint added. With gears by hand, holding W stays in first or second at 40 km/h until the engine boils.
+- F2 open. Few of the dead come near a moving truck.
+- F3 open. A runner within about 4 m of the truck's middle dies, even beside or behind it.
+
+Reported and not so: brakes and handbrake that do nothing, and a Dead Road truck that never starts, were B1 and B3. By key: foot brake 41 to 6.5 km/h in 1.2 s; Dead Road alone starts and drives. The jump of z near 940 m is the origin moving (`shared/frame.ts`), not the picture.
+Not yet explained: one Long Haul run where the player on foot lost every limb within 10 s with nobody in view; one truck stuck at 0 km/h near z 329.

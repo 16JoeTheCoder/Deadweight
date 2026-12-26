@@ -312,7 +312,7 @@ export class Fleet implements TruckEnv {
   }
   /** How broken a part is, 0 to 1. Tyres from 5 on. */
   state(v: Vehicle, part: number): number { return v.s[slotOf(part)]; }
-  private setPart(v: Vehicle, part: number, to: number): void { v.s[slotOf(part)] = to; v.changed = v.touched = v.moved = this.w.tick; }
+  setPart(v: Vehicle, part: number, to: number): void { v.s[slotOf(part)] = to; v.changed = v.touched = v.moved = this.w.tick; }
   private breakPane(v: Vehicle, i: number, to: number): void {
     if (v.glass[i] >= to) return;
     v.glass[i] = to; v.changed = this.w.tick;

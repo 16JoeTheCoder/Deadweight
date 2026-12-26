@@ -1,0 +1,115 @@
+// The rest of the crew on roads full of the dead: they fill the seats, get rescues done first, and step aside for people.
+import { isHead } from './arsenal.ts';
+import { Btn, placeOf, truckOf } from './contracts.ts';
+import { Pilot, boardTruck } from './driver.ts';
+import type { Vehicle } from './fleet.ts';
+import type { Highway } from './gen/highway.ts';
+import { ZKind, ZState, type Horde } from './horde.ts';
+import type { Land } from './land.ts';
+import { clamp, wrapAngle } from './math.ts';
+import { Seat, T } from './truck.ts';
+import type { Player, World } from './world.ts';
+
+/** How near somebody on foot must be for a machine at the wheel to wait for them, metres. */
+const WAIT = 45;
+/** People of ours. */
+export const person = (p: Player): boolean => p.team === 0 && !p.brain && !p.dummy;
+
+/** Should a machine driving `v` hold still: a person is on foot beside it. */
+export function awaits(w: World, v: Vehicle): boolean {
+  for (const p of w.players) if (person(p) && p.s.alive && !p.s.seat && Math.hypot(p.s.x - v.s[T.X], p.s.z - v.s[T.Z]) < WAIT) return true;
+  return false;
+}
+/** Nobody at the wheel while a person rides: somebody climbs over, unless the person on foot may want it. */
+export function takeWheel(w: World, v: Vehicle | null, bots: readonly { p: Player }[]): void {
+  if (!v || v.seats[Seat.DRIVER] >= 0 || w.tick % 30 || awaits(w, v)) return;
+  if (!w.players.some((p) => person(p) && p.s.alive && p.s.seat && truckOf(p.s.seat) === v.id)) return;
+  const b = bots.find((q) => q.p.s.alive && q.p.s.seat && truckOf(q.p.s.seat) === v.id);
+  if (b) w.fleet.enter(b.p, v, Seat.DRIVER);
+}
+/** The machine a newcomer becomes: riding rather than walking, and not the one at the wheel. It stops thinking for itself. */
+export function handOver<B extends { p: Player }>(bots: B[], own: Player | null = null): Player | undefined {
+  let best = own ? bots.findIndex((b) => b.p === own) : -1, top = -1;
+  if (best < 0) bots.forEach(({ p }, i) => { const s = p.s.alive ? 1 + (p.s.seat ? 2 : 0) + (p.s.seat && placeOf(p.s.seat) !== Seat.DRIVER ? 1 : 0) + (placeOf(p.s.seat) === Seat.GUNNER ? 1 : 0) : 0; if (s > top && s) { top = s; best = i; } });
+  if (best < 0) return undefined;
+  const [b] = bots.splice(best, 1);
+  b.p.brain = null;
+  return b.p;
+}
+
+interface Mate { p: Player; pilot: Pilot; truck: number; yaw: number; pitch: number }
+
+export class Crew {
+  readonly bots: Mate[] = [];
+  /** Set to stop where they are (a gate to hold). */
+  hold = false;
+  private readonly w: World; private readonly land: Land; private readonly road: Highway; private readonly horde: Horde; private readonly ids: number[];
+  constructor(w: World, land: Land, road: Highway, horde: Horde, ids: number[]) { this.w = w; this.land = land; this.road = road; this.horde = horde; this.ids = ids; }
+
+  /** Make the crew up to five for one truck, six for two. */
+  fill(): void {
+    const two = this.ids.length >= 2, n = (two ? 6 : 5) - this.w.players.filter((p) => p.team === 0).length;
+    for (let i = 0; i < n; i++) {
+      const truck = two && i >= 2 ? this.ids[1] : this.ids[0], v = this.w.fleet.list[truck];
+      const x = v ? v.s[T.X] + (i & 1 ? 2.4 : -2.4) : -2.6, z = v ? v.s[T.Z] - 2 - i * 1.2 : 36;
+      const p = this.w.add(0, { x, y: this.land.height(x, z), z, yaw: 0 });
+      this.give(p, truck);
+      if (v && v.live && !v.s[T.DEAD]) for (const seat of truck === this.ids[0] ? [Seat.GUNNER, Seat.PASSENGER, Seat.LEFT, Seat.RIGHT, Seat.REAR] : [Seat.DRIVER, Seat.GUNNER, Seat.PASSENGER, Seat.LEFT, Seat.RIGHT, Seat.REAR]) if (v.seats[seat] < 0 && this.w.fleet.enter(p, v, seat)) break;
+    }
+  }
+  /** Somebody left: their machine goes on by itself. */
+  give(p: Player, truck = this.ids[0]): void {
+    const pilot = new Pilot(); pilot.road = this.road; pilot.speed = 24;
+    const b: Mate = { p, pilot, truck, yaw: p.s.yaw, pitch: 0 };
+    p.brain = () => this.think(b);
+    this.bots.push(b);
+  }
+  take(own: Player | null = null): Player | undefined { return handOver(this.bots, own); }
+
+  /** The furthest truck of ours still running. */
+  lead(): Vehicle | null {
+    let best: Vehicle | null = null;
+    for (const id of this.ids) { const v = this.w.fleet.list[id]; if (v && v.live && !v.s[T.DEAD] && (!best || v.s[T.Z] > best.s[T.Z])) best = v; }
+    return best;
+  }
+  tick(): void {
+    const { w } = this;
+    takeWheel(w, this.lead(), this.bots);
+    // Down to a head: a person on foot nearby picks them up.
+    const by = w.players.find((p) => person(p) && p.s.alive && !p.s.seat);
+    if (by) for (const { p } of this.bots) if (p.s.alive && isHead(p) && Math.hypot(p.s.x - by.s.x, p.s.z - by.s.z) < 6) w.arsenal.lift(by, p);
+  }
+
+  private think(b: Mate): void {
+    const { p } = b, { w } = this, cmd = p.cmd;
+    cmd.mx = cmd.mz = cmd.buttons = cmd.drive = 0;
+    if (!p.s.alive) return;
+    if (p.s.pinned > 0) { if (w.tick % 10 === 0) cmd.buttons |= Btn.JUMP; return; }
+    const v = p.s.seat ? w.fleet.of(p) : null;
+    if (v && placeOf(p.s.seat) === Seat.DRIVER) {
+      const lead = this.lead(), behind = lead && lead.id !== v.id;
+      b.pilot.role = behind ? 'convoy' : this.hold || awaits(w, v) ? 'stop' : 'road';
+      if (behind) b.pilot.target = lead.id;
+      b.pilot.speed = behind ? 27 : 24;
+      b.pilot.step(p, v, w, cmd);
+      return;
+    }
+    if (!v) { const t = this.lead(); if (t && t.seats.some((s) => s < 0) && boardTruck(p, t, w, cmd)) return; }
+    const z = this.target(p.s.x, p.s.z, v ? 95 : 75);
+    if (!z) return;
+    const dx = z.x - p.s.x, dy = z.y - p.s.y - 0.2, dz = z.z - p.s.z, d = Math.hypot(dx, dz) || 1;
+    cmd.yaw = b.yaw = wrapAngle(Math.atan2(dx, dz)); cmd.pitch = b.pitch = clamp(-Math.atan2(dy, d), -0.9, 0.8);
+    if (v && d < 2.8 && z.state === ZState.CLING && w.tick % 18 === 0) cmd.buttons |= Btn.KICK;
+    else if (w.tick % 8 < 5) cmd.buttons |= Btn.FIRE;
+  }
+  /** Those holding a friend down first, then those on the truck, then the big ones, then the nearest. */
+  private target(x: number, z: number, range: number): Horde['list'][number] | null {
+    let best: Horde['list'][number] | null = null, top = -1e9;
+    for (const q of this.horde.list) {
+      if (!q.live) continue;
+      const d = Math.hypot(q.x - x, q.z - z), score = (q.state === ZState.PIN ? 500 : q.state === ZState.CLING ? 220 : q.kind >= ZKind.YOKE ? 120 : 0) - d;
+      if (d <= range && score > top) { top = score; best = q; }
+    }
+    return best;
+  }
+}

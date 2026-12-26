@@ -1,6 +1,7 @@
 // Test hooks: window.__DW__ for scripts, F-keys for people, and a slider panel (`) in development.
 import { FULL_BODY_MASK, LIMB_NAMES, LimbBit, MOVE_NAMES, isPlate, type Cmd, type LimbName } from '@shared/contracts';
 import { TUNING } from '@shared/tuning';
+import type { Control } from '@shared/match';
 import type { Game } from './game';
 
 export function installDebug(game: Game): void {
@@ -37,6 +38,8 @@ export function installDebug(game: Game): void {
     sever, reset, op: (op: number, arg = 0) => input.op(op, arg),
     hurt: (name: LimbName, amount: number) => link.control({ k: 'hurt', bit: LimbBit[name], amount }),
     shoot: (on: boolean) => link.control({ k: 'rules', rules: { shoot: on } }),
+    /** An ultimate, a core, a broken truck part, some of the dead: see `Control` in match.ts. */
+    give: (what: Omit<Extract<Control, { k: 'give' }>, 'k'>) => link.control({ k: 'give', ...what }),
     net: (rttMs: number, lossPct = 0) => { link.control({ k: 'net', rttMs, lossPct }); },
     /** Our own predicted state, and the worker's truth about everyone else. */
     state: async () => {

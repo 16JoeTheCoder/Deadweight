@@ -326,9 +326,9 @@ export class Ultimates {
     for (const z of h.list) {
       if (!z.live || z === hitZ || jumps >= 6) continue;
       if (Math.hypot(z.x - hitZ.x, z.z - hitZ.z) <= jumpRange) {
-        const wasAlive = z.live;
+        this.w.event(Ev.ZHIT, owner.id, z.id - 64, 1, 1, z.x, z.y + 1.1, z.z, 0, 0);
         h.hurtZombie(z, baseDamage * 0.85, LimbBit.TORSO, owner.id, false);
-        if (wasAlive && !z.live) this.killsByUlt[Ult.CHAIN_LIGHTNING]++;
+        if (!z.live) this.killsByUlt[Ult.CHAIN_LIGHTNING]++;
         jumps++;
       }
     }
@@ -361,6 +361,13 @@ export class Ultimates {
           break;
         }
       }
+    }
+
+    // Each footfall of a Titan crushes what is under it.
+    if (h && w.tick % 24 === 0) for (const p of w.players) {
+      if (p.s.titanT <= 0 || !p.s.alive || p.s.seat || Math.hypot(p.s.vx, p.s.vz) < 1) continue;
+      for (const z of h.list) if (z.live && Math.hypot(z.x - p.s.x, z.z - p.s.z) < 2.6 && Math.abs(z.y - p.s.y) < 2.5) { h.blow(Math.atan2(z.x - p.s.x, z.z - p.s.z), 6); h.hurtZombie(z, 140, LimbBit.TORSO, p.id, false); if (!z.live) this.killsByUlt[Ult.TITAN_FRAME]++; }
+      w.event(Ev.LAND, p.id, 0, 0, 14, p.s.x, p.s.y, p.s.z, 0, 0);
     }
 
     // 2. Step all active ultimates & damage/nav volumes.
@@ -505,6 +512,10 @@ export class Ultimates {
       // The pillar burns for a second, then the crater goes on hurting whatever crosses it: a volume, never a collider.
       const burning = u.elapsed < u.windup + BURN;
       if (this.w.tick % (burning ? 6 : 10) === 0) this.killInRadius(u, u.x, u.z, ULT_DEFS[Ult.ORBITAL_STRIKE].radius * u.scale, burning ? 600 : 38, burning, burning ? 9 : 2);
+    } else if (u.ultId === Ult.CRYO_WAVE) {
+      // The ice stays: whatever steps on it is held until it melts.
+      const r = ULT_DEFS[Ult.CRYO_WAVE].radius * u.scale, left = u.windup + u.duration - u.elapsed;
+      if (left > 0 && this.w.tick % 6 === 0) for (let i = 0; i < h.list.length; i++) { const z = h.list[i]; if (z.live && this.frozen[i] <= 0 && Math.hypot(z.x - u.x, z.z - u.z) <= r) this.frozen[i] = left; }
     } else if (u.ultId === Ult.MAGNET_STORM && this.w.tick % 15 === 0) {
       this.killInRadius(u, u.x, u.z, ULT_DEFS[Ult.MAGNET_STORM].radius * u.scale, 45, false);
     } else if (u.ultId === Ult.BLACK_HOLE) {
@@ -513,7 +524,8 @@ export class Ultimates {
       for (const z of h.list) {
         if (!z.live) continue;
         const dx = u.x - z.x, dz = u.z - z.z, d = Math.hypot(dx, dz);
-        if (d > 0.4 && d <= r) { z.x += (dx / d) * 9.5 * DT; z.z += (dz / d) * 9.5 * DT; }
+        // Nothing runs once it has them: feet slide, slowly at the rim and fast near the middle.
+        if (d <= r) { z.vx = z.vz = 0; z.state = ZState.STAGGER; z.staggerT = Math.max(z.staggerT, 0.2); if (d > 0.6) { const v = Math.min(d, (6 + 16 * (1 - d / r)) * DT); z.x += (dx / d) * v; z.z += (dz / d) * v; } }
       }
     } else if (u.ultId === Ult.RAIL_LANCE || u.ultId === Ult.FAULT_LINE) {
       // Burning trench / Fault Line: 10-20 s damage & navigation volume!

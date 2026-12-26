@@ -98,6 +98,8 @@ export class Effects {
   private readonly stage: Stage;
   /** A fire or a lamp that stays: it borrows the light of the muzzle flash. */
   hearth: { x: number; y: number; z: number; power: number } | null = null;
+  /** A light bigger than any lamp, for as long as it is set: it borrows the same one. */
+  glare: { x: number; y: number; z: number; c: readonly [number, number, number]; power: number } | null = null;
   private flashT = 0;
   /** Low graphics: fewer particles. */
   low = false;
@@ -297,6 +299,9 @@ export class Effects {
     this.flashT -= dt;
     const { flash } = this.stage, h = this.hearth;
     flash.intensity = Math.max(0, this.flashT) * 11; flash.range = 6;
+    const g = this.glare;
+    if (g) { flash.position.set(g.x, g.y, g.z); flash.intensity = Math.min(1.4, g.power * 0.5); flash.range = 14 + g.power * 6; flash.diffuse.set(g.c[0], g.c[1], g.c[2]); return; }
+    flash.diffuse.set(1, 0.75, 0.4);
     if (h && this.flashT <= 0) { flash.position.set(h.x, h.y, h.z); flash.intensity = h.power * 1.1; flash.range = 8; }
   }
   private kill(i: number): void {

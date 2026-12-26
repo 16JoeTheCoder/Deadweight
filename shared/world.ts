@@ -519,6 +519,7 @@ export class World implements PlayerEnv {
   damage(p: Player, by: number, bit: number, amount: number, x: number, y: number, z: number, dx: number, dy: number, dz: number, push: number): void {
     const s = p.s, human = !machine(p.team);
     if (!s.alive || (!this.rules.hurt && !p.brain && by !== p.id)) return;
+    if (s.titanT > 0) { amount *= 0.15; push = 0; }
     // A vest without plates in it stops nothing.
     if (human && p.armour === 1 && isPlate(bit)) bit = PARENT_LIMB[bit] ?? LimbBit.TORSO;
     // A ruined arm or leg that still hangs on a person stops nothing either.

@@ -68,7 +68,7 @@ export class Open {
     }
     if (spec.haul) {
       this.trip = null; this.dead = null;
-      this.haul = new LongHaul(w, land, this.stream.road, friendlyIds, spec.checkpoint);
+      this.haul = new LongHaul(w, land, this.stream.road, friendlyIds, spec.checkpoint, spec.trip !== false);
     } else if (spec.dead) {
       this.trip = null; this.haul = null;
       this.dead = new DeadRoad(w, land, this.stream.road, length, friendlyIds, { bots: spec.trip !== false, checkpoint: spec.checkpoint });
@@ -95,6 +95,9 @@ export class Open {
     this.dead?.tick();
     this.haul?.tick();
   }
+  /** Somebody joining becomes one of the crew (their own machine again if it is still about); whoever leaves is carried on by a machine. */
+  take(own: Player | null = null): Player | undefined { return this.trip ? this.trip.take(own) : (this.dead ?? this.haul)?.crew.take(own); }
+  give(p: Player): void { if (this.trip) this.trip.give(p); else (this.dead ?? this.haul)?.crew.give(p); }
   /** Trucks left far behind are not waited for. */
   private near(v: Vehicle): boolean { return this.w.players.some((p: Player) => p.s.alive === 1 && Math.abs(p.s.z - v.s[T.Z]) < CHUNK * 2); }
 }

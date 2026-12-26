@@ -7,7 +7,7 @@ import { RoadHud } from './roadview';
 import { RoadMap } from './roadmap';
 import { Lineup } from './lineup';
 import type { Online } from './online';
-import { icon, safe, type Icon } from './icons';
+import { icon, safe, ULT_ICONS, type Icon } from './icons';
 import type { LegResult, RoadSetup } from '@shared/road-types';
 import { newRun } from '@shared/run';
 import { Marks } from './marks';
@@ -18,9 +18,11 @@ import { Land } from '@shared/land';
 import { START, type OpenSpec } from '@shared/open';
 import { Stream } from '@shared/stream';
 import { Broke, placeOf, armed as onDuty } from '@shared/contracts';
-import { PLACES, Seat, TRUCK, gearName } from '@shared/truck';
+import { Gear, PLACES, Seat, TRUCK, gearName } from '@shared/truck';
+import { OVERCLOCK } from '@shared/fleet';
 import { Ground } from './ground';
 import { Crowd } from './crowd';
+import { AIMED, ULT_DEFS } from '@shared/ultimates';
 import { UltFx } from './ult-fx';
 import { Trucks, type Riding } from './trucks';
 import { Color3 } from '@babylonjs/core/Maths/math.color';
@@ -31,7 +33,7 @@ import { handOf, lineOfFire, newAim, shoulder, solveAim } from '@shared/aim';
 import { Bullets } from '@shared/bullets';
 import { Collider, newTrace, type Level, type Mat } from '@shared/collide';
 import { legOf, levelOf, type LegSpec, tune, type DummyKind, type Mode } from '@shared/match';
-import { Act, Btn, DARK, Ev, Kit, Note, Upgrade, FULL_BODY_MASK, LimbBit, MOVE_NAMES, Move, Op, PartMode, Rope, Use, isPlate, type GameEvent, machine, allied } from '@shared/contracts';
+import { Act, Btn, DARK, Ev, Kit, Upgrade, FULL_BODY_MASK, LOW_POWER, LimbBit, MOVE_NAMES, Move, Op, PartMode, Rope, Use, isPlate, type GameEvent, machine, allied } from '@shared/contracts';
 import { clamp, lerp, smooth, wrapAngle } from '@shared/math';
 import { ClientSession, TRUCK_POSE, newView, type View } from '@shared/net';
 import { aimPitch, aimYaw, ammoOf, faint, findCover, findHook, isDown, newHook, newSpot, partState, wallSide } from '@shared/player';
@@ -46,7 +48,7 @@ import type { Assets } from './assets';
 import { Sound, surfaceSound } from './audio';
 import { Cell, Effects } from './fx';
 import { Gore } from './gore';
-import type { Hud } from './hud';
+import { CORE_PINS, type Hud } from './hud';
 import { cues } from './takes';
 import type { Input } from './input';
 import { keyName, ropeFor, settings } from './settings';
@@ -165,8 +167,10 @@ export class Game {
     this.gore = new Gore(stage, this.fx);
     this.rockets = new RocketsView(this.fx, this.sound);
     this.trucks = new Trucks(stage, this.fx, this.sound);
-    this.crowd = new Crowd(stage, this.fx);
+    this.crowd = new Crowd(stage, this.fx, this.gore, this.sound);
     this.ultFx = new UltFx(stage, this.fx, this.sound);
+    this.ultFx.floor = (x, y, z) => (this.land ? this.land.height(x, z) : this.floorAt(x, y, z)); this.ultFx.body = (id) => this.viewOf(id) ?? null;
+    void this.ultFx.warm();
     this.road = new RoadHud(document.querySelector('#hud')!, this.models, this.fx);
     this.roadmap = new RoadMap(document.querySelector('#hud')!);
     this.link.onResult = (q) => { const { gen } = this; setTimeout(() => { if (gen === this.gen) this.onLeg(q); }, 2600); };
@@ -183,7 +187,7 @@ export class Game {
       else if (a === 'command' && this.squad.on && this.bare) input.op(Op.TAKE_OVER);
       else if (a === 'command') { if (this.squad.on && this.session.self.alive) { this.closeWheels(); this.squad.show(this.now); ring(this.squad.wheel); } }
       else if (a === 'map') { if (this.mode === 'open') this.roadmap.toggle(this.stream?.road ?? null, this.stream?.road.length ?? 'short'); else this.road.showMap(); }
-      else if (a === 'power') { if (this.session.self.alive) input.op(Op.POWER_FIRE); }
+      else if (a === 'power') this.power();
       else if (a === 'interact') { if (this.squad.on && !this.session.self.alive) input.op(Op.TAKE_OVER); }
       else if (a === 'ping' && this.session.self.alive && !this.squad.open) this.askAt = performance.now();
     };
@@ -333,11 +337,30 @@ export class Game {
     this.stream?.step(this.session.s.z, this.session.s.z);
     // Behind cover one always looks over the shoulder.
     if (this.third || this.session.s.cover || this.session.s.cgt > 0) this.cmd.buttons |= Btn.THIRD;
+    this.paint();
     this.session.tick(this.now, this.cmd);
     this.now += DT;
     this.simMs = lerp(this.simMs, performance.now() - t0, 0.05);
     this.flyShots();
     this.followWall();
+  }
+
+  /** The power key: paint a spot first if it needs one, and again to fire. */
+  private power(): void {
+    const s = this.session.s, f = this.ultFx;
+    if (!s.alive || !s.powerId) return;
+    if (s.powerCd > 0 || s.power - ULT_DEFS[s.powerId].cost < LOW_POWER) { this.sound.play('dry_fire', 0.4, 0.7); return; }
+    if (!AIMED.has(s.powerId)) this.input.op(Op.POWER_FIRE);
+    else if (!f.aiming) { f.aiming = true; this.sound.play('switch', 0.5, 1.5); }
+    else if (f.good) { f.aiming = false; this.input.op(Op.POWER_FIRE); } else this.sound.play('dry_fire', 0.4, 0.7);
+  }
+  /** While a spot is being painted the trigger fires the ultimate and the sights call it off; neither reaches the gun until let go. */
+  private swallow = 0;
+  private readonly lastHit = { x: 0, y: 0, z: 0 };
+  private paint(): void {
+    const c = this.cmd, f = this.ultFx, press = c.buttons & (Btn.FIRE | Btn.ADS);
+    if (f.aiming && press && !this.swallow) { this.swallow = press; if (press & Btn.FIRE) this.power(); else f.aiming = false; }
+    if (this.swallow) { if (press) c.buttons &= ~(Btn.FIRE | Btn.ADS); else this.swallow = 0; } else if (f.aiming) c.buttons &= ~(Btn.FIRE | Btn.ADS);
   }
 
   frame(dt: number): void {
@@ -381,7 +404,10 @@ export class Game {
 
   // ---------------------------------------------------------------- drawing
 
-  private draw(dt: number, alpha: number): void {
+  private draw(real: number, alpha: number): void {
+    // The blow of one's own ultimate: the picture holds its breath, the view does not.
+    const { ultFx } = this, dt = ultFx.hold > 0 ? real * 0.04 : real;
+    ultFx.hold = Math.max(0, ultFx.hold - real);
     const s = this.session, v = s.self;
     if (!s.ready) return;
     s.interpolate(alpha);
@@ -389,16 +415,16 @@ export class Game {
     const away = v.alive === 1 && machine(s.team) && !(v.mask & LimbBit.HEAD);
     v.yaw = away ? s.s.faceYaw : this.input.yaw;
     v.pitch = away ? 0 : this.input.pitch;
-    this.trucks.floorAt = this.crowd.floorAt = (x, z) => (this.land ? this.land.height(x, z) : 0);
+    this.trucks.floorAt = (x, z) => (this.land ? this.land.height(x, z) : 0);
+    this.crowd.col = this.col;
     this.trucks.update(s, this.cam, v, (this.cmd.drive & 8) !== 0, dt, this.held && !this.online, settings.graphics === 'high' && !this.third && !this.orbit && !this.fly, settings.graphics === 'low');
-    this.crowd.update(s, dt);
-    this.ultFx.reduceFlashes = settings.reduceFlashes;
-    this.ultFx.update(dt, s.id, s.driving);
+    this.crowd.update(s, dt, settings.graphics === 'low');
     const ride = this.trucks.riding(v);
     this.turnWith(v, ride);
-    this.moveCamera(v, alpha, dt, ride);
+    this.moveCamera(v, alpha, real, ride);
     if (this.fly) { const c = this.cam, { camera } = this.stage; Object.assign(c, this.fly); c.roll = 0; camera.position.set(c.x, c.y, c.z); camera.rotation.set(c.pitch, c.yaw, 0); camera.computeWorldMatrix(); }
     else if (!this.orbit) this.elsewhere(away);
+    ultFx.dim = settings.reduceFlashes; ultFx.update(dt, real, s, this.cam); this.shake += ultFx.kick * (s.driving ? 0 : 1); ultFx.kick = 0;
 
     const first = this.boom < 0.35 && v.alive === 1 && !this.orbit && !this.fly && !away && s.s.on < 256;
     if (s.id !== this.bodyId) {
@@ -413,6 +439,7 @@ export class Game {
     const place = ride ? placeOf(v.seat) : -1, own = first && (place === Seat.DRIVER || place === Seat.GUNNER || place === Seat.PASSENGER), holds = place === Seat.DRIVER || place === Seat.GUNNER;
     this.me.ride = ride; this.me.veil = !own ? 0 : LimbBit.HEAD | (holds ? 0 : LimbBit.ARM_L | LimbBit.ARM_R | LimbBit.PLATE_ARM_L | LimbBit.PLATE_ARM_R | LimbBit.PLATE_SH_L | LimbBit.PLATE_SH_R);
     this.me.update(v, dt);
+    this.me.skin.root.scaling.setAll(ultFx.size(s.id));
     for (const m of this.me.meshes) if (first && !own) this.hidden.add(m); else this.hidden.delete(m);
     if (own) for (const m of [...this.me.gun.all, ...this.me.gun.glass]) this.hidden.add(m);
     const mine = s.loadoutOf(s.id);
@@ -426,7 +453,7 @@ export class Game {
       if (!r.view.present) { if (q) { this.stopCasting(q); q.dispose(); this.soldiers.delete(id); } continue; }
       if (!q) { q = new Soldier(this.models, id, machine(r.view.team) ? 0 : 1); this.soldiers.set(id, q); }
       q.equip(s.loadoutOf(id)); if (r.view.team === 0) q.skin.wear(lookOfBody(id));
-      const every = this.paceOf(r.view); q.ride = this.trucks.riding(r.view); q.glide(r.view, dt, every);
+      const every = this.paceOf(r.view); q.ride = this.trucks.riding(r.view); q.glide(r.view, dt, every); q.skin.root.scaling.setAll(ultFx.size(id));
       this.offstage(q, r.view, every);
       this.drawRope(q, r.view, false, dt);
     }
@@ -570,7 +597,7 @@ export class Game {
       shoulder(this.col, c.x, c.y, c.z, c.yaw, c.pitch, this.boom, v.ads, c, lerp(handOf(was), handOf(s), alpha), COVER.lift * lerp(was.cup, s.cup, alpha));
     }
     // Bob and landing dip belong to the head; from the shoulder they would pull the crosshair off the shot.
-    c.y += (bob - this.dip) * own; if (ride) c.y += Math.sin(this.now * 47) * this.shake * 0.006;
+    c.y += (bob - this.dip) * own + (this.ultFx.size(this.session.id) - 1) * v.height * (own + (1 - own) * 0.6); if (ride) c.y += Math.sin(this.now * 47) * this.shake * 0.006;
     cam.position.set(c.x, c.y, c.z);
     cam.rotation.set(c.pitch, c.yaw, c.roll);
     const zoom = lerp(1, this.session.guns[v.weapon].zoom, smooth(v.ads)), going = Math.hypot(v.vx, v.vy, v.vz), rush = ride ? clamp((going - 12) / 30, 0, 1) * 0.09 : clamp((going - 7) / 9, 0, 1) * 0.1 + clamp((going - 16) / 20, 0, 1) * 0.16 + this.pop;
@@ -845,6 +872,7 @@ export class Game {
 
   private event(e: GameEvent): void {
     const mine = e.who === this.session.id, at = mine ? undefined : e, body = this.soldierOf(e.who), snd = this.sound, view = this.viewOf(e.who);
+    this.crowd.event(e);
     switch (e.type) {
       case Ev.SHOT: {
         const def = this.session.loadoutOf(e.who).guns[e.other], cp = Math.cos(e.pitch), dx = Math.sin(e.yaw) * cp, dy = -Math.sin(e.pitch), dz = Math.cos(e.yaw) * cp;
@@ -987,9 +1015,13 @@ export class Game {
         body?.soak(false);
         if (mine) { this.input.yaw = e.yaw; this.input.pitch = 0; this.message = ''; }
         break;
-      case Ev.NOTE:
-        if (e.bits === Note.CELL && e.other >= 1 && e.other <= 12) this.ultFx.spawn(e.other, e.who, e.x, e.y, e.z, e.yaw, Math.max(1, e.value / 100));
+      case Ev.ULT:
+        if (e.bits & 4) { snd.play('ult_ice', 0.6, 1.4, at, 25); this.fx.spark(e.x, e.y, e.z, 14); if (mine) this.say(ULT_DEFS[e.other]?.name ?? ''); }
+        else { this.ultFx.event(e, this.session.id, this.session.driving); if (mine && !(e.bits & 1)) this.ultFx.aiming = false; }
         break;
+      case Ev.ZHIT: if (e.value) this.ultFx.arc(this.lastHit.x, this.lastHit.y, this.lastHit.z, e.x, e.y, e.z); else { this.lastHit.x = e.x; this.lastHit.y = e.y; this.lastHit.z = e.z; }
+        if (mine) { this.hud.hit(false); snd.play('hitmarker', e.bits & 8 ? 0.6 : 0.35, e.bits & 8 ? 0.8 : 1); } break;
+      case Ev.ZDIE: if (mine) { this.hud.hit(true); snd.play('hitmarker', 0.6, 0.75); } break;
     }
   }
   private clearLimbs(who: number, body?: Soldier): void {
@@ -1017,13 +1049,17 @@ export class Game {
     switch (kind) {
       case Use.HEAD: return line('head', who);
       case Use.BODY: return line('people', `Carry ${who}`);
-      case Use.WAKE: return line('power', `Wake ${who}`, true);
+      case Use.WAKE: return line('power', s.offer >> 10 === 1 ? `Charge ${who}` : `Wake ${who}`, true);
       case Use.PLUG: return line('chassis', `Rebuild ${who}`.trim(), true);
       case Use.LEND: return line(1 << (s.offer >> 10) & (LimbBit.ARM_L | LimbBit.ARM_R) ? 'arm' : 'leg', `Lend ${who}`);
       case Use.CAMERA: return line('camera', 'Look');
       case Use.LEAVE: return line('camera', 'Leave');
       case Use.DROP: return line('drop', 'Put down');
-      case Use.TAKE: return line('cell', 'Take');
+      case Use.TAKE: {
+        if (id !== 1) return line('cell', 'Take');
+        const core = this.session.cores.find((k) => Math.hypot(k.x - s.x, k.z - s.z) < 3);
+        return line(ULT_ICONS[core?.ultId ?? 0] ?? 'cell', 'Take core', true);
+      }
       case Use.THROW: return line('cell', 'Throw');
       case Use.DRESS: return line('uniform', 'Wear');
       default: return '';
@@ -1035,7 +1071,7 @@ export class Game {
     const line = (i: Icon, text: string, u = -1): string => `<span>${key}${icon(i)}<b>${safe(text)}</b>${u >= 0 ? `<i class="hold" style="--v:${u.toFixed(2)}"></i>` : ''}</span>`;
     const out: string[] = [];
     if (tap && (tap & 15) === Use.SEAT) out.push(s.seat ? line('exit', 'Get out') : line('road', SEAT_NAMES[seat] ?? 'Get in'));
-    if (hold) out.push(what === Use.MEND ? (id === 10 ? line('arm', 'Hold: plug arm in engine', s.useT) : id === 11 ? line('arm', 'Hold: take arm back', s.useT) : line('repair', `Hold: mend ${(PARTS[id] ?? 'part').toLowerCase()}`, s.useT)) : what === Use.SWAP ? line('move', `Hold: ${(SEAT_NAMES[id] ?? 'move over').toLowerCase()}`, s.useT) : line('road', 'Hold: heave it over'));
+    if (hold) out.push(what === Use.MEND ? (id === 10 ? line('arm', 'Hold: plug arm in engine', s.useT) : id === 11 ? line('arm', 'Hold: take arm back', s.useT) : id === OVERCLOCK ? line('power', 'Hold: overclock') : line('repair', `Hold: repair ${(PARTS[id] ?? 'part').toLowerCase()}`)) : what === Use.SWAP ? line('move', `Hold: ${(SEAT_NAMES[id] ?? 'move over').toLowerCase()}`, s.useT) : line('road', 'Hold: heave it over'));
     return out.join('');
   }
   private emote = 0;
@@ -1079,6 +1115,14 @@ export class Game {
     if (this.bare && this.input.active && this.input.holding('interact') && !(s.offer & 15)) { if (this.giveUp < 1 && (this.giveUp += dt / 1.5) >= 1) this.input.op(Op.GIVE_UP); } else this.giveUp = 0;
     this.marks.update(dt, (id) => this.viewOf(id), (p) => (this.project(p) ? this.onScreen : null));
     this.hud.blocked(this.onScreen.x, this.onScreen.y, stop);
+    let pins = 0;
+    for (const k of c.cores) {
+      const far = Math.hypot(k.x - v.x, k.z - v.z);
+      if (far < 60 && pins < CORE_PINS) { const on = this.project(k); this.hud.core(pins++, on, this.onScreen.x, this.onScreen.y, k.ultId, Math.round(far)); }
+    }
+    while (pins < CORE_PINS) this.hud.core(pins++, false);
+    this.hud.power(s.powerId, s.powerCd, s.powerFeed, s.power, this.ultFx.aiming ? (this.ultFx.good ? 1 : 2) : 0);
+    this.hud.jobs.update(c.job, c.serverTick, this.input);
     if (this.squad.on) {
       const at = (p: { x: number; y: number; z: number }) => (this.project(p) ? this.onScreen : null);
       if (c.road && this.road.on) this.road.update(dt, c.road, v, this.cam, at, this.views(), c.team, settings.graphics === 'low');
@@ -1088,9 +1132,10 @@ export class Game {
     if (ak !== this.askKey || s.useT > 0) { this.askKey = ak; this.askT = 0; }
     else if (s.seat) this.askT += dt;
     const t = c.driving && v.alive === 1 ? c.truck : null;
+    const rev = t ? t.now[TRUCK_POSE.REV] : 0, stick = !!t && !settings.autoGears && !t.stall && t.gear >= Gear.FIRST && this.cmd.mz > 0;
     const drive = t ? {
       gear: gearName(t.gear), kmh: Math.round(Math.hypot(t.now[TRUCK_POSE.VX], t.now[TRUCK_POSE.VX + 2]) * 3.6), fuel: t.fuel,
-      stall: t.stall, shift: t.now[TRUCK_POSE.REV] > TRUCK.light - 200, hand: (this.cmd.drive & 8) !== 0,
+      stall: t.stall, up: stick && t.gear < Gear.TOP && rev > TRUCK.light - 350, lug: stick && t.gear > Gear.FIRST && rev < 1400, hand: (this.cmd.drive & 8) !== 0,
       hot: t.temp > 108 || t.radiator > 0.33, oil: t.oil < 0.3 || t.sump > 0.33, worn: t.wear > 0.5, flat: t.flat.some((f) => f > 0.33), hurt: t.engine > 0.33 || t.hull < 0.45,
     } : null;
     this.hud.update(dt, {

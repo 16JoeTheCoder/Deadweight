@@ -813,7 +813,7 @@ export class Horde {
   }
 
   private tryPin(z: Zombie, p: Player): boolean {
-    if (p.s.pinned >= 3 || p.s.pinGrace > 0) return false;
+    if (p.s.pinned >= 3 || p.s.pinGrace > 0 || p.s.titanT > 0) return false;
     z.state = ZState.PIN;
     z.pinTarget = p.id;
     z.timer = 0;

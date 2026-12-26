@@ -2,7 +2,8 @@
 // home gate holdout), checkpoints (Save v3), truck loss handling, enemy vehicles (raider technicals & light bikes/buggies),
 // and heat-driven pursuit. Deterministic from seed, 60 Hz, runs in shared/ on the server.
 import { isHead } from './arsenal.ts';
-import { Ev, FULL_BODY_MASK, Move, Note, placeOf, truckOf } from './contracts.ts';
+import { awaits, handOver, takeWheel } from './crew.ts';
+import { Ev, FULL_BODY_MASK, Move, Note, placeOf } from './contracts.ts';
 import { Pilot, boardTruck, rideShoot, type PilotRole } from './driver.ts';
 import { CHUNK } from './frame.ts';
 import { PRESETS, STOCK, encode, loadout, type Loadout } from './gunsmith.ts';
@@ -206,6 +207,15 @@ export class OpenTrip {
     }
   }
 
+  /** A newcomer becomes one of the crew; whoever leaves is carried on by a machine. */
+  take(own: Player | null = null): Player | undefined { return handOver(this.crewBots, own); }
+  give(p: Player): void {
+    const pilot = new Pilot(); pilot.road = this.road; pilot.speed = 24;
+    const bot: CrewBot = { p, pilot, gun: { yaw: p.s.yaw, pitch: 0, burst: 0, rest: 0 }, preferTruck: this.friendlyIds[0] };
+    p.brain = (pl, world) => this.stepCrewBot(bot, pl, world);
+    this.crewBots.push(bot);
+  }
+
   private stepCrewBot(bot: CrewBot, p: Player, w: World): void {
     const cmd = p.cmd;
     cmd.mx = cmd.mz = cmd.buttons = cmd.drive = 0;
@@ -223,7 +233,7 @@ export class OpenTrip {
           bot.pilot.speed = 28;
         } else {
           // Stop if holding at Home Gate; otherwise cruise highway
-          bot.pilot.role = this.view.phase === RoadPhase.HOLD ? 'stop' : 'road';
+          bot.pilot.role = this.view.phase === RoadPhase.HOLD || awaits(w, v) ? 'stop' : 'road';
           bot.pilot.speed = 24;
         }
         bot.pilot.step(p, v, w, cmd);
@@ -409,11 +419,8 @@ export class OpenTrip {
       }
     }
 
-    // 2. If only 1 friendly truck is live and human is in gunner seat with seat 0 empty, let a bot take the wheel!
-    if (lead && lead.seats[Seat.DRIVER] < 0 && human && human.s.seat && truckOf(human.s.seat) === lead.id && placeOf(human.s.seat) !== Seat.DRIVER) {
-      const helper = this.crewBots.find((b) => b.p.s.alive && b.p.s.seat && truckOf(b.p.s.seat) === lead.id && placeOf(b.p.s.seat) >= Seat.LEFT);
-      if (helper) w.fleet.enter(helper.p, lead, Seat.DRIVER);
-    }
+    // 2. Somebody takes an empty wheel while a person rides.
+    takeWheel(w, lead, this.crewBots);
 
     // 3. Stops & checkpoints along the highway.
     if (this.view.phase < RoadPhase.WON) {

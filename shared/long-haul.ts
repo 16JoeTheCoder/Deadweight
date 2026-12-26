@@ -2,6 +2,7 @@
 // cities & region kits, 34-encounter Never-Boring Director, The Giant (>= 15 km, 10-min horizon approach,
 // beaten by bringing down both legs at a dam/bridge/refinery set piece), Ultimates, Mechanics, Overclock, and Save v5.
 import { Ev, Note } from './contracts.ts';
+import { Crew } from './crew.ts';
 import { CHUNK } from './frame.ts';
 import type { Highway } from './gen/highway.ts';
 import { EncounterDirector, type ActiveEncounter } from './gen/encounters.ts';
@@ -50,11 +51,14 @@ export class LongHaul {
   lastEncounter: ActiveEncounter | null = null;
   onCheckpoint: (cp: OpenCheckpoint) => void = () => {};
 
+  readonly crew: Crew;
+  /** Seconds the run has been beyond saving. */
+  private lost = 0;
   private nextPlaceZ = 1800;
   private placeCount = 0;
   private checkpointZ = 1500;
 
-  constructor(w: World, land: Land, road: Highway, friendlyIds: number[], checkpoint?: OpenCheckpoint) {
+  constructor(w: World, land: Land, road: Highway, friendlyIds: number[], checkpoint?: OpenCheckpoint, bots = true) {
     this.w = w;
     this.land = land;
     this.road = road;
@@ -75,6 +79,8 @@ export class LongHaul {
       if (checkpoint.encountersUsed) this.encounters.restore(checkpoint.encountersUsed);
     }
     this.view.phase = RoadPhase.SNEAK;
+    this.crew = new Crew(w, land, road, this.horde, this.friendlyIds);
+    if (bots) this.crew.fill();
   }
 
   private worldZOf(localZ: number): number { return localZ + this.land.originZ * CHUNK; }
@@ -119,6 +125,11 @@ export class LongHaul {
 
   tick(): void {
     const { w } = this;
+    // The truck gone or everybody down: that was the run, and how far it came is the score.
+    if (this.view.phase >= RoadPhase.WON) return;
+    this.lost = this.crew.lead() && w.players.some((p) => p.team === 0 && p.s.alive) ? 0 : this.lost + DT;
+    if (this.lost > 4) { this.view.phase = RoadPhase.LOST; return; }
+    this.crew.tick();
     this.seconds += DT;
     const lead = this.w.fleet.list[this.friendlyIds[0]];
     if (lead && lead.live && !lead.s[T.DEAD]) {

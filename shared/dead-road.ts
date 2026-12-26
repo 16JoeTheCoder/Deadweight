@@ -2,9 +2,8 @@
 // Loud 25 s fuel pumping, shops, garages (8 truck upgrades), flesh nests (burning slows fusion clock),
 // driver fatigue heat (warns at 6 min), telegraphed set pieces (bridge collapse, waterfall, stampede,
 // tanker chain, dark tunnel), rescue-first crew bots, and Home Gate Holdout with Landslide!
-import { isHead } from './arsenal.ts';
 import { Ev, FULL_BODY_MASK, Move, Note, placeOf } from './contracts.ts';
-import { Pilot, boardTruck } from './driver.ts';
+import { Crew } from './crew.ts';
 import { CHUNK } from './frame.ts';
 import type { Highway } from './gen/highway.ts';
 import { networkOf, type RoadNetwork, type TripLength } from './gen/network.ts';
@@ -14,7 +13,7 @@ import {
 } from './gen/setpieces.ts';
 import { Horde, ZKind, ZState, tagWalls } from './horde.ts';
 import type { Land } from './land.ts';
-import { clamp, wrapAngle } from './math.ts';
+import { clamp } from './math.ts';
 import { restoreTruck, saveTruck } from './open-trip.ts';
 import { RoadPhase, newRoadView, type OpenCheckpoint, type RoadView, type SavedTruck } from './road-types.ts';
 import { DT } from './tuning.ts';
@@ -31,14 +30,6 @@ export const TruckUp = {
 export const DRIVER_HEAT_WARN = 360;
 /** Seconds to pump a full tank at a Dead Road fuel station (loud!). */
 export const FUEL_PUMP_S = 25;
-
-interface DeadBot {
-  p: Player;
-  pilot: Pilot;
-  preferTruck: number;
-  yaw: number;
-  pitch: number;
-}
 
 export class DeadRoad {
   readonly w: World;
@@ -67,14 +58,13 @@ export class DeadRoad {
   checkpoint: OpenCheckpoint;
   onCheckpoint: (cp: OpenCheckpoint) => void = () => {};
 
-  private readonly bots: DeadBot[] = [];
+  readonly crew: Crew;
   private readonly visited = new Set<number>();
   private readonly setPieceTriggered = new Set<number>();
   private readonly tankerHits = new Map<number, number>();
   private holdElapsed = 0;
   private readonly holdDuration: number;
   private resumeTimer = -1;
-  private readonly startTrucks: number;
 
   constructor(
     w: World,
@@ -90,7 +80,6 @@ export class DeadRoad {
     this.length = length;
     this.network = networkOf(road, length);
     this.friendlyIds = [...friendlyIds];
-    this.startTrucks = friendlyIds.length;
     this.holdDuration = length === 'long' ? 95 : 70;
 
     this.horde = w.horde = new Horde(w, road.seed);
@@ -111,104 +100,13 @@ export class DeadRoad {
       this.checkpoint = this.captureCheckpoint(40, 0, -1);
     }
 
-    if (opts.bots !== false) this.spawnCrewBots();
+    this.crew = new Crew(w, land, road, this.horde, this.friendlyIds);
+    if (opts.bots !== false) this.crew.fill();
     this.view.phase = RoadPhase.SNEAK;
   }
 
   private worldZOf(localZ: number): number { return localZ + this.land.originZ * CHUNK; }
   private worldXOf(localX: number): number { return localX + this.land.originX * CHUNK; }
-
-  private spawnCrewBots(): void {
-    const wantTotal = this.startTrucks >= 2 ? 6 : 5;
-    const existing = this.w.players.filter((p) => p.team === 0).length;
-    for (let i = 0; i < Math.max(0, wantTotal - existing); i++) {
-      const preferTruck = this.startTrucks >= 2 && i >= 2 ? this.friendlyIds[1] : this.friendlyIds[0];
-      const v = this.w.fleet.list[preferTruck];
-      const bx = v ? v.s[T.X] + (i & 1 ? 2.4 : -2.4) : -2.6;
-      const bz = v ? v.s[T.Z] - 2 - i * 1.2 : 36;
-      const pilot = new Pilot();
-      pilot.road = this.road; pilot.speed = 24;
-      const bot: DeadBot = { p: null as unknown as Player, pilot, preferTruck, yaw: 0, pitch: 0 };
-      const p = this.w.add(0, { x: bx, y: this.land.height(bx, bz), z: bz, yaw: 0 }, (pl, world) => this.stepBot(bot, pl, world));
-      bot.p = p;
-      this.bots.push(bot);
-      if (v && v.live && !v.s[T.DEAD]) {
-        const order = preferTruck === this.friendlyIds[0]
-          ? [Seat.GUNNER, Seat.PASSENGER, Seat.LEFT, Seat.RIGHT, Seat.REAR]
-          : [Seat.DRIVER, Seat.GUNNER, Seat.PASSENGER, Seat.LEFT, Seat.RIGHT, Seat.REAR];
-        for (const seat of order) if (v.seats[seat] < 0 && this.w.fleet.enter(p, v, seat)) break;
-      }
-    }
-  }
-
-  /** Crew bot AI: drives truck #2 in convoy, puts RESCUES FIRST (shooting zombies pinning allies), clears clingers, shoots horde. */
-  private stepBot(bot: DeadBot, p: Player, w: World): void {
-    const cmd = p.cmd;
-    cmd.mx = cmd.mz = cmd.buttons = cmd.drive = 0;
-    if (!p.s.alive) return;
-    if (p.s.pinned > 0) {
-      // Bot taps JUMP to struggle against a single pin!
-      if (w.tick % 10 === 0) cmd.buttons |= 1; // Btn.JUMP
-      return;
-    }
-    if (p.s.seat) {
-      const v = w.fleet.of(p);
-      if (!v) return;
-      const seat = placeOf(p.s.seat);
-      if (seat === Seat.DRIVER) {
-        const lead = this.leadFriendlyTruck();
-        if (lead && lead.id !== v.id) { bot.pilot.role = 'convoy'; bot.pilot.target = lead.id; bot.pilot.speed = 27; }
-        else { bot.pilot.role = this.view.phase === RoadPhase.HOLD ? 'stop' : 'road'; bot.pilot.speed = 24; }
-        bot.pilot.step(p, v, w, cmd);
-        return;
-      }
-      // Seated gunner/passenger: prioritize pinning zombies (rescue first!), then clinging zombies, then nearest zombie!
-      const target = this.pickZombieTarget(p.s.x, p.s.z, 95);
-      if (target) {
-        const dx = target.x - p.s.x, dy = (target.y + 1.35) - (p.s.y + 1.6), dz = target.z - p.s.z;
-        const d = Math.hypot(dx, dz) || 1;
-        bot.yaw = wrapAngle(Math.atan2(dx, dz));
-        bot.pitch = clamp(-Math.atan2(dy, d), -0.9, 0.7);
-        cmd.yaw = bot.yaw; cmd.pitch = bot.pitch;
-        if (d < 2.8 && target.state === ZState.CLING && w.tick % 18 === 0) cmd.buttons |= 256; // Btn.KICK shove
-        else if (w.tick % 8 < 5) cmd.buttons |= 8; // Btn.FIRE
-      }
-      return;
-    }
-    const targetTruck = this.leadFriendlyTruck();
-    if (targetTruck && targetTruck.seats.some((s) => s < 0) && boardTruck(p, targetTruck, w, cmd)) return;
-    const z = this.pickZombieTarget(p.s.x, p.s.z, 75);
-    if (z) {
-      const dx = z.x - p.s.x, dy = (z.y + 1.35) - (p.s.y + 1.5), dz = z.z - p.s.z;
-      cmd.yaw = Math.atan2(dx, dz);
-      cmd.pitch = clamp(-Math.atan2(dy, Math.hypot(dx, dz) || 1), -0.9, 0.9);
-      if (w.tick % 10 < 5) cmd.buttons |= 8;
-    }
-  }
-
-  /** Rescues first: zombies pinning a friendly always beat non-pinning zombies! */
-  private pickZombieTarget(x: number, zPos: number, maxRange: number) {
-    let best = null as (typeof this.horde.list)[number] | null;
-    let bestScore = -1e9;
-    for (let i = 0; i < this.horde.list.length; i++) {
-      const z = this.horde.list[i];
-      if (!z.live) continue;
-      const d = Math.hypot(z.x - x, z.z - zPos);
-      if (d > maxRange) continue;
-      const score = (z.state === ZState.PIN ? 500 : z.state === ZState.CLING ? 220 : z.kind >= ZKind.YOKE ? 120 : 0) - d;
-      if (score > bestScore) { bestScore = score; best = z; }
-    }
-    return best;
-  }
-
-  private leadFriendlyTruck(): Vehicle | null {
-    let best: Vehicle | null = null;
-    for (const id of this.friendlyIds) {
-      const v = this.w.fleet.list[id];
-      if (v && v.live && !v.s[T.DEAD] && (!best || v.s[T.Z] > best.s[T.Z])) best = v;
-    }
-    return best;
-  }
 
   /** Purchase a garage truck upgrade (returns true if bought). */
   buyUpgrade(bit: number, cost = 15): boolean {
@@ -320,7 +218,7 @@ export class DeadRoad {
   tick(): void {
     const { w } = this;
     this.seconds += DT;
-    const lead = this.leadFriendlyTruck();
+    const lead = this.crew.lead();
     const human = w.players.find((p) => p.team === 0 && !p.brain && p.s.alive) ?? w.players.find((p) => p.team === 0 && p.s.alive);
     const refZ = lead ? this.worldZOf(lead.s[T.Z]) : human ? this.worldZOf(human.s.z) : 40;
     const refX = lead ? this.worldXOf(lead.s[T.X]) : human ? this.worldXOf(human.s.x) : 0;
@@ -347,10 +245,9 @@ export class DeadRoad {
       else if ((this.resumeTimer -= DT) <= 0) { this.resumes++; this.applyCheckpoint(this.checkpoint); return; }
     } else {
       this.resumeTimer = -1;
-      for (const b of this.bots) {
-        if (b.p.s.alive && isHead(b.p) && human && !human.s.seat && Math.hypot(b.p.s.x - human.s.x, b.p.s.z - human.s.z) < 6) w.arsenal.lift(human, b.p);
-      }
     }
+    this.crew.hold = this.view.phase === RoadPhase.HOLD;
+    this.crew.tick();
 
     // 3. Stops (loud 25 s fuel pumping, shops/garages, flesh nests, town checkpoints, Home Gate finale).
     if (this.view.phase < RoadPhase.WON) this.checkStops(refX, refZ, lead);

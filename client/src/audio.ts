@@ -8,6 +8,8 @@ export class Sound {
   private master!: GainNode;
   /** Everything far off: steps back while a gun goes off close by. */
   private far!: GainNode;
+  /** All but the ultimates. */
+  private others!: GainNode;
   private readonly last = new Map<string, [number, number]>();
   private weather: 'clear' | 'dust' | 'rain' = 'clear';
   private readonly bank = new Map<string, AudioBuffer[]>();
@@ -22,6 +24,7 @@ export class Sound {
     this.ctx = new AudioContext();
     this.master = this.ctx.createGain();
     this.master.gain.value = this.volume;
+    this.others = this.ctx.createGain(); this.others.connect(this.master);
     this.far = this.ctx.createGain(); this.far.connect(this.master);
     // Loud things press quiet ones down for a moment, instead of the whole mix crackling.
     const comp = this.ctx.createDynamicsCompressor();
@@ -36,7 +39,7 @@ export class Sound {
     const n = this.ctx.sampleRate * 2, rain = this.ctx.createBuffer(1, n, this.ctx.sampleRate), d = rain.getChannelData(0);
     for (let i = 0, y = 0; i < n; i++) { y += 0.32 * (Math.random() * 2 - 1 - y); d[i] = y * Math.min(1, i / 2000, (n - i) / 2000); }
     this.bank.set('rain', [rain]);
-    this.motor();
+    this.motor(); this.might();
     this.air(this.weather);
   }
   /** The truck's voice, made of numbers: a four-cylinder at 1500 turns a minute, the same under load, tyres on the road, and a skid. */
@@ -54,6 +57,24 @@ export class Sound {
     put('engine_load', 0.96, (t) => { hiss += 0.5 * (Math.random() * 2 - 1 - hiss); mid += 0.3 * (pulse(t, 11) - mid); return Math.tanh(mid * 3.2 + hiss * 0.22 * (0.5 + Math.abs(pulse(t, 6)))) * 0.62; });
     let a = 0, b = 0; put('tyres', 2, () => { a += 0.06 * (Math.random() * 2 - 1 - a); b += 0.25 * (Math.random() * 2 - 1 - b); return a * 2.4 + b * 0.25; });
     let p = 0, w = 0; put('skid', 1.5, (t) => { w += 0.02 * (Math.random() * 2 - 1 - w); p += (TAU * (760 + 900 * w)) / R; b += 0.4 * (Math.random() * 2 - 1 - b); return (Math.sin(p) * 0.35 + Math.sin(p * 1.51 + t) * 0.2) * (0.7 + b) + b * 0.4; });
+  }
+  /** The ultimates' voices, made of numbers too: a hum that climbs, the blow, a beam, a roar, sparks and ice. */
+  private might(): void {
+    const ctx = this.ctx!, R = ctx.sampleRate, TAU = Math.PI * 2;
+    const put = (name: string, secs: number, f: (t: number, u: number) => number): void => { const n = Math.round(R * secs), b = ctx.createBuffer(1, n, R), d = b.getChannelData(0); for (let i = 0; i < n; i++) d[i] = f(i / R, i / n) * Math.min(1, i / 60, (n - i) / 900); this.bank.set(name, [b]); };
+    let p = 0, q = 0, low = 0, mid = 0;
+    const noise = (): number => Math.random() * 2 - 1, soft = (k: number): number => (low += k * (noise() - low)), rough = (k: number): number => (mid += k * (noise() - mid));
+    put('ult_hum', 1.6, (_t, u) => { p += (TAU * (38 + 70 * u * u)) / R; q += (TAU * (57 + 210 * u * u * u)) / R; return (Math.sin(p) * 0.55 + Math.sin(q) * 0.22 * u + Math.sin(q * 2.01) * 0.1 * u * u) * u * (1 + 0.25 * Math.sin(u * u * 160)); });
+    put('ult_boom', 2.2, (t) => { p += (TAU * (30 + 95 * Math.exp(-t * 9))) / R; return Math.tanh(Math.sin(p) * 2.4 * Math.exp(-t * 2.2) + soft(0.03) * 9 * Math.exp(-t * 1.9) + noise() * 0.9 * Math.exp(-t * 40)) * 0.95; });
+    put('ult_beam', 0.9, (t, u) => { p += (TAU * (190 - 70 * u)) / R; q += (TAU * (761 - 260 * u + 30 * Math.sin(t * 190))) / R; return Math.tanh(((p % TAU) / Math.PI - 1) * 0.5 + Math.sin(q) * 0.4 + rough(0.5) * 0.9) * (1 - u) ** 1.2 * 0.7; });
+    put('ult_fire', 1.7, (t, u) => (soft(0.05) * 5 + rough(0.35) * 0.5 * (0.6 + 0.4 * Math.sin(t * 61))) * Math.min(1, u * 9) * (1 - u) ** 1.5 * 0.8);
+    let gate = 0; put('ult_zap', 1.1, (_t, u) => { if (Math.random() < 90 / R) gate = 1; gate *= 1 - 260 / R; p += (TAU * 100) / R; return (noise() * gate * 0.9 + Math.sign(Math.sin(p)) * 0.14 * (1 - u)) * (1 - u); });
+    put('ult_ice', 1.8, (t, u) => { let v = 0; for (let k = 0; k < 6; k++) v += Math.sin(TAU * t * (1310 + 517 * k + 60 * Math.sin(k * 7))) * Math.exp(-t * (2.2 + k)) * 0.16; return v + rough(0.6) * 0.5 * Math.exp(-t * 7) + soft(0.04) * 2 * (1 - u) ** 2; });
+  }
+  /** Everything else falls quiet for a while, down to `left`, then comes back. The ultimates themselves are heard over it. */
+  hush(seconds: number, left: number): void {
+    const { ctx } = this; if (!ctx) return;
+    const t = ctx.currentTime; for (const g of [this.others.gain, this.far.gain]) { g.cancelScheduledValues(t); g.setTargetAtTime(left, t, seconds ? 0.12 : 0.03); if (seconds) g.setTargetAtTime(1, t + seconds, 0.05); }
   }
   /** Wind and rain for the weather. */
   air(w: 'clear' | 'dust' | 'rain'): void { this.weather = w; this.loop('ambience', w === 'dust' ? 0.7 : 0.32, w === 'dust' ? 0.82 : 1); this.loop('rain', w === 'rain' ? 0.16 : 0); }
@@ -87,7 +108,7 @@ export class Sound {
       f.frequency.value = 14000 * (1 - far * 0.8);
       src.connect(f).connect(g);
     } else src.connect(g);
-    g.connect(p).connect(far > 0.25 ? this.far : this.master);
+    g.connect(p).connect(name.startsWith('ult_') ? this.master : far > 0.25 ? this.far : this.others);
     this.voices++;
     src.onended = () => { this.voices--; };
     src.start();
@@ -101,7 +122,7 @@ export class Sound {
       if (volume <= 0) return;
       const src = ctx.createBufferSource(), gain = ctx.createGain();
       src.buffer = buf; src.loop = true; gain.gain.value = 0;
-      src.connect(gain).connect(this.master);
+      src.connect(gain).connect(this.others);
       src.start();
       l = { gain, src };
       this.loops.set(name, l);
