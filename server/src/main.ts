@@ -13,6 +13,7 @@ import { cleanCode, type FromRoom, type ToRoom } from '../../shared/lobby.ts';
 import { Headroom } from './headroom.ts';
 import { loadOrCreateKeyring, signSave, verifySave } from './sign.ts';
 import { Store } from './store.ts';
+import { WeeklyBoard } from './weekly.ts';
 import type { FromGame, GameData, ToGame } from './game.ts';
 import { Rooms, type Line, type Room, type StartFight } from './room.ts';
 
@@ -42,8 +43,10 @@ const begin: StartFight = (options, gen, seats, on) => {
 const head = new Headroom();
 head.look(); setInterval(() => head.look(), 5000).unref();
 const dataDir = resolve(env.DATA ?? env.STATE_DIRECTORY ?? fileURLToPath(new URL('../data', import.meta.url)));
-const keyring = loadOrCreateKeyring(dataDir);
-const rooms = new Rooms(begin, Number(env.ROOMS ?? 4), () => env.HEADROOM === '0' || head.enough, { sign: (run) => signSave(run, keyring), verify: (input) => verifySave(input, keyring) });
+const stateDir = resolve(env.STATE_DIRECTORY ?? join(dataDir, '..', 'state'));
+const keyring = loadOrCreateKeyring(stateDir);
+const weekly = new WeeklyBoard(stateDir);
+const rooms = new Rooms(begin, Number(env.ROOMS ?? 4), () => env.HEADROOM === '0' || head.enough, { sign: (run) => signSave(run, keyring), verify: (input) => verifySave(input, keyring) }, () => weekly.snapshot().wrecks);
 let store: Store | null = null;
 try {
   store = new Store(dataDir);
@@ -60,6 +63,7 @@ const http = createServer((q, a) => {
   let path = '/';
   try { path = decodeURIComponent(new URL(q.url ?? '/', 'http://x').pathname); } catch { a.writeHead(400).end(); return; }
   if (path === '/health') { a.writeHead(200, { 'content-type': 'application/json', 'access-control-allow-origin': '*' }).end(JSON.stringify({ rooms: rooms.list.size, playing: [...rooms.list.values()].filter((r) => r.playing && r.people).length, people: [...rooms.list.values()].reduce((n, r) => n + r.people, 0), tickMs: +load.ms.toFixed(2), worstMs: +load.worst.toFixed(1), roundTripMs: Math.round(Math.max(0, ...trips.values())), correctionsPerMin: fixes[1], memoryMb: Math.round(process.memoryUsage().rss / 1e6), cpu: +head.now.cpu.toFixed(2), freeMb: Math.round(head.now.freeMb) })); return; }
+  if (path === '/weekly') { a.writeHead(200, { 'content-type': 'application/json', 'access-control-allow-origin': '*' }).end(JSON.stringify(weekly.snapshot())); return; }
   if (q.method !== 'GET' && q.method !== 'HEAD') { a.writeHead(405).end(); return; }
   const file = normalize(join(SITE, path.endsWith('/') ? `${path}index.html` : path));
   if (path.includes('\0') || !file.startsWith(SITE + sep) || !existsSync(file) || !statSync(file).isFile()) { a.writeHead(404, { 'content-type': 'text/plain' }).end('Not here'); return; }

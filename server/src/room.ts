@@ -5,8 +5,10 @@ import type { MatchOptions } from '../../shared/match.ts';
 import { answer, choices, depart, enlist, finishLeg, load, newRun, save, setupFor, work } from '../../shared/run.ts';
 import { isWeeklySave, loadSaveText, reassignGroup, type SaveEnvelope } from '../../shared/saves.ts';
 import { trucksFor } from '../../shared/open.ts';
+import { cleanConditions, weeklyInfo, type FallenWreck, type RoadConditionId } from '../../shared/conditions.ts';
 import type { TrackId } from '../../shared/gen/tracks.ts';
 import type { LegResult, OpenCheckpoint, RunState } from '../../shared/road-types.ts';
+import { HOST_BIN_TAG, RemoteFight } from './remote-fight.ts';
 import type { VerifyResult } from './sign.ts';
 
 export interface SaveSigner {
@@ -39,6 +41,9 @@ export class Room {
   private readonly spoke: number[] = [];
   private mode: RoomMode = 'road';
   private track: TrackId = 'desert';
+  private conditions: RoadConditionId[] = [];
+  /** Slice 14 Stage 4: true when the host browser simulates the room (only toggled at lobby/truck/checkpoint). */
+  private hostMode = false;
   private phase: RoomState['phase'] = 'lobby';
   private run: RunState | null = null;
   private news = '';
@@ -59,7 +64,10 @@ export class Room {
   /** Whether the machine can carry one more fight. */
   private readonly fits: () => boolean;
   private readonly signer: SaveSigner | null;
-  constructor(code: string, begin: StartFight, clock: () => number = Date.now, fits: () => boolean = () => true, signer: SaveSigner | null = null) { this.code = code; this.begin = begin; this.clock = clock; this.fits = fits; this.signer = signer; this.emptyAt = clock(); }
+  private readonly weeklyWrecks: () => readonly FallenWreck[];
+  constructor(code: string, begin: StartFight, clock: () => number = Date.now, fits: () => boolean = () => true, signer: SaveSigner | null = null, weeklyWrecks: () => readonly FallenWreck[] = () => []) {
+    this.code = code; this.begin = begin; this.clock = clock; this.fits = fits; this.signer = signer; this.weeklyWrecks = weeklyWrecks; this.emptyAt = clock();
+  }
 
   get people(): number { return this.seats.filter((p) => p?.here).length; }
   /** For the disk. */
@@ -129,7 +137,14 @@ export class Room {
   }
   close(): void { this.stop(); for (const p of this.seats) p?.line?.drop(); }
 
-  input(i: number, data: Uint8Array): void { if (this.fight && data.length > 1 && data[0] === (this.gen & 255)) this.fight.input(i, data.subarray(1)); }
+  input(i: number, data: Uint8Array): void {
+    if (!this.fight || data.length <= 1) return;
+    if (data[0] === HOST_BIN_TAG && i === this.host && this.fight instanceof RemoteFight) {
+      this.fight.receiveBinary(data);
+      return;
+    }
+    if (data[0] === (this.gen & 255)) this.fight.input(i, data.subarray(1));
+  }
 
   hear(i: number, m: ToRoom): void {
     const p = this.seats[i], first = i === this.host, { run } = this;
@@ -141,11 +156,18 @@ export class Room {
       case 'ready': p.ready = m.on === true; break;
       case 'mode': if (!first || this.phase !== 'lobby' || !ROOM_MODES.includes(m.mode)) return; this.mode = m.mode; break;
       case 'track': if (!first || this.phase !== 'lobby' || (m.track !== 'desert' && m.track !== 'europe')) return; this.track = m.track; break;
+      case 'conditions': if (!first || this.phase !== 'lobby') return; this.conditions = cleanConditions(m.conditions); break;
+      case 'host-mode': if (!first || this.playing) return; this.hostMode = Boolean(m.on); this.news = this.hostMode ? 'Host mode enabled — extra delay for guests; saves marked unverified' : ''; break;
+      case 'host-who':
+      case 'host-checkpoint':
+      case 'host-over':
+        if (first && this.fight instanceof RemoteFight) this.fight.receiveControl(m);
+        return;
       case 'blueprints': if (typeof m.bits === 'number' && Number.isFinite(m.bits)) p.blueprints = m.bits >>> 0; return;
       case 'save-get': {
         const weekly = this.mode === 'weekly' || !!(run && isWeeklySave(run));
-        const envelope = !weekly && run && this.signer ? this.signer.sign(run) : null;
-        p.line?.say({ t: 'save', envelope, weekly });
+        const envelope = !weekly && run && !this.hostMode && this.signer ? this.signer.sign(run) : null;
+        p.line?.say({ t: 'save', envelope, weekly, unverified: this.hostMode });
         return;
       }
       case 'start':
@@ -157,6 +179,7 @@ export class Room {
           m.runLength,
           Boolean(m.weekly),
           m.track === 'europe' || m.track === 'desert' ? m.track : this.track,
+          m.conditions ? cleanConditions(m.conditions) : this.conditions,
         );
         break;
       case 'truck': if (this.phase !== 'truck' || !run || typeof m.op !== 'string' || !work(run, m.op, m.args)) return; break;
@@ -167,16 +190,28 @@ export class Room {
     }
     this.tell();
   }
-  /** One fight in place of another costs nothing more. */
-  private fitsIn(): boolean { if (this.fight || this.fits()) return true; this.news = 'The server is busy. Try again in a minute'; return false; }
+  /** One fight in place of another costs nothing more. When server admission refuses, automatically offer Host Mode at lobby/truck/checkpoint. */
+  private fitsIn(): boolean {
+    if (this.fight || this.fits()) return true;
+    if (this.seats[this.host]?.here) {
+      this.hostMode = true;
+      this.news = 'Server busy — Host mode active (extra delay for guests; saves unverified)';
+      return true;
+    }
+    this.news = 'The server is busy. Try again in a minute';
+    return false;
+  }
   private may(node: unknown, radio: boolean): node is number { return !!this.run && Number.isInteger(node) && choices(this.run).some((n) => n.id === node && (n.kind === 'radio') === radio); }
   /** The highest seat taken, so that everybody has a machine of their own number. */
   private get many(): number { return this.seats.reduce((n, p, i) => (p ? i + 1 : n), 0); }
 
-  private go(saved: string, startLeg = 0, runLength?: 'short' | 'long' | 'story' | 'haul', wantWeekly = false, track: TrackId = this.track): void {
-    const seed = randomInt(1, 0xffffffff), many = Math.max(ROOM.fill, this.many);
-    const blueprints = this.seats.filter((p): p is Person => !!p).map((p) => p.blueprints >>> 0);
+  private go(saved: string, startLeg = 0, runLength?: 'short' | 'long' | 'story' | 'haul', wantWeekly = false, track: TrackId = this.track, conditions: RoadConditionId[] = this.conditions): void {
+    const wk = weeklyInfo();
     const weekly = wantWeekly || this.mode === 'weekly';
+    const seed = weekly ? wk.seed : randomInt(1, 0xffffffff), many = Math.max(ROOM.fill, this.many);
+    const blueprints = this.seats.filter((p): p is Person => !!p).map((p) => p.blueprints >>> 0);
+    const effTrack: TrackId = weekly ? wk.track : track;
+    const effConds: RoadConditionId[] = weekly ? wk.conditions : cleanConditions(conditions);
     const isOpen = this.mode === 'haul' || weekly || this.mode === 'open' || this.mode === 'open-long' || this.mode === 'open-story' || this.mode === 'dead' || this.mode === 'dead-long' || this.mode === 'dead-story';
     if (isOpen) {
       let restored: RunState | null = this.run?.open ? this.run : null;
@@ -196,8 +231,9 @@ export class Room {
       const dead = this.mode === 'dead' || this.mode === 'dead-long' || this.mode === 'dead-story';
       const run = restored?.open ? restored : newRun(seed, [], many);
       this.run = run; this.before = save(run);
-      const trucks = trucksFor(this.people || this.many);
-      this.launch({ mode: 'open', seed: run.seed, open: { seed: run.seed, trucks, length, track, trip: true, dead, haul, checkpoint: run.open, blueprints, startLeg: restored?.open ? 0 : startLeg, weekly } });
+      const trucks = effConds.includes('one-truck-six') ? 1 : trucksFor(this.people || this.many);
+      const wrecks = weekly ? [...this.weeklyWrecks()] : undefined;
+      this.launch({ mode: 'open', seed: run.seed, open: { seed: run.seed, trucks, length, track: effTrack, trip: true, dead, haul, checkpoint: run.open, blueprints, startLeg: restored?.open ? 0 : startLeg, weekly, conditions: effConds, wrecks } });
       return;
     }
     if (this.mode === 'road') {
@@ -237,19 +273,34 @@ export class Room {
     const gen = ++this.gen, here = this.seats.flatMap((p, i) => (p?.here ? [i] : [])), mine = (f: () => void) => { if (gen === this.gen) f(); };
     this.start = { gen, ...s }; this.phase = 'play'; this.bodies = []; this.checkpointAt = 0;
     for (const p of this.seats) { if (p) p.ready = false; p?.line?.say({ t: 'start', start: this.start }); }
-    this.fight = this.begin({ mode: s.mode, rttMs: 0, lossPct: 0, bots: 0, seed: s.seed, leg: s.leg, road: s.road, open: s.open, online: true, rules: RULES, tuning: {} }, gen, here, {
+    const opts: MatchOptions = { mode: s.mode, rttMs: 0, lossPct: 0, bots: 0, seed: s.seed, leg: s.leg, road: s.road, open: s.open, online: true, rules: RULES, tuning: {} };
+    const events: FightEvents = {
       out: (seat, data) => mine(() => this.seats[seat]?.line?.game(data)),
       who: (bodies) => mine(() => { this.bodies = bodies; this.all({ t: 'who', bodies }); }),
       checkpoint: (cp) => mine(() => {
         if (!this.run || cp.weekly) return;
         this.run.open = cp; this.run.heat = cp.heat; this.run.scrap = cp.scrap;
         this.before = save(this.run); this.checkpointAt = this.clock();
-        if (this.signer) { const envelope = this.signer.sign(this.run); if (envelope) this.all({ t: 'save', envelope }); }
+        if (this.hostMode) {
+          this.all({ t: 'save', envelope: { kid: 'host', v: 6, payload: save(this.run), mac: '' }, unverified: true });
+        } else if (this.signer) {
+          const envelope = this.signer.sign(this.run);
+          if (envelope) this.all({ t: 'save', envelope });
+        }
         this.onChange();
       }),
       over: (result, won, wave, progress) => mine(() => this.over(result, won, wave, progress)),
-      crash: () => mine(() => this.over(null, false, 0, 0)),
-    });
+      crash: () => mine(() => {
+        if (this.hostMode) this.news = 'Host disconnected — ready to resume at the last checkpoint';
+        this.over(null, false, 0, 0);
+      }),
+    };
+    const hostLine = this.seats[this.host]?.line;
+    if (this.hostMode && hostLine) {
+      this.fight = new RemoteFight(this.host, { sendControl: (m) => hostLine.say(m), sendBinary: (f) => hostLine.game(f) }, opts, gen, here, events);
+    } else {
+      this.fight = this.begin(opts, gen, here, events);
+    }
   }
   private stop(): void { this.fight?.stop(); this.fight = null; this.start = null; this.gen++; }
   private over(result: LegResult | null, won: boolean, wave: number, progress: number): void {
@@ -268,7 +319,7 @@ export class Room {
   private tell(): void {
     this.onChange();
     const seats = this.seats.map((p) => p && { name: p.name, ready: p.ready, here: p.here });
-    this.all({ t: 'room', room: { code: this.code, mode: this.mode, track: this.track, host: this.host, seats, phase: this.phase, run: this.run, news: this.news } });
+    this.all({ t: 'room', room: { code: this.code, mode: this.mode, track: this.track, conditions: this.conditions, hostMode: this.hostMode, host: this.host, seats, phase: this.phase, run: this.run, news: this.news } });
   }
 }
 
@@ -281,8 +332,11 @@ export class Rooms {
   onGone: (r: Room) => void = () => {};
   private readonly fits: () => boolean;
   private readonly signer: SaveSigner | null;
-  constructor(begin: StartFight, most: number, fits: () => boolean = () => true, signer: SaveSigner | null = null) { this.begin = begin; this.most = most; this.fits = fits; this.signer = signer; }
-  private add(code: string): Room { const r = new Room(code, this.begin, Date.now, this.fits, this.signer); r.onChange = () => { if (this.list.get(code) === r) this.onChange(r); }; this.list.set(code, r); return r; }
+  private readonly weeklyWrecks: () => readonly FallenWreck[];
+  constructor(begin: StartFight, most: number, fits: () => boolean = () => true, signer: SaveSigner | null = null, weeklyWrecks: () => readonly FallenWreck[] = () => []) {
+    this.begin = begin; this.most = most; this.fits = fits; this.signer = signer; this.weeklyWrecks = weeklyWrecks;
+  }
+  private add(code: string): Room { const r = new Room(code, this.begin, Date.now, this.fits, this.signer, this.weeklyWrecks); r.onChange = () => { if (this.list.get(code) === r) this.onChange(r); }; this.list.set(code, r); return r; }
   private drop(r: Room): void { r.close(); this.list.delete(r.code); this.onGone(r); }
   restore(code: string, s: Saved): boolean {
     if (this.list.size >= this.most || this.list.has(code)) return false;

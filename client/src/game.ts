@@ -67,6 +67,7 @@ import { PodsView, junkVeil } from './pods';
 import { CrateView } from './crate-view';
 import { GarageUI } from './garage';
 import { loadProfile, recordBlueprint } from './profile';
+import { MomentRecorder } from './clips';
 import { FIT, Rig, upName } from '@shared/workshop';
 import { dials } from '@shared/upgrades';
 import { LevelView, useDrawList, type Stage, type Time, type Weather } from './stage';
@@ -106,6 +107,7 @@ export class Game {
   readonly ultFx: UltFx;
   readonly crates: CrateView;
   readonly garage: GarageUI;
+  readonly recorder = new MomentRecorder();
   private lastFound = 0;
   private col!: Collider;
   /** Third person when true. */
@@ -319,8 +321,13 @@ export class Game {
       this.view = open ? null : new LevelView(this.stage, [...level.brushes, ...propsOf(level)]);
     }
     const made = leg && legOf(leg);
-    const { time, weather } = this.look ?? made ?? { time: 'day' as const, weather: 'clear' as const };
+    const conds = open?.conditions ?? [];
+    const baseMood = this.look ?? made ?? { time: 'day' as const, weather: 'clear' as const };
+    const time: Time = conds.includes('night') ? 'night' : baseMood.time;
+    const weather: Weather = conds.includes('thick-fog') ? 'dust' : baseMood.weather;
     this.stage.mood(time, weather, open ? 'open' : trip?.leg?.kind ?? this.net.leg?.kind); this.sound.air(weather);
+    this.recorder.clear();
+    if (open) this.recorder.setSeed(open.seed);
     this.gore.wet = weather === 'rain';
     this.mode = mode;
     this.trip = trip;
