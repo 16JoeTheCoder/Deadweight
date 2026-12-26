@@ -2,7 +2,7 @@
 
 **AI agents: read this, do not edit or delete it.** Only Josef changes it (or asks a planning chat to). Day-to-day state goes in `log.md`, build choices in `decision.md`.
 
-Last updated: 26 Dec 2026 (Slices 8 to 10 built on branch `slice-7`; Slices 11 to 15 planned; tone line rewritten).
+Last updated: 26 Dec 2026 (Slices 8 to 10 merged into `main`; quality passes and Slices 11 to 15 planned; tone line rewritten).
 
 **Reading order for agents:** where sections disagree, the later section wins. "Plan from 26 Dec" at the bottom overrides everything above it, including "Plan from 25 Dec evening". Do not read `HANDOFF.md`, `PLAN.md`, the Slice 2 to 6 prompts or `SLICE-7-8-IDEAS.md`: they are history.
 
@@ -166,15 +166,14 @@ Two-tab play (the worker host arrives in Slice 4); lobby and join by code; WebRT
 ## Plan from 26 Dec (agreed with Josef after his first playtest; overrides anything above)
 
 ### State
-State on 26 Dec 2026, 07:00 UTC (from the build agents' reports; not yet played by people):
-- `main` holds Slices 4 to 7 (pull requests 5, 6, 7 and 10).
-- Slices 8, 9 and 10 are built but **not on `main` yet**: pull requests 11 to 13 were merged into the stacked branches, so all three now sit on branch `slice-7`. They reach `main` with one pull request from `slice-7` to `main`; its only conflict is `log.md` (keep both sections).
-- Reported by the build: typecheck clean, 36 simulation, 9 network and 8 server tests passing, a 2.17 ms average server tick with 24 bodies, a 39 MB build against the 40 MB limit.
+State on 26 Dec 2026, 07:30 UTC (from the build agents' reports and a check on the merged code; not yet played by people):
+- `main` holds Slices 4 to 10. Slices 8 to 10 were merged from branch `slice-7` (only `log.md` clashed; both halves kept).
+- Checked on the merged code: typecheck clean; 223 Node tests, all pass when each file runs alone (two timing tests can fail when files run in parallel on a slow machine); 8 of 8 server tests pass.
 - Not yet measured: a zombie room on the real Lighthouse box. Keep `ROOMS=2` there until Slice 11's stress test says otherwise.
-- Slice 10 built all 12 ultimates in one go instead of perfecting two first; play Orbital Strike and Arc Blast before trusting the rest.
-- The 40 MB limit is nearly full before the new robot art and the Slice 13 maps: from Slice 11 on it counts the first download only, with the rest streamed (see Slice 13).
+- Slice 10 built all 12 ultimates in one go instead of perfecting two first; quality pass A fixes that.
+- The 40 MB limit is nearly full (39 MB) before the new robot art and the Slice 13 maps: from Slice 11 on it counts the first download only, with the rest streamed.
 
-**Next, in order:** merge `slice-7` into `main`; play Slices 8 to 10 with friends and write what breaks in `PLAYTEST.md`; then build Slice 11 (its stress test comes first), then 12 to 15.
+**Next, in order:** play Slices 8 to 10 with friends and write what breaks in `PLAYTEST.md`; run `QUALITY-PASS-A.md`; then Slice 11, a quality pass (`QUALITY-PASSES.md`), Slice 12, a pass, and so on to Slice 15.
 
 ### Agreed from the playtest
 - **Cover** is GTA-style on `T`: snap onto any wall angle, run to cover, slide along it, lean at edges, pop out, vault, with animations; the AI uses the same rule.
@@ -217,4 +216,4 @@ State on 26 Dec 2026, 07:00 UTC (from the build agents' reports; not yet played 
 ## 9. Starting a new chat
 Planning chat, paste: "Read DONT-TOUCH.md, log.md and decision.md in my Deadweight folder. Here is what I think of the last slice: ... Plan the next pass. Don't build until I say."
 
-Build session (Opus 5.6 or Sonnet 5.6, Medium), paste: "Read DONT-TOUCH.md, then the next unbuilt SLICE-n-PROMPT.md in my Deadweight folder (check log.md for what is built) and build it."
+Build session (Opus 5.6 or Sonnet 5.6, Medium), paste: "Read DONT-TOUCH.md, then the next step in its “Next, in order” list (a SLICE-n-PROMPT.md or a quality pass) in my Deadweight folder, check log.md for what is built, and do it."
