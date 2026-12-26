@@ -7,8 +7,11 @@ import { CHUNK } from '@shared/frame';
 import { CELL, Highway } from '@shared/gen/highway';
 import { furnish } from '@shared/gen/roadside';
 import { regionMix } from '@shared/gen/regions';
+import { PLACE_BY_KIND, placeForChunk, trackRegionMix } from '@shared/gen/tracks';
 import type { Art } from '@shared/gen/kit';
 import type { Land } from '@shared/land';
+import { FarLayer, type FarLandmarkSpec } from './far-layer';
+import { RegionStreamer } from './region-stream';
 import { bush, horizon, SOIL, tuft } from './scenery-land';
 import { air, Kind, L, SPAN } from './scenery-material';
 import { Dice, dim, mix, Shape, type P3, type RGB } from './scenery-shape';
@@ -30,12 +33,17 @@ export class Ground {
   private readonly tiles = new Map<string, Tile>();
   private job: Generator<void, Tile> | null = null; private jobKey = '';
   private readonly hills: Mesh;
+  readonly far: FarLayer;
+  readonly streamer: RegionStreamer;
+  private landmarkChunk = -9999;
   private readonly patches: { mesh: Mesh; to: Float32Array }[] = [];
   private px = NaN; private pz = NaN; private wasLow = false;
   constructor(stage: Stage, road: Highway, land: Land) {
     this.stage = stage; this.road = road; this.land = land;
     const s = new Shape(); horizon(s, [], 1, 'open', 0, 0, road.seed);
     this.hills = s.mesh('hills', stage.scene)!; this.hills.material = stage.world; this.hills.unfreezeWorldMatrix(); this.hills.alwaysSelectAsActiveMesh = true; this.hills.applyFog = false;
+    this.far = new FarLayer(stage);
+    this.streamer = new RegionStreamer(road.track, road.seed);
     for (let i = 0; i < 7; i++) this.patches.push({ mesh: this.patch(i), to: new Float32Array(16 * 640) });
     stage.tex.level(null, null);
     this.moved();
@@ -53,6 +61,16 @@ export class Ground {
   update(x: number, y: number, z: number, low: boolean, all = false): void {
     const { land } = this, here = Math.floor(z / CHUNK) + land.originZ, far = low ? FAR.low : FAR.high;
     this.hills.position.set(x, y * 0.6, z);
+    const wz = z + land.originZ * CHUNK;
+    this.streamer.update(wz, 2.0);
+    const tm = trackRegionMix(this.road.track, this.road.seed, wz);
+    const hz = mix(tm.a.haze, tm.b.haze, tm.k);
+    this.far.setHaze(hz[0], hz[1], hz[2]);
+    if (Math.abs(here - this.landmarkChunk) >= 8) {
+      this.landmarkChunk = here;
+      this.refreshLandmarks(here);
+    }
+    this.far.update(x, y, z, land.originX, land.originZ);
     for (const [k, t] of this.tiles) {
       const d = t.index - here, gone = t.fine ? d < FINE[0] - 1 || d > FINE[1] + 1 : d < far[0] - 1 || d > far[1] + 1;
       if (gone) { this.drop(t); this.tiles.delete(k); continue; }
@@ -97,8 +115,9 @@ export class Ground {
     }
     const base = s.count, row = (j: number, drop: number): void => {
       const z = z0 + j * step, mid = road.x(z), sl = road.slope(z), k = 1 / Math.sqrt(1 + sl * sl), o = (j + 1) * w;
-      // The Long Haul's regions colour the earth, one giving way to the next over a couple of hundred metres.
+      // Long Haul regions or Slice 13 track region kits colour the earth smoothly across boundaries.
       if (road.haul) { const g = regionMix(road.seed, z, region); s.paint(mix(g.a.soil, g.b.soil, g.k), L.sand, { kind: Kind.land, under: L.dirt }); }
+      else { const g = trackRegionMix(road.track, road.seed, z); s.paint(mix(g.a.soil, g.b.soil, g.k), L.sand, { kind: Kind.land, under: L.dirt }); }
       for (let i = 0; i < n; i++) {
         const x = x0 + xs[i], l = Math.max(0, i - 1), r = Math.min(n - 1, i + 1), gx = (H[o + r] - H[o + l]) / (xs[r] - xs[l]), gz = (H[o + w + i] - H[o - w + i]) / (2 * step), q = 1 / Math.sqrt(1 + gx * gx + gz * gz), off = (x - mid) * k, wild = road.wild(x, z);
         s.v(xs[i], H[o + i] - drop, j * step, -gx * q, q, -gz * q, xs[i] + u0, j * step + v0, off, j * step, Math.max(0, Math.min(1, (wild - 0.3) * 4)), Math.max(0, Math.min(1, (-wild - 0.5) * 5)));
@@ -171,7 +190,34 @@ export class Ground {
       p.mesh.thinInstanceCount = used[k];
     });
   }
-  dispose(): void { for (const t of this.tiles.values()) this.drop(t); this.tiles.clear(); this.hills.dispose(); for (const p of this.patches) p.mesh.dispose(); air.moved = [0, 0]; air.hills = 0; }
+  private refreshLandmarks(here: number): void {
+    const list: FarLandmarkSpec[] = [];
+    const { road } = this;
+    for (let ch = here + 4; ch <= here + 28; ch += 4) {
+      const p = placeForChunk(road.track, road.seed, ch, false);
+      const spec = PLACE_BY_KIND[p.kind];
+      const wz = (ch + 0.5) * CHUNK;
+      const side = (ch & 4) ? 1 : -1;
+      const wx = road.x(wz) + side * (280 + ((ch * 37) & 255));
+      list.push({
+        kind: spec.landmark,
+        worldX: wx,
+        worldY: road.y(wz),
+        worldZ: wz,
+        scale: 1.0 + ((ch * 13) % 5) * 0.12,
+      });
+    }
+    this.far.setLandmarks(list);
+  }
+  dispose(): void {
+    for (const t of this.tiles.values()) this.drop(t);
+    this.tiles.clear();
+    this.hills.dispose();
+    this.far.dispose();
+    this.streamer.dispose();
+    for (const p of this.patches) p.mesh.dispose();
+    air.moved = [0, 0]; air.hills = 0;
+  }
 }
 const matStyle: Record<string, [RGB, number]> = { plaster: [[0.76, 0.67, 0.54], L.plaster], concrete: [[0.58, 0.56, 0.52], L.concrete], metal: [[0.42, 0.4, 0.37], L.rusty], wood: [[0.48, 0.36, 0.25], L.planks], sand: [[0.64, 0.54, 0.38], L.sand], mud: [[0.6, 0.4, 0.3], L.mud], rubble: [[0.5, 0.46, 0.41], L.debris], canvas: [[0.58, 0.5, 0.34], L.cloth], dark: [[0.17, 0.16, 0.15], L.concrete] };
 const region = regionMix(0, 0);

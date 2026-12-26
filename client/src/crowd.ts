@@ -7,7 +7,9 @@ import { Mesh } from '@babylonjs/core/Meshes/mesh';
 import { VertexData } from '@babylonjs/core/Meshes/mesh.vertexData';
 import { Collider, box, newTrace } from '@shared/collide';
 import { Ev, LimbBit, type GameEvent } from '@shared/contracts';
-import { ABOM_DEFS, CLING_SLOTS, MAX_PILES, ZKind, ZOMBIE_SLOTS, ZState } from '@shared/horde';
+import { ABOM_DEFS, CLING_SLOTS, MAX_PILES, ZKind, ZOMBIE_SLOTS, ZState, isAbom } from '@shared/horde';
+import type { TrackId } from '@shared/gen/tracks';
+import { WildMachines } from './wild-machines';
 import { Land } from '@shared/land';
 import { wrapAngle } from '@shared/math';
 import type { ClientSession, PileView, ZombieView } from '@shared/net';
@@ -125,6 +127,8 @@ function seatSacs(model: Model, baked: Baked, key: string, scale: number): void 
 export class Crowd {
   /** What the dead stand and fall on. */
   col: Collider | null = null;
+  track: TrackId = 'desert';
+  private readonly wild: WildMachines;
   private readonly stage: Stage;
   private readonly fx: Effects;
   private readonly gore: Gore;
@@ -161,6 +165,7 @@ export class Crowd {
 
   constructor(stage: Stage, fx: Effects, gore: Gore, sound: Sound) {
     this.stage = stage; this.fx = fx; this.gore = gore; this.sound = sound;
+    this.wild = new WildMachines(stage);
     this.shade = shadeMesh(stage);
     this.shade.thinInstanceSetBuffer('matrix', this.shadeAt, 16, false);
     this.shade.thinInstanceCount = 0; this.shade.setEnabled(false);
@@ -273,7 +278,7 @@ export class Crowd {
       const dx = w.x - cam.x, dz = w.z - cam.z, d = Math.hypot(dx, w.y + 1 - cam.y, dz);
       w.away = d - (w.mid ? 1.5 : 0);
       w.mid = false;
-      if (!low && w.kind <= ZKind.LEAPER && w.away < MID_NEAR && dx * look[8] + dz * look[10] > -2) nearest(this.near, w, LIVE_MID);
+      if (!low && !isAbom(w.kind) && w.kind !== ZKind.PICKER && w.kind !== ZKind.HOUND && w.away < MID_NEAR && dx * look[8] + dz * look[10] > -2) nearest(this.near, w, LIVE_MID);
     }
     for (const w of this.near) w.mid = true;
     this.fallen.update(dt);
@@ -292,7 +297,9 @@ export class Crowd {
       const w = this.walkers[i];
       if (!w.on || w.dead > 0) continue;
       const r = w.rows, mask = w.mask | (this.gore.on ? 0 : 128);
-      if (w.kind <= ZKind.LEAPER) {
+      if (w.kind === ZKind.PICKER || w.kind === ZKind.HOUND) {
+        this.blob(w.x, w.z, w.kind === ZKind.PICKER ? w.ground.h : w.y, w.ground, 0.35);
+      } else if (!isAbom(w.kind)) {
         const batch = w.mid ? this.mid : this.far, n = batch.n;
         if (n >= batch.cap) continue;
         batch.matrix.set(w.m, n * 16); batch.n++;
@@ -306,6 +313,7 @@ export class Crowd {
         this.blob(w.x, w.z, w.y, w.ground, a.def.shadow);
       }
     }
+    this.wild.update(session.zombies, this.track, dt);
     this.drawFallen();
     this.drawFells(dt);
     this.drawPiles(session);
@@ -379,10 +387,10 @@ export class Crowd {
     w.fp *= Math.exp(-9 * dt); w.fr *= Math.exp(-9 * dt); w.hot *= Math.exp(-6 * dt);
     if (z.mask !== w.mask) {
       const lost = w.mask & ~z.mask;
-      if (lost && w.kind <= ZKind.LEAPER) for (let l = 0; l < 6; l++) if (lost & LIMBS[l] && l !== 1) this.severed(w, l, Math.sin(w.yaw + Math.PI + (l & 1 ? 1 : -1)) * 3, 2.5, Math.cos(w.yaw + Math.PI + (l & 1 ? 1 : -1)) * 3);
+      if (lost && !isAbom(w.kind) && w.kind !== ZKind.PICKER && w.kind !== ZKind.HOUND) for (let l = 0; l < 6; l++) if (lost & LIMBS[l] && l !== 1) this.severed(w, l, Math.sin(w.yaw + Math.PI + (l & 1 ? 1 : -1)) * 3, 2.5, Math.cos(w.yaw + Math.PI + (l & 1 ? 1 : -1)) * 3);
       w.mask = z.mask;
     }
-    if (w.kind <= ZKind.LEAPER) this.runner(w, dt, went);
+    if (!isAbom(w.kind)) this.runner(w, dt, went);
     else this.fused(w, dt, went, session);
   }
 
@@ -628,23 +636,29 @@ export class Crowd {
       }
       if (!w?.on) return;
       // It leans away from the blow.
-      const power = w.kind <= ZKind.LEAPER ? 0.32 : 0.12, c = Math.cos(w.yaw), s = Math.sin(w.yaw);
+      const power = !isAbom(w.kind) ? 0.32 : 0.12, c = Math.cos(w.yaw), s = Math.sin(w.yaw);
       w.fp = Math.max(-0.5, Math.min(0.5, w.fp + (dx * s + dz * c) * power));
       w.fr = Math.max(-0.4, Math.min(0.4, w.fr - (dx * c - dz * s) * power));
       if (weak) w.hot = 1.1;
       return;
     }
-    const w = this.walkers[e.other], kind = (e.bits >> 4) & 7;
+    const w = this.walkers[e.other], kind = (e.bits >> 4) & 15;
     if (!w) return;
     const known = w.on && w.kind === kind && Math.hypot(w.x - e.x, w.z - e.z) < 3;
     if (!known) {
       // Never drawn: it stood facing whoever shot it.
       w.on = false; w.mask = 63; w.vx = w.vz = 0;
       w.x = e.x; w.y = e.y; w.z = e.z; w.yaw = wrapAngle(e.yaw + Math.PI);
-      if (kind <= ZKind.LEAPER) { rowsAt(this.clips.lope, w.phase, w.rows); place(w.m, 0, e.x, e.y, e.z, w.yaw, 0, 0, w.scale); }
+      if (!isAbom(kind) && kind !== ZKind.PICKER && kind !== ZKind.HOUND) { rowsAt(this.clips.lope, w.phase, w.rows); place(w.m, 0, e.x, e.y, e.z, w.yaw, 0, 0, w.scale); }
     }
     w.on = false; w.dead = 0.6;
-    if (kind >= ZKind.YOKE) {
+    if (kind === ZKind.GASBAG) this.wild.gasBurst(w.x, w.y, w.z, this.fx);
+    if (kind === ZKind.PICKER || kind === ZKind.HOUND) {
+      this.fx.bodyHit(w.x, w.y + 0.5, w.z, dx, 0.2, dz, true);
+      this.sound.play('impact_body', 0.85, 0.9, e, 28);
+      return;
+    }
+    if (isAbom(kind)) {
       this.gore.death(true, w.x, w.y, w.z);
       this.sound.play('impact_body', 0.9, 0.7, e, 32);
       this.sound.play('land', 0.3, 0.8, e, 24);
@@ -705,6 +719,7 @@ export class Crowd {
 
   dispose(): void {
     if (this.ready) for (const b of [this.far, this.mid, ...this.aboms.flatMap((a) => [a.high, a.low])]) b.dispose();
+    this.wild.dispose();
     this.shade.material?.dispose(); this.shade.dispose();
   }
 }
