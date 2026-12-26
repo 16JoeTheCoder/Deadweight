@@ -160,6 +160,10 @@ export const Ev = {
   COVER: 42,
   /** Trucks, whose number is `other`: somebody got in (`bits` is the seat) or out (0); it hit something (`value` is the energy in kJ); a part broke or was mended (`bits` is a `Broke`, `value` how bad); glass (`bits` is the pane, `value` its state). */
   SEAT: 43, CRASH: 44, BROKE: 45, GLASS: 46,
+  /** An ultimate (`other` is which): `bits` 0 as it winds up (`value` its size), 1 as it lands (`value` its reach in metres), plus 2 with somebody bracing. The place and the look are where it is and where it points. */
+  ULT: 47,
+  /** The dead, sent small: a round went in (`other` is the slot, 80 and up a pile; `bits` the limb's index, plus 8 for a weak point); one fell (`bits` the limb's index, plus its kind from bit 4; `value` how hard it is thrown, m/s, along `yaw`). `who` did it, 255 for nobody. */
+  ZHIT: 48, ZDIE: 49,
 } as const;
 export const Broke = { ENGINE: 0, RADIATOR: 1, SUMP: 2, CLUTCH: 3, TANK: 4, TYRE: 5, WRECK: 9, MENDED: 16 } as const;
 export const Note = {

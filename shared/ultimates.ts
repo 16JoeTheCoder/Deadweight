@@ -1,9 +1,11 @@
 // Slice 10 Stages 1 & 2: Power slot, Ultimate Cores (no squad repeats), Battery Feeding (LOW_POWER floor = 20),
 // Damage & Navigation Volumes (never editing static colliders), Stasis Field held bullets (max 96), and all 12 Ultimates!
 // Deterministic 60 Hz simulation in shared/, server-authoritative from player view at Op tick.
-import { Ev, FULL_BODY_MASK, LOW_POWER, LimbBit, Move, Note, PartMode } from './contracts.ts';
+import { Ev, FULL_BODY_MASK, LOW_POWER, LimbBit, Move, PartMode, truckOf } from './contracts.ts';
 import { ZKind, ZState, type Zombie } from './horde.ts';
 import { clamp, nextSeed, rand, segSeg } from './math.ts';
+import { newTrace, type Collider } from './collide.ts';
+import type { PlayerState } from './player.ts';
 import { DT, TICK_HZ } from './tuning.ts';
 import { T, TRUCK_SCALE } from './truck.ts';
 import type { Player, World } from './world.ts';
@@ -36,7 +38,7 @@ export interface UltDef {
 }
 
 export const ULT_DEFS: Record<number, UltDef> = {
-  [Ult.ORBITAL_STRIKE]: { id: 1, name: 'Orbital Strike', cost: 42, cooldown: 120, windup: 2.0, duration: 11.0, radius: 8 },
+  [Ult.ORBITAL_STRIKE]: { id: 1, name: 'Orbital Strike', cost: 42, cooldown: 120, windup: 2.6, duration: 11.0, radius: 4.5 },
   [Ult.ARC_BLAST]: { id: 2, name: 'Arc Blast', cost: 34, cooldown: 95, windup: 1.0, duration: 0.6, radius: 3 },
   [Ult.MAGNET_STORM]: { id: 3, name: 'Magnet Storm', cost: 38, cooldown: 115, windup: 0.8, duration: 4.5, radius: 25 },
   [Ult.TITAN_FRAME]: { id: 4, name: 'Titan Frame', cost: 45, cooldown: 140, windup: 0.8, duration: 15.0, radius: 5 },
@@ -49,6 +51,30 @@ export const ULT_DEFS: Record<number, UltDef> = {
   [Ult.REBIRTH]: { id: 11, name: 'Rebirth', cost: 55, cooldown: 180, windup: 0.8, duration: 1.0, radius: 30 },
   [Ult.STASIS_FIELD]: { id: 12, name: 'Stasis Field', cost: 38, cooldown: 115, windup: 0.4, duration: 8.0, radius: 15 },
 };
+
+/** Painted on the ground ahead: aimed first, fired by a second press. The beams follow the user's look until they leave. */
+export const AIMED: ReadonlySet<number> = new Set([Ult.ORBITAL_STRIKE, Ult.BLACK_HOLE, Ult.STASIS_FIELD]);
+export const BEAMS: ReadonlySet<number> = new Set([Ult.ARC_BLAST, Ult.RAIL_LANCE]);
+/** How far a spot can be painted, metres; how long the pillar burns, seconds. */
+const PAINT = 70, BURN = 1;
+/** Where a beam leaves the chest, above the feet. */
+export const CHEST = 1.25;
+const trace = newTrace();
+/** The spot on the ground a player is painting. The same answer on both ends. False: nothing to stand it on, or no open sky above. */
+export function paint(s: PlayerState, col: Collider, sky: boolean, out: { x: number; y: number; z: number }): boolean {
+  const cp = Math.cos(s.pitch), dx = Math.sin(s.yaw) * cp, dy = -Math.sin(s.pitch), dz = Math.cos(s.yaw) * cp, ey = s.y + s.eye;
+  const was = col.skip;
+  col.skip = s.seat ? truckOf(s.seat) : was;
+  col.sweep(s.x, ey, s.z, dx * PAINT, dy * PAINT, dz * PAINT, 0, 0, trace);
+  col.skip = was;
+  const t = Math.max(0, trace.t * PAINT - 0.3);
+  out.x = s.x + dx * t; out.z = s.z + dz * t; out.y = ey + dy * t;
+  // Down to the ground below it, off walls and out of the air.
+  col.sweep(out.x, out.y + 0.2, out.z, 0, -60, 0, 0, 0, trace);
+  if (trace.brush < 0 && trace.t >= 1) return false;
+  out.y += 0.2 - 60 * trace.t;
+  return !sky || col.clear(out.x, out.y + 0.6, out.z, out.x, out.y + 60, out.z);
+}
 
 /** Dropped Ultimate Core in the world. Hold X to take; rolls a non-repeating ultimate for the squad! */
 export interface CoreDrop {
@@ -73,13 +99,15 @@ export interface ActiveUlt {
   windup: number;
   duration: number;
   fired: boolean;
+  /** How far a beam gets before a wall, metres. */
+  len: number;
   /** True for braced Arc Blast (no user shove + longer beam). */
   braced: boolean;
   /** Stasis Field held squad bullets (max 96, oldest land first when dome ends). */
   heldBullets: { ox: number; oy: number; oz: number; dx: number; dy: number; dz: number; damage: number; owner: number }[];
 }
 
-const tmpSeg = { t: 0 };
+const tmpSeg = { t: 0 }, spot = { x: 0, y: 0, z: 0 };
 const MAX_STASIS_BULLETS = 96;
 
 export class Ultimates {
@@ -136,27 +164,32 @@ export class Ultimates {
 
   dropCore(x: number, y: number, z: number, ultId = 0): CoreDrop {
     const c: CoreDrop = { id: this.nextId++, live: true, x, y, z, ultId };
+    if (this.cores.length >= 6) this.cores.shift();
     this.cores.push(c);
-    this.w.event(Ev.NOTE, 255, c.id, Note.UPGRADE, ultId, x, y + 0.5, z, 0, 0);
     return c;
   }
 
   /** Robot picks up nearest live core within 3.5 m (assigns non-repeating ultimate from squad pool). */
   takeCore(p: Player): boolean {
     if (!p.s.alive || p.team !== 0) return false;
-    const c = this.cores.find((o) => o.live && Math.hypot(o.x - p.s.x, o.z - p.s.z) < 3.6);
+    const c = this.coreBy(p);
     if (!c) return false;
-    c.live = false;
+    c.live = false; this.cores.splice(this.cores.indexOf(c), 1);
+    // The one it had stays behind for somebody else.
+    if (p.s.powerId > 0) this.dropCore(p.s.x, p.s.y, p.s.z, p.s.powerId);
     const id = c.ultId > 0 ? c.ultId : this.rollForSquad();
     p.s.powerId = id;
     p.s.powerCd = 0;
     p.s.powerFeed = 0;
-    this.w.event(Ev.UPGRADE, p.id, id, 0, id, p.s.x, p.s.y + 1.2, p.s.z, 0, 0);
+    this.w.event(Ev.ULT, p.id, id, 4, 0, p.s.x, p.s.y + 1.2, p.s.z, 0, 0);
     return true;
   }
 
-  /** If a robot's torso is destroyed, drop its ultimate core for any teammate to pick up! */
-  onTorsoDestroyed(p: Player): void {
+  /** The core within reach, if any. */
+  coreBy(p: Player): CoreDrop | null { return this.cores.find((o) => o.live && Math.hypot(o.x - p.s.x, o.z - p.s.z) < 2.6 && Math.abs(o.y - p.s.y) < 3) ?? null; }
+
+  /** A robot that is gone for good, head and all, leaves its core to the others. A head that gets away keeps it. */
+  onLost(p: Player): void {
     if (p.s.powerId > 0) {
       this.dropCore(p.s.x, p.s.y, p.s.z, p.s.powerId);
       p.s.powerId = 0; p.s.powerCd = 0; p.s.powerFeed = 0;
@@ -190,29 +223,58 @@ export class Ultimates {
     return true;
   }
 
+  /** A friend close behind, who takes the kick. */
+  private bracing(p: Player): boolean {
+    const sy = Math.sin(p.s.yaw), cy = Math.cos(p.s.yaw);
+    return this.w.players.some((o) => {
+      if (o === p || o.team !== p.team || !o.s.alive) return false;
+      const dx = o.s.x - p.s.x, dz = o.s.z - p.s.z;
+      return Math.hypot(dx, dz) < 2.8 && dx * sy + dz * cy < -0.2;
+    });
+  }
+  /** A beam goes on until a wall or the ground stops it. */
+  private reach(u: ActiveUlt, len: number): number {
+    const cp = Math.cos(u.pitch), col = this.w.col;
+    col.skip = -2;
+    col.sweep(u.x, u.y + CHEST, u.z, Math.sin(u.yaw) * cp * len, -Math.sin(u.pitch) * len, Math.cos(u.yaw) * cp * len, 0, 0, trace);
+    col.skip = -1;
+    return Math.max(2, len * trace.t);
+  }
+  /** One of the dead is caught: hurt, and thrown along `yaw` if that finishes it. */
+  private strike(u: ActiveUlt, z: Zombie, damage: number, yaw: number, force: number, weak = false): void {
+    const h = this.w.horde!;
+    h.blow(yaw, force);
+    h.hurtZombie(z, damage, LimbBit.TORSO, u.owner, weak);
+    if (!z.live) this.killsByUlt[u.ultId]++;
+  }
+  /** Everything along a beam from the chest, piles too. */
+  private lane(u: ActiveUlt, halfW: number, damage: number, force: number, weak: boolean): void {
+    const h = this.w.horde;
+    if (!h) return;
+    const cp = Math.cos(u.pitch), dx = Math.sin(u.yaw) * cp * u.len, dy = -Math.sin(u.pitch) * u.len, dz = Math.cos(u.yaw) * cp * u.len, y = u.y + CHEST;
+    for (const p of h.piles) if (p.live && segSeg(u.x, y, u.z, dx, dy, dz, p.x, p.y, p.z, p.x, p.y + Math.max(1, p.height), p.z, tmpSeg) <= (halfW + 1.6) ** 2) h.collapsePile(p, u.owner);
+    for (const z of h.list) {
+      if (!z.live || segSeg(u.x, y, u.z, dx, dy, dz, z.x, z.y + 0.2, z.z, z.x, z.y + 1.7, z.z, tmpSeg) > (halfW + 0.3) ** 2) continue;
+      // Along the beam, and out to the side they stood on.
+      const side = (z.x - u.x) * Math.cos(u.yaw) - (z.z - u.z) * Math.sin(u.yaw);
+      this.strike(u, z, damage, u.yaw + clamp(side * 0.45, -0.9, 0.9), force, weak);
+    }
+  }
+
   /** Server fires player's ultimate using their authoritative view (yaw, pitch, position) at this tick! */
   fire(p: Player): ActiveUlt | null {
     if (!this.canFire(p)) return null;
     const id = p.s.powerId, def = ULT_DEFS[id];
     const s = p.s;
-    const sy = Math.sin(s.yaw), cy = Math.cos(s.yaw);
-    // Compute authoritative target spot along player view.
-    let tx = s.x + sy * 18, ty = s.y, tz = s.z + cy * 18;
-    if (id === Ult.ORBITAL_STRIKE) {
-      if (this.underRoof(tx, tz) || !this.w.col.clear(tx, ty + 2, tz, tx, ty + 60, tz)) return null;
-    } else if (id === Ult.FAULT_LINE) {
-      if (this.onBridge(s.x, s.z)) return null;
-      tx = s.x; ty = s.y; tz = s.z;
-    } else if (id === Ult.ARC_BLAST || id === Ult.MAGNET_STORM || id === Ult.TITAN_FRAME || id === Ult.CRYO_WAVE || id === Ult.CHAIN_LIGHTNING || id === Ult.RAIL_LANCE || id === Ult.PART_SWARM || id === Ult.REBIRTH) {
-      tx = s.x; ty = s.y; tz = s.z;
-    }
+    let tx = s.x, ty = s.y, tz = s.z;
+    if (AIMED.has(id)) {
+      const sky = id === Ult.ORBITAL_STRIKE;
+      if (!paint(s, this.w.col, sky, spot) || (sky && this.underRoof(spot.x, spot.z))) return null;
+      tx = spot.x; ty = spot.y; tz = spot.z;
+    } else if (id === Ult.FAULT_LINE && this.onBridge(s.x, s.z)) return null;
 
     // Arc Blast bracing check: teammate standing within 2.5 m behind user!
-    const braced = id === Ult.ARC_BLAST && this.w.players.some((o) => {
-      if (o === p || o.team !== p.team || !o.s.alive) return false;
-      const dx = o.s.x - s.x, dz = o.s.z - s.z, d = Math.hypot(dx, dz);
-      return d < 2.8 && (dx * sy + dz * cy) < -0.2;
-    });
+    const braced = id === Ult.ARC_BLAST && this.bracing(p);
 
     const scale = 1 + clamp(s.powerFeed, 0, 0.5);
     s.power -= def.cost;
@@ -232,12 +294,12 @@ export class Ultimates {
       windup: def.windup,
       duration: id === Ult.TITAN_FRAME ? def.duration * scale : def.duration,
       fired: false,
+      len: 0,
       braced,
       heldBullets: [],
     };
     this.active.push(u);
-    // Broadcast event carrying ultimate id (bits), owner (who), place, yaw & scale for client "Moment" FX!
-    this.w.event(Ev.NOTE, p.id, id, Note.CELL, Math.round(scale * 100), tx, ty, tz, s.yaw, s.pitch);
+    this.w.event(Ev.ULT, p.id, id, braced ? 2 : 0, scale, tx, ty, tz, s.yaw, s.pitch);
     return u;
   }
 
@@ -307,6 +369,14 @@ export class Ultimates {
       u.elapsed += DT;
       if (!u.fired && u.elapsed >= u.windup) {
         u.fired = true;
+        const o = w.byId(u.owner);
+        // What starts at the user starts where they are now, and the beams go where they look now.
+        if (!AIMED.has(u.ultId) && o) { u.x = o.s.x; u.y = o.s.y; u.z = o.s.z; }
+        if (BEAMS.has(u.ultId) && o) {
+          u.yaw = o.s.yaw; u.pitch = clamp(o.s.pitch, -0.5, 0.35); u.braced = u.ultId === Ult.ARC_BLAST && this.bracing(o);
+          u.len = this.reach(u, u.ultId === Ult.RAIL_LANCE ? 300 : (u.braced ? 52 : 40) * u.scale);
+        }
+        w.event(Ev.ULT, u.owner, u.ultId, 1 | (u.braced ? 2 : 0), u.len || ULT_DEFS[u.ultId].radius * u.scale, u.x, u.y, u.z, u.yaw, u.pitch);
         this.impact(u);
       }
       if (u.fired) this.sustain(u);
@@ -317,7 +387,7 @@ export class Ultimates {
     }
   }
 
-  private killInRadius(u: ActiveUlt, cx: number, cz: number, radius: number, damage: number, collapsePiles = true): void {
+  private killInRadius(u: ActiveUlt, cx: number, cz: number, radius: number, damage: number, collapsePiles = true, force = 7): void {
     const h = this.w.horde;
     if (!h) return;
     if (collapsePiles) {
@@ -326,11 +396,7 @@ export class Ultimates {
     for (const z of h.list) {
       if (!z.live) continue;
       const d = Math.hypot(z.x - cx, z.z - cz);
-      if (d <= radius) {
-        const was = z.live;
-        h.hurtZombie(z, damage, LimbBit.TORSO, u.owner, false);
-        if (was && !z.live) this.killsByUlt[u.ultId]++;
-      }
+      if (d <= radius) this.strike(u, z, damage, Math.atan2(z.x - cx, z.z - cz), force);
     }
   }
 
@@ -340,36 +406,21 @@ export class Ultimates {
 
     switch (u.ultId) {
       case Ult.ORBITAL_STRIKE: {
-        // 8 m white pillar kills everything inside, flings edge, collapses piles!
+        // What stands at the edge is thrown clear.
         const r = ULT_DEFS[Ult.ORBITAL_STRIKE].radius * u.scale;
-        this.killInRadius(u, u.x, u.z, r, 600, true);
         if (h) for (const z of h.list) if (z.live) {
           const d = Math.hypot(z.x - u.x, z.z - u.z);
-          if (d > r && d < r * 1.8) { z.state = ZState.STAGGER; z.staggerT = 1.6; z.vx = ((z.x - u.x) / d) * 11; z.vz = ((z.z - u.z) / d) * 11; }
+          if (d > r && d < r * 2.2) { z.state = ZState.STAGGER; z.staggerT = 1.6; z.vx = ((z.x - u.x) / d) * 11; z.vz = ((z.z - u.z) / d) * 11; z.changed = w.tick; }
         }
         break;
       }
       case Ult.ARC_BLAST: {
-        // 40 m × 3 m beam (52 m when braced!), carves hordes & piles; shoves user back 5 m & costs 15 torso integrity!
-        const len = (u.braced ? 52 : 40) * u.scale, halfW = 1.8 * u.scale;
+        // A lane through hordes and piles, which costs the user some chest and a shove.
         if (owner && owner.s.alive) {
-          owner.integrity[1] = Math.max(10, owner.integrity[1] - 15);
-          if (!u.braced) { owner.s.vx -= sy * 11; owner.s.vz -= cy * 11; }
+          owner.integrity[1] = Math.max(10, owner.integrity[1] - 15); w.wounds(owner);
+          if (!u.braced && owner.s.move !== Move.SEAT) { owner.s.vx -= sy * 11; owner.s.vz -= cy * 11; }
         }
-        if (h) {
-          for (const p of h.piles) {
-            if (!p.live) continue;
-            if (segSeg(u.x, 0, u.z, sy * len, 0, cy * len, p.x, 0, p.z, p.x, 0, p.z, tmpSeg) <= (halfW + 2) ** 2) h.collapsePile(p, u.owner);
-          }
-          for (const z of h.list) {
-            if (!z.live) continue;
-            if (segSeg(u.x, 0, u.z, sy * len, 0, cy * len, z.x, 0, z.z, z.x, 0, z.z, tmpSeg) <= halfW * halfW) {
-              const was = z.live;
-              h.hurtZombie(z, 420, LimbBit.TORSO, u.owner, false);
-              if (was && !z.live) this.killsByUlt[Ult.ARC_BLAST]++;
-            }
-          }
-        }
+        this.lane(u, 1.5 * u.scale, 420, 13, false);
         break;
       }
       case Ult.MAGNET_STORM: {
@@ -409,19 +460,8 @@ export class Ultimates {
         break;
       }
       case Ult.RAIL_LANCE: {
-        // 300 m piercing beam through everything!
-        const len = 300, halfW = 1.6 * u.scale;
-        if (h) {
-          for (const p of h.piles) if (p.live && segSeg(u.x, 0, u.z, sy * len, 0, cy * len, p.x, 0, p.z, p.x, 0, p.z, tmpSeg) <= 9) h.collapsePile(p, u.owner);
-          for (const z of h.list) {
-            if (!z.live) continue;
-            if (segSeg(u.x, 0, u.z, sy * len, 0, cy * len, z.x, 0, z.z, z.x, 0, z.z, tmpSeg) <= halfW * halfW) {
-              const was = z.live;
-              h.hurtZombie(z, 900, LimbBit.TORSO, u.owner, true);
-              if (was && !z.live) this.killsByUlt[Ult.RAIL_LANCE]++;
-            }
-          }
-        }
+        // Through everything on the way to the horizon.
+        this.lane(u, 1.6 * u.scale, 900, 18, true);
         break;
       }
       case Ult.FAULT_LINE: {
@@ -429,9 +469,7 @@ export class Ultimates {
         const len = 40 * u.scale, halfW = 2.4 * u.scale;
         if (h) for (const z of h.list) {
           if (z.live && segSeg(u.x, 0, u.z, sy * len, 0, cy * len, z.x, 0, z.z, z.x, 0, z.z, tmpSeg) <= halfW * halfW) {
-            const was = z.live;
-            h.hurtZombie(z, 320, LimbBit.TORSO, u.owner, false);
-            if (was && !z.live) this.killsByUlt[Ult.FAULT_LINE]++;
+            this.strike(u, z, 320, u.yaw, 3);
           }
         }
         break;
@@ -464,8 +502,9 @@ export class Ultimates {
     const sy = Math.sin(u.yaw), cy = Math.cos(u.yaw);
 
     if (u.ultId === Ult.ORBITAL_STRIKE) {
-      // Glowing crater damages dead crossing it for 10 s (damage volume, no collider edit!)
-      if (this.w.tick % 10 === 0) this.killInRadius(u, u.x, u.z, ULT_DEFS[Ult.ORBITAL_STRIKE].radius * u.scale, 38, false);
+      // The pillar burns for a second, then the crater goes on hurting whatever crosses it: a volume, never a collider.
+      const burning = u.elapsed < u.windup + BURN;
+      if (this.w.tick % (burning ? 6 : 10) === 0) this.killInRadius(u, u.x, u.z, ULT_DEFS[Ult.ORBITAL_STRIKE].radius * u.scale, burning ? 600 : 38, burning, burning ? 9 : 2);
     } else if (u.ultId === Ult.MAGNET_STORM && this.w.tick % 15 === 0) {
       this.killInRadius(u, u.x, u.z, ULT_DEFS[Ult.MAGNET_STORM].radius * u.scale, 45, false);
     } else if (u.ultId === Ult.BLACK_HOLE) {
@@ -482,9 +521,7 @@ export class Ultimates {
         const len = (u.ultId === Ult.RAIL_LANCE ? 120 : 40) * u.scale, halfW = 2.4 * u.scale;
         for (const z of h.list) {
           if (z.live && segSeg(u.x, 0, u.z, sy * len, 0, cy * len, z.x, 0, z.z, z.x, 0, z.z, tmpSeg) <= halfW * halfW) {
-            const was = z.live;
-            h.hurtZombie(z, 34, LimbBit.TORSO, u.owner, false);
-            if (was && !z.live) this.killsByUlt[u.ultId]++;
+            this.strike(u, z, 34, u.yaw, 2);
           }
         }
       }
@@ -497,9 +534,7 @@ export class Ultimates {
         for (const z of h.list) {
           if (!z.live || shots >= 3) continue;
           if (Math.hypot(z.x - cx, z.z - cz) <= 18 * u.scale) {
-            const was = z.live;
-            h.hurtZombie(z, 45, LimbBit.TORSO, u.owner, false);
-            if (was && !z.live) this.killsByUlt[Ult.PART_SWARM]++;
+            this.strike(u, z, 45, Math.atan2(z.x - cx, z.z - cz), 5);
             shots++;
           }
         }

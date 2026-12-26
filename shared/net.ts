@@ -121,6 +121,7 @@ function writeEvent(b: Buf, e: GameEvent, tick: number): void {
   b.u8(e.other < 0 ? 255 : e.other);
   b.spot(e.x, e.y, e.z);
   if (shot(e.type)) { b.u32(e.bits); b.i16(wrap(e.yaw) * ANG); b.i16(e.pitch * ANG); b.i16(e.value * ANG); }
+  else if (e.type >= Ev.ZHIT) { b.u8(e.bits); b.i8((wrap(e.yaw) / Math.PI) * 127); b.u8(Math.min(255, e.value * 8)); }
   else if (e.type >= Ev.HIT) { b.u16(e.bits); b.i16(wrap(e.yaw) * ANG); b.i16(e.pitch * ANG); b.i16(e.value * 100); }
   else b.i16(e.value * 100);
 }
@@ -132,6 +133,7 @@ function readEvent(b: Buf, e: GameEvent, tick: number): void {
   b.rspot(e);
   e.bits = 0; e.yaw = 0; e.pitch = 0;
   if (shot(e.type)) { e.bits = b.ru32(); e.yaw = b.ri16() / ANG; e.pitch = b.ri16() / ANG; e.value = b.ri16() / ANG; }
+  else if (e.type >= Ev.ZHIT) { e.bits = b.ru8(); e.yaw = (b.ri8() / 127) * Math.PI; e.value = b.ru8() / 8; }
   else if (e.type >= Ev.HIT) { e.bits = b.ru16(); e.yaw = b.ri16() / ANG; e.pitch = b.ri16() / ANG; e.value = b.ri16() / 100; }
   else e.value = b.ri16() / 100;
 }
@@ -355,14 +357,32 @@ export class ServerHost {
       c.partSent[q.id] = w.tick;
       b.bytes[at]++;
     }
+    this.writeMore(b, c);
     if (w.horde) this.writeHorde(b, c, w.horde, beat);
     c.link.send(b.bytes.subarray(0, b.at));
+  }
+
+  /** Power cores lying about, and the job in this player's hands: a flag byte, then only what there is. */
+  private writeMore(b: Buf, c: Client): void {
+    const { ultimates: u, mechanics: m, tick } = this.world, job = m?.jobs.get(c.player.id), flags = b.at;
+    b.u8(0);
+    if (u && (tick / NET.snapshotEvery) % 4 === 0) {
+      b.bytes[flags] |= 1;
+      const count = b.at;
+      b.u8(0);
+      for (const k of u.cores) if (b.bytes[count] < 6 && Math.hypot(k.x - c.player.s.x, k.z - c.player.s.z) < 150) { b.u8(k.id & 255); b.u8(k.ultId); b.spot(k.x, k.y, k.z); b.bytes[count]++; }
+    }
+    if (job) {
+      b.bytes[flags] |= 2;
+      b.u8(job.part | (job.kind === 'repair' ? 16 : 0)); b.u8(job.truckId); b.u32(job.qIndex); b.u32(job.choiceSeed); b.u32(job.issuedTick);
+      b.u8(job.step); b.u8(job.streak); b.u8(job.lockout * 100); b.u8(m!.left(job) * 255);
+    }
   }
 
   /** Compact zombie & pile section (~6 B per zombie, ~10 B per pile; near at 15 Hz on alternating beats, far at 5 Hz). */
   private writeHorde(b: Buf, c: Client, h: Horde, beat: number): void {
     const { world: w } = this, me = c.player.s;
-    const anyLive = h.aliveCount > 0 || h.piles.some((p) => p.live);
+    const anyLive = h.aliveCount > 0 || h.piles.some((p) => p.live || w.tick - p.changed <= 20);
     if (!anyLive) return;
     // 10-byte live bitmask (80 slots)
     for (let byte = 0; byte < 10; byte++) {
@@ -452,6 +472,8 @@ export interface ZombieView {
   tx: number; ty: number; tz: number; tyaw: number;
   high: boolean; animT: number;
 }
+/** A repair (or an overclock) as its mechanic sees it. `left`: how much of the part is still broken, or of the charge still missing. */
+export interface JobView { part: number; repair: boolean; truck: number; qIndex: number; choiceSeed: number; issued: number; step: number; streak: number; lockout: number; left: number }
 export interface PileView { id: number; live: boolean; x: number; y: number; z: number; nx: number; nz: number; height: number; feed: number }
 const newZombieView = (slot: number): ZombieView => ({ id: ZOMBIE_MIN + slot, slot, present: false, kind: 0, state: 0, mask: 0x3f, x: 0, y: 0, z: 0, yaw: 0, tx: 0, ty: 0, tz: 0, tyaw: 0, high: false, animT: (slot * 0.37) % 1 });
 const newPileView = (id: number): PileView => ({ id, live: false, x: 0, y: 0, z: 0, nx: 0, nz: 1, height: 0, feed: 0 });
@@ -854,6 +876,9 @@ export class ClientSession implements PlayerEnv {
   // ---- trucks
 
   readonly trucks: TruckView[] = Array.from({ length: TRUCKS }, (_, i) => newTruckView(i));
+  /** Power cores lying about, and the job in our hands. */
+  readonly cores: { id: number; ultId: number; x: number; y: number; z: number }[] = [];
+  job: JobView | null = null;
   readonly zombies: ZombieView[] = Array.from({ length: ZOMBIE_SLOTS }, (_, i) => newZombieView(i));
   readonly piles: PileView[] = Array.from({ length: MAX_PILES }, (_, i) => newPileView(i));
   /** The machine this player drives, as predicted: now, a tick ago, and after each of the last commands. */
@@ -1090,6 +1115,7 @@ export class ClientSession implements PlayerEnv {
       b.rspot(q);
       if (q.mode === PartMode.SENTRY) q.yaw = b.ri16() / ANG;
     }
+    this.readMore(b);
     if (b.at < data.byteLength) this.readHorde(b);
     else for (const z of this.zombies) z.present = false;
     // Reconcile: replay everything the server has not seen yet on top of its state.
@@ -1121,6 +1147,16 @@ export class ClientSession implements PlayerEnv {
     }
   }
 
+  private readMore(b: Buf): void {
+    const f = b.ru8();
+    if (f & 1) {
+      this.cores.length = b.ru8();
+      for (let i = 0; i < this.cores.length; i++) { const k = this.cores[i] = { id: b.ru8(), ultId: b.ru8(), x: 0, y: 0, z: 0 }; b.rspot(k); }
+    }
+    if (!(f & 2)) { this.job = null; return; }
+    const what = b.ru8();
+    this.job = { part: what & 15, repair: what > 15, truck: b.ru8(), qIndex: b.ru32() | 0, choiceSeed: b.ru32(), issued: b.ru32(), step: b.ru8(), streak: b.ru8(), lockout: b.ru8() / 100, left: b.ru8() / 255 };
+  }
   private readHorde(b: Buf): void {
     const ax = b.ax, ay = b.ay, az = b.az;
     for (let byte = 0; byte < 10; byte++) {
@@ -1164,6 +1200,7 @@ export class ClientSession implements PlayerEnv {
     if (this.firstSnapshot) { this.onShift(dx, dz); return; }
     for (const z of this.zombies) if (z.present) { z.x += dx; z.z += dz; z.tx += dx; z.tz += dz; }
     for (const p of this.piles) if (p.live) { p.x += dx; p.z += dz; }
+    for (const k of this.cores) shiftSpot(k, dx, dz);
     shiftState(this.s, dx, dz); shiftState(this.prev, dx, dz);
     for (const p of this.seen) { p[0] += dx; p[2] += dz; }
     for (const r of this.remotes.values()) for (const v of [r.view, ...r.snaps]) { shiftSpot(v, dx, dz); v.rx += dx; v.rz += dz; }

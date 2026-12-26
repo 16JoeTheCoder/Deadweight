@@ -1,6 +1,6 @@
 // The body as an arsenal: heads that outlive it, heads and friends carried about, limbs lent, an arm left behind to shoot.
 import {
-  Btn, Ev, Kit, LimbBit, Move, Op, PARENT_LIMB, PartMode, SENTRY_OUT, Upgrade, Use, allied, bitIndex, machine, originOf, setOrigin, upgradeOn, useOf, type Cmd,
+  Btn, Ev, Kit, LOW_POWER, LimbBit, Move, Op, PARENT_LIMB, PartMode, SENTRY_OUT, Upgrade, Use, allied, bitIndex, machine, originOf, setOrigin, upgradeOn, useOf, type Cmd,
 } from './contracts.ts';
 import { newAim, solveAim } from './aim.ts';
 import { nextSeed, segSeg } from './math.ts';
@@ -18,6 +18,10 @@ export const isHead = (p: Player): boolean => p.s.move === Move.HEAD || (p.s.mov
 /** Up and able to do something for others. */
 export const standing = (p: Player): boolean => p.s.alive === 1 && p.s.move !== Move.HEAD && p.s.move !== Move.CARRIED && !(machine(p.team) && (isDown(p.s) || !(p.s.mask & LimbBit.HEAD)));
 const carrierOf = (p: Player): number => (p.s.on > 0 && p.s.on < 256 ? (p.s.on & 63) - 1 : -1);
+
+/** What the interact key says for a power core at your feet, and for pouring battery into a friend's next ultimate (`Use.WAKE`, with a limb). */
+const CORE = useOf(Use.TAKE, 1), FEED = Use.WAKE + 100;
+const isFeed = (use: number): boolean => use > 0 && (use & 15) === Use.WAKE && use >> 10 === 1;
 
 export class Arsenal {
   private readonly w: World;
@@ -251,7 +255,8 @@ export class Arsenal {
       return pick < 0 ? 0 : useOf(Use.CAMERA, pick);
     }
     if (!standing(p)) return 0;
-    const load = this.cargo(p);
+    const load = this.cargo(p), core = w.ultimates?.coreBy(p);
+    if (core) return useOf(Use.TAKE, 1);
     if (station) { const h = load.find(isHead); if (h) return useOf(Use.PLUG, h.id); }
     let found = 0, best = 9;
     for (const o of w.players) {
@@ -259,8 +264,8 @@ export class Arsenal {
       const dx = o.s.x - s.x, dz = o.s.z - s.z, d = Math.hypot(dx, dz);
       if (d > USE.reach || Math.abs(o.s.y - s.y) > 1.6 || (d > 0.7 && (dx * Math.sin(s.yaw) + dz * Math.cos(s.yaw)) / d < 0.35) || d >= best) continue;
       const lent = machine(o.team) ? this.lendable(p, o) : 0, head = o.s.move === Move.HEAD;
-      const can = head ? (load.filter(isHead).length < USE.heads ? Use.HEAD : 0) : !machine(o.team) ? 0 : isDown(o.s) ? Use.WAKE : lent ? Use.LEND : legless(o) && load.every(isHead) ? Use.BODY : 0;
-      if (can) { best = d; found = useOf(can, o.id, can === Use.LEND ? bitIndex(lent) : 0); }
+      const can = head ? (load.filter(isHead).length < USE.heads ? Use.HEAD : 0) : !machine(o.team) ? 0 : isDown(o.s) ? Use.WAKE : lent ? Use.LEND : legless(o) && load.every(isHead) ? Use.BODY : w.ultimates && s.power > LOW_POWER + 5 && o.s.powerId > 0 && o.s.powerFeed < 0.49 ? FEED : 0;
+      if (can) { best = d; found = can === FEED ? useOf(Use.WAKE, o.id, 1) : useOf(can, o.id, can === Use.LEND ? bitIndex(lent) : 0); }
     }
     const more = found ? 0 : w.extra?.offer(p) ?? 0;
     if (more) return useOf(Use.TAKE - 1 + more, 0);
@@ -272,7 +277,8 @@ export class Arsenal {
     switch (kind) {
       case Use.HEAD: case Use.BODY: if (o) this.lift(p, o); break;
       case Use.DROP: this.letGo(p); break;
-      case Use.TAKE: case Use.THROW: case Use.DRESS: w.extra?.use(p, kind - Use.TAKE + 1); break;
+      case Use.TAKE: if (use === CORE) { w.ultimates?.takeCore(p); break; } w.extra?.use(p, 1); break;
+      case Use.THROW: case Use.DRESS: w.extra?.use(p, kind - Use.TAKE + 1); break;
       case Use.LEND: if (o) this.lend(p, o, 1 << (use >> 10)); break;
       case Use.CAMERA: p.s.on = 256 + id; break;
       case Use.LEAVE: p.s.on = 0; break;
@@ -299,18 +305,20 @@ export class Arsenal {
       p.using = this.offer(p) || -1;
       s.offer = Math.max(0, p.using);
       const kind = p.using & 15;
-      if (p.using > 0 && kind !== Use.WAKE && kind !== Use.PLUG) { this.perform(p, p.using); p.using = -1; s.offer = 0; }
+      if (p.using > 0 && kind !== Use.WAKE && kind !== Use.PLUG && p.using !== CORE) { this.perform(p, p.using); p.using = -1; s.offer = 0; }
       return;
     }
     if (!held) {
       // A tap on somebody shut down picks them up instead.
-      if (p.using > 0 && (p.using & 15) === Use.WAKE && s.useT * USE.time < 0.3) { const o = w.byId((p.using >> 4) & 63); if (o && isDown(o.s)) this.lift(p, o); }
+      if (p.using > 0 && (p.using & 15) === Use.WAKE && !isFeed(p.using) && s.useT * USE.time < 0.3) { const o = w.byId((p.using >> 4) & 63); if (o && isDown(o.s)) this.lift(p, o); }
       p.using = 0; s.useT = 0;
       return;
     }
     if (p.using < 0) return;
     if (w.tick % 6 === 0 && this.offer(p) !== p.using) { p.using = -1; s.useT = 0; s.offer = 0; return; }
-    s.useT = Math.fround(Math.min(1, s.useT + DT / USE.time));
+    // Feeding goes on for as long as the key is held and there is something to give.
+    if (isFeed(p.using)) { const o = w.byId((p.using >> 4) & 63); if (!o || !w.ultimates?.feed(p, o, 24 * DT)) { p.using = -1; s.offer = 0; } s.useT = o ? Math.fround(o.s.powerFeed * 2) : 0; return; }
+    s.useT = Math.fround(Math.min(1, s.useT + DT / (p.using === CORE ? 0.5 : USE.time)));
     if (s.useT >= 1) { this.perform(p, p.using); p.using = -1; s.useT = 0; s.offer = 0; }
   }
   private request(p: Player, op: number): void {

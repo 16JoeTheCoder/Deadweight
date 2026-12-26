@@ -6,6 +6,8 @@ import { Match, type MatchOptions } from '../../shared/match.ts';
 import type { Client, Transport } from '../../shared/net.ts';
 import type { LegResult, OpenCheckpoint } from '../../shared/road-types.ts';
 import { DT } from '../../shared/tuning.ts';
+import { PACK } from '../../shared/questions.ts';
+import { existsSync, readFileSync } from 'node:fs';
 
 export interface GameData { options: MatchOptions; gen: number; seats: number[] }
 export type ToGame = { t: 'in'; seat: number; data: Uint8Array } | { t: 'join'; seat: number; fresh: boolean } | { t: 'gone'; seat: number };
@@ -13,6 +15,9 @@ export type FromGame =
   | { t: 'out'; seat: number; data: Uint8Array } | { t: 'ready' } | { t: 'who'; bodies: number[] } | { t: 'load'; ms: number; worst: number }
   | { t: 'checkpoint'; cp: OpenCheckpoint }
   | { t: 'over'; result: LegResult | null; won: boolean; wave: number; progress: number };
+
+// The same questions as the page has; without them, sums.
+for (const dir of ['dist', 'public']) { const f = new URL(`../../client/${dir}/data/questions.json`, import.meta.url); if (!PACK.rows.length && existsSync(f)) PACK.rows = JSON.parse(readFileSync(f, 'utf8')).questions; }
 
 /** The body each seat drove last, for when its owner comes back. */
 const had = new Map<number, Client['player']>();

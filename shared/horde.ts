@@ -4,7 +4,7 @@
 // data-driven abomination fusing (Yoke, Trawler, Landslide). 60 Hz, seeded, deterministic, zero per-tick allocations.
 import { isHead } from './arsenal.ts';
 import type { Brush, Collider } from './collide.ts';
-import { Btn, Ev, LimbBit, Move, Note, PartMode, onFoot } from './contracts.ts';
+import { Btn, Ev, LimbBit, Move, Note, PartMode, bitIndex, onFoot } from './contracts.ts';
 import { clamp, nextSeed, rand, segSeg, wrapAngle } from './math.ts';
 import { DT } from './tuning.ts';
 import { Pane, Seat, T, TRUCK_SCALE, onTruck, push, speedOf } from './truck.ts';
@@ -1132,6 +1132,11 @@ export class Horde {
   }
 
   /** Apply bullet damage to the hit zombie or pile recorded by `struck()`. */
+  /** How the next blow throws whatever it finishes: along `yaw`, m/s. */
+  private blowYaw = 0; private blowForce = 0;
+  blow(yaw: number, force: number): void { this.blowYaw = yaw; this.blowForce = force; }
+  /** The number a hit goes out under: the slot, or a pile's after the last of them. 255 if it hit nothing. */
+  get hitId(): number { return this.hit.pile ? ZOMBIE_SLOTS + this.hit.pile.id : this.hit.z ? this.hit.z.id - ZOMBIE_MIN : 255; }
   takeHit(damage: number, by: number): void {
     const h = this.hit;
     if (h.pile) {
@@ -1146,6 +1151,7 @@ export class Horde {
 
   hurtZombie(z: Zombie, damage: number, part: number, by: number, weak: boolean): void {
     if (!z.live) return;
+    this.lastPart = bitIndex(part);
     // Shooting a fusing runner interrupts fusion!
     if (z.state === ZState.FUSE) { z.state = ZState.RUN; z.fuseT = 0; }
 
@@ -1196,6 +1202,7 @@ export class Horde {
     }
   }
 
+  private lastPart = 1;
   private killZombie(z: Zombie, by: number): void {
     if (!z.live) return;
     if (z.haulPart >= 0 && this.w.parts[z.haulPart]?.live) {
@@ -1206,7 +1213,9 @@ export class Horde {
     z.changed = this.w.tick;
     this.totalKilled++;
     if (this.killMarks.length < 24) this.killMarks.push({ x: z.x, z: z.z, t: this.runSeconds });
-    void by;
+    const back = this.blowForce ? this.blowYaw : z.yaw + Math.PI;
+    this.w.event(Ev.ZDIE, by < 0 ? 255 : by, z.id - ZOMBIE_MIN, this.lastPart | (z.kind << 4), this.blowForce, z.x, z.y, z.z, back, 0);
+    this.blowForce = 0;
   }
 
   /** Explosive blast against nearby zombies and horde piles. */

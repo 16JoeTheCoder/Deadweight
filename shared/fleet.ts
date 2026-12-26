@@ -13,6 +13,8 @@ import { DT, TICK_HZ } from './tuning.ts';
 import type { Player, World } from './world.ts';
 
 /** Special Use.MEND part ids for plugging a robot's right arm into a dead engine, and taking it back. */
+/** And for pouring speed into the truck instead. */
+export const OVERCLOCK = 12;
 export const ARM_IN = 10, ARM_OUT = 11;
 export const TRUCKS = 8, DENTS = 32;
 /** Past poses kept: place and turn. More than for bodies, so that a rider far away on a slow line still shoots from their own seat. */
@@ -458,6 +460,7 @@ export class Fleet implements TruckEnv {
         if (own.armOwner === p.id) hold = useOf(Use.MEND, ARM_OUT);
         else if (own.armOwner < 0 && own.s[T.ENGINE] >= 0.75 && (s.mask & LimbBit.ARM_R)) hold = useOf(Use.MEND, ARM_IN);
       }
+      if (!hold && seat !== Seat.DRIVER && fast >= STILL && this.w.mechanics && own.s[T.OC] < 0.9 && !own.s[T.DEAD]) hold = useOf(Use.MEND, OVERCLOCK);
       if (!hold && fast < STILL) { const to = this.next(own, seat, p); if (to >= 0) hold = useOf(Use.SWAP, to); }
       return ((fast < SLOW ? useOf(Use.SEAT, 0) : 0) | (hold << 16)) >>> 0;
     }
@@ -508,7 +511,9 @@ export class Fleet implements TruckEnv {
       return true;
     }
     if (p.using < RIDING) return !!s.seat;
-    const hold = s.offer >>> 16, tap = s.offer & 0x7fff, v = this.of(p) ?? this.by(p);
+    const hold = s.offer >>> 16, tap = s.offer & 0x7fff, v = this.of(p) ?? this.by(p), jobs = p.brain ? null : w.mechanics;
+    // A press while working puts the tools down.
+    if (jobs?.jobs.has(p.id)) { if (held && p.held < 0) { jobs.stop(p.id); p.held = 1; s.offer = 0; } else if (!held) p.held = -1; s.useT = 0; return true; }
     if (!held) {
       if (p.held < 0.3 && tap && v) { if (s.seat) this.leave(p); else this.enter(p, v, (tap >> 4) & 7); }
       p.using = 0; s.useT = 0;
@@ -519,6 +524,8 @@ export class Fleet implements TruckEnv {
     const kind = hold & 15, id = (hold >> 4) & 63, was = s.offer, keep = kind === Use.MEND ? id : -1;
     if (w.tick % 6 === 0 && this.choices(p, keep) !== was) { const c = this.choices(p, keep); if ((c >>> 16 & 15) !== kind) { p.using = RIDING; s.offer = c; s.useT = 0; p.held = 0.3; return true; } s.offer = c; }
     if (kind === Use.MEND) {
+      // People mend by hand and head: the key only starts the job.
+      if (jobs && id < ARM_IN || id === OVERCLOCK) { if (jobs?.start(p, v, id === OVERCLOCK ? 'overclock' : 'repair', id === OVERCLOCK ? 0 : id, w.tick)) { p.held = 0; s.offer = 0; } else { p.using = RIDING; } return true; }
       if (id === ARM_IN || id === ARM_OUT) {
         s.useT = Math.fround(Math.min(1, s.useT + DT / 1.5));
         if (s.useT >= 1) {

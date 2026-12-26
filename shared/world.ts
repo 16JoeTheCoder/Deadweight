@@ -248,9 +248,9 @@ export class World implements PlayerEnv {
   /** A whole new body for somebody, standing here. */
   fresh(p: Player, x: number, y: number, z: number, yaw: number): void {
     if (p.wants) this.equip(p, p.wants);
-    const s = p.s, rng = s.rng, prev = s.prev, weapon = s.weapon;
+    const s = p.s, rng = s.rng, prev = s.prev, weapon = s.weapon, core = s.powerId, wait = s.powerCd;
     copyState(s, FRESH);
-    s.rng = rng; s.prev = prev; s.weapon = s.nextWeapon = weapon;
+    s.rng = rng; s.prev = prev; s.weapon = s.nextWeapon = weapon; s.powerId = core; s.powerCd = wait;
     s.x = x; s.y = y; s.z = z;
     s.yaw = p.cmd.yaw = yaw;
     p.using = p.using ? -1 : 0;
@@ -490,7 +490,11 @@ export class World implements PlayerEnv {
       const saveAlly = !!v && v.s.pinned > 0 && allied(team, v.team);
       if (zt <= 1 && (zDist < best || (saveAlly && zDist < best + 0.85))) {
         const hitZ = this.horde.hit.z;
+        // It goes down along the shot; a stronger round throws it harder.
+        const id = this.horde.hitId, weak = this.horde.hit.weak ? 8 : 0, bit = this.horde.hit.part, yaw = Math.atan2(dx, dz);
+        this.horde.blow(yaw, Math.min(6, 1.5 + w.damage * 0.03));
         this.horde.takeHit(w.damage, owner);
+        if (!hitZ || hitZ.live) this.event(Ev.ZHIT, owner, id, (bit ? bitIndex(bit) : 1) | weak, 0, px + dx * zDist, py + dy * zDist, pz + dz * zDist, yaw, 0);
         if (hitZ && from && this.ultimates && from.s.chainT > 0) this.ultimates.onChainHit(from, hitZ, w.damage);
         return true;
       }
@@ -535,7 +539,6 @@ export class World implements PlayerEnv {
     const kills = k < 2 && p.integrity[k] <= 0;
     this.event(Ev.HIT, p.id, by, bit, kills ? 1 : 0, x, y, z, Math.atan2(dx, dz), -Math.asin(Math.max(-1, Math.min(1, dy))));
     if (kills && k === 1) {
-      this.ultimates?.onTorsoDestroyed(p);
       if (this.arsenal.pop(p, by, dx * 2, 4, dz * 2)) return;
     }
     // Bullets ruin a person's arm or leg; only a blast, a kick or the hook takes it off.
@@ -563,6 +566,8 @@ export class World implements PlayerEnv {
     const s = p.s;
     if (!s.alive) return;
     this.arsenal.letGo(p); this.fleet.leave(p);
+    if (this.ultimates) this.ultimates.onLost(p);
+    this.mechanics?.stop(p.id);
     s.alive = 0; s.on = 0;
     p.fell = this.tick;
     s.respawnT = COMBAT.respawn;

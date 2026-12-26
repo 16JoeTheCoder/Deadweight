@@ -2,11 +2,11 @@
 // Fair RTT timing (elapsed = cmdTick - issuedTick - min(15, rttTicks + queueTicks)),
 // perfect (< 1.5 s, shrinking per step) = full step + streak bonus, slow = half step, wrong = spark + 1 s lockout.
 // Two mechanics working on the same truck repair at ~1.7x one mechanic (0.85x each, not 2.0x).
-import { LOW_POWER, LimbBit, Move } from './contracts.ts';
+import { Broke, Ev, LOW_POWER, LimbBit, Move } from './contracts.ts';
 import { clamp, nextSeed, rand } from './math.ts';
-import { presentQuestion, type QuestionRow } from './questions.ts';
+import { PACK, TASK, presentQuestion, type QuestionRow } from './questions.ts';
 import { DT, TICK_HZ } from './tuning.ts';
-import { T, TW, W0, WN } from './truck.ts';
+import { T, TRUCK_SCALE, TW, W0, WN } from './truck.ts';
 import type { Vehicle } from './fleet.ts';
 import type { Player, World } from './world.ts';
 
@@ -42,13 +42,15 @@ export interface AnswerOutcome {
 export class Mechanics {
   readonly w: World;
   readonly jobs = new Map<number, MechanicJob>();
-  pack: readonly QuestionRow[] = [];
+  /** Its own questions, for tests; else the pack both ends hold. */
+  private readonly own: readonly QuestionRow[] | null;
+  get pack(): readonly QuestionRow[] { return this.own ?? PACK.rows; }
   private seed: number;
 
-  constructor(w: World, seed = 1, pack: readonly QuestionRow[] = []) {
+  constructor(w: World, seed = 1, pack: readonly QuestionRow[] | null = null) {
     this.w = w;
     this.seed = nextSeed(seed ^ 0x4d454348);
-    this.pack = pack;
+    this.own = pack;
   }
 
   private nextInt(hi: number): number { this.seed = nextSeed(this.seed); return Math.floor(rand(this.seed) * hi); }
@@ -66,15 +68,25 @@ export class Mechanics {
     if (kind === 'repair' && !this.jobs.has(p.id) && this.workersOn(v.id) >= 2) return null;
     const job: MechanicJob = {
       playerId: p.id, truckId: v.id, kind, part,
-      qIndex: this.pack.length > 0 ? this.nextInt(this.pack.length) : -(1 + this.nextInt(100_000)),
-      choiceSeed: nextSeed(this.seed ^ tick ^ (p.id * 97)),
+      qIndex: 0, choiceSeed: nextSeed(this.seed ^ tick ^ (p.id * 97)),
       issuedTick: tick, step: 0, streak: 0, lockout: 0, progress: 0,
     };
+    job.qIndex = this.pick(job);
     this.jobs.set(p.id, job);
     return job;
   }
 
   stop(playerId: number): void { this.jobs.delete(playerId); }
+  /** Repairs take turns between the hands and the head; an overclock is all questions. */
+  private pick(job: MechanicJob): number {
+    if (job.kind === 'repair' && this.pack.length && job.step % 2 === 0) return -(TASK + this.nextInt(100_000));
+    return this.pack.length > 0 ? this.nextInt(this.pack.length) : -(1 + this.nextInt(100_000));
+  }
+  /** How much is still to do, 0 to 1. */
+  left(job: MechanicJob): number {
+    const v = this.w.fleet.list[job.truckId];
+    return !v ? 0 : clamp(job.kind === 'repair' ? this.partWear(v, job.part) : 1 - v.s[T.OC], 0, 1);
+  }
 
   /** Score a mechanic's answer with fair RTT & command-queue allowance (capped at 15 ticks). */
   answer(p: Player, choice: number, cmdTick: number, rttTicks = 0, queueTicks = 0): AnswerOutcome | null {
@@ -108,6 +120,7 @@ export class Mechanics {
 
     let done = false;
     if (job.kind === 'repair') {
+      if (!this.w.fleet.pay(p)) return { ok: true, perfect, elapsedMs, applied: 0, streak: job.streak, done: false };
       this.applyRepair(v, job.part, applied);
       // Engine work is loud and draws the dead!
       if (job.part === 0) this.w.noise(v.s[T.X], v.s[T.Y], v.s[T.Z], 65, p.id);
@@ -121,7 +134,10 @@ export class Mechanics {
 
     job.step++;
     job.progress = clamp(job.progress + applied, 0, 1);
-    if (done) this.jobs.delete(p.id);
+    if (done) {
+      this.jobs.delete(p.id);
+      if (job.kind === 'repair') this.w.event(Ev.BROKE, p.id, v.id, Broke.MENDED | job.part, 0, p.s.x, p.s.y + 1, p.s.z, 0, 0);
+    }
     else this.nextQuestion(job, cmdTick);
     return { ok: true, perfect, elapsedMs, applied, streak: job.streak, done };
   }
@@ -151,12 +167,17 @@ export class Mechanics {
 
   tick(): void {
     for (const job of this.jobs.values()) {
-      if (job.lockout > 0) job.lockout = Math.max(0, job.lockout - DT);
+      if (job.lockout > 0) { job.lockout = Math.max(0, job.lockout - DT); if (!job.lockout) job.issuedTick = this.w.tick; }
+      const p = this.w.byId(job.playerId), v = this.w.fleet.list[job.truckId];
+      // Walked off, thrown off, or taken: the job is over.
+      if (!p || !p.s.alive || !v?.live || p.s.pinned > 0 || (p.s.seat ? this.w.fleet.of(p) !== v : Math.hypot(v.s[T.X] - p.s.x, v.s[T.Z] - p.s.z) > 5.2 * TRUCK_SCALE || Math.hypot(v.s[T.VX], v.s[T.VZ]) > 1)) { this.jobs.delete(job.playerId); continue; }
+      if (job.kind === 'overclock') this.drainRidersToOverclock(v);
+      if (this.left(job) <= 0.001) this.jobs.delete(job.playerId);
     }
   }
 
   private nextQuestion(job: MechanicJob, tick: number): void {
-    job.qIndex = this.pack.length > 0 ? this.nextInt(this.pack.length) : -(1 + this.nextInt(100_000));
+    job.qIndex = this.pick(job);
     job.choiceSeed = nextSeed(this.seed ^ tick ^ (job.step * 131));
     job.issuedTick = tick;
   }
