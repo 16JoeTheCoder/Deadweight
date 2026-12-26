@@ -19,7 +19,7 @@ import { START, type OpenSpec } from '@shared/open';
 import { Stream } from '@shared/stream';
 import { Broke, placeOf, armed as onDuty } from '@shared/contracts';
 import { Gear, PLACES, Seat, TRUCK, gearName } from '@shared/truck';
-import { OVERCLOCK } from '@shared/fleet';
+import { OVERCLOCK, REBUILD } from '@shared/fleet';
 import { Ground } from './ground';
 import { HaulView } from './haul-view';
 import { Crowd } from './crowd';
@@ -58,6 +58,8 @@ import { CreateLineSystem } from '@babylonjs/core/Meshes/Builders/linesBuilder';
 import type { LinesMesh } from '@babylonjs/core/Meshes/linesMesh';
 import { propsOf } from './props';
 import { RocketsView } from './rockets';
+import { PODS } from '@shared/pods';
+import { PodsView, junkVeil } from './pods';
 import { LevelView, useDrawList, type Stage, type Time, type Weather } from './stage';
 
 export interface NetOptions { rttMs: number; lossPct: number; bots: number; wave?: number; leg?: LegSpec; open?: OpenSpec }
@@ -143,6 +145,7 @@ export class Game {
   readonly squad: SquadHud;
   readonly marks: Marks;
   readonly rockets: RocketsView;
+  readonly pods: PodsView;
   readonly road: RoadHud;
   readonly roadmap: RoadMap;
   readonly lineup = new Lineup(this);
@@ -170,6 +173,7 @@ export class Game {
     this.fx = new Effects(stage);
     this.gore = new Gore(stage, this.fx);
     this.rockets = new RocketsView(this.fx, this.sound);
+    this.pods = new PodsView(this.stage, this.fx, this.sound);
     this.trucks = new Trucks(stage, this.fx, this.sound);
     this.crowd = new Crowd(stage, this.fx, this.gore, this.sound);
     this.ultFx = new UltFx(stage, this.fx, this.sound);
@@ -444,7 +448,7 @@ export class Game {
     if (s.team === 0) { const look = lookOfBody(s.id); this.me.skin.wear(look); this.arms.skin.wear(look); }
     // In a front seat or at the mount one sees one's own body, without the head it is seen from.
     const place = ride ? placeOf(v.seat) : -1, own = first && (place === Seat.DRIVER || place === Seat.GUNNER || place === Seat.PASSENGER), holds = place === Seat.DRIVER || place === Seat.GUNNER;
-    this.me.ride = ride; this.me.veil = !own ? 0 : LimbBit.HEAD | (holds ? 0 : LimbBit.ARM_L | LimbBit.ARM_R | LimbBit.PLATE_ARM_L | LimbBit.PLATE_ARM_R | LimbBit.PLATE_SH_L | LimbBit.PLATE_SH_R);
+    this.me.ride = ride; this.me.veil = !own ? junkVeil(v.junk) : LimbBit.HEAD | (holds ? 0 : LimbBit.ARM_L | LimbBit.ARM_R | LimbBit.PLATE_ARM_L | LimbBit.PLATE_ARM_R | LimbBit.PLATE_SH_L | LimbBit.PLATE_SH_R);
     this.me.update(v, dt);
     this.me.skin.root.scaling.setAll(ultFx.size(s.id));
     for (const m of this.me.meshes) if (first && !own) this.hidden.add(m); else this.hidden.delete(m);
@@ -460,6 +464,7 @@ export class Game {
       if (!r.view.present) { if (q) { this.stopCasting(q); q.dispose(); this.soldiers.delete(id); } continue; }
       if (!q) { q = new Soldier(this.models, id, machine(r.view.team) ? 0 : 1); this.soldiers.set(id, q); }
       q.equip(s.loadoutOf(id)); if (r.view.team === 0) q.skin.wear(lookOfBody(id));
+      q.veil = junkVeil(r.view.junk);
       const every = this.paceOf(r.view); q.ride = this.trucks.riding(r.view); q.glide(r.view, dt, every); q.skin.root.scaling.setAll(ultFx.size(id));
       this.offstage(q, r.view, every);
       this.drawRope(q, r.view, false, dt);
@@ -476,6 +481,7 @@ export class Game {
     this.drawLoose(dt);
     this.drawTracers(alpha);
     this.rockets.update(this.held ? 0 : dt);
+    if (!this.lineup.on) this.pods.update(s, (id) => this.soldierOf(id), first, (q) => this.trucks.axesOf(q), this.cam, this.held ? 0 : dt);
     this.warn(dt);
     this.stage.follow(this.cam.x, this.cam.z);
     this.view?.update(this.cam.x, this.cam.z, settings.graphics === 'low');
@@ -901,11 +907,17 @@ export class Game {
         for (const q of [this.me, ...this.soldiers.values()]) { const b = q.skin.root.position, x = b.x - e.x, y = b.y + 0.9 - e.y, z = b.z - e.z, l = Math.hypot(x, y, z) || 1; if (l < 6) q.struck(e.x, e.y, e.z, x / l * 0.8, y / l * 0.6 + 0.5, z / l * 0.8, 26 * (1 - l / 6)); }
         break; }
       case Ev.HAUL: if (e.other === this.session.id) this.say(e.value ? `Your ${limbName(e.bits)}! Stop him` : `${limbName(e.bits)} gone`); snd.play('switch', 0.6, 0.6, e, 20); break;
-      case Ev.EMOTE: body?.gesture(e.bits); if (mine) this.boomFor = 1.7; break;
+      case Ev.EMOTE:
+        if (e.bits === 5) { snd.play('horn', 0.8, body ? 1.5 : 1, e, 60); break; }
+        if (e.bits === 6) { snd.play('reload_out', 0.8, 1.6, at, 20); this.fx.puff(e.x, e.y + 0.1, e.z, 0.15, 3); break; }
+        body?.gesture(e.bits); if (mine) this.boomFor = 1.7; break;
       case Ev.UPGRADE: snd.play('reload_in', 0.8, 0.8, at, 20); if (mine) this.say(`Fitted: ${[[Upgrade.ACTUATORS, 'leg actuators'], [Upgrade.OPTICS, 'head optics'], [Upgrade.SHIELD, 'forearm shield']].filter(([b]) => e.bits & Number(b)).map(([, n]) => n).join(', ')}`); break;
-      case Ev.POP: this.leave(e, body); this.gore.bleedOut(false, e.x, e.y, e.z, 0.7); if (mine) { this.input.pitch = 0; this.say('Just a head now'); } break;
+      case Ev.POP:
+        // The second time it is the pod leaving.
+        if (e.pitch === 1) { this.fx.puff(e.x, e.y, e.z, 0.7, 12, 1.6); this.fx.muzzle(e.x, e.y, e.z, 0, 1, 0, 2, 1); snd.play('grapple_fire', 1, 0.6, at, 80); if (mine) { this.message = ''; this.input.pitch = 0.5; this.shake += 0.8; } break; }
+        this.leave(e, body); this.gore.bleedOut(false, e.x, e.y, e.z, 0.7); if (mine) this.input.pitch = 0; break;
       case Ev.MARK: if (view && allied(view.team, this.session.team) || mine) { this.marks.add(e.other, e.x, e.y, e.z); if (e.bits === 0 || mine) snd.play('switch', 0.4, 1.6); } break;
-      case Ev.CARRY: snd.play('switch', 0.5, e.value ? 1.1 : 0.8, e, 18); if (e.other === this.session.id) this.say(e.value ? `${nameOf(e.who, view?.team ?? 0)} has you` : 'Put down'); break;
+      case Ev.CARRY: if (e.bits === 3) { snd.play('impact_plate', 0.7, 1.3, at, 25); if (mine) this.say('Caught: one good part'); break; } snd.play('switch', 0.5, e.value ? 1.1 : 0.8, e, 18); if (e.other === this.session.id) this.say(e.value ? `${nameOf(e.who, view?.team ?? 0)} has you` : 'Put down'); break;
       case Ev.LEND: { if (body) body.shownMask |= e.bits; snd.play('reload_in', 0.8, 0.7, e, 20); if (mine) this.say(`${nameOf(e.other, 0)} lent you a ${limbName(e.bits)}`); else if (e.other === this.session.id) this.say(`${nameOf(e.who, view?.team ?? 0)} wears your ${limbName(e.bits)}`); break; }
       case Ev.WAKE: snd.play('bolt', 0.8, 0.7, e, 25); this.fx.puff(e.x, e.y, e.z, 0.2, 2); if (mine) this.say('Running again'); break;
       case Ev.FIRE: {
@@ -1045,6 +1057,10 @@ export class Game {
   private condition(v: View): string {
     const s = this.session.s, lines: string[] = [];
     if (!v.alive) return '';
+    if (this.bare && this.level.open) {
+      if (v.move === Move.CARRIED) return s.on === 63 ? '' : 'Fire: shoot from the empty shoulder';
+      return v.move === Move.SEAT ? `New body in ${Math.max(1, Math.ceil(PODS.weld * (1 - this.pods.progress(this.session))))}\nHold ${keyName(settings.binds.interact)}: junk body now` : '';
+    }
     if (this.bare) return s.on >= 256 ? 'Looking through a camera' : v.move === Move.CARRIED ? 'In the bag' : `Only your head is left. A friend can carry it to the locker\n${this.squad.on ? `${keyName(settings.binds.command)}: take over another machine, ` : ''}hold ${keyName(settings.binds.interact)}: give up`;
     if (s.power < 40) lines.push(`Battery ${Math.ceil(s.power)}%`);
     if (s.load > 50) lines.push('Carrying a body: slow, no grapple'); else for (const r of this.session.remotes.values()) if (r.view.move === Move.CARRIED && (r.view.on & 63) - 1 === this.session.id) { lines.push('Carrying heads'); break; }
@@ -1067,7 +1083,7 @@ export class Game {
       case Use.LEND: return line(1 << (s.offer >> 10) & (LimbBit.ARM_L | LimbBit.ARM_R) ? 'arm' : 'leg', `Lend ${who}`);
       case Use.CAMERA: return line('camera', 'Look');
       case Use.LEAVE: return line('camera', 'Leave');
-      case Use.DROP: return line('drop', 'Put down');
+      case Use.DROP: return line('drop', this.level.open ? 'Throw' : 'Put down');
       case Use.TAKE: {
         if (id !== 1) return line('cell', 'Take');
         const core = this.session.cores.find((k) => Math.hypot(k.x - s.x, k.z - s.z) < 3);
@@ -1080,11 +1096,11 @@ export class Game {
   }
   /** A tap and a hold on the same key, both told. */
   private truckOffer(): string {
-    const s = this.session.s, key = `<kbd>${safe(keyName(settings.binds.interact))}</kbd>`, tap = s.offer & 0x7fff, hold = s.offer >>> 16, what = hold & 15, id = (hold >> 4) & 63, seat = (tap >> 4) & 7;
+    const s = this.session.s, key = `<kbd>${safe(keyName(settings.binds.interact))}</kbd>`, tap = s.offer & 0x7fff, hold = s.offer >>> 16, what = hold & 15, id = (hold >> 4) & 63, seat = (tap >> 4) & 15;
     const line = (i: Icon, text: string, u = -1): string => `<span>${key}${icon(i)}<b>${safe(text)}</b>${u >= 0 ? `<i class="hold" style="--v:${u.toFixed(2)}"></i>` : ''}</span>`;
     const out: string[] = [];
     if (tap && (tap & 15) === Use.SEAT) out.push(s.seat ? line('exit', 'Get out') : line('road', SEAT_NAMES[seat] ?? 'Get in'));
-    if (hold) out.push(what === Use.MEND ? (id === 10 ? line('arm', 'Hold: plug arm in engine', s.useT) : id === 11 ? line('arm', 'Hold: take arm back', s.useT) : id === OVERCLOCK ? line('power', 'Hold: overclock') : line('repair', `Hold: repair ${(PARTS[id] ?? 'part').toLowerCase()}`)) : what === Use.SWAP ? line('move', `Hold: ${(SEAT_NAMES[id] ?? 'move over').toLowerCase()}`, s.useT) : line('road', 'Hold: heave it over'));
+    if (hold) out.push(what === Use.MEND ? (id === 10 ? line('arm', 'Hold: plug arm in engine', s.useT) : id === 11 ? line('arm', 'Hold: take arm back', s.useT) : id === OVERCLOCK ? line('power', 'Hold: overclock') : id === REBUILD ? line('head', `Hold: rebuild, ${(hold >> 10) * 5} scrap`, s.useT) : line('repair', `Hold: repair ${(PARTS[id] ?? 'part').toLowerCase()}`)) : what === Use.SWAP ? line('move', `Hold: ${(SEAT_NAMES[id] ?? 'move over').toLowerCase()}`, s.useT) : line('road', 'Hold: heave it over'));
     return out.join('');
   }
   private emote = 0;

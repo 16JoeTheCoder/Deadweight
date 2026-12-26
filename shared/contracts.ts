@@ -47,9 +47,9 @@ export const seated = (move: number): boolean => move === Move.SEAT;
 /** A body that shoots and is seen doing so, on foot or in a seat. */
 export const armed = (move: number): boolean => move < Move.HEAD || move === Move.SEAT;
 /** `PlayerState.seat`, and the byte on the wire: truck and place in it, plus one. */
-export const seatOf = (truck: number, place: number): number => 1 + truck * 8 + place;
-export const truckOf = (seat: number): number => (seat ? (seat - 1) >> 3 : -1);
-export const placeOf = (seat: number): number => (seat ? (seat - 1) & 7 : -1);
+export const seatOf = (truck: number, place: number): number => 1 + truck * 16 + place;
+export const truckOf = (seat: number): number => (seat ? (seat - 1) >> 4 : -1);
+export const placeOf = (seat: number): number => (seat ? (seat - 1) & 15 : -1);
 
 export const Btn = {
   JUMP: 1, SPRINT: 2, SLIDE: 4, FIRE: 8, ADS: 16, RELOAD: 32, GRAPPLE: 64, MAGNET: 128, KICK: 256,

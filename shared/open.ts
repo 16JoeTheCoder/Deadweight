@@ -7,6 +7,7 @@ import { DeadRoad } from './dead-road.ts';
 import { LongHaul } from './long-haul.ts';
 import { Mechanics } from './mechanics.ts';
 import { OpenTrip, trucksFor } from './open-trip.ts';
+import { Pods } from './pods.ts';
 import type { OpenCheckpoint } from './road-types.ts';
 import { Stream } from './stream.ts';
 import { Ultimates } from './ultimates.ts';
@@ -76,6 +77,8 @@ export class Open {
       this.dead = null; this.haul = null;
       this.trip = spec.trip ? new OpenTrip(w, land, this.stream.road, length, friendlyIds, { checkpoint: spec.checkpoint }) : null;
     }
+    const purse = this.trip ?? this.dead ?? this.haul;
+    if (purse) w.pods = new Pods(w, friendlyIds, purse, (x, z) => land.height(x, z), spec.seed);
   }
   private readonly gone = new Set<number>();
   private readonly friendly: number[] = [];

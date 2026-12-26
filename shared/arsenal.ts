@@ -7,16 +7,20 @@ import { nextSeed, segSeg } from './math.ts';
 import { ammoOf, isDown } from './player.ts';
 import { newSocket, socket } from './poses.ts';
 import { COMBAT, DT, GEAR, HEAD, SENTRY, TICK_HZ, USE } from './tuning.ts';
+import { SPEAKER } from './junk.ts';
 import type { Part, Player, World } from './world.ts';
+
+/** (See pods.ts.) */
+const POD = 63;
 
 const aim = newAim(), at = newSocket(), near = { t: 0 };
 const LIMBS = [LimbBit.LEG_L, LimbBit.LEG_R, LimbBit.ARM_R, LimbBit.ARM_L] as const;
 const far = (a: { x: number; y: number; z: number }, b: { x: number; y: number; z: number }) => Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z);
 const legless = (p: Player) => (p.s.mask & (LimbBit.LEG_L | LimbBit.LEG_R)) === 0;
 /** A head on its own, wherever it is. */
-export const isHead = (p: Player): boolean => p.s.move === Move.HEAD || (p.s.move === Move.CARRIED && p.s.mask === LimbBit.HEAD);
+export const isHead = (p: Player): boolean => p.s.move === Move.HEAD || ((p.s.move === Move.CARRIED || p.s.move === Move.SEAT) && p.s.mask === LimbBit.HEAD);
 /** Up and able to do something for others. */
-export const standing = (p: Player): boolean => p.s.alive === 1 && p.s.move !== Move.HEAD && p.s.move !== Move.CARRIED && !(machine(p.team) && (isDown(p.s) || !(p.s.mask & LimbBit.HEAD)));
+export const standing = (p: Player): boolean => p.s.alive === 1 && !isHead(p) && p.s.move !== Move.CARRIED && !(machine(p.team) && (isDown(p.s) || !(p.s.mask & LimbBit.HEAD)));
 const carrierOf = (p: Player): number => (p.s.on > 0 && p.s.on < 256 ? (p.s.on & 63) - 1 : -1);
 
 /** What the interact key says for a power core at your feet, and for pouring battery into a friend's next ultimate (`Use.WAKE`, with a limb). */
@@ -107,6 +111,7 @@ export class Arsenal {
     if (p) { s.x = p.s.x; s.z = p.s.z; s.y = p.s.y + (head ? 0.4 : 0.02); s.vx = p.s.vx * 0.3; s.vz = p.s.vz * 0.3; }
     this.w.event(Ev.CARRY, Math.max(0, c), o.id, head ? 1 : 0, 0, s.x, s.y, s.z, 0, 0);
   }
+  setDown(o: Player): void { this.release(o); }
   /** Put down everything: the hands are gone, or needed. */
   letGo(p: Player): void { for (const o of this.cargo(p)) this.release(o); }
 
@@ -276,7 +281,13 @@ export class Arsenal {
     const { w } = this, kind = use & 15, id = (use >> 4) & 63, o = w.byId(id);
     switch (kind) {
       case Use.HEAD: case Use.BODY: if (o) this.lift(p, o); break;
-      case Use.DROP: this.letGo(p); break;
+      case Use.DROP: {
+        // A friend goes flying; the last one picked up first.
+        const o = w.pods ? this.cargo(p).pop() : undefined;
+        if (!o) { this.letGo(p); break; }
+        this.release(o); w.pods!.throwOff(p, o);
+        break;
+      }
       case Use.TAKE: if (use === CORE) { w.ultimates?.takeCore(p); break; } w.extra?.use(p, 1); break;
       case Use.THROW: case Use.DRESS: w.extra?.use(p, kind - Use.TAKE + 1); break;
       case Use.LEND: if (o) this.lend(p, o, 1 << (use >> 10)); break;
@@ -322,12 +333,14 @@ export class Arsenal {
     if (s.useT >= 1) { this.perform(p, p.using); p.using = -1; s.useT = 0; s.offer = 0; }
   }
   private request(p: Player, op: number): void {
+    const { w } = this;
     if (!p.s.alive) return;
-    if (op === Op.PING) this.ping(p);
+    if (op === Op.PING) { this.ping(p); if (p.s.junk & SPEAKER) w.pods?.honk(p); }
     else if (op === Op.THROW_HEAD) this.throwHead(p);
     else if (op === Op.SENTRY) this.plant(p);
     else if (op >= Op.EMOTE_1 && op <= Op.EMOTE_4) this.w.event(Ev.EMOTE, p.id, 0, op - Op.EMOTE_1 + 1, 0, p.s.x, p.s.y + 1.4, p.s.z, 0, 0);
     else if (op === Op.DROP) { if (!this.giveBack(p)) this.letGo(p); }
+    else if (op === Op.GIVE_UP && w.pods && isHead(p)) { if (p.s.seat) w.pods.rebuild(p, false); }
     else if (op === Op.GIVE_UP && isHead(p)) { this.release(p); this.w.kill(p, p.id); }
     else if (op >= Op.LEND_ARM_L && op <= Op.LEND_LEG_R) {
       const bit = [LimbBit.ARM_L, LimbBit.ARM_R, LimbBit.LEG_L, LimbBit.LEG_R][op - Op.LEND_ARM_L];
@@ -346,7 +359,7 @@ export class Arsenal {
     }
     for (const p of w.players) {
       const s = p.s;
-      if (s.move === Move.CARRIED) {
+      if (s.move === Move.CARRIED && s.on !== POD) {
         const c = w.byId(carrierOf(p));
         if (!c || !standing(c) || !s.alive) { if (s.alive) this.release(p); else s.on = 0; }
         else {

@@ -1189,6 +1189,7 @@ export class Horde {
   blow(yaw: number, force: number): void { this.blowYaw = yaw; this.blowForce = force; }
   /** The number a hit goes out under: the slot, or a pile's after the last of them. 255 if it hit nothing. */
   get hitId(): number { return this.hit.pile ? ZOMBIE_SLOTS + this.hit.pile.id : this.hit.z ? this.hit.z.id - ZOMBIE_MIN : 255; }
+  get hitBody(): Zombie | null { return this.hit.pile ? null : this.hit.z; }
   takeHit(damage: number, by: number): void {
     const h = this.hit;
     if (this.bossHit) { this.bossHit = false; this.boss?.hurt(damage, by); return; }
@@ -1265,6 +1266,7 @@ export class Horde {
     z.live = false; z.state = ZState.DEAD; z.pinTarget = -1; z.clingTruck = -1; z.haulHead = -1; z.haulPart = -1;
     z.changed = this.w.tick;
     this.totalKilled++;
+    if (z.kind >= ZKind.YOKE && this.w.pods) { const p = this.w.byId(by); if (p) this.w.pods.prize(p, z.kind); }
     if (this.killMarks.length < 24) this.killMarks.push({ x: z.x, z: z.z, t: this.runSeconds });
     const back = this.blowForce ? this.blowYaw : z.yaw + Math.PI;
     this.w.event(Ev.ZDIE, by < 0 ? 255 : by, z.id - ZOMBIE_MIN, this.lastPart | (z.kind << 4), this.blowForce, z.x, z.y, z.z, back, 0);

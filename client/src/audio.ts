@@ -68,6 +68,8 @@ export class Sound {
     put('ult_boom', 2.2, (t) => { p += (TAU * (30 + 95 * Math.exp(-t * 9))) / R; return Math.tanh(Math.sin(p) * 2.4 * Math.exp(-t * 2.2) + soft(0.03) * 9 * Math.exp(-t * 1.9) + noise() * 0.9 * Math.exp(-t * 40)) * 0.95; });
     put('ult_beam', 0.9, (t, u) => { p += (TAU * (190 - 70 * u)) / R; q += (TAU * (761 - 260 * u + 30 * Math.sin(t * 190))) / R; return Math.tanh(((p % TAU) / Math.PI - 1) * 0.5 + Math.sin(q) * 0.4 + rough(0.5) * 0.9) * (1 - u) ** 1.2 * 0.7; });
     put('ult_fire', 1.7, (t, u) => (soft(0.05) * 5 + rough(0.35) * 0.5 * (0.6 + 0.4 * Math.sin(t * 61))) * Math.min(1, u * 9) * (1 - u) ** 1.5 * 0.8);
+    put('beep', 0.09, (t, u) => Math.sin(TAU * 1480 * t) * Math.min(1, u * 20) * (1 - u) * 0.5);
+    put('horn', 0.7, (t, u) => Math.tanh((Math.sign(Math.sin(TAU * 392 * t)) * 0.4 + Math.sign(Math.sin(TAU * 311 * t)) * 0.4 + Math.sin(TAU * 784 * t) * 0.3)) * Math.min(1, u * 30, (1 - u) * 12) * 0.35);
     let gate = 0; put('ult_zap', 1.1, (_t, u) => { if (Math.random() < 90 / R) gate = 1; gate *= 1 - 260 / R; p += (TAU * 100) / R; return (noise() * gate * 0.9 + Math.sign(Math.sin(p)) * 0.14 * (1 - u)) * (1 - u); });
     put('ult_ice', 1.8, (t, u) => { let v = 0; for (let k = 0; k < 6; k++) v += Math.sin(TAU * t * (1310 + 517 * k + 60 * Math.sin(k * 7))) * Math.exp(-t * (2.2 + k)) * 0.16; return v + rough(0.6) * 0.5 * Math.exp(-t * 7) + soft(0.04) * 2 * (1 - u) ** 2; });
   }
