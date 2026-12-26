@@ -16,7 +16,7 @@ import { Dice, seedOf, Shape, type P3 } from './scenery-shape';
 import { COLD, DARK, drawThing, THINGS, WARM, type Place, type Spark } from './scenery-things';
 
 /** Metres along the side of a chunk. */
-const CHUNK = 52;
+const CHUNK = 62;
 export interface Piece { mesh: Mesh; x: number; z: number; r: number; small: boolean; caster: boolean }
 export interface Built { pieces: Piece[]; far: Mesh[]; dispose(): void; ms: number }
 const SPARK = { halo: 1, fire: 2, smoke: 3, mote: 4, gust: 5, plume: 6 } as const;
