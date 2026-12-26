@@ -42,9 +42,11 @@ export function townBend(k: Kit): void {
   k.slot('spawns', -6.4, 17.6, 0, SOUTH); k.slot('spawns', 18.4, 7, 0, WEST); k.slot('loot', -17, 11, 0, EAST); k.slot('chassis', -16.6, 17.4, 0, SOUTH); k.slot('cameras', 5, -5.4, 5.6, SOUTH);
 }
 function kiosk(k: Kit): void {
+  const done = k.tag('kiosk');
   k.wall('wood', 'x', -1.8, 1.8, -1.4, 0, 2.5, 0.16, [{ at: 0, w: 2, y0: 1, y1: 2.1 }]);
   for (const s of [-1, 1]) k.put('wood', s * 1.72, 0, 0, 0.16, 2.5, 2.6);
   k.put('metal', 0, 2.5, 0, 4.4, 0.16, 3.8, { tint: -0.25 });
+  done();
 }
 /** Open square: basin, arcades on two sides, tram stop, and cover enough to cross it. */
 export function square(k: Kit): void {
@@ -68,6 +70,7 @@ export function square(k: Kit): void {
 }
 /** Covered walk with columns towards -z and rooms' blind wall behind, stairs to its roof at the +x end. */
 function arcade(k: Kit, w: number): void {
+  const done = k.tag('arcade', { w });
   const p = k.r.pick(k.look.walls), X = w / 2, L = w - 6.4;
   k.put(p[0], -X + L / 2, 0, 3.4, L, FL - 0.3, 0.5, { tint: p[1] });
   for (let i = 0; i <= 3; i++) k.put(p[0], -X + 0.4 + (i * (L - 0.8)) / 3, 0, -3, 0.7, FL - 0.3, 0.7, { tint: p[1] + 0.05 });
@@ -77,6 +80,7 @@ function arcade(k: Kit, w: number): void {
   bank(k, ['rubble', -0.05], X - 1.5, 1.6, WEST, 2.6, FL, STEEP);
   corners(k, -X, -X + L, -3.4, 3.8, FL);
   k.slot('lookouts', -X + 2, -2.2, FL, SOUTH);
+  done();
 }
 /** Long block of flats: the middle is torn open and its floors slope down as a way up. */
 export function apartment(k: Kit): void {
@@ -100,7 +104,7 @@ export function apartment(k: Kit): void {
 
 // ---- railway
 function boxcar(k: Kit, x: number, z: number, open: boolean): void {
-  const c = k.at(x, z), t = k.r.pick([-0.4, -0.15, 0.05]), o = { tint: t };
+  const c = k.at(x, z), t = k.r.pick([-0.4, -0.15, 0.05]), o = { tint: t }, done = c.tag('boxcar', { n: Number(open), tint: t });
   for (const s of [-4, 4]) c.put('dark', 0, 0, s, 2, 0.85, 2.2, { tint: -0.1 });
   c.put('metal', 0, 0.85, 0, 2.9, 0.25, 12, { tint: -0.4 });
   if (open) {
@@ -109,13 +113,16 @@ function boxcar(k: Kit, x: number, z: number, open: boolean): void {
     c.put('metal', 0, 3.6, 0, 3, 0.14, 12.1, { tint: -0.3 });
   } else { c.put('wood', 0, 1.1, 0, 2.9, 2.5, 12, o); c.put('metal', 0, 3.6, 0, 2.2, 0.35, 11.8, { tint: -0.3 }); }
   corners(c, -1.4, 1.4, -6, 6, 3.6);
+  done();
 }
 /** Tracks along local z at each x. */
 function tracks(k: Kit, xs: number[]): void {
   for (const x of xs) {
+    const done = k.tag('track', { x });
     k.deco('rubble', x, 0, 0, 3.4, 0.03, 40, { tint: -0.35 });
     for (const s of [-0.72, 0.72]) k.deco('metal', x + s, 0.05, 0, 0.09, 0.14, 40, { tint: 0.1 });
     for (let z = -18; z < 20; z += 4) k.deco('wood', x, 0.02, z, 2.5, 0.08, 0.3, { tint: -0.25 });
+    done();
   }
 }
 export function railCross(k: Kit): void {
@@ -174,6 +181,7 @@ export function factory(k: Kit): void {
   const { r } = k, w = 26, d = 19, h = 8.4, z0 = -4, t = r.pick([-0.35, -0.15]), X = w / 2, Z = d / 2, c = k.at(-4.4, z0);
   c.put('concrete', 0, 0, 0, w, 0.06, d, { tint: -0.35 });
   const wide = (at: number) => ({ at, w: 4, y0: 0, y1: 3.6 }), small = (at: number) => ({ at, w: 1.6, y0: 0, y1: 2.4 }), high = (at: number) => ({ at, w: 5, y0: 4.4, y1: 6.8 });
+  const done = c.tag('factory', { w, h, d });
   c.wall('mud', 'x', -X, X, -Z + 0.2, 0, h, 0.4, [wide(-7 + r.cm(-1, 1)), high(0.5), small(8)]);
   c.wall('mud', 'x', -X, X, Z - 0.2, 0, h, 0.4, [small(-9), high(-2), wide(7)]);
   c.wall('mud', 'z', -Z + 0.4, Z - 0.4, -X + 0.2, 0, h, 0.4, [wide(r.cm(-1, 3))]);
@@ -196,6 +204,7 @@ export function factory(k: Kit): void {
   tank(c, 9, -2, 1.3, 0.06, 5, 0.05); crates(c, -10, -6.6, 3);
   c.put('metal', 0, 7.4, 0, 0.4, 0.5, d - 0.8, { tint: 0.2 }); c.anchor(0, 7.4, 0); c.anchor(0, 7.4, -6); c.anchor(0, 7.4, 6);
   corners(c, -X, X, -Z, Z, h + 0.3);
+  done();
   // Yard: chimney, boiler house, a tank and scrap.
   k.put('mud', 14.6, 0, 5, 3, 3, 3, { tint: -0.35 }); k.put('mud', 14.6, 3, 5, 2.2, 15, 2.2, { tint: -0.4 }); k.deco('concrete', 14.6, 17.4, 5, 2.6, 0.7, 2.6); k.anchor(14.6, 17.8, 5); k.anchor(14.6, 9, 3.9);
   tank(k, 14.6, -4, 2.4, 0, 6, -0.1); k.put('metal', 14.6, 4, 0.8, 0.6, 0.6, 5.6, { tint: -0.3 });
@@ -223,7 +232,7 @@ export function lots(k: Kit): void {
 export function homeYard(k: Kit): void {
   const { r } = k, wall = (x: number, z: number, w: number, d: number, h = 4) => k.put('concrete', x, 0, z, w, h, d, { tint: -0.15 });
   k.deco('concrete', 0, 0, 0, 112, 0.02, 76, { tint: -0.35 });
-  road(k, -40, 27, 10); { const c = k.at(0, -20, 1); c.deco(k.look.road[0], 0, 0.02, 0, 8, 0.05, 120, { tint: k.look.road[1] }); }
+  road(k, -40, 27, 10); { const c = k.at(0, -20, 1), done = c.tag('road', { w: 8, d: 120, n: k.look.act }); c.deco(k.look.road[0], 0, 0.02, 0, 8, 0.05, 120, { tint: k.look.road[1] }); done(); }
   // Base front: a thick wall with towers and the shut gate.
   for (const s of [-1, 1]) {
     k.put('concrete', s * 33, 0, 33, 54, 11, 11, { tint: -0.22 }); k.deco('concrete', s * 33, 8.4, 27.4, 54, 0.5, 0.3, { tint: -0.4 });
@@ -260,6 +269,7 @@ export function homeYard(k: Kit): void {
 }
 /** Bunker 24 by 16 m with three doors, a lobby, and racks round the machine. */
 export function computerRoom(k: Kit): void {
+  const done = k.tag('bunker', { w: 24, h: 4, d: 16 });
   const X = 12, Z = 8, H = 4, dr = (at: number, w = 1.8) => ({ at, w, y0: 0, y1: 2.5 }), slit = (at: number) => ({ at, w: 2.4, y0: 1.2, y1: 1.9 });
   k.put('concrete', 0, 0, 0, 24, 0.1, 16, { tint: -0.45 });
   k.wall('concrete', 'x', -X, X, -Z + 0.3, 0, H, 0.6, [slit(-8), dr(-2, 2.4), slit(4.5), slit(9)]);
@@ -267,7 +277,7 @@ export function computerRoom(k: Kit): void {
   k.wall('concrete', 'z', -Z + 0.6, Z - 0.6, X - 0.3, 0, H, 0.6, [dr(-4)]);
   k.wall('concrete', 'z', -Z + 0.6, Z - 0.6, -X + 0.3, 0, H, 0.6, [dr(4.6)]);
   k.put('concrete', 0, H, 0, 24.8, 0.6, 16.8, { tint: -0.3 });
-  k.wall('concrete', 'x', -X + 0.6, X - 0.6, -3.4, 0, H, 0.3, [dr(-8), dr(6)]);
+  k.wall('concrete', 'x', -X + 0.6, X - 0.6, -3.4, 0, H, 0.3, [dr(-8), dr(6)], 0);
   // The machine: a core, a ring of cabinets with gaps, cable trays and status strips.
   k.put('dark', -1, 0.1, 2.2, 3, 2.9, 3, { tint: 0.15 }); k.put('metal', -1, 3, 2.2, 1.6, 1, 1.6, { tint: -0.3 });
   for (const y of [0.7, 1.4, 2.1]) k.deco('plaster', -1, y, 2.2, 3.06, 0.08, 3.06, { tint: 0.6 });
@@ -279,4 +289,5 @@ export function computerRoom(k: Kit): void {
   k.put('metal', 6, H + 0.6, 3, 3, 1.4, 2.4, { tint: -0.1 }); k.put('metal', -7, H + 0.6, 3, 0.3, 7, 0.3, { tint: -0.2 }); k.anchor(-7, H + 7.4, 3); corners(k, -X, X, -Z, Z, H + 0.6);
   k.put('concrete', 1, H + 0.6, -8, 22, 0.9, 0.4, { tint: -0.25 });
   k.slot('objectives', 1.6, 2.2, 0.1, WEST); k.slot('loot', 10, 6, 0.1, SOUTH); k.slot('lookouts', 3, -6.8, H + 0.6, SOUTH);
+  done();
 }

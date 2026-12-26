@@ -84,6 +84,14 @@ test('nobody can walk out of a leg', () => {
   }
 });
 
+test('every leg has doorways, and each can be walked to', () => {
+  for (const l of legs.slice(0, 24)) {
+    assert.ok(l.doors.length >= 6, `${l.seed} has ${l.doors.length}`);
+    const w = new Walker(new Collider(l.level.brushes), l.start);
+    for (const s of l.doors) assert.ok(w.reach(s), `${l.seed} door ${s.x},${s.y},${s.z}`);
+  }
+});
+
 test('a broken leg is turned down', () => {
   const l = legs[0], { x, z } = l.start, B = l.level.brushes;
   const with_ = (...extra: Leg['level']['brushes']) => checkLeg({ ...l, level: { ...l.level, brushes: [...B, ...extra] } });

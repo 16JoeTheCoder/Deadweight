@@ -6,28 +6,34 @@ import { bags, bank, boulder, canopy, car, container, corners, crates, flight, j
 
 /** Strip of road along z, with wheel ruts or lane marks. */
 export function road(k: Kit, a = -20, b = 20, w = 8): void {
+  const done = k.tag('road', { z: (a + b) / 2, w, d: b - a, n: k.look.act });
   const [m, t] = k.look.road, c = (a + b) / 2;
   k.deco(m, 0, 0, c, w, 0.05, b - a, { tint: t });
   if (k.look.act === 1) for (const x of [-1.6, 1.6]) k.deco('sand', x + k.r.cm(-0.3, 0.3), 0.04, c, k.r.cm(0.5, 1.1), 0.04, b - a, { tint: -0.25 });
   else for (let z = a + 3; z < b; z += 8) k.deco('plaster', 0, 0.04, z, 0.18, 0.04, 3, { tint: -0.1 });
+  done();
 }
 export function bend(k: Kit): void {
   const [m, t] = k.look.road;
   road(k, -20, 4);
-  k.deco(m, 12, 0, 0, 16, 0.05, 8, { tint: t });
+  const done = k.tag('road', { x: 12, w: 8, d: 16, q: 1, n: k.look.act }); k.deco(m, 12, 0, 0, 16, 0.05, 8, { tint: t }); done();
 }
 const garden = (k: Kit, x: number, z: number, w: number, d: number) => {
+  const done = k.tag('garden', { x, z, w, d });
   k.deco('mud', x, 0, z, w, 0.04, d, { tint: -0.3 });
   for (const s of [-1, 1]) k.put('mud', x, 0, z + s * d / 2, w, 1.15, 0.35, { tint: -0.05 });
   k.put('mud', x - w / 2, 0, z, 0.35, 1.15, d - 0.4, { tint: -0.05 });
+  done();
 };
 /** Awning over a stall with goods under it. */
 function stall(k: Kit, x: number, z: number, s: number): void {
+  const done = k.tag('stall', { x, z, n: s });
   const t = k.r.pick([-0.35, -0.1, 0.15]);
   k.put('wood', x, 0, z, 1, 0.95, 2.6, { tint: -0.05 });
   for (const e of [-1.4, 1.4]) k.put('wood', x + s * 0.7, 0, z + e, 0.12, 2.3, 0.12);
   k.put('canvas', x - s * 0.1, 2.3, z, 2.1, 0.07, 3.2, { tint: t });
   k.deco('canvas', x + s * 0.94, 2.05, z, 0.05, 0.3, 3.2, { tint: t - 0.1 });
+  done();
 }
 
 export function marketStreet(k: Kit): void {
@@ -47,7 +53,7 @@ export function marketStreet(k: Kit): void {
   if (r.chance(0.6)) car(k, r.pick([-1.8, 1.8]), r.cm(-14, 14), 'z'); else truck(k, r.pick([-2, 2]), r.cm(-10, 10), 'z');
   jersey(k, r.pick([-2.2, 2.2]), r.cm(-4, 4), 'x');
   // Cables and shade cloth across the street: hooks for a swing.
-  for (const z of [-12, r.cm(-3, 3), 13]) { k.deco('canvas', 0, 4.25, z, 14, 0.05, 1.8, { tint: r.pick([-0.3, -0.1, 0.1]) }); k.put('wood', 0, 4.3, z, 16, 0.14, 0.14); k.anchor(0, 4.3, z); }
+  for (const z of [-12, r.cm(-3, 3), 13]) { const done = k.tag('shade', { y: 4.25, z, w: 14, d: 1.8 }); k.deco('canvas', 0, 4.25, z, 14, 0.05, 1.8, { tint: r.pick([-0.3, -0.1, 0.1]) }); done(); k.put('wood', 0, 4.3, z, 16, 0.14, 0.14); k.anchor(0, 4.3, z); }
   k.slot('objectives', r.pick([-5.6, 5.6]), s, 0, NORTH);
   k.route([[0, 9, -18], [6, 10, 0], [0, 9, 18], [-6, 10, 0]]);
   k.slot('cameras', 7.4, 1, 3, WEST);
@@ -136,6 +142,7 @@ export function grove(k: Kit): void {
 // ---- wadi
 /** Rock island of `tiers` boxes. `bulges` are the x sides that may stick out. Returns the top of the first ledge. */
 export function crag(k: Kit, x0: number, x1: number, z0: number, z1: number, h: number, tiers = 3, bulges = [-1, 1], ledge = 0): number {
+  const done = k.tag('rock');
   const { r } = k, [m, t] = k.look.rock;
   let a = x0, b = x1, c = z0, d = z1, y = 0, first = 0;
   for (let i = 0; i < tiers; i++) {
@@ -156,6 +163,7 @@ export function crag(k: Kit, x0: number, x1: number, z0: number, z1: number, h: 
   corners(k, x0, x1, z0, z1, first);
   k.anchor((a + b) / 2, y, (c + d) / 2);
   for (let i = 0; i < 3; i++) { const s = r.cm(1.4, 2.6); k.loose(m, r.pick([x0, x1]), s * 0.2, r.cm(z0 + 1, z1 - 1), s, s, s * 0.9, r.int(4, 20), r.int(-4, 4), t - 0.03); }
+  done();
   return first;
 }
 export function canyon(k: Kit): void {
@@ -171,8 +179,10 @@ export function canyon(k: Kit): void {
   // Natural arch over the road.
   if (r.chance(0.65)) {
     const z = r.pick([-11, 11]), [m, t] = k.look.rock, n = z < 0 ? [h[0], h[2]] : [h[1], h[3]], y = Math.min(n[0], n[1]);
+    const done = k.tag('rock');
     k.put(m, (R - L) / 2, y, z, L + R + 3.4, 1.5, r.cm(3, 5), { tint: t + 0.04 });
     k.loose(m, (R - L) / 2, y + 0.7, z, L + R + 1, 1.7, 2.6, 1, 0, t - 0.04);
+    done();
     k.anchor(0, y, z); k.anchor(0, y + 1.5, z);
   }
   boulder(k, r.cm(-2.9, -2.2), r.cm(-16, -6), r.cm(1.6, 2.3)); boulder(k, r.cm(3.4, 4.6), r.cm(5, 16), r.cm(1.6, 2.3)); boulder(k, r.cm(-1, 1), r.cm(-4, 4), 1.7);
@@ -197,6 +207,7 @@ export function canyonBend(k: Kit): void {
 }
 /** Cliff with a passage cut through it and rooms inside, and a stair to the shelf on top. */
 export function caves(k: Kit): void {
+  const done = k.tag('rock');
   const { r } = k, [m, t] = k.look.rock, o = { tint: t }, H = 3.6;
   // Four rock masses leave a cross of passages; one lid makes them tunnels.
   const w = r.cm(3, 3.8), c = r.cm(-3, 3);
@@ -204,8 +215,8 @@ export function caves(k: Kit): void {
     const inner = x1 === 15 && z1 === 11;
     if (!inner) { k.put(m, (x0 + x1) / 2, 0, (z0 + z1) / 2, x1 - x0, H - 0.4, z1 - z0, { tint: t + r.cm(-0.05, 0.05) }); continue; }
     // The fourth is hollow: a store room with two doors.
-    k.wall(m, 'x', x0, x1, z0 + 0.3, 0, H - 0.4, 0.6, [{ at: x0 + 2.4, w: 1.7, y0: 0, y1: 2.4 }]);
-    k.wall(m, 'z', z0 + 0.6, z1, x0 + 0.3, 0, H - 0.4, 0.6, [{ at: z1 - 2.4, w: 1.7, y0: 0, y1: 2.4 }]);
+    k.wall(m, 'x', x0, x1, z0 + 0.3, 0, H - 0.4, 0.6, [{ at: x0 + 2.4, w: 1.7, y0: 0, y1: 2.4 }], -1);
+    k.wall(m, 'z', z0 + 0.6, z1, x0 + 0.3, 0, H - 0.4, 0.6, [{ at: z1 - 2.4, w: 1.7, y0: 0, y1: 2.4 }], -1);
     k.put(m, (x0 + x1) / 2, 0, z1 - 0.3, x1 - x0, H - 0.4, 0.6, o); k.put(m, x1 - 0.3, 0, (z0 + z1) / 2, 0.6, H - 0.4, z1 - z0, o);
     crates(k, x1 - 3.4, z1 - 2, 3); k.slot('loot', x1 - 1.6, z0 + 2, 0, WEST); k.slot('stations', x1 - 4.5, z0 + 3.6, 0, WEST);
   }
@@ -222,6 +233,7 @@ export function caves(k: Kit): void {
   tent(k, -1, -15, 'x', 4.4); bags(k, 4.5, -11.4, 4, 'x');
   corners(k, -15.5, 15.5, -9.5, 11.5, H);
   k.slot('spawns', c, 0, 0, SOUTH); k.slot('spawns', -17.2, 10, 0, SOUTH); k.slot('chassis', 12, 16, 0, SOUTH);
+  done();
 }
 export function wadiCamp(k: Kit): void {
   const { r } = k;
@@ -281,6 +293,7 @@ export function pumpStreet(k: Kit): void {
 }
 /** Large shed centred on the origin, `w` by `d`, doors at both z ends and one on the -x side, with a gallery and stairs. */
 export function hall(k: Kit, w: number, d: number, h: number, tint: number): void {
+  const done = k.tag('hall', { w, h, d });
   const X = w / 2, Z = d / 2, o = { tint };
   k.put('concrete', 0, 0, 0, w, 0.06, d, { tint: -0.3 });
   for (const z of [-Z + 0.15, Z - 0.15]) k.wall('metal', 'x', -X, X, z, 0, h, 0.3, [{ at: k.r.cm(-1.5, 0.5), w: 4, y0: 0, y1: 3.6 }]);
@@ -298,6 +311,7 @@ export function hall(k: Kit, w: number, d: number, h: number, tint: number): voi
   crates(k, -X + 1.8, 4, 3); container(k, -X + 2.2, -Z + 6.6, 'z');
   k.slot('loot', X - 1.2, Z - 1.2, 3.6, SOUTH); k.slot('loot', -X + 1.4, Z - 1.4, 0.06, SOUTH); k.slot('spawns', 0, 1, 0.06, SOUTH);
   corners(k, -X, X, -Z, Z, h + 0.3);
+  done();
 }
 const FLOOR = 3.45;
 export function tankFarm(k: Kit): void {

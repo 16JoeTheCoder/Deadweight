@@ -15,6 +15,8 @@ export interface Placed { name: string; x: number; z: number; w: number; d: numb
 export interface Leg {
   seed: number; node: number; kind: LegKind; act: 1 | 2; level: Level; biome: string;
   start: Slot; exit: Slot; objective: Slot; spawns: Slot[]; lookouts: Slot[]; cameras: Slot[]; droneRoutes: V3[][]; loot: Slot[]; chassis: Slot[]; station: Slot;
+  /** The middle of each doorway a person can walk through into a building, facing in. */
+  doors: Slot[];
   time: 'day' | 'dusk' | 'night'; weather: 'clear' | 'dust' | 'rain'; mix: string; twist: Twist; hash: number;
   /** Attempts used, 1 when the first was good. `problems` is empty unless all eight failed. */
   tries: number; problems: string[];
@@ -137,6 +139,7 @@ function planFinale(r: Rng, act: 1 | 2): Plan {
 
 // ---- the closed edge: written with the level at z < 0 and the outside at z > 0, 40 m long, under 9.6 m deep
 function edgeRun(k: Kit, style: Recipe['edge'], tall: boolean): void {
+  const done = k.tag('edge', { h: Number(tall) });
   const { r } = k, [m, t] = k.look.rock;
   if (style === 'rock') {
     for (let x = -20; x < 19;) {
@@ -162,14 +165,17 @@ function edgeRun(k: Kit, style: Recipe['edge'], tall: boolean): void {
     // Works and stacks behind the wall give a skyline.
     for (const x of [-11, 9]) if (r.chance(0.75)) hulk(k.at(x + r.cm(-2, 2), 5.6), r.cm(8, 14), r.pick([8, 11.2]), 7, ['concrete', -0.25], true);
   }
+  done();
 }
 /** The road goes into a shut tunnel or gate. */
 function mouth(k: Kit): void {
+  const done = k.tag('mouth');
   for (const s of [-1, 1]) k.put('concrete', s * 5.8, 0, 0, 2, 7, 2.2, { tint: -0.2 });
   k.put('concrete', 0, 5.4, 0, 9.8, 1.6, 2, { tint: -0.25 });
   k.put('metal', 0, 0, 0.1, 9.8, 5.4, 0.8, { tint: -0.35 });
   for (const x of [-3.4, 0, 3.4]) k.deco('metal', x, 0, -0.36, 0.4, 5.3, 0.2, { tint: -0.55 });
   k.anchor(0, 7, -0.9);
+  done();
 }
 
 const now = (): number => (globalThis as { performance?: { now(): number } }).performance?.now() ?? 0;
@@ -225,22 +231,24 @@ function attempt(seed: number, node: number, kind: LegKind, act: 1 | 2): { leg: 
       piece(ex, 0, ez, q, false, (k) => {
         edgeRun(k, p.edge, blocks.some((b) => b.name === 'overpassSide' && b.z === z) && dx !== 0);
         // The cut is stopped by rock or masonry below ground level too.
-        if (low) k.put(look.rock[0], 0, -DEPTH, 3, CUT * 2 + 1, DEPTH - 0.02, 6, { tint: look.rock[1] - 0.1 });
+        if (low) { const done = k.tag('edge'); k.put(look.rock[0], 0, -DEPTH, 3, CUT * 2 + 1, DEPTH - 0.02, 6, { tint: look.rock[1] - 0.1 }); done(); }
       });
     }
     // Posts where two edges meet at an outer corner.
     for (const [dx, dz] of [[1, 1], [1, -1], [-1, 1], [-1, -1]]) if (side(dx, 0) && side(0, dz) && side(dx, dz)) piece(x + dx * 24.6, 0, z + dz * 24.6, 0, false, (k) => {
-      if (p.edge === 'town') hulk(k, 9.4, r.pick([8, 11.2, 14.6]), 9.4, undefined, true); else k.put(p.edge === 'wall' ? 'concrete' : look.rock[0], 0, 0, 0, 9.4, r.cm(8, 12), 9.4, { tint: p.edge === 'wall' ? -0.25 : look.rock[1] - 0.03 });
+      if (p.edge === 'town') hulk(k, 9.4, r.pick([8, 11.2, 14.6]), 9.4, undefined, true); else { const done = k.tag('edge'); k.put(p.edge === 'wall' ? 'concrete' : look.rock[0], 0, 0, 0, 9.4, r.cm(8, 12), 9.4, { tint: p.edge === 'wall' ? -0.25 : look.rock[1] - 0.03 }); done(); }
     });
   }
   // Something on the ground outside, for those who look over the edge from a roof.
   const [ox, oz] = [...taken][0].split(',').map(Number), first = (o: number) => ((o % 40) + 40) % 40 - 120;
   piece(0, 0, 0, 0, false, (k) => {
+    const done = k.tag('far');
     for (let x = first(ox); x <= 122; x += 40) for (let z = first(oz); z <= 122; z += 40) {
       if (taken.has(at(x, z)) || r.chance(0.35)) continue;
       if (p.edge === 'rock') k.loose(look.rock[0], x + r.cm(-4, 4), 0, z + r.cm(-4, 4), r.cm(12, 17), r.cm(7, 12), r.cm(9, 14), r.int(0, 24), r.int(-3, 3), look.rock[1] + r.cm(-0.05, 0.08));
       else { const w = r.cm(12, 17), h = r.cm(5, 10); k.deco('concrete', x, 0, z, w, h, 13, { tint: r.cm(-0.35, -0.1) }); k.deco('dark', x, h - 2.6, z, w + 0.1, 1.4, 13.1, { tint: 0.1 }); }
     }
+    done();
   });
   piece(p.from[0], 0, p.from[1], 2, false, mouth);
   if (!finale) piece(p.to[0], 0, p.to[1], 0, false, mouth);
@@ -279,7 +287,7 @@ function attempt(seed: number, node: number, kind: LegKind, act: 1 | 2): { leg: 
   if (station) {
     // The locker stands behind whoever uses it.
     const q = ((Math.round(station.yaw / (Math.PI / 2)) % 4) + 4) % 4;
-    piece(station.x, station.y, station.z, q, false, (k) => { k.put('metal', 0, 0, -0.95, 1.7, 1.9, 0.6, { tint: -0.12 }); k.deco('canvas', 0, 1.9, -0.95, 1.9, 0.06, 0.8, { tint: -0.1 }); });
+    piece(station.x, station.y, station.z, q, false, (k) => { const done = k.tag('locker', { z: -0.95 }); k.put('metal', 0, 0, -0.95, 1.7, 1.9, 0.6, { tint: -0.12 }); k.deco('canvas', 0, 1.9, -0.95, 1.9, 0.06, 0.8, { tint: -0.1 }); done(); });
     col = new Collider(brushes);
   }
   const far = finale ? 62 : 26;
@@ -288,7 +296,7 @@ function attempt(seed: number, node: number, kind: LegKind, act: 1 | 2): { leg: 
   const leg: Leg = {
     seed, node, kind, act, biome: p.biome, blocks, start, exit, objective: objective ?? nowhere, station: station ?? nowhere, spawns: spawns.map((s) => lookAbout(col, s)),
     level: { brushes, anchors: out.anchors, area: [...taken].map((q) => q.split(',').map(Number) as [number, number]), spawn: start, dummies: [], resupply: station ? [{ x: station.x, y: station.y, z: station.z }] : [] },
-    lookouts: spread(good(meta.lookouts), 16, 8).map((s) => lookAbout(col, s)), cameras: spread(meta.cameras, 12, 10), droneRoutes: r.shuffle(meta.droneRoutes).slice(0, 5), loot: spread(good(meta.loot), 14, 6), chassis: spread(good(meta.chassis), 4, 25),
+    lookouts: spread(good(meta.lookouts), 16, 8).map((s) => lookAbout(col, s)), cameras: spread(meta.cameras, 12, 10), droneRoutes: r.shuffle(meta.droneRoutes).slice(0, 5), loot: spread(good(meta.loot), 14, 6), chassis: spread(good(meta.chassis), 4, 25), doors: good(meta.doors),
     time: twist === 'blackout' ? 'night' : r.pick(['day', 'day', 'dusk', 'night'] as const), weather: r.chance(0.6) ? 'clear' : act === 1 ? 'dust' : 'rain',
     mix: twist === 'drones' ? 'drones' : twist === 'hunters' ? 'hunters' : twist === 'scrappers' ? 'scrappers' : kind === 'checkpoint' || finale ? r.pick(['guards', 'armour']) : r.pick(['patrol', 'guards', 'armour']),
     twist, hash: 0, tries: 1, problems: [], ms: 0, checkMs: 0,
