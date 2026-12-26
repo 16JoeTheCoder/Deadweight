@@ -125,6 +125,15 @@ export const COMBAT = {
   respawn: 3,
   /** Hit points of each part, in LimbBit order. The torso never comes off: at nothing left, the body is finished. */
   integrity: [100, 100, 70, 70, 85, 85, 45, 45, 90, 90, 40, 40],
+  /**
+   * People are not machines: any rifle round to the head kills, two or three to the body, and one to an arm or leg cripples
+   * it for good without taking it off. Only the armoured ones have plates that stop anything.
+   */
+  human: [40, 60, 26, 26, 28, 28, 45, 45, 70, 70, 40, 40],
+  /** This far past nothing left, a head does come off. */
+  overkill: 60,
+  /** What a hit does to a person besides: metres per second away from it, how far the gun is thrown (rad), seconds before the next shot. */
+  flinch: { push: 0.9, gun: 0.07, wait: 0.22 },
   /** Mass of each part, in LimbBit order (kg). */
   mass: [7, 40, 12, 12, 18, 18, 3, 3, 5, 5, 2, 2],
   kick: {
@@ -217,7 +226,7 @@ export const AIM = { back: 2.9, backAds: 1.5, side: 0.6, sideAds: 0.45, up: 0.18
 export const ROAD = {
   heavy: 22, scout: -18, plates: [4, 8, 4, 8, 16, 32],
   heat: { human: 3, drone: 6, camera: 4, shot: 2, body: 5, fall: 0.35, low: 5 }, scrap: { body: 1, drone: 4, cell: 20 },
-  gate: 240, cell: 20, cool: 12, most: [8, 10], drones: 8, alone: 12, between: 60,
+  gate: 240, cell: 20, cool: 12, most: [14, 15], drones: 8, alone: 12, between: 60,
 };
 
 export const NET = { snapshotEvery: 2, interpTicks: 4, maxRewindTicks: 12, maxQueuedCmds: 15, resendTicks: 24 };

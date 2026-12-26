@@ -243,7 +243,7 @@ export class World implements PlayerEnv {
   }
 
   /** Strength of a part when new. */
-  full(p: Player, i: number): number { return COMBAT.integrity[i] * (i === 1 ? p.tough : i > 5 ? p.armour : 1); }
+  full(p: Player, i: number): number { return (machine(p.team) ? COMBAT.integrity : COMBAT.human)[i] * (i === 1 ? p.tough : i > 5 ? p.armour : 1); }
   /** Give back every limb, as new. */
   restore(p: Player): void {
     p.s.mask = FULL_BODY_MASK;
@@ -440,8 +440,10 @@ export class World implements PlayerEnv {
   };
 
   damage(p: Player, by: number, bit: number, amount: number, x: number, y: number, z: number, dx: number, dy: number, dz: number, push: number): void {
-    const s = p.s;
+    const s = p.s, human = !machine(p.team);
     if (!s.alive || (!this.rules.hurt && !p.brain && by !== p.id)) return;
+    // A vest without plates in it stops nothing.
+    if (human && p.armour === 1 && isPlate(bit)) bit = PARENT_LIMB[bit] ?? LimbBit.TORSO;
     const k = bitIndex(bit);
     if (push > 2) s.stun = COMBAT.stun;
     if (!p.dummy || push > 2) {
@@ -457,7 +459,15 @@ export class World implements PlayerEnv {
     const kills = k < 2 && p.integrity[k] <= 0;
     this.event(Ev.HIT, p.id, by, bit, kills ? 1 : 0, x, y, z, Math.atan2(dx, dz), -Math.asin(Math.max(-1, Math.min(1, dy))));
     if (kills && k === 1 && this.arsenal.pop(p, by, dx * 2, 4, dz * 2)) return;
-    if (p.integrity[k] <= 0 && bit !== LimbBit.TORSO) this.sever(p, bit, dx * 3, 2.5, dz * 3);
+    // Bullets ruin a person's arm or leg; only a blast, a kick or the hook takes it off.
+    const off = !human || isPlate(bit) || (bit === LimbBit.HEAD ? p.integrity[k] < -COMBAT.overkill : amount > 60);
+    if (p.integrity[k] <= 0 && bit !== LimbBit.TORSO && off) this.sever(p, bit, dx * 3, 2.5, dz * 3);
+    // Machines and players take it standing; a person driven by the server jerks away, gun and all.
+    if (human && p.brain && !p.dummy && s.alive && !kills) {
+      const f = COMBAT.flinch, side = dx * Math.cos(s.yaw) - dz * Math.sin(s.yaw);
+      s.vx += dx * f.push; s.vz += dz * f.push;
+      s.recP = Math.min(0.2, s.recP + f.gun); s.recY = Math.max(-0.2, Math.min(0.2, s.recY + f.gun * (side >= 0 ? 1 : -1))); s.fireCd = Math.max(s.fireCd, f.wait);
+    }
     if (kills && s.alive) this.kill(p, by);
   }
 

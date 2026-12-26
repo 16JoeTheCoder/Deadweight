@@ -112,7 +112,7 @@ export class Match {
   private seats(): void {
     // Until somebody sits down, a machine drives itself.
     const sk = this.sides, me = this.world.players[0];
-    if (sk) sk.squads[0].add(me, sk.nav, 1.35).leash = 9;
+    if (sk) sk.squads[0].add(me, sk.nav, 1).leash = 9;
   }
   /** Sit somebody down: in the body they had, or the machine of that crew slot, if nobody else has it; otherwise in the best machine there is, a head at worst, or a new one. */
   attach(link: Transport, slot = -1, own: Player | null = null): Client {
@@ -134,7 +134,7 @@ export class Match {
   detach(c: Client): void {
     const sk = this.sides!;
     this.host.detach(c);
-    if (this.world.byId(c.player.id)) sk.squads[0].add(c.player, sk.nav, 1.35).leash = 9;
+    if (this.world.byId(c.player.id)) sk.squads[0].add(c.player, sk.nav, 1).leash = 9;
     this.follow();
   }
   /** Machines keep to a person, if there is one. */

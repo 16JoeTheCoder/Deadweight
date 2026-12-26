@@ -15,7 +15,7 @@ const BACK = 20, ALONE = 45;
 /** Who comes along with each wave: 1 a scrap hunter, 2 a jammer, 3 rockets, 4 a marksman. */
 const GUESTS = [[], [1], [1, 4], [3, 2, 4], [3, 1, 2, 4, 3]];
 const EARNED = [Upgrade.ACTUATORS, Upgrade.OPTICS, Upgrade.SHIELD];
-const WAVES = [4, 6, 8, 10, 12], CAP = 16, FRIENDS = 3, FIRETEAM_SIZE = 4;
+const WAVES = [6, 9, 12, 15, 18], CAP = 16, FRIENDS = 3, FIRETEAM_SIZE = 4;
 
 const kit = (long: number, other: number): Loadout => loadout([encode(PRESETS[long].build), encode(PRESETS[other].build), encode(STOCK[2])])!;
 const KITS = [kit(3, 6), kit(3, 6), kit(4, 6), kit(5, 6)], MARKSMAN = kit(7, 5);
@@ -31,7 +31,7 @@ export class Skirmish {
   private left = -1;
   private owed = 0;
   private seed: number;
-  skill = 0.56;
+  skill = 0.66;
   /** The body the player drives: respawns and "all lost" look at the whole team. */
   onLost: ((p: Player) => boolean) | null = null;
 

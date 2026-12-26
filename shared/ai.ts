@@ -48,6 +48,8 @@ export class Mind {
   /** Range cut by dust or darkness (1 is a clear day). */
   static sight = 1;
   target = -1;
+  /** What of a machine an enemy shoots at just now: 0 the body, 1 and 2 an arm, 3 and 4 a leg, 5 the head. Picked anew every burst or so. */
+  private spot = 0; private spotAt = 0;
   /** The yardstick for tests: the same eyes and hands, but it stands where it is and shoots. */
   rooted = false;
   /** 0 to 1: how pinned down by near misses. */
@@ -450,7 +452,14 @@ export class Mind {
     if (k && (sees || (fresh && (!going || stalk)))) {
       // Once the sights are steady, go for the head.
       const target = w.byId(this.target)!, steady = !this.rooted && k.since > 24 && Math.hypot(k.x - s.x, k.z - s.z) < 30;
-      const h = sees ? (k.head || steady ? target.s.height - 0.13 : target.s.height * 0.66) : 1.25, sx = sees ? eyeX(target.s) - target.s.x : 0, sz = sees ? eyeZ(target.s) - target.s.z : 0;
+      let h = sees ? (k.head || steady ? target.s.height - 0.13 : target.s.height * 0.66) : 1.25, sx = sees ? eyeX(target.s) - target.s.x : 0, sz = sees ? eyeZ(target.s) - target.s.z : 0;
+      // Enemies fight a machine by taking it apart; the player's own squad knows better.
+      if (p.team !== 0 && machine(target.team) && !k.head && sees && target.s.move !== Move.HEAD) {
+        if (w.tick >= this.spotAt) { const r = this.rnd(); this.spotAt = w.tick + sec(0.5 + this.rnd() * 0.6); this.spot = r < 0.6 ? 0 : r < 0.95 ? 1 + Math.floor((r - 0.6) / 0.0875) : 5; }
+        const q = this.spot, tall = target.s.height, side = q === 0 || q === 5 || !(target.s.mask & (2 << q)) ? 0 : q & 1 ? -1 : 1, wide = side * (q < 3 ? 0.27 : 0.13);
+        h = q === 5 ? tall - 0.13 : side && q > 2 ? (target.s.cover ? tall * 0.66 : tall * 0.27) : tall * 0.66;
+        sx += Math.cos(target.s.yaw) * wide; sz -= Math.sin(target.s.yaw) * wide;
+      }
       const dx0 = k.x + sx - eyeX(s), dz0 = k.z + sz - eyeZ(s), far = Math.hypot(dx0, dz0) || 1, age = (w.tick - k.at) * DT, fly = far / p.guns[s.weapon].speed + (sees ? age : 0);
       const dx = dx0 + k.vx * fly, dz = dz0 + k.vz * fly;
       const t = w.tick * DT + p.id * 7.3, calm = 0.35 + 1.9 * Math.exp(-(k.since * DT) / 0.65) * (cover ? 0.45 : 1), move = clamp(Math.hypot(s.vx, s.vz) / 6, 0, 1);

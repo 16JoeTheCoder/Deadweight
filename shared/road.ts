@@ -151,7 +151,7 @@ export class Road implements Extra {
     const guests: number[] = leg.twist === 'scrappers' ? [Guest.HUNTER, Guest.HUNTER, Guest.HUNTER] : leg.twist === 'convoy' ? [Guest.JAMMER, Guest.JAMMER, Guest.HEAVY] : leg.mix === 'armour' ? [Guest.HEAVY, Guest.HEAVY] : [];
     if (act) guests.push(Guest.ROCKET);
     if (leg.node > 5) guests.push(Guest.MARKSMAN);
-    const many = leg.twist === 'drones' ? 6 : 8 + act * 2 + (extract ? 1 : 0), skill = 0.42 + leg.node * 0.015 + act * 0.05;
+    const many = leg.twist === 'drones' ? 12 : 15 + (extract ? 1 : 0), skill = SHARP[act] + leg.node * 0.015;
     // Groups of three, well apart, the nearest to the goal first.
     // Not on top of the truck, unless it is an ambush.
     const clear = leg.spawns.filter((q) => flat(q, leg.start) > (leg.kind === 'ambush' ? 35 : 60) && (this.hidden(q) || flat(q, leg.start) > 100)), posts = clear.length > 4 ? clear : [...leg.spawns], groups = Math.ceil(many / 3);
@@ -191,7 +191,7 @@ export class Road implements Extra {
     if (!this.owed.length || this.w.tick % 15 || this.alive(1) >= this.most) return;
     const at = this.spawnFar(this.holding ? 45 : 35);
     if (!at) return;
-    const g = this.owed.shift()!, m = this.enemy(this.beside(at, this.owed.length % 3), g, this.squads[this.oweTo], 0.42 + this.leg.node * 0.015 + this.view.wave * 0.03 + (g === Guest.CHIEF ? 0.15 : 0));
+    const g = this.owed.shift()!, m = this.enemy(this.beside(at, this.owed.length % 3), g, this.squads[this.oweTo], SHARP[this.leg.act - 1] + this.leg.node * 0.015 + this.view.wave * 0.03 + (g === Guest.CHIEF ? 0.15 : 0));
     const goal = this.holding ? this.leg.objective : this.crew.find((p) => p.s.alive)?.s;
     if (goal) this.send(m, goal, 12);
   }
@@ -279,7 +279,7 @@ export class Road implements Extra {
     this.view.phase = this.holding ? RoadPhase.HOLD : this.quiet < 12 ? RoadPhase.ALARM : RoadPhase.SNEAK;
   }
   private called = 0; private callAt = -9999;
-  private get most(): number { return ROAD.most[this.leg.act - 1] + (this.holding ? 2 : 0); }
+  private get most(): number { return ROAD.most[this.leg.act - 1] + (this.holding ? 1 : 0); }
 
   // ---------------------------------------------------------------- drones and cameras
 
@@ -500,7 +500,7 @@ export class Road implements Extra {
     this.cameras.forEach((c, i) => { const o = v.cameras[i] ??= { yaw: 0, state: 1 }; o.yaw = c.yaw; o.state = c.hp <= 0 ? 0 : this.crew.some((p) => p.s.on === 256 + i) ? 3 : c.sure > 0.3 ? 2 : 1; });
   }
 }
-/** How sharp the player's own machines are; an enemy is 0.42 to 0.7. */
-const MATES = 1.35;
+/** How sharp the player's own machines are, and people in each act: many, and they fall fast. Found with shared/test/legs.ts. */
+const MATES = 1, SHARP = [0.68, 0.64];
 /** Ticks between looks round, and the role of those who follow (see ai.ts). */
 const LOOK = 6;
