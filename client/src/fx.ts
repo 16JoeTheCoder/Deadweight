@@ -94,6 +94,8 @@ export class Effects {
   private readonly ropeV: Float32Array;
   private readonly ropeSegs = 14;
   private readonly stage: Stage;
+  /** A fire or a lamp that stays: it borrows the light of the muzzle flash. */
+  hearth: { x: number; y: number; z: number; power: number } | null = null;
   private flashT = 0;
   /** Low graphics: fewer particles. */
   low = false;
@@ -289,7 +291,9 @@ export class Effects {
     }
     this.ropes = 0;
     this.flashT -= dt;
-    this.stage.flash.intensity = Math.max(0, this.flashT) * 11;
+    const { flash } = this.stage, h = this.hearth;
+    flash.intensity = Math.max(0, this.flashT) * 11; flash.range = 6;
+    if (h && this.flashT <= 0) { flash.position.set(h.x, h.y, h.z); flash.intensity = h.power * 1.1; flash.range = 8; }
   }
   private kill(i: number): void {
     const l = --this.n;

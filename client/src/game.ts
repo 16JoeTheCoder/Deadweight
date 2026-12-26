@@ -53,6 +53,7 @@ export interface Trip { leg?: LegSpec; road?: RoadSetup; online?: Online }
 export type { DummyKind, Mode };
 interface Loose { id: number; owner: number; bit: number; mesh: Mesh; rot: Quaternion; axis: Vector3; spin: number; x: number; y: number; z: number; dock: number; bled: boolean; gun?: GunRig; stand?: Tripod; /** How far the stand is open, 0 to 1. */ open: number; /** An arm: its hand and shoulder, as seen from its middle. */ hand?: Vector3; root?: Vector3; /** Which way it was built. */ yaw: number }
 
+const floorTrace = newTrace();
 const v3 = { x: 0, y: 0, z: 0 }, w3 = { x: 0, y: 0, z: 0 };
 const ease = (rate: number, dt: number) => 1 - Math.exp(-rate * dt);
 /** Muzzle flash size by kind of gun; a suppressor all but hides it. */
@@ -471,7 +472,8 @@ export class Game {
     cam.fov = this.fov;
     this.input.zoom = zoom ** 1.3;
     if (this.orbit) {
-      const [yaw, pitch, d] = this.orbit, v = this.lineup.on ? this.lineup.at : this.session.self;
+      let [yaw, pitch, d] = this.orbit; const v = this.lineup.on ? this.lineup.at : this.session.self;
+      if (this.beside) { yaw += Math.sin(this.now * 0.11) * 0.035; pitch += Math.sin(this.now * 0.083 + 1) * 0.008; d += Math.sin(this.now * 0.07) * 0.25; }
       cam.position.set(v.x - Math.sin(yaw) * Math.cos(pitch) * d, v.y + 1 + Math.sin(pitch) * d, v.z - Math.cos(yaw) * Math.cos(pitch) * d);
       cam.rotation.set(pitch, yaw, 0);
       // Behind the menu the squad stands to the right of it, seen through a longer lens.
@@ -997,6 +999,8 @@ export class Game {
   private readonly stopAt = { x: 0, y: 0, z: 0 };
   readonly onScreen = { x: 0, y: 0 };
   /** World point to CSS pixels in `onScreen`; false when behind the camera. */
+  /** The ground under a point near height y. */
+  floorAt(x: number, y: number, z: number): number { this.col.sweep(x, y + 1.2, z, 0, -3, 0, 0, 0, floorTrace); return floorTrace.brush < 0 ? y : y + 1.2 - 3 * floorTrace.t; }
   project(p: { x: number; y: number; z: number }): boolean {
     const cam = this.stage.camera;
     hookV.set(p.x, p.y, p.z);

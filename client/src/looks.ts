@@ -4,70 +4,15 @@ import type { Mesh } from '@babylonjs/core/Meshes/mesh';
 import { bitIndex, LimbBit } from '@shared/contracts';
 import { lookFor, unpack } from '@shared/looks';
 import type { MeshData } from './assets';
+import { BARE, DARK, Forge, mix, mul, type V } from './forge';
 
-type V = [number, number, number];
 /** Sand, olive, grey, black, navy, khaki, gunmetal, white. Never red or orange: those mean damage and danger. */
 const PAINT: V[] = [[0.66, 0.58, 0.42], [0.35, 0.39, 0.23], [0.47, 0.48, 0.48], [0.16, 0.16, 0.17], [0.17, 0.23, 0.36], [0.5, 0.48, 0.32], [0.29, 0.33, 0.37], [0.76, 0.75, 0.71]];
 /** Teal, straw, bone, slate blue, sage. */
 const ACCENT: V[] = [[0.22, 0.52, 0.52], [0.72, 0.66, 0.34], [0.82, 0.8, 0.74], [0.32, 0.47, 0.64], [0.5, 0.62, 0.44]];
-const STEEL: V = [0.36, 0.37, 0.38], DARK: V = [0.11, 0.11, 0.12], BARE: V = [0.52, 0.51, 0.49], DUST: V = [0.52, 0.44, 0.31], GLOW: V = [0.75, 1.5, 1.6], LAMP: V = [1.7, 1.55, 1.2];
+const STEEL: V = [0.36, 0.37, 0.38], DUST: V = [0.52, 0.44, 0.31], GLOW: V = [0.75, 1.5, 1.6], LAMP: V = [1.7, 1.55, 1.2];
 const HEAD = 0, TORSO = 1, SHOULDER_R = bitIndex(LimbBit.PLATE_SH_R), SHOULDER_L = bitIndex(LimbBit.PLATE_SH_L), BACK = bitIndex(LimbBit.PLATE_BACK), CHEST = bitIndex(LimbBit.PLATE_CHEST);
 const hash = (a: number, b: number, c: number): number => { const s = Math.sin(a * 127.1 + b * 311.7 + c * 74.7) * 43758.5453; return s - Math.floor(s); };
-const mix = (a: V, b: V, t: number): V => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t];
-const mul = (a: V, k: number): V => [a[0] * k, a[1] * k, a[2] * k];
-
-/** Flat-shaded pieces, each on one bone, in the rest pose (arms straight out, facing +Z). */
-class Extra {
-  readonly p: number[] = []; readonly n: number[] = []; readonly c: number[] = []; readonly j: number[] = [];
-  tri(a: V, b: V, d: V, col: V, bone: number, out?: V): void {
-    const u = [b[0] - a[0], b[1] - a[1], b[2] - a[2]], w = [d[0] - a[0], d[1] - a[1], d[2] - a[2]];
-    let x = u[1] * w[2] - u[2] * w[1], y = u[2] * w[0] - u[0] * w[2], z = u[0] * w[1] - u[1] * w[0]; const l = Math.hypot(x, y, z) || 1; x /= l; y /= l; z /= l;
-    // `out` is any direction pointing away from the inside; the corners are put in order to match.
-    const flip = out !== undefined && x * out[0] + y * out[1] + z * out[2] < 0;
-    if (flip) { x = -x; y = -y; z = -z; }
-    // Seen from outside the corners run clockwise.
-    for (const q of flip ? [a, b, d] : [a, d, b]) { this.p.push(...q); this.n.push(x, y, z); this.c.push(...col, 1); this.j.push(bone); }
-  }
-  quad(a: V, b: V, c: V, d: V, col: V, bone: number, out: V): void { this.tri(a, b, c, col, bone, out); this.tri(a, c, d, col, bone, out); }
-  /** A box with cut edges; `turn` pitches it about X. The cut edges are a shade lighter, as if worn. */
-  box(at: V, size: V, col: V, bone: number, turn = 0, cut = 0.18): void {
-    const h = size.map((s) => s / 2) as V, e = Math.min(...h) * cut, s = Math.sin(turn), c = Math.cos(turn), edge = mix(col, BARE, 0.35);
-    const w = (x: number, y: number, z: number): V => [at[0] + x, at[1] + y * c - z * s, at[2] + y * s + z * c];
-    const dir = (x: number, y: number, z: number): V => [x, y * c - z * s, y * s + z * c];
-    for (let a = 0; a < 3; a++) for (const f of [-1, 1]) {
-      const b = (a + 1) % 3, d = (a + 2) % 3, at4 = (u: number, v: number): V => { const q = [0, 0, 0]; q[a] = f * h[a]; q[b] = u * (h[b] - e); q[d] = v * (h[d] - e); return w(q[0], q[1], q[2]); }, o = [0, 0, 0]; o[a] = f;
-      this.quad(at4(-1, -1), at4(1, -1), at4(1, 1), at4(-1, 1), col, bone, dir(o[0], o[1], o[2]));
-      // The bevel to the next face round, on both sides.
-      for (const g of [-1, 1]) {
-        const m = (t: number, on: boolean): V => { const q = [0, 0, 0]; q[a] = f * (h[a] - (on ? 0 : e)); q[b] = g * (h[b] - (on ? e : 0)); q[d] = t * (h[d] - e); return w(q[0], q[1], q[2]); }, k = [0, 0, 0]; k[a] = f; k[b] = g;
-        this.quad(m(-1, true), m(1, true), m(1, false), m(-1, false), edge, bone, dir(k[0], k[1], k[2]));
-      }
-    }
-    for (const x of [-1, 1]) for (const y of [-1, 1]) for (const z of [-1, 1]) this.tri(w(x * h[0], y * (h[1] - e), z * (h[2] - e)), w(x * (h[0] - e), y * h[1], z * (h[2] - e)), w(x * (h[0] - e), y * (h[1] - e), z * h[2]), edge, bone, dir(x, y, z));
-  }
-  tube(a: V, b: V, ra: number, rb: number, sides: number, col: V, bone: number, end: V = col): void {
-    const d: V = [b[0] - a[0], b[1] - a[1], b[2] - a[2]], l = Math.hypot(...d) || 1, k = Math.abs(d[1] / l) > 0.9 ? [1, 0, 0] : [0, 1, 0];
-    let u: V = [k[1] * d[2] - k[2] * d[1], k[2] * d[0] - k[0] * d[2], k[0] * d[1] - k[1] * d[0]]; const m = Math.hypot(...u); u = mul(u, 1 / m);
-    const v: V = [(d[1] * u[2] - d[2] * u[1]) / l, (d[2] * u[0] - d[0] * u[2]) / l, (d[0] * u[1] - d[1] * u[0]) / l];
-    const ring = (o: V, r: number, i: number): V => { const q = (i / sides) * Math.PI * 2, x = Math.cos(q) * r, y = Math.sin(q) * r; return [o[0] + u[0] * x + v[0] * y, o[1] + u[1] * x + v[1] * y, o[2] + u[2] * x + v[2] * y]; };
-    for (let i = 0; i < sides; i++) {
-      const o = ring([0, 0, 0], 1, i + 0.5);
-      this.quad(ring(a, ra, i), ring(a, ra, i + 1), ring(b, rb, i + 1), ring(b, rb, i), col, bone, o);
-      this.tri(a, ring(a, ra, i), ring(a, ra, i + 1), col, bone, mul(d, -1)); this.tri(b, ring(b, rb, i), ring(b, rb, i + 1), end, bone, d);
-    }
-  }
-  /** Part of a drum around the head: from `a0` to `a1` (0 is straight ahead), leaning in towards the bottom. */
-  arc(y0: number, y1: number, r0: number, r1: number, thick: number, a0: number, a1: number, steps: number, col: V, bone: number, cz = 0.005): void {
-    const at = (t: number, r: number, y: number): V => { const a = a0 + (a1 - a0) * t; return [Math.sin(a) * r, y, cz + Math.cos(a) * r]; };
-    for (let i = 0; i < steps; i++) {
-      const s = i / steps, e = (i + 1) / steps, m = (a0 + a1) / 2 + ((s + e) / 2 - 0.5) * (a1 - a0), o: V = [Math.sin(m), 0, Math.cos(m)];
-      this.quad(at(s, r0, y0), at(e, r0, y0), at(e, r1, y1), at(s, r1, y1), col, bone, o);
-      this.quad(at(s, r1, y1), at(e, r1, y1), at(e, r1 - thick, y1), at(s, r1 - thick, y1), mix(col, BARE, 0.3), bone, [0, 1, 0]);
-      this.quad(at(s, r0, y0), at(e, r0, y0), at(e, r0 - thick, y0), at(s, r0 - thick, y0), mix(col, DARK, 0.3), bone, [0, -1, 0]);
-    }
-    for (const [t, f] of [[0, -1], [1, 1]]) { const a = a0 + (a1 - a0) * t; this.quad(at(t, r0, y0), at(t, r1, y1), at(t, r1 - thick, y1), at(t, r0 - thick, y0), col, bone, [Math.cos(a) * f, 0, -Math.sin(a) * f]); }
-  }
-}
 
 /** Segments lit for each digit: top, upper right, lower right, bottom, lower left, upper left, middle. */
 const DIGITS = [0x3f, 0x06, 0x5b, 0x4f, 0x66, 0x6d, 0x7d, 0x07, 0x7f, 0x6f];
@@ -94,7 +39,7 @@ function build(d: MeshData, joints: Record<string, number>, packed: number): Mes
       }
     }
   });
-  const more = d.ranges.map(() => new Extra()), J = (n: string) => joints[n], at = (n: string): V => REST[n];
+  const more = d.ranges.map(() => new Forge()), J = (n: string) => joints[n], at = (n: string): V => REST[n];
   /** Nearest hit of a ray against one part of the body as it was modelled, or its extras. */
   const cast = (part: number, o: V, way: V): V | null => {
     let best = 1;

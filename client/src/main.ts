@@ -31,7 +31,6 @@ async function main(): Promise<void> {
   bar(1); load.classList.add('off'); setTimeout(() => load.remove(), 400);
   stage.engine.runRenderLoop(() => {
     const dt = Math.min(0.1, stage.engine.getDeltaTime() / 1000);
-    if (menu.truck.open) return; // Nothing of the world shows behind it.
     if (menu.bench.open) menu.bench.frame(dt); else if (!game.paused) game.frame(dt);
   });
   if (perf) await benchmark(game, Number(q.get('perf')) > 1 ? Number(q.get('perf')) : 20); else if (shot !== null) await photograph(game, shot);

@@ -71,6 +71,7 @@ export class Menu {
     this.truck.onDrive = (n) => { if (this.online.room) this.online.say({ t: 'drive', node: n }); else this.drive(n); };
     this.truck.onLeave = () => { this.truck.hide(); this.show('start'); };
     this.truck.onGuns = () => { this.truck.hide(); void game.sound.start(); this.bench.owned = new Set([...STOCK_LOADOUT.builds.flatMap(partsIn), ...settings.loadout.flatMap((c) => { const b = decode(c); return b ? partsIn(b) : []; }), ...((this.online.room?.run ?? runs.run)?.parts ?? [])]); this.bench.show(); };
+    this.truck.onCrew = (crew, names, boxes, picked) => { game.lineup.work(crew, names, boxes); game.lineup.picked = picked; };
     this.truck.sound = (n) => { void game.sound.start().then(() => game.sound.play(n as never, 0.5)); };
     game.onLeg = (r) => this.over(r);
     game.onStand = (won, wave) => { this.stop(); this.end.show(won, won ? 'Held' : 'Overrun', [['wave', wave, 'Waves']], [['again', 'Again', () => this.play('skirmish')], ['leave', 'Menu', () => this.show('start')]]); };
@@ -114,6 +115,7 @@ export class Menu {
     // Down the road from the gate, looking back at it, with the sun on their faces.
     const { start: q } = legOf({ seed, node: 0, kind, act: 1 });
     game.lineup.at = { x: q.x + Math.sin(q.yaw) * 7.4, y: q.y, z: q.z + Math.cos(q.yaw) * 7.4, yaw: q.yaw + Math.PI };
+    game.stage.mood('dusk', 'clear');
     game.orbit = [q.yaw, 0.02, 6.6]; game.beside = 1.45;
   }
   /** Who stands there: you, and the machines of the run in progress as they are, missing arms and all. */
@@ -266,7 +268,7 @@ export class Menu {
     const { room } = this.online;
     if (!room && !runs.run) runs.begin();
     if (room && !room.run) { this.home2(); return; }
-    this.stop(); this.root.hidden = true; this.end.hide(); this.aboard = !!room;
+    this.stop(); this.root.hidden = true; this.end.hide(); this.aboard = !!room; this.scene(true);
     this.truck.show(room?.run ?? runs.run!, news);
   }
   /** Freeze the world and give the mouse back. */

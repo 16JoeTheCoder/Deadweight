@@ -342,10 +342,12 @@ class Skin {
   }
   /** Damaged parts glow red (on the workshop floor, not in a fight). */
   glow = false;
+  /** Parts picked up on the screen, in amber. */
+  marked = 0;
   private worn = '';
   /** Borrowed limbs keep their owner's paint. */
   paint(v: View): void {
-    const hurt = this.glow ? v.parts & 0xfff : 0, key = v.foreign || hurt ? `${v.foreign}/${v.from0}/${v.from1}/${hurt}` : '';
+    const hurt = this.glow ? v.parts & 0xfff : 0, key = v.foreign || hurt || this.marked ? `${v.foreign}/${v.from0}/${v.from1}/${hurt}/${this.marked}` : '';
     if (key === this.worn) return;
     this.worn = key;
     // Until now the vertices were shared with everybody.
@@ -357,6 +359,7 @@ class Skin {
         const [start, count] = this.data.ranges[i], red = h * 0.27;
         for (let k = start; k < start + count; k++) { const o = this.data.indices[k] * 4, f = own ?? this.data.colors; c[o] = f[o] * (1 - red) + red * 1.7; for (let a = 1; a < 3; a++) c[o + a] = f[o + a] * (1 - red) + red * 0.06; }
       }
+      if (this.marked & (1 << i)) { const [start, count] = this.data.ranges[i]; for (let k = start; k < start + count; k++) { const o = this.data.indices[k] * 4; c[o] = c[o] * 0.4 + 0.75; c[o + 1] = c[o + 1] * 0.4 + 0.48; c[o + 2] = c[o + 2] * 0.4 + 0.08; } }
       if (own || !(v.foreign & (1 << i))) continue;
       const tint = PAINT[originOf(v, i, 0) % PAINT.length], [start, count] = this.data.ranges[i];
       for (let k = start; k < start + count; k++) { const o = this.data.indices[k] * 4; for (let a = 0; a < 3; a++) c[o + a] = this.data.colors[o + a] * tint[a]; }
@@ -465,6 +468,8 @@ export class Soldier {
   dispose(): void { this.rag?.stop(); this.gun.node.dispose(); this.skin.dispose(); }
   /** Falling, or lying where it fell. */
   rag: Ragdoll | null = null;
+  /** Something to do while nobody shoots: bends the pose before it is solved, then places hands and feet. */
+  idle: { armed: boolean; before(pose: Pose): void; after(pose: Pose): void } | null = null;
   private living = false;
   private hitT = 0;
   private readonly shove: Shove = { x: 0, y: 0, z: 0, dx: 0, dy: 0, dz: 0, power: 0 };
@@ -568,7 +573,7 @@ export class Soldier {
     this.hvx += (-this.hx * 190 - this.hvx * 17) * dt; this.hvz += (-this.hz * 190 - this.hvz * 17) * dt;
     this.hx += this.hvx * dt; this.hz += this.hvz * dt;
 
-    const armed = v.alive === 1 && v.move < Move.HEAD && state !== S.climb && state !== S.crawl && (v.mask & (LimbBit.ARM_L | LimbBit.ARM_R)) !== 0;
+    const armed = v.alive === 1 && v.move < Move.HEAD && state !== S.climb && state !== S.crawl && (v.mask & (LimbBit.ARM_L | LimbBit.ARM_R)) !== 0 && this.idle?.armed !== false;
     const long = v.weapon !== 2, blade = armed ? (long ? 0.42 : 0.12) * (1 - v.sprintT * 0.6) : 0;
     const crawl = shareW[S.crawl], up = armed ? 1 : 0.3;
     const move = g * (1 - idleW) + cr;
@@ -597,6 +602,7 @@ export class Soldier {
     if (crawl > 0.01) pose.pelvis[1] += (0.2 - pose.pelvis[1]) * crawl;
     if (legs === 1 && state === S.ground) pose.pelvis[1] += Math.abs(Math.sin(this.phase * Math.PI * 2)) * 0.07 * clamp(raw, 0, 1) - 0.03;
 
+    this.idle?.before(pose);
     pose.solve();
     // Keep the feet where the clip put them while the hips dip or a kick shifts the weight.
     this.kickT += dt;
@@ -626,6 +632,7 @@ export class Soldier {
     }
     if (useLeft && v.alive) this.reachRope(v, sin, cos);
     this.act(v, dt);
+    this.idle?.after(pose);
     if (this.rag) { this.rag.update(dt, v.x, v.y, v.z); this.rag.write(pose, tmpQ4(root.rotationQuaternion!), root.position.x, root.position.y, root.position.z); }
     if (v.move === Move.HEAD || v.move === Move.CARRIED) this.loosely(v, raw, dt);
     this.skin.paint(v);

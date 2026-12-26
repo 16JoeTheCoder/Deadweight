@@ -1,8 +1,7 @@
 // The back of the truck between legs: the road ahead, what is in store, and five machines to put right. Limbs, upgrades and frames are dragged, or picked and placed.
-import { FULL_BODY_MASK, LIMB_NAMES, LimbBit, Upgrade } from '@shared/contracts';
+import { LimbBit, Upgrade } from '@shared/contracts';
 import * as R from '@shared/run';
 import type { ChassisKind, CrewBody, NodeKind, RunState } from '@shared/road-types';
-import { figure } from './figure';
 import { icon, safe, type Icon } from './icons';
 import { cards, keep } from './runs';
 import { settings } from './settings';
@@ -30,12 +29,14 @@ export class Truck {
   onGuns: () => void = () => {};
   onLeave: () => void = () => {};
   sound: (name: string) => void = () => {};
+  /** The robots themselves stand in the page's columns, drawn by the game. */
+  onCrew: (crew: CrewBody[], names: string[], boxes: () => (DOMRect | null)[], picked: { slot: number; limb: number } | null) => void = () => {};
 
   constructor() {
     this.root.className = 'truck'; this.root.hidden = true;
     document.body.append(this.root);
     this.root.addEventListener('click', (e) => this.click(e.target as Element));
-    this.root.addEventListener('dragstart', (e) => { const h = this.read(e.target as Element); if (!h) { e.preventDefault(); return; } this.held = h; e.dataTransfer?.setData('text/plain', 'x'); this.root.classList.add('holding'); });
+    this.root.addEventListener('dragstart', (e) => { const h = this.read(e.target as Element); if (!h) { e.preventDefault(); return; } this.held = h; e.dataTransfer?.setData('text/plain', 'x'); this.root.classList.add('holding'); if (h.k === 'limb') this.onCrew(this.r.crew, this.r.crew.map((c) => this.nameFor(c)), this.boxes, h); });
     this.root.addEventListener('dragover', (e) => { if ((e.target as Element).closest?.('[data-bot]')) e.preventDefault(); });
     this.root.addEventListener('drop', (e) => { e.preventDefault(); const b = (e.target as Element).closest('[data-bot]'); if (b) this.place(Number((b as HTMLElement).dataset.bot)); });
     this.root.addEventListener('dragend', () => { this.held = null; this.draw(); });
@@ -46,6 +47,7 @@ export class Truck {
   refresh(r: RunState, news: string): void { if (r.node !== this.r.node) this.node = -1; if (news !== this.news) this.listening = false; this.r = r; this.news = news; this.draw(); }
   hide(): void { this.root.hidden = true; }
 
+  private readonly boxes = (): (DOMRect | null)[] => this.r.crew.map((c) => this.root.querySelector(`[data-bot="${c.slot}"] .stand`)?.getBoundingClientRect() ?? null);
   private read(t: Element): Held | null {
     const e = t.closest<HTMLElement | SVGElement>('[data-take]');
     if (!e) return null;
@@ -77,7 +79,9 @@ export class Truck {
     }
     const bot = t.closest<HTMLElement>('[data-bot]');
     if (this.held && bot) { this.place(Number(bot.dataset.bot)); return; }
-    const h = this.read(t);
+    const h = this.read(t), slot = Number(bot?.dataset.bot), c = this.r.crew[slot];
+    // The body itself, not a limb: put it right.
+    if (!h && c && t.closest('.stand') && R.repairCost(c)) { this.done(this.act('repair', slot)); return; }
     this.held = h && JSON.stringify(h) !== JSON.stringify(this.held) ? h : null;
     if (h) this.sound('switch');
     this.draw();
@@ -88,6 +92,7 @@ export class Truck {
     const focus = (document.activeElement as HTMLElement | null)?.dataset?.do;
     this.root.className = `truck${this.held ? ' holding' : ''}`;
     this.root.innerHTML = `<header>${this.shelf()}</header><section class="route">${this.map()}${this.side()}</section><section class="crew">${this.r.crew.map((c) => this.bot(c)).join('')}</section>`;
+    this.onCrew(this.r.crew, this.r.crew.map((c) => this.nameFor(c)), this.boxes, this.held?.k === 'limb' ? this.held : null);
     if (focus) this.root.querySelector<HTMLElement>(`[data-do="${focus}"]`)?.focus();
   }
   private shelf(): string {
@@ -131,23 +136,18 @@ export class Truck {
     return `<aside><h2>${icon(PLACE[n.kind][0])}${safe(n.name)}</h2>${deals}<button data-do="drive" class="go" ${this.drives ? '' : 'disabled'}>${icon(fight ? 'play' : 'radio')}${fight ? (dry ? 'Walk' : 'Drive') : 'Answer'}<small class="${dry ? 'bad' : ''}">${dry ? `${icon('heat')}+${R.ON_FOOT}` : `${icon('fuel')}−1`}</small></button></aside>`;
   }
 
+  private nameFor(c: CrewBody): string { return this.names[c.slot] || (!this.names.length && !c.slot && settings.name) || c.name; }
   private bot(c: CrewBody): string {
     const { r } = this, nick = r.nicknames[c.slot], cost = R.repairCost(c), here = `data-bot="${c.slot}"`;
-    const name = `<b>${safe(this.names[c.slot] || (!this.names.length && !c.slot && settings.name) || c.name)}</b>${nick ? `<small class="nick">${safe(nick)}</small>` : ''}`;
+    const name = `<b>${safe(this.nameFor(c))}</b>${nick ? `<small class="nick">${safe(nick)}</small>` : ''}`;
     if (c.state === 'lost') return `<div class="bot lost">${icon('lost', 'big')}${name}</div>`;
-    if (c.state === 'head') return `<div class="bot head ${this.held?.k === 'frame' ? 'wants' : ''}" ${here}>${icon('head', 'big')}${name}<span class="hint">${icon('chassis')}</span></div>`;
-    const svg = figure(c.chassis).replace(/<path data-part="(\w+)"/g, (_, p: string) => {
-      const bit = LimbBit[p as keyof typeof LimbBit], k = LIMBS.indexOf(p), i = LIMB_NAMES.indexOf(p as never), gone = !(c.mask & bit) || !(c.mask & FULL_BODY_MASK & this.parent(p)), hurt = i < 6 ? (c.parts >> (i * 2)) & 3 : 0;
-      const other = k >= 0 && c.limbs[k] !== c.slot && !gone;
-      return `<path data-part="${p}" ${hurt ? `data-hurt="${hurt}"` : ''} class="${gone ? 'off' : ''} ${other ? 'lent' : ''} ${k >= 0 && !gone && this.held && this.same(`limb:${c.slot}:${k}`) ? 'picked' : ''}" ${k >= 0 && !gone ? `data-take="limb:${c.slot}:${k}"` : k >= 0 ? `data-do="limb:${c.slot}:${k}"` : ''}`;
-    });
+    if (c.state === 'head') return `<div class="bot head ${this.held?.k === 'frame' ? 'wants' : ''}" ${here}><div class="stand"></div>${name}<span class="hint">${icon('chassis')}</span></div>`;
     const grips = LIMBS.map((p, k) => (c.mask & LimbBit[p as keyof typeof LimbBit] ? `<button class="grip g${k}" draggable="true" data-take="limb:${c.slot}:${k}" aria-label="${safe(c.name)}, ${R.LIMB_WORDS[k]}" title="${R.LIMB_WORDS[k]}"></button>` : `<button class="grip g${k} empty" data-do="limb:${c.slot}:${k}" ${r.scrap < R.COST.limb ? 'disabled' : ''} aria-label="New ${R.LIMB_WORDS[k]}, ${R.COST.limb} scrap" title="New ${R.LIMB_WORDS[k]}, ${R.COST.limb} scrap">${icon('fresh')}</button>`)).join('');
-    const ups = Object.entries(UP).filter(([b]) => c.gear & Number(b)).map(([, [i, t]]) => `<span title="${t}">${icon(i)}</span>`).join('');
+    const frame = c.chassis === 'standard' ? '' : `<span title="${FRAMES[c.chassis]}">${icon('chassis')}<small>${c.chassis === 'heavy' ? '+' : '−'}</small></span>`, ups = frame + Object.entries(UP).filter(([b]) => c.gear & Number(b)).map(([, [i, t]]) => `<span title="${t}">${icon(i)}</span>`).join('');
     const wants = this.held && ((this.held.k === 'limb' && this.held.slot !== c.slot) || (this.held.k === 'up' && !(c.gear & this.held.bit)));
-    return `<div class="bot ${c.chassis} ${wants ? 'wants' : ''}" ${here}><div class="stand">${svg}${grips}</div><div class="fitted">${ups}</div>${name}
+    return `<div class="bot ${c.chassis} ${wants ? 'wants' : ''}" ${here}><div class="stand" ${cost ? 'title="Repair"' : ''}>${grips}</div><div class="fitted">${ups}</div>${name}
       <div class="acts"><button data-do="repair:${c.slot}" ${!cost || r.scrap < cost ? 'disabled' : ''} title="Repair" aria-label="Repair ${safe(c.name)}, ${cost} scrap">${icon('repair')}${cost || ''}</button><button data-do="charge:${c.slot}" class="charge" ${c.power >= 100 || r.scrap < R.COST.power ? 'disabled' : ''} title="Charge" aria-label="Charge ${safe(c.name)}, ${R.COST.power} scrap"><i style="--v:${c.power / 100}"></i>${icon('power')}</button></div></div>`;
   }
-  private parent(p: string): number { return p.endsWith('_L') && p.startsWith('PLATE') ? LimbBit.ARM_L : p.endsWith('_R') && p.startsWith('PLATE') ? LimbBit.ARM_R : FULL_BODY_MASK; }
 }
 
 /** How it went, in numbers; at the end of a run also the postcards. */
