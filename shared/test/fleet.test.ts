@@ -1,3 +1,4 @@
+import { ARM_IN } from '../fleet.ts';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { Collider, box, type Brush, type Level } from '../collide.ts';
