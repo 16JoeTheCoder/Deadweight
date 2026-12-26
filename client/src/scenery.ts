@@ -9,7 +9,7 @@ import type { Scene } from '@babylonjs/core/scene';
 import type { Brush } from '@shared/collide';
 import type { Art, Tagged } from '@shared/gen/kit';
 import { bakeAir, type Lamp } from './scenery-air';
-import { blind, cliff, drawBrush, drawOpening, dress, jagged, razor, talus, skinFor, skinOf, washing, Where } from './scenery-houses';
+import { blind, cliff, drawBrush, drawOpening, dress, indoors, jagged, razor, talus, skinFor, skinOf, washing, Where } from './scenery-houses';
 import { drift, horizon, landmark, Map2, rows, scrub, sign, soil, tale, TALE_COUNT } from './scenery-land';
 import { air, Kind, L } from './scenery-material';
 import { Dice, seedOf, Shape, type P3 } from './scenery-shape';
@@ -82,13 +82,13 @@ export function build(scene: Scene, input: readonly Brush[], mats: { world: Stan
   for (const b of fars) { if (b.mat === 'dark') continue; if (b.mat !== 'concrete' || act === 1) cliff(base, b, act, 1.8); else { const q: Place = { act, main: base, small: base, lamps: [], sparks: [], poles: [], stain }; base.push(b.x, b.min[1], b.z); blind(q, b.hx * 2, b.hy * 2, b.hz * 2, skinOf({ kind: 'hulk', x: b.x, z: b.z } as Art, act), new Dice(seedOf(b.x, b.z)), act, false, true); base.pop(); } }
 
   // ---- what each building carries
-  const doors: P3[] = [];
+  const doors: P3[] = [], rooms = new Set<string>();
   for (const a of arts) {
     const p = at(a.x, a.z), k = skinOf(a, act), dd = new Dice(seedOf(a.x, a.z, 12)), s = p.main, there = (x: number, y: number, z: number): P3 => { s.push(a.x, a.y, a.z, (a.q * Math.PI) / 2, 0, 0, a.flip); const g = s.world(x, y, z); s.pop(); return g; };
     const bulb = (x: number, y: number, z: number, r: number, power: number, cool = false) => { const g = there(x, y, z); p.small.paint(cool ? COLD : WARM, L.concrete, { kind: Kind.glow }).box(g[0], g[1] - 0.04, g[2], a.q & 1 ? 0.14 : 0.9, 0.06, a.q & 1 ? 0.9 : 0.14); p.small.paint(DARK, L.concrete).box(g[0], g[1] + 0.02, g[2], a.q & 1 ? 0.2 : 1, 0.05, a.q & 1 ? 1 : 0.2); lamps.push({ x: g[0], y: g[1] - 0.5, z: g[2], r, power, cool }); sparks.push({ x: g[0], y: g[1] - 0.1, z: g[2], size: 1, kind: 'halo', c: cool ? COLD : WARM }); };
     if (a.kind === 'road') { roads.push(a); if (Math.abs(a.y) < 0.2) map.road(a); }
     let lit = dd.chance(0.7);
-    for (const o of a.holes) { if (o.door) doors.push([o.x, o.y, o.z]); if (o.w <= 2.1 && o.h > 0.9) { drawOpening(p, o, k, dd, w, act, lit && o.door); if (o.door) lit = false; } }
+    for (const o of a.holes) { if (o.door) doors.push([o.x, o.y, o.z]); if (o.w <= 2.1 && o.h > 0.9) { drawOpening(p, o, k, dd, w, act, lit && o.door); if (o.door) lit = false; } if (a.kind === 'house' && o.door) indoors(p, o, w, dd, rooms); }
     if (a.kind === 'house') dress(p, a, w, act, hooks);
     else if (a.kind === 'garden') rows(p.small, a, act);
     else if (a.kind === 'canopy') for (const x of a.w > 8 ? [-0.25, 0.25] : [0]) bulb(x * a.w, a.h - 0.08, 0, 9, 1);

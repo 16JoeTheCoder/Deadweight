@@ -64,8 +64,9 @@ function bush(s: Shape, x: number, y: number, z: number, r: number, c: RGB, d: D
 /** Grass, bushes, stones and litter over a square of ground. `clear` says how good a spot is, 0 on roads. */
 export function scrub(s: Shape, x0: number, z0: number, size: number, act: 1 | 2, w: Where, clear: (x: number, z: number) => boolean): void {
   const d = new Dice(seedOf(x0, z0, 5)), n = Math.round((size * size) / 9), dry: RGB = act === 1 ? [0.62, 0.51, 0.29] : [0.5, 0.46, 0.27], green: RGB = act === 1 ? [0.42, 0.43, 0.24] : [0.35, 0.4, 0.22];
+  const roofed = (x: number, z: number) => { for (let y = 2.3; y < 4.2; y += 0.12) if (w.at(x, y, z)) return true; return false; };
   for (let i = 0; i < n; i++) {
-    const x = x0 + d.f() * size, z = z0 + d.f() * size, k = d.f(), patch = Math.sin(x * 0.23 + Math.sin(z * 0.17) * 2) + Math.cos(z * 0.21 - x * 0.07); if (w.at(x, 0.15, z, solid) || !clear(x, z)) continue;
+    const x = x0 + d.f() * size, z = z0 + d.f() * size, k = d.f(), patch = Math.sin(x * 0.23 + Math.sin(z * 0.17) * 2) + Math.cos(z * 0.21 - x * 0.07); if (w.at(x, 0.15, z, solid) || !clear(x, z) || (k < 0.68 && roofed(x, z))) continue;
     const edge = !!(w.at(x + 0.6, 0.3, z, solid) || w.at(x - 0.6, 0.3, z, solid) || w.at(x, 0.3, z + 0.6, solid) || w.at(x, 0.3, z - 0.6, solid));
     if (k < (edge ? 0.6 : 0.16 + patch * 0.13)) tuft(s, x, 0, z, d.in(0.16, 0.5), mix(dry, green, d.f() * (patch > 0.4 ? 0.9 : 0.3)), d, d.int(6, 12)); else if (k < 0.68 && patch > 0.7 && d.chance(0.35)) bush(s, x, 0, z, d.in(0.3, 0.7), mix(green, dry, d.f() * 0.6), d);
     else if (k > 0.8) scree(s, x, 0, z, 0.35, d.int(1, 4), dim(act === 1 ? SOIL[1] : [0.5, 0.46, 0.41], 0.95), d, act === 1 ? L.rock : L.debris, 0.15);
@@ -138,8 +139,8 @@ export function landmark(p: Place, x: number, z: number, i: number, d: Dice): vo
 /** Hills, towns and pylons all round, painted with their share of haze already in them; then the land that carries them. */
 export function horizon(s: Shape, sparks: Spark[], act: 1 | 2, place: string, cx: number, cz: number, seed: number): void {
   const d = new Dice(seed), far = (c: RGB, share: number) => { s.paint(c, L.rock, { kind: Kind.far }); return share; }, wild = act === 1;
-  const ridge = (R: number, base: number, high: number, c: RGB, share: number, mesa: number, N = 150) => {
-    far(c, share); const o = d.f() * 90, f = (t: number) => { const a = t * Math.PI * 2, h = 0.5 + 0.26 * Math.sin(a * 3 + o) + 0.16 * Math.sin(a * 7 + o * 2) + 0.1 * Math.sin(a * 17 + o * 3) + 0.055 * Math.sin(a * 41 + o) + 0.03 * Math.sin(a * 89 + o * 5); return base + high * (mesa ? Math.min(1, Math.max(0, (h - 0.45) * 5)) * (0.62 + 0.38 * Math.sin(a * 5 + o)) + h * 0.22 : Math.max(0.05, h)); };
+  const ridge = (R: number, base: number, high: number, c: RGB, share: number, mesa: number, N = 300) => {
+    far(c, share); const o = d.f() * 90, f = (t: number) => { const a = t * Math.PI * 2, h = 0.5 + 0.24 * Math.sin(a * 3 + o) + 0.12 * Math.sin(a * 7 + o * 2) + 0.07 * Math.sin(a * 17 + o * 3) + 0.055 * Math.sin(a * 41 + o) + 0.03 * Math.sin(a * 89 + o * 5); return base + high * (mesa ? Math.min(1, Math.max(0, (h - 0.45) * 5)) * (0.62 + 0.38 * Math.sin(a * 5 + o)) + h * 0.22 : Math.max(0.05, h)); };
     let last: number[] | null = null;
     for (let i = 0; i <= N; i++) {
       const t = i / N, a = t * Math.PI * 2, x = Math.sin(a), z = Math.cos(a), h = f(t), lit = 0.8 + 0.35 * Math.sin(a * 23 + Math.sin(a * 9) * 2), rows = [[-6, 1.05], [h * 0.45, 0.98], [h * 0.8, lit], [h, lit * 1.12]].map(([y, k], j) => { s.paint(dim(c, k), L.rock, { kind: Kind.far }); const r = R + j * h * 0.16; return s.v(cx + x * r, y, cz + z * r, -x, 0.3, -z, 0, 0, Math.min(1, share + (j ? 0 : 0.14))); });

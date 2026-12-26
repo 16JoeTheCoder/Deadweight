@@ -219,7 +219,7 @@ export function toMesh(name: string, scene: Scene, P: ArrayLike<number>, N: Arra
 }
 
 /** How far main pieces and small ones are drawn, on High and on Low; how far shadows are thrown. */
-const REACH = { high: [1e6, 105], low: [190, 46] }, SHADE = 80;
+const REACH = { high: [1e6, 105], low: [150, 40] }, SHADE = 80;
 /** A level as drawn, in chunks that are skipped when out of view or, for small things, far off. */
 export class LevelView {
   private readonly stage: Stage;

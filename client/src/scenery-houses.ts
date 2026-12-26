@@ -58,7 +58,7 @@ export function skinFor(b: Tagged, act: 1 | 2): Skin {
   switch (b.mat) {
     case 'mud': return { c: dim([0.7, 0.55, 0.4], k), layer: L.mud, under: L.bricky, blend: 0.36 };
     case 'plaster': return b.tint > 0.4 ? { c: [0.55, 0.95, 0.8], layer: L.concrete, under: 0, blend: 0, kind: Kind.glow } : { c: dim([0.8, 0.72, 0.58], k), layer: L.plaster, under: L.bricky, blend: 0.4 };
-    case 'concrete': return a?.kind === 'house' && b.hy < 0.2 ? { c: act === 1 ? [0.6, 0.5, 0.38] : [0.47, 0.44, 0.4], layer: act === 1 ? L.mud : L.concrete, under: L.dirt, blend: 0.4 } : { c: mix(dim([0.68, 0.63, 0.55], k), act === 1 ? [0.7, 0.58, 0.43] : [0.58, 0.57, 0.55], 0.3), layer: b.hy < 0.3 && b.hx * b.hz > 1 ? L.stained : L.concrete, under: b.hy < 0.3 ? L.cracked : L.stained, blend: 0.42 };
+    case 'concrete': return a?.kind === 'house' && b.hy < 0.2 ? { c: act === 1 ? [0.6, 0.5, 0.38] : [0.47, 0.44, 0.4], layer: act === 1 ? L.mud : L.concrete, under: L.dirt, blend: 0.4 } : { c: mix(dim([0.68, 0.63, 0.55], k), act === 1 ? [0.7, 0.58, 0.43] : [0.58, 0.57, 0.55], 0.3), layer: b.hy < 0.3 && b.hx * b.hz > 1 ? L.cracked : L.concrete, under: b.hy < 0.3 ? L.dirt : L.stained, blend: 0.42 };
     case 'wood': return { c: dim([0.52, 0.39, 0.27], k), layer: L.planks, under: L.dirt, blend: 0.22 };
     case 'metal': return Math.min(b.hx, b.hz) > 0.6 || (b.hy < 0.13 && Math.max(b.hx, b.hz) > 1.5) ? { c: dim([0.5, 0.48, 0.44], k), layer: L.sheet, under: L.rusty, blend: 0.4, kind: Kind.gloss } : { c: dim([0.46, 0.44, 0.4], k), layer: L.concrete, under: L.rusty, blend: 0.45, kind: Kind.gloss };
     case 'canvas': return { c: dim([0.56, 0.5, 0.36], k), layer: L.cloth, under: L.stained, blend: 0.3 };
@@ -227,6 +227,34 @@ export function blind(p: Place, w: number, h: number, d0: number, k: Skin, d: Di
 }
 
 /** What a house has besides its boxes: pipes, coolers, dishes, wires, a lamp inside, cloth over the rail. */
+/** What people left in the room behind a door: a rug, things on the walls, bedding. All of it thin or above the head of a wall, so it is no cover and looks like none. */
+export function indoors(p: Place, o: Opening, w: Where, d: Dice, seen: Set<string>): void {
+  const yaw = (o.q * Math.PI) / 2, nx = Math.sin(yaw), nz = Math.cos(yaw), sx = nz, sz = -nx, y = o.y, q = p.small;
+  const ray = (x: number, z: number, dx: number, dz: number) => { let t = 0; while (t < 9 && !w.at(x + dx * t, y + 1.7, z + dz * t, solid)) t += 0.1; let u = Math.max(0, t - 0.1); while (u < t && !w.at(x + dx * u, y + 1.7, z + dz * u, solid)) u += 0.01; return u; };
+  const x0 = o.x - nx * 0.4, z0 = o.z - nz * 0.4, deep = ray(x0, z0, -nx, -nz); if (deep < 1.8 || deep > 8.8 || !w.at(x0 - nx, y + 3.42, z0 - nz) && !w.at(x0 - nx, y + 3.05, z0 - nz)) return;
+  const mx = x0 - nx * deep * 0.5, mz = z0 - nz * deep * 0.5, r = ray(mx, mz, sx, sz), l = ray(mx, mz, -sx, -sz), cx = mx + sx * (r - l) / 2, cz = mz + sz * (r - l) / 2, key = `${Math.round(cx)},${Math.round(cz)},${Math.round(y)}`;
+  if (r + l < 2 || r > 8.8 || l > 8.8 || seen.has(key)) return; seen.add(key);
+  const dye: RGB = d.pick([[0.46, 0.16, 0.12], [0.2, 0.27, 0.36], [0.5, 0.36, 0.17], [0.27, 0.32, 0.22]] as RGB[]), pale: RGB = [0.7, 0.62, 0.48], floor = w.at(cx, y + 0.02, cz)?.max[1] ?? y;
+  if (w.free(cx, y, cz, 0.7, 0.5)) {
+    const W = Math.min(1.9, (r + l) * 0.6), D = Math.min(2.9, deep * 0.7); q.push(cx, floor + 0.006, cz, yaw + d.in(-0.12, 0.12));
+    q.paint(dim(dye, 0.75), L.cloth, { under: L.dirt, blend: 0.4 }).box(0, 0, 0, W, 0.012, D); q.paint(pale, L.cloth, { under: L.dirt, blend: 0.4 }); for (const e of [-1, 1]) q.box(e * (W / 2 - 0.16), 0.003, 0, 0.05, 0.012, D - 0.3).box(0, 0.003, e * (D / 2 - 0.16), W - 0.3, 0.012, 0.05).box(0, 0.0015, e * (D / 2 + 0.05), W, 0.006, 0.1);
+    q.paint(dye, L.cloth, { under: L.dirt, blend: 0.4 }).box(0, 0.002, 0, W - 0.42, 0.012, D - 0.42); for (let i = -1; i <= 1; i++) q.paint(i ? pale : dim(dye, 1.7), L.cloth).push(0, 0.004, i * D * 0.24, Math.PI / 4).box(0, 0, 0, 0.42, 0.013, 0.42).pop(); q.pop();
+  }
+  // Along each wall, where nothing opens and nothing stands.
+  for (const [dx, dz, out, wide] of [[-nx, -nz, deep / 2, (r + l) / 2], [sx, sz, (r + l) / 2, deep / 2], [-sx, -sz, (r + l) / 2, deep / 2], [nx, nz, deep / 2, (r + l) / 2]]) for (const at of [-0.55, 0.05, 0.6]) {
+    if (!d.chance(0.72)) continue; const ax = dz, az = -dx, off = at * wide, X = cx + dx * out + ax * off, Z = cz + dz * out + az * off;
+    const wall = (s: number, h: number) => !!w.at(X + ax * s + dx * 0.05, y + h, Z + az * s + dz * 0.05, solid) && !w.at(X + ax * s - dx * 0.08, y + h, Z + az * s - dz * 0.08);
+    if (![-0.5, 0, 0.5].every((s) => wall(s, 1.35) && wall(s, 2.1))) continue;
+    q.push(X, y, Z, Math.atan2(-dx, -dz)); const k = d.int(0, 5);
+    if (k < 2) { q.paint(WOOD, L.planks).box(0, 1.55, 0.1, 0.9, 0.03, 0.2); for (const e of [-1, 1]) q.box(e * 0.33, 1.42, 0.06, 0.03, 0.13, 0.12); for (let u = -0.34; u < 0.36; u += d.in(0.13, 0.24)) { const h = d.in(0.09, 0.2), R = d.in(0.035, 0.06); q.paint(d.pick([[0.62, 0.42, 0.28], [0.75, 0.72, 0.63], [0.3, 0.42, 0.42], [0.55, 0.5, 0.2]] as RGB[]), L.plaster).lathe(u, 1.58, 0.1, [[0, 0], [R * 0.7, 0], [R, h * 0.45], [R * 0.6, h * 0.85], [R * 0.75, h]], 8); } }
+    else if (k === 2) { q.paint(dye, L.cloth, { kind: Kind.leaf, under: L.dirt, blend: 0.25 }).cloth(7, 5, (u, v) => [-0.55 + u * 1.1, 2.3 - v * 1.15, 0.03 + Math.sin(u * 19) * 0.012 * (0.4 + v)], 1.1, 1.15, () => 0); for (const [v0, v1, c] of [[0.1, 0.16, pale], [0.24, 0.28, pale], [0.36, 0.62, dim(dye, 0.6)], [0.44, 0.54, pale], [0.7, 0.74, pale], [0.82, 0.88, pale], [1, 1.06, dim(pale, 0.8)]] as [number, number, RGB][]) q.paint(c, L.cloth, { kind: Kind.leaf, under: L.dirt, blend: 0.3 }).cloth(7, 1, (u, v) => [-0.55 + u * 1.1, 2.3 - (v0 + v * (v1 - v0)) * 1.15, 0.036 + Math.sin(u * 19) * 0.012 * (0.4 + v0 + v * (v1 - v0))], 1.1, 0.1, () => 0); q.paint(WOOD, L.planks).rod([-0.6, 2.31, 0.03], [0.6, 2.31, 0.03], 0.014, 5); }
+    else if (k === 3) { q.push(0, 1.75, 0.012, 0, 0, d.chance(0.4) ? d.in(-0.2, 0.2) : 0); q.paint(WOOD, L.planks).box(0, 0, 0, 0.5, 0.38, 0.025); q.paint(mix([0.46, 0.55, 0.6], pale, d.f()), L.paint).box(0, 0.17, 0.004, 0.42, 0.17, 0.025); q.paint([0.5, 0.42, 0.28], L.paint).box(0, 0.04, 0.004, 0.42, 0.13, 0.025); q.pop(); }
+    else if (k === 4 && w.free(X - dx * 0.55, y, Z - dz * 0.55, 0.42, 0.4)) { q.paint(mix(pale, dye, 0.2), L.cloth, { under: L.stained, blend: 0.4 }); q.push(0, floor - y - 0.02, 0.52).lump(0, 0, 0, 1.8, 0.15, 0.82, 0.3, 0.06, () => 0).pop(); q.paint(dim(dye, 1.1), L.cloth).push(-0.62, floor - y + 0.11, 0.52).lump(0, 0, 0, 0.34, 0.12, 0.6, 0.15, 0.05, () => 0).pop(); }
+    else { q.paint(WOOD, L.planks).box(0, 1.78, 0.012, 0.8, 0.08, 0.024); for (const u of [-0.3, -0.1, 0.1, 0.3]) q.rod([u, 1.8, 0.02], [u, 1.83, 0.09], 0.01, 4); const c = d.pick([[0.42, 0.42, 0.3], [0.5, 0.45, 0.36], [0.24, 0.28, 0.32]] as RGB[]); q.paint(c, L.cloth, { kind: Kind.leaf }).cloth(4, 5, (u, v) => [-0.3 + (u - 0.5) * (0.12 + v * 0.42), 1.8 - v * 0.85, 0.07 + Math.sin(u * 9) * 0.025 * v], 0.5, 0.85, () => 0); }
+    q.pop();
+  }
+}
+
 export function dress(p: Place, a: Art, w: Where, act: 1 | 2, hooks: P3[]): void {
   const s = p.main, q = p.small, d = new Dice(seedOf(a.x, a.z, 9)), X = a.w / 2, Z = a.d / 2, floors = a.h, H = floors * 3.6, yaw = (a.q * Math.PI) / 2;
   for (const c of [s, q]) c.push(a.x, a.y, a.z, yaw, 0, 0, a.flip);
