@@ -33,6 +33,8 @@ const names = [
   // Slice 18, the Thumper: shells in the rack, how far the loader is (0 nothing, 1 shell in hand, 2 rammed), and the shot on its way: seconds
   // until it goes off, and the blow it gives the truck then, N s to the right and forward.
   'SHELLS', 'BREECH', 'KICK', 'KICKX', 'KICKZ',
+  // Slice 19: 1 while a Tailgater hangs on the tailgate and drags.
+  'TAIL',
 ] as const;
 
 /** Body parts that can fall off as physical loose parts and be bolted back on (bitmask stored in `T.LOST`). */
@@ -98,6 +100,8 @@ export const BURST = { secs: 6, over: 1.2, pull: 1.28, back: 1 / 3 } as const;
 /** An empty tank does not end a run: on the last fumes it crawls on to the next pumps. */
 /** However much is wrong with it at once, an engine that runs revs and pulls this much: enough for any hill of the road, slowly. */
 export const LIMP = { limit: 0.42, pull: 0.5 } as const;
+/** What a Tailgater does to it: newtons against the way it goes, in full from `full` m/s on (so that any engine can still crawl away), and kilograms. */
+export const TAILED = { force: 8600, full: 8, mass: 200 } as const;
 export const FUMES = { limit: 0.56, pull: 0.5 } as const;
 /**
  * The handbrake with the wheel turned, above `from` m/s, lets the tail go; the throttle keeps it out and the wheel sets how far (`angle`, radians).
@@ -261,7 +265,7 @@ export function stepTruck(s: TruckState, d: Drive, env: TruckEnv): void {
   }
   for (let i = 0; i < HULL.length; i++) at(s, A, HULL[i], OLD, i * 3);
 
-  const mass = K.mass + s[T.LOAD] + 75 * s[T.CLING], soft = (1 + s[T.CLING] * 0.12);
+  const mass = K.mass + s[T.LOAD] + 75 * s[T.CLING] + TAILED.mass * s[T.TAIL], soft = (1 + s[T.CLING] * 0.12);
   const ocOn = Boolean(d.oc) && s[T.OC] > 0 && !dead && !s[T.STALL] && s[T.FUEL] > 0 && s[T.CHARGE] > 0 && live !== Fault.ELECTRICS;
   if (ocOn) s[T.OC] = Math.max(0, s[T.OC] - (0.14 / (1 + s[T.BANK])) * DT);
   // The charge is what it pulls with; past the limit it revs only for a burst, whatever is left in the bank.
@@ -362,7 +366,7 @@ export function stepTruck(s: TruckState, d: Drive, env: TruckEnv): void {
       s[spinAt] = spin;
     }
     // ---- air, and a hand that keeps it off its side on level ground
-    const v = Math.hypot(s[T.VX], s[T.VY], s[T.VZ]), drag = K.air * v * soft + 14 * s[T.CLING];
+    const v = Math.hypot(s[T.VX], s[T.VY], s[T.VZ]), drag = K.air * v * soft + 14 * s[T.CLING] + (s[T.TAIL] * TAILED.force) / Math.max(TAILED.full, v);
     fx -= s[T.VX] * drag; fy -= s[T.VY] * drag; fz -= s[T.VZ] * drag;
     const bank = A[1], rate = s[T.WX] * A[6] + s[T.WY] * A[7] + s[T.WZ] * A[8];
     if (A[4] > 0.3) { const hold = -(bank * Math.max(0, Math.abs(bank) - 0.12) * 88000) - rate * (950 + v * 28); tx += A[6] * hold; ty += A[7] * hold; tz += A[8] * hold; }

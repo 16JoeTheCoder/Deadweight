@@ -1,6 +1,6 @@
 // What everybody did on this run, counted as it happens, and the one award each gets for it at the end.
 import { Broke, Ev, Move, Note, isPlate, placeOf, truckOf, type GameEvent } from './contracts.ts';
-import { ZKind } from './horde.ts';
+import { isAbom } from './horde.ts';
 import { Seat, T } from './truck.ts';
 import { TICK_HZ } from './tuning.ts';
 import type { World } from './world.ts';
@@ -49,7 +49,7 @@ export class Tally {
         const kind = bits >> 4, p = this.w.byId(who);
         this.add(who, Stat.KILLS);
         if ((bits & 7) === 0) this.add(who, Stat.HEADS);
-        if (kind === ZKind.TRAWLER || kind === ZKind.YOKE || kind === ZKind.LANDSLIDE) this.add(who, Stat.GIANTS);
+        if (isAbom(kind)) this.add(who, Stat.GIANTS);
         if (p?.s.seat && placeOf(p.s.seat) === Seat.GUNNER) this.add(who, Stat.GUNNED);
         break;
       }

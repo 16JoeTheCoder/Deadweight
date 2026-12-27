@@ -1,18 +1,19 @@
 // Slice 9: The Dead — light zombie pool (ids 64..254), spatial hash grid, 6-capsule hitboxes with 16-tick rewind history,
 // flow fields rebuilt on a spread schedule, leapers & pins (struggle + limb sacrifice), part/head hauling, truck clinging
 // (clingLoad + shake-offs + seated shove + broken window reach), horde piles on tagged walls, spawn director, and
-// data-driven abomination fusing (Yoke, Trawler, Landslide). 60 Hz, seeded, deterministic, zero per-tick allocations.
+// data-driven abomination fusing (Yoke, Trawler, Landslide, and Slice 19's Howler and Tailgater). 60 Hz, seeded, deterministic, zero per-tick allocations.
 import { isHead } from './arsenal.ts';
 import type { Brush, Collider } from './collide.ts';
 import { newTrace } from './collide.ts';
 import { Rig } from './workshop.ts';
 import { Broke, Ev, LimbBit, Move, Note, PartMode, bitIndex, onFoot } from './contracts.ts';
 import { newFlareLureOut } from './flares.ts';
-import { newNoiseOut } from './noise.ts';
+import { NoiseKind, newNoiseOut } from './noise.ts';
 import { LOOK_MOST, Look } from './upgrades.ts';
 import { clamp, nextSeed, rand, segSeg, wrapAngle } from './math.ts';
+import { towId } from './tow.ts';
 import { DT } from './tuning.ts';
-import { Pane, PartBit, Seat, T, TRUCK, MODEL_Y, MODEL_Z, TRUCK_SCALE, onTruck, push, speedOf } from './truck.ts';
+import { LEDGES, Pane, PartBit, Seat, T, TRUCK, MODEL_Y, MODEL_Z, TRUCK_SCALE, onTruck, push, speedOf } from './truck.ts';
 import type { Vehicle } from './fleet.ts';
 import type { Part, Player, World } from './world.ts';
 
@@ -21,6 +22,25 @@ export const ZOMBIE_MIN = 64, ZOMBIE_SLOTS = 80, ZOMBIE_CAP = 60, MAX_PILES = 3,
 const SHOVE_EVERY = 45;
 /** Places on the front of a truck: the bonnet, left and right, and the edge of the roof. Only what comes through the air lands there. */
 export const BONNET_L = 8, BONNET_R = 9, ROOF_EDGE = 10;
+/** The whole tailgate, taken by one Tailgater: `CLING_SLOTS` 0 to 2 are nobody else's while it holds. */
+export const TAIL = 11;
+const TAIL_PLACES = 0b111;
+/** On the bonnet or the edge of the roof. */
+export const upFront = (slot: number): boolean => slot >= BONNET_L && slot !== TAIL;
+/**
+ * The Howler. It stays `near` to `far` metres from the nearest truck or robot; every `every` seconds, with one of them inside `hears`, it swells for `swell`
+ * and screams for `scream`. The nearest truck inside `truck` metres (else the nearest robot) then carries that noise for `noise` seconds.
+ * A hit in the throat while it swells stops it for `choke` seconds; `first` is how long after it appears the first one comes.
+ */
+export const HOWL = { near: 18, far: 35, hears: 75, every: 9, first: 3, swell: 0.8, scream: 1.2, truck: 90, noise: 5, choke: 2.4, ram: 240 } as const;
+/**
+ * The Tailgater. It takes hold of a truck slower than `under` (m/s), of which it drags with `TAILED` (truck.ts), until it has taken `grip` damage since then
+ * (the knot on its back counts `knot` times) or until a turn of more than `lat` g has lasted `ticks`; then it leaves the truck alone for `rest` seconds.
+ * On foot, without a truck to chase, it only runs `afoot`.
+ */
+export const TAILGATE = { under: 18, grip: 420, knot: 2, lat: 0.62, ticks: 36, rest: 6, afoot: 10, ram: 240 } as const;
+/** Seconds between two big ones the director sends itself, and how far ahead (seconds of driving, then metres on top). */
+const BIG_EVERY = 80, BIG_AHEAD = 3.2, BIG_LEAST = 45;
 /** What throws one off the bonnet: braking this hard (g) for this many ticks. How long one takes from blow to blow, and how far its grab turns the wheels (rad) and the truck (rad/s). */
 export const CLIMBER = { brake: 0.5, ticks: 8, crash: 4, beat: 2.2, wheel: 0.22, swing: 0.16, hurt: 14 };
 /** Share of a radiator that one body costs when hit at the truck's top speed (27 m/s); less when slower, by the energy of the blow. */
@@ -32,8 +52,13 @@ export const ZKind = {
   RUNNER: 0, LEAPER: 1, YOKE: 2, TRAWLER: 3, LANDSLIDE: 4,
   /** Slice 13 Stage 5 enemies: slow heavy shambler, corrosive gasbag, frontal-armour riot, flying picker drone, pack hound. */
   SHAMBLER: 5, GASBAG: 6, RIOT: 7, PICKER: 8, HOUND: 9,
+  /** Slice 19: heads round one throat that calls the dead to the truck; runners in one low body that hangs on the tailgate. */
+  HOWLER: 10, TAILGATER: 11,
 } as const;
-export const isAbom = (kind: number): boolean => kind >= ZKind.YOKE && kind <= ZKind.LANDSLIDE;
+/** The fused ones, by kind (0 to 15: a death tells the kind in four bits). A list, for their numbers do not lie together. */
+const FUSED = new Uint8Array(16);
+for (const k of [ZKind.YOKE, ZKind.TRAWLER, ZKind.LANDSLIDE, ZKind.HOWLER, ZKind.TAILGATER]) FUSED[k] = 1;
+export const isAbom = (kind: number): boolean => FUSED[kind] === 1;
 export const slotCostOf = (kind: number): number => (isAbom(kind) ? 4 : kind === ZKind.GASBAG || kind === ZKind.RIOT || kind === ZKind.PICKER ? 2 : 1);
 
 export interface GasCloud {
@@ -48,6 +73,8 @@ export const ZState = {
   RUN: 0, LEAP: 1, PIN: 2, CRAWL: 3, STAGGER: 4, CLIMB: 5, CLING: 6, FUSE: 7, CHARGE: 8, KNEEL: 9, DEAD: 10,
   /** On a harpoon's line, dragged along the ground: harpoon.ts moves it. */
   ROPED: 11,
+  /** The Howler takes breath, and screams. */
+  SWELL: 12, SCREAM: 13,
 } as const;
 
 /** Data-driven fusion & abomination definitions (Slice 9 item 17: future fusions are added here as data). */
@@ -83,7 +110,17 @@ export const ABOM_DEFS: Record<number, AbomDef> = {
     kind: ZKind.LANDSLIDE, name: 'Landslide', bodies: 8, slotCost: 4, scale: 1.9, hp: 2300, speed: 5.6, accel: 6.5, turnRate: 2.0,
     weakHp: 340, weakY: 2.15, weakZ: 0.25, weakR: 0.46, unlockShortS: 1500, unlockLongS: 3000, pushesTruck: true, unique: true,
   },
+  [ZKind.HOWLER]: {
+    kind: ZKind.HOWLER, name: 'Howler', bodies: 5, slotCost: 4, scale: 1.2, hp: 420, speed: 6.7, accel: 9, turnRate: 3.4,
+    weakHp: 0, weakY: 1.8, weakZ: 0.54, weakR: 0.32, unlockShortS: 660, unlockLongS: 1200, pushesTruck: false, unique: false,
+  },
+  [ZKind.TAILGATER]: {
+    kind: ZKind.TAILGATER, name: 'Tailgater', bodies: 3, slotCost: 4, scale: 1.1, hp: 640, speed: 19, accel: 17, turnRate: 3.6,
+    weakHp: 0, weakY: 1.0, weakZ: -0.33, weakR: 0.24, unlockShortS: 740, unlockLongS: 1380, pushesTruck: false, unique: false,
+  },
 };
+/** Their order on the road: one of the first three by how late it is, and once unlocked the last two in turn with it. */
+const LADDER = [ZKind.LANDSLIDE, ZKind.TRAWLER, ZKind.YOKE] as const, EXTRAS = [ZKind.HOWLER, ZKind.TAILGATER] as const;
 
 /** Truck-relative cling positions (tailgate & bed sides + cab side windows for reaching through broken glass). */
 export const CLING_SLOTS: readonly (readonly [number, number, number, number])[] = [
@@ -98,6 +135,8 @@ export const CLING_SLOTS: readonly (readonly [number, number, number, number])[]
   [-0.42 * TRUCK_SCALE, 1.1 * TRUCK_SCALE + MODEL_Y, 1.56 * TRUCK_SCALE + MODEL_Z, 2],
   [0.42 * TRUCK_SCALE, 1.1 * TRUCK_SCALE + MODEL_Y, 1.56 * TRUCK_SCALE + MODEL_Z, 2],
   [0.42 * TRUCK_SCALE, 1.78 * TRUCK_SCALE + MODEL_Y, 0.1 * TRUCK_SCALE + MODEL_Z, 0],
+  // The middle of a Tailgater, its hands over the edge of the tailgate and its feet on the road.
+  [0, 0.12 + MODEL_Y, -2.62 * TRUCK_SCALE + MODEL_Z - 0.82, 0],
 ];
 
 /** Tagged vertical wall segment where a horde pile may form (built identically on client & server). */
@@ -182,7 +221,7 @@ export interface Zombie {
   asleep: boolean;
   /** Asleep on its feet: how fast it walks on, m/s, whichever way it faces. */
   march: number;
-  /** Seconds before this runner can be blinded by a searchlight again (6 s immunity). */
+  /** Seconds before this runner can be blinded by a searchlight again (6 s immunity), or a Tailgater takes hold again. */
   blindCd: number;
   changed: number;
   /** Rewind ring: HN * HF floats [x, y, z, yaw, state, animT]. */
@@ -327,6 +366,11 @@ export class Horde {
   private readonly truckBrakeTicks = new Uint8Array(8);
   private readonly truckPrevVx = new Float32Array(8);
   private readonly truckPrevVz = new Float32Array(8);
+  /** Turns in a row hard enough to shake a Tailgater off, by truck. */
+  private readonly truckTailTicks = new Uint8Array(8);
+  /** Seconds a scream still clings to a truck, and to a robot by its id. */
+  private readonly calledTruck = new Float32Array(8); private readonly calledMan = new Float32Array(64);
+  private bigCd = BIG_EVERY / 2; private bigTurn = 0;
   private readonly killMarks: { x: number; z: number; t: number }[] = [];
   private streamCd = 6;
   private streamIndex = 0;
@@ -410,7 +454,7 @@ export class Horde {
     z.target = -1; z.pinTarget = -1; z.clingTruck = -1; z.clingSlot = -1;
     z.haulHead = -1; z.haulPart = -1;
     z.animT = (z.slot * 0.37) % 1;
-    z.timer = 0; z.leapT = 0; z.staggerT = 0; z.fuseT = 0;
+    z.timer = kind === ZKind.HOWLER ? HOWL.every - HOWL.first : 0; z.leapT = 0; z.staggerT = 0; z.fuseT = 0;
     z.asleep = asleep && !isAbom(kind) && kind !== ZKind.PICKER;
     z.march = 0;
     z.blindCd = 0;
@@ -442,7 +486,8 @@ export class Horde {
     for (const p of this.piles) { p.live = false; p.height = 0; p.feed = 0; }
     this.clouds.length = 0;
     for (const pl of this.w.players) { pl.s.pinned = 0; pl.s.struggle = 0; }
-    for (const v of this.w.fleet.list) v.s[T.CLING] = 0;
+    for (const v of this.w.fleet.list) v.s[T.CLING] = v.s[T.TAIL] = 0;
+    this.calledTruck.fill(0); this.calledMan.fill(0);
     this.killMarks.length = 0;
   }
 
@@ -484,6 +529,9 @@ export class Horde {
 
     // 3. Measure truck lateral acceleration for shake-offs, reset cling counts, and check seated shoves.
     this.tickTrucks();
+
+    // 3b. What a Howler has called out sounds from the truck or the robot it was screamed at.
+    this.tickCalls();
 
     // 4. Rebuild spatial grid.
     this.rebuildGrid();
@@ -581,6 +629,8 @@ export class Horde {
       this.truckLatG[id] = latA / 9.81;
       if (this.truckLatG[id] > 0.5) this.truckLatTicks[id] = Math.min(30, this.truckLatTicks[id] + 1);
       else this.truckLatTicks[id] = 0;
+      this.truckTailTicks[id] = this.truckLatG[id] > TAILGATE.lat ? this.truckTailTicks[id] + 1 : 0;
+      const swung = this.truckTailTicks[id] >= TAILGATE.ticks; let tail = 0;
 
       // Count clinging zombies on this truck and apply shake-off if lateral G held >= 10 ticks.
       let cling = 0;
@@ -588,14 +638,16 @@ export class Horde {
       for (let i = 0; i < ZOMBIE_SLOTS; i++) {
         const z = this.list[i];
         if (!z.live || z.state !== ZState.CLING || z.clingTruck !== id) continue;
-        if (shakeOff || v.s[T.DEAD]) {
+        if (z.clingSlot === TAIL) {
+          if (swung || v.s[T.DEAD]) { this.unhand(z, v, (dvx * v.axes[0] + dvz * v.axes[2] > 0 ? -1 : 1) * 7); off++; } else tail = 1;
+        } else if (shakeOff || v.s[T.DEAD]) {
           z.clingTruck = -1; z.clingSlot = -1;
           z.state = ZState.STAGGER; z.staggerT = 1.4;
           const side = (i & 1 ? 1 : -1);
           z.vx = v.s[T.VX] * 0.5 + v.axes[0] * side * 6;
           z.vz = v.s[T.VZ] * 0.5 + v.axes[2] * side * 6;
           z.changed = w.tick; off++;
-        } else if (pitched && z.clingSlot >= BONNET_L) {
+        } else if (pitched && upFront(z.clingSlot)) {
           z.clingTruck = -1; z.clingSlot = -1; z.state = ZState.STAGGER; z.staggerT = 1.8;
           z.vx = v.s[T.VX] + v.axes[6] * 7; z.vz = v.s[T.VZ] + v.axes[8] * 7; z.vy = 2.5;
           z.changed = w.tick; off++;
@@ -605,6 +657,7 @@ export class Horde {
       if (off && v.kind < 4 && !v.s[T.DEAD]) w.event(Ev.RIG, 255, v.id, Rig.SHAKEN, off, v.s[T.X], v.s[T.Y] + 1, v.s[T.Z], 0, 0);
       // Server sets clingLoad on this tick; shared stepTruck applies drag purely from s[T.CLING]!
       if (v.s[T.CLING] !== cling) { v.s[T.CLING] = cling; v.touched = w.tick; }
+      if (v.s[T.TAIL] !== tail) { v.s[T.TAIL] = tail; v.touched = v.changed = w.tick; }
 
       // Stage 4 item 12: Passenger roof searchlight (70 m cone) blinds Runners for 1.2 s (6 s immunity per runner).
       if (v.s[T.SEARCH] > 0 && !v.s[T.DEAD]) {
@@ -663,12 +716,14 @@ export class Horde {
     if (w.tick - this.shovedAt[p.id] < SHOVE_EVERY) return false;
     let best = 9, who: Zombie | null = null;
     for (const z of this.list) {
-      if (!z.live || z.state !== ZState.CLING || z.clingTruck !== v.id || (seat <= Seat.PASSENGER && z.clingSlot >= BONNET_L)) continue;
+      if (!z.live || z.state !== ZState.CLING || z.clingTruck !== v.id || (seat <= Seat.PASSENGER && upFront(z.clingSlot))) continue;
       const d = (z.x - p.s.x) ** 2 + (z.z - p.s.z) ** 2;
       if (d < best) { best = d; who = z; }
     }
     if (!who) return false;
     this.shovedAt[p.id] = w.tick;
+    // Too heavy to be kicked off: it only hurts.
+    if (who.clingSlot === TAIL) { this.hurtZombie(who, 40, LimbBit.HEAD, p.id, false); return true; }
     who.clingTruck = who.clingSlot = -1; who.state = ZState.STAGGER; who.staggerT = 1.5; who.changed = w.tick;
     who.vx = v.s[T.VX] * 0.3 + Math.sin(p.s.yaw) * 6; who.vz = v.s[T.VZ] * 0.3 + Math.cos(p.s.yaw) * 6;
     w.event(Ev.RIG, p.id, v.id, Rig.SHAKEN, 1, who.x, who.y + 1, who.z, 0, 0);
@@ -701,6 +756,7 @@ export class Horde {
       hit++;
     }
     if (v.s[T.CLING] !== 0) { v.s[T.CLING] = 0; v.touched = w.tick; }
+    if (v.s[T.TAIL] !== 0) { v.s[T.TAIL] = 0; v.touched = v.changed = w.tick; }
     return hit;
   }
 
@@ -719,6 +775,8 @@ export class Horde {
       if (z.staggerT <= 0) {
         z.state = this.hasLegs(z) ? ZState.RUN : ZState.CRAWL;
         if (z.kind === ZKind.LANDSLIDE) z.joints = 0x3;
+        // However it was thrown off, it needs a while before it dares again.
+        if (z.kind === ZKind.TAILGATER) z.blindCd = TAILGATE.rest;
         z.changed = w.tick;
       }
       return;
@@ -758,8 +816,10 @@ export class Horde {
       onTruck(v.s, v.axes, slot[0], slot[1], slot[2], tmpSpot);
       z.x = tmpSpot.x; z.y = tmpSpot.y; z.z = tmpSpot.z;
       z.vx = v.s[T.VX]; z.vy = v.s[T.VY]; z.vz = v.s[T.VZ];
-      z.yaw = Math.atan2(v.axes[6], v.axes[8]) + (z.clingSlot >= BONNET_L ? slot[3] * Math.PI / 2 : 0);
+      z.yaw = Math.atan2(v.axes[6], v.axes[8]) + (upFront(z.clingSlot) ? slot[3] * Math.PI / 2 : 0);
       z.timer += DT;
+      // It only drags; the truck's own step does that (T.TAIL).
+      if (z.clingSlot === TAIL) return;
       if (z.clingSlot === BONNET_L || z.clingSlot === BONNET_R) { this.atScreen(z, v); return; }
       // Over 4 clinging zombies, reaching through a broken side window, OR reaching through a missing cab door hurts riders!
       const windowReach = z.clingSlot === 7 && (v.glass[Pane.LEFT] === 3 || v.glass[Pane.RIGHT] === 3);
@@ -856,6 +916,9 @@ export class Horde {
       return;
     }
 
+    // 6b. A Howler takes breath, then screams.
+    if (z.state === ZState.SWELL || z.state === ZState.SCREAM) { this.howling(z); return; }
+
     // 7. Hauling a grabbed robot head or loose robot part toward the nest!
     if (z.haulHead >= 0) {
       const head = w.byId(z.haulHead);
@@ -899,6 +962,9 @@ export class Horde {
     const dPlayer = targetPlayer ? Math.hypot(targetPlayer.s.x - z.x, targetPlayer.s.z - z.z) : 1e9;
     const dTruck = targetTruck ? Math.hypot(targetTruck.s[T.X] - z.x, targetTruck.s[T.Z] - z.z) : 1e9;
     const near = Math.min(dPlayer, dTruck) < 42;
+    if (z.kind >= ZKind.HOWLER && targetTruck && dTruck < 3.2 * TRUCK_SCALE && this.rammed(z, targetTruck)) return;
+    if (z.kind === ZKind.HOWLER) { this.howler(z, targetPlayer, targetTruck, dPlayer, dTruck); return; }
+    if (z.kind === ZKind.TAILGATER && targetTruck && dTruck < dPlayer + 25) { this.tailgater(z, targetTruck, dTruck); return; }
 
     // Stage 3 item 10b: Sleeping off-road hordes stay quiet until noise reaches them, someone approaches within 16 m, or they are shot.
     if (z.asleep) {
@@ -945,7 +1011,7 @@ export class Horde {
           return;
         }
         const struck = sp > 6.5 && across < 1.05 * TRUCK_SCALE && along > 1.2 * TRUCK_SCALE && along < 2.75 * TRUCK_SCALE + sp * DT;
-        if (z.kind <= ZKind.LEAPER || z.kind >= ZKind.SHAMBLER) {
+        if (!isAbom(z.kind)) {
           // A leaper meets it in the air and may land on it, whatever its speed.
           if (z.kind === ZKind.LEAPER && sp < 30 && struck && targetTruck.s[T.CLING] < MAX_CLING && this.rnd() < 0.4 && this.tryCling(z, targetTruck, true)) { this.crack(targetTruck, 1); return; }
           if (struck && z.kind !== ZKind.PICKER) {
@@ -1008,7 +1074,7 @@ export class Horde {
           z.state = ZState.STAGGER; z.staggerT = 0.55; z.vx = -Math.sin(z.yaw) * 2.5; z.vz = -Math.cos(z.yaw) * 2.5; z.changed = w.tick;
           return;
         }
-        const dmg = z.kind === ZKind.LANDSLIDE ? 75 : z.kind === ZKind.TRAWLER ? 58 : z.kind === ZKind.YOKE ? 46 : z.kind === ZKind.SHAMBLER ? 38 : z.kind === ZKind.HOUND ? 20 : 24;
+        const dmg = z.kind === ZKind.LANDSLIDE ? 75 : z.kind === ZKind.TRAWLER ? 58 : z.kind === ZKind.YOKE ? 46 : z.kind === ZKind.TAILGATER ? 34 : z.kind === ZKind.SHAMBLER ? 38 : z.kind === ZKind.HOUND ? 20 : 24;
         const limb = z.kind === ZKind.HOUND ? ((z.slot & 1) ? LimbBit.LEG_L : LimbBit.LEG_R) : LimbBit.TORSO;
         w.damage(targetPlayer, z.id, limb, dmg, targetPlayer.s.x, targetPlayer.s.y + (z.kind === ZKind.HOUND ? 0.4 : 1.0), targetPlayer.s.z, Math.sin(z.yaw), 0.2, Math.cos(z.yaw), def ? 4.5 : 1.1);
       }
@@ -1052,7 +1118,7 @@ export class Horde {
       : z.kind === ZKind.RIOT ? 5.2
       : z.kind === ZKind.HOUND ? 10.2
       : 8.5;
-    const maxSpeed = !this.hasLegs(z) ? 2.6 : baseSpeed;
+    const maxSpeed = !this.hasLegs(z) ? 2.6 : z.kind === ZKind.TAILGATER ? TAILGATE.afoot : baseSpeed;
 
     // Stage 3 item 10c: Lit road flares away from the truck lure Runners directly via steerToward (not a second flow field).
     if (z.kind === ZKind.RUNNER) {
@@ -1172,7 +1238,8 @@ export class Horde {
   }
 
   /** Put one at this place on a truck. For tests. */
-  hang(v: Vehicle, slot: number, kind: number = ZKind.LEAPER): void {
+  hang(v: Vehicle, slot: number, kind: number = slot === TAIL ? ZKind.TAILGATER : ZKind.LEAPER): void {
+    if (slot === TAIL) { const t = this.spawn(v.s[T.X], v.s[T.Y], v.s[T.Z], kind, 0, true); if (t) this.grab(t, v); return; }
     const z = this.spawn(v.s[T.X], v.s[T.Y], v.s[T.Z], kind);
     if (z) { z.asleep = false; z.state = ZState.CLING; z.clingTruck = v.id; z.clingSlot = slot; z.timer = 0; z.hp = 20000; }
   }
@@ -1198,6 +1265,126 @@ export class Horde {
     s[T.STEER] += way * CLIMBER.wheel; s[T.WY] += way * CLIMBER.swing; v.touched = w.tick;
   }
 
+  // ---------------------------------------------------------------- the Howler and the Tailgater
+
+  /** The front of a moving truck runs into a Howler or a Tailgater: that hurts it and throws it down. */
+  private rammed(z: Zombie, v: Vehicle): boolean {
+    const s = v.s, a = v.axes, sp = speedOf(s), ox = z.x - s[T.X], oz = z.z - s[T.Z], fast = Math.abs(sp);
+    const along = (ox * a[6] + oz * a[8]) * (sp < 0 ? -1 : 1), across = Math.abs(ox * a[0] + oz * a[2]);
+    if (fast < 6.5 || across > 1.05 * TRUCK_SCALE || along < 1.2 * TRUCK_SCALE || along > 2.75 * TRUCK_SCALE + fast * DT) return false;
+    this.blow(Math.atan2(s[T.VX], s[T.VZ]), Math.min(14, fast * 0.7));
+    z.state = ZState.STAGGER; z.staggerT = 1.6; z.vx = s[T.VX] * 0.8 + a[0] * (z.slot & 1 ? 5 : -5); z.vz = s[T.VZ] * 0.8 + a[2] * (z.slot & 1 ? 5 : -5); z.changed = this.w.tick;
+    this.w.fleet.setPart(v, Broke.RADIATOR, Math.min(1, this.w.fleet.state(v, Broke.RADIATOR) + BODY_COST * 2 * Math.min(1.5, (fast / BODY_AT) ** 2)));
+    s[T.VX] *= 0.96; s[T.VZ] *= 0.96; v.touched = this.w.tick;
+    this.hurtZombie(z, z.kind === ZKind.HOWLER ? HOWL.ram : TAILGATE.ram, LimbBit.TORSO, -1, false);
+    this.blowForce = 0;
+    return true;
+  }
+
+  /** It keeps its distance, faces whom it has seen, and every so often takes breath. */
+  private howler(z: Zombie, p: Player | null, v: Vehicle | null, dPlayer: number, dTruck: number): void {
+    const def = ABOM_DEFS[ZKind.HOWLER], d = Math.min(dPlayer, dTruck);
+    z.timer += DT;
+    if (d > 1e8) { z.vx = z.vz = 0; return; }
+    const tx = dTruck < dPlayer ? v!.s[T.X] : p!.s.x, tz = dTruck < dPlayer ? v!.s[T.Z] : p!.s.z;
+    // Backing off goes on a little past the line, so that it does not dither on it.
+    z.leapT = d < HOWL.near ? 1 : d > HOWL.near + 5 ? 0 : z.leapT;
+    if (z.timer >= HOWL.every && d < HOWL.hears) {
+      z.state = ZState.SWELL; z.timer = 0; z.vx = z.vz = 0; z.changed = this.w.tick;
+      this.w.event(Ev.RIG, 255, 255, Rig.HOWL, 0, z.x, z.y + 1.6, z.z, z.yaw, 0);
+      return;
+    }
+    if (z.leapT) this.steerDir(z, (z.x - tx) / (d || 1), (z.z - tz) / (d || 1), def.speed, def.accel, def.turnRate);
+    else if (d > HOWL.far) this.steerToward(z, tx, tz, def.speed, def.accel, def.turnRate);
+    else this.face(z, tx, tz, def.turnRate);
+  }
+  /** Standing still and turning towards a place. */
+  private face(z: Zombie, x: number, zPos: number, rate: number): void {
+    z.yaw = wrapAngle(z.yaw + clamp(wrapAngle(Math.atan2(x - z.x, zPos - z.z) - z.yaw), -rate * DT, rate * DT));
+    z.x += z.vx * DT; z.z += z.vz * DT; z.vx *= 0.86; z.vz *= 0.86;
+    z.y = this.groundY(z.x, z.z, z.y);
+  }
+  private howling(z: Zombie): void {
+    const { w } = this, v = this.nearestFriendlyTruck(z.x, z.z), p = this.nearestFriendly(z.x, z.z);
+    const dv = v ? Math.hypot(v.s[T.X] - z.x, v.s[T.Z] - z.z) : 1e9, dp = p ? Math.hypot(p.s.x - z.x, p.s.z - z.z) : 1e9;
+    z.timer += DT;
+    if (Math.min(dv, dp) < 1e8) this.face(z, dv < dp ? v!.s[T.X] : p!.s.x, dv < dp ? v!.s[T.Z] : p!.s.z, 2.4);
+    if (z.state === ZState.SCREAM) {
+      // The pause is counted from one breath to the next.
+      if (z.timer >= HOWL.scream) { z.state = ZState.RUN; z.timer = HOWL.swell + HOWL.scream; z.changed = w.tick; }
+      return;
+    }
+    if (z.timer < HOWL.swell) return;
+    z.state = ZState.SCREAM; z.timer = 0; z.changed = w.tick;
+    const onto = v && dv < HOWL.truck ? v.id : -1;
+    if (onto >= 0) this.calledTruck[onto] = HOWL.noise; else if (p && p.id < 64) this.calledMan[p.id] = HOWL.noise;
+    w.event(Ev.RIG, 255, onto < 0 ? 255 : onto, Rig.HOWL, 1, z.x, z.y + 1.6, z.z, z.yaw, 0);
+  }
+  /** While a call lasts the truck or the robot is as loud as the scream itself, wherever it goes. The last of it dies away by itself. */
+  private tickCalls(): void {
+    const { w } = this;
+    for (const v of w.fleet.list) {
+      if (this.calledTruck[v.id] <= 0) continue;
+      this.calledTruck[v.id] -= DT;
+      if (!v.live || v.s[T.DEAD]) { this.calledTruck[v.id] = 0; continue; }
+      w.noiseField.emit(v.s[T.X], v.s[T.Z], NoiseKind.HOWLER, 1, v.id);
+    }
+    for (const p of w.players) {
+      if (p.id >= 64 || this.calledMan[p.id] <= 0) continue;
+      this.calledMan[p.id] -= DT;
+      if (!p.s.alive) this.calledMan[p.id] = 0; else w.noiseField.emit(p.s.x, p.s.z, NoiseKind.HOWLER, 1, -1);
+    }
+  }
+
+  /** Beside the truck with it until it can drop in behind, then a leap at the tailgate. */
+  private tailgater(z: Zombie, v: Vehicle, d: number): void {
+    const def = ABOM_DEFS[ZKind.TAILGATER], s = v.s, a = v.axes, ox = z.x - s[T.X], oz = z.z - s[T.Z], flat = Math.hypot(a[6], a[8]) || 1;
+    const fx = a[6] / flat, fz = a[8] / flat, along = ox * fx + oz * fz, across = ox * fz - oz * fx, sp = speedOf(s), hold = CLING_SLOTS[TAIL][2];
+    z.timer += DT;
+    if (z.blindCd <= 0 && !s[T.TAIL] && Math.abs(sp) < TAILGATE.under && along < hold + 1 && along > hold - 1.6 && Math.abs(across) < 1.3 * TRUCK_SCALE) { this.grab(z, v); return; }
+    // Its lane: well clear of the wheels, until it is past the tailgate and closes in behind it.
+    const side = Math.abs(across) > 0.3 ? Math.sign(across) : z.slot & 1 ? 1 : -1, free = z.blindCd <= 0 && !s[T.TAIL];
+    const lane = along > hold + 0.4 ? side * 2.1 * TRUCK_SCALE : free ? 0 : side * 2.6;
+    if (d > 90 || along < -26) { this.steerToward(z, s[T.X] + s[T.VX], s[T.Z] + s[T.VZ], def.speed, def.accel, def.turnRate); return; }
+    // Ahead of a truck on the move it runs the same way and lets itself be overtaken; otherwise it goes for the place.
+    if (sp > 5 && along > hold) {
+      const pace = along > 45 ? 6 : clamp(sp - (along > 6 ? 7 : 3.5), 5, def.speed), ahead = 9;
+      this.steerToward(z, z.x + fx * ahead + fz * (lane - across), z.z + fz * ahead - fx * (lane - across), pace, def.accel, def.turnRate);
+    } else {
+      // Standing or slow: round the corner to the back.
+      const to = along > hold + 0.4 ? hold - 1.2 : hold, lead = Math.min(1, d / def.speed), pace = Math.min(def.speed, Math.max(7, Math.abs(sp) + 4 + Math.abs(along - to) * 1.5));
+      this.steerToward(z, s[T.X] + fx * to + fz * lane + s[T.VX] * lead, s[T.Z] + fz * to - fx * lane + s[T.VZ] * lead, free ? pace : Math.min(pace, Math.max(4, Math.abs(sp) - 1)), def.accel, def.turnRate * 1.4);
+    }
+  }
+  /** Seconds one has hung on this truck; 0 when none does. */
+  tailed(v: Vehicle): number {
+    if (v.s[T.TAIL]) for (const z of this.list) if (z.live && z.state === ZState.CLING && z.clingTruck === v.id && z.clingSlot === TAIL) return z.timer;
+    return 0;
+  }
+  /** It has the tailgate: whoever else was there, dead or not, is off it. */
+  private grab(z: Zombie, v: Vehicle): void {
+    const { w } = this, { s, axes: a } = v;
+    z.state = ZState.CLING; z.clingTruck = v.id; z.clingSlot = TAIL; z.timer = 0; z.weakHp = TAILGATE.grip; z.asleep = false; z.changed = w.tick;
+    s[T.TAIL] = 1; v.touched = v.changed = w.tick; this.truckTailTicks[v.id] = 0;
+    for (const o of this.list) {
+      if (!o.live || o === z || o.state !== ZState.CLING || o.clingTruck !== v.id || o.clingSlot > 2) continue;
+      o.clingTruck = o.clingSlot = -1; o.state = ZState.STAGGER; o.staggerT = 1.4; o.vx = s[T.VX] * 0.4 - a[6] * 4; o.vz = s[T.VZ] * 0.4 - a[8] * 4; o.changed = w.tick;
+    }
+    // Those on the ring lose it by themselves: there is none to hold any more (Fleet.tow).
+    let thrown = 0;
+    for (let k = 0; k < LEDGES; k++) { const p = v.hung[k] >= 0 ? w.byId(v.hung[k]) : undefined; if (p) { w.fleet.leave(p, true); thrown++; } }
+    for (const p of w.players) if (p.s.rwho === towId(v.id)) thrown++;
+    w.event(Ev.RIG, 255, v.id, Rig.TAILED, thrown, z.x, z.y + 0.8, z.z, 0, 0);
+  }
+  /** It loses the tailgate and rolls away over the road, `side` m/s to the right of the truck. */
+  private unhand(z: Zombie, v: Vehicle, side: number): void {
+    const { s, axes: a } = v;
+    z.clingTruck = z.clingSlot = -1; z.state = ZState.STAGGER; z.staggerT = 1.8; z.timer = 0;
+    z.vx = s[T.VX] * 0.5 + a[0] * side - a[6] * 2; z.vz = s[T.VZ] * 0.5 + a[2] * side - a[8] * 2; z.changed = this.w.tick;
+    s[T.TAIL] = 0; v.touched = v.changed = this.w.tick;
+    this.w.event(Ev.RIG, 255, v.id, Rig.TAILED, 100, z.x, z.y + 0.8, z.z, 0, 0);
+  }
+
   private crack(v: Vehicle, most: number): void { const g = v.glass[Pane.WIND]; if (g < most) this.w.fleet.breakPane(v, Pane.WIND, g + 1); }
   private tryCling(z: Zombie, v: Vehicle, front = false): boolean {
     if (front && v.kind >= 4) return false;
@@ -1205,7 +1392,7 @@ export class Horde {
     let used = 0;
     for (let i = 0; i < ZOMBIE_SLOTS; i++) {
       const o = this.list[i];
-      if (o.live && o.state === ZState.CLING && o.clingTruck === v.id) used |= 1 << o.clingSlot;
+      if (o.live && o.state === ZState.CLING && o.clingTruck === v.id) used |= o.clingSlot === TAIL ? TAIL_PLACES : 1 << o.clingSlot;
     }
     const lost = v.s[T.LOST];
     let pick = -1;
@@ -1345,12 +1532,41 @@ export class Horde {
 
   private unlockedFusionKind(): number {
     // Nests burned slow the abomination clock by 90 s each!
-    const effTime = Math.max(0, this.runSeconds - this.nestsBurned * 90);
-    const l = this.longTrip;
-    if (effTime >= (l ? ABOM_DEFS[ZKind.LANDSLIDE].unlockLongS : ABOM_DEFS[ZKind.LANDSLIDE].unlockShortS)) return ZKind.LANDSLIDE;
-    if (effTime >= (l ? ABOM_DEFS[ZKind.TRAWLER].unlockLongS : ABOM_DEFS[ZKind.TRAWLER].unlockShortS)) return ZKind.TRAWLER;
-    if (effTime >= (l ? ABOM_DEFS[ZKind.YOKE].unlockLongS : ABOM_DEFS[ZKind.YOKE].unlockShortS)) return ZKind.YOKE;
+    for (const kind of LADDER) if (this.unlocked(kind)) return kind;
     return -1;
+  }
+
+  /** What two of them turn into now: the latest of the first three, or, once unlocked, as often one of the other two. Never while one of those is about, nor a Tailgater where there is no truck it could catch. */
+  private pickFusion(x: number, z: number): number {
+    const first = this.unlockedFusionKind();
+    if (first < 0) return -1;
+    const v = this.nearestFriendlyTruck(x, z), catches = !!v && Math.hypot(v.s[T.X] - x, v.s[T.Z] - z) < 60 && Math.abs(speedOf(v.s)) < TAILGATE.under;
+    const none = !this.alive(ZKind.HOWLER) && !this.alive(ZKind.TAILGATER), howler = none && this.unlocked(ZKind.HOWLER), tailgater = none && catches && this.unlocked(ZKind.TAILGATER), n = 1 + (howler ? 1 : 0) + (tailgater ? 1 : 0);
+    if (n === 1) return first;
+    const k = Math.floor(this.rnd() * n);
+    return k === 0 ? first : k === 1 && howler ? ZKind.HOWLER : ZKind.TAILGATER;
+  }
+  private unlocked(kind: number): boolean {
+    const def = ABOM_DEFS[kind];
+    return this.runSeconds - this.nestsBurned * 90 >= (this.longTrip ? def.unlockLongS : def.unlockShortS);
+  }
+  /** Is one of this kind about; without a kind, any of the fused ones. */
+  alive(kind = -1): boolean {
+    for (let i = 0; i < ZOMBIE_SLOTS; i++) { const z = this.list[i]; if (z.live && (kind < 0 ? isAbom(z.kind) : z.kind === kind)) return true; }
+    return false;
+  }
+  /**
+   * A crew on the move leaves its fusions behind, so the director sends a Howler or a Tailgater itself, in turn: ahead and to the side, at most every `BIG_EVERY` seconds,
+   * and never while another fused one is about.
+   */
+  private tickBig(v: Vehicle, fast: number): void {
+    this.bigCd -= DT;
+    if (this.bigCd > 0 || this.phase === 'breather' || this.inSetPiece || fast < 6 || this.alive()) return;
+    const kind = EXTRAS[this.bigTurn & 1];
+    if (!this.unlocked(kind)) { if (this.unlocked(EXTRAS[0])) this.bigTurn++; this.bigCd = 5; return; }
+    const side = this.rnd() < 0.5 ? 1 : -1, far = Math.min(150, BIG_LEAST + fast * BIG_AHEAD), off = side * (kind === ZKind.HOWLER ? 20 : 9), h = Math.atan2(v.s[T.VX], v.s[T.VZ]);
+    const x = v.s[T.X] + Math.sin(h) * far + Math.cos(h) * off, z = v.s[T.Z] + Math.cos(h) * far - Math.sin(h) * off;
+    if (this.spawn(x, this.groundY(x, z, 0), z, kind, h + Math.PI)) { this.bigCd = BIG_EVERY; this.bigTurn++; } else this.bigCd = 5;
   }
 
   private tryStartFusion(z: Zombie): boolean {
@@ -1380,7 +1596,7 @@ export class Horde {
   }
 
   private completeFusion(z: Zombie): void {
-    const kind = this.unlockedFusionKind();
+    const kind = this.pickFusion(z.x, z.z);
     if (kind < 0) { z.state = ZState.RUN; z.fuseT = 0; return; }
     // Consume nearby fusing runners into the abomination.
     const x = z.x, y = z.y, zz = z.z, yaw = z.yaw;
@@ -1414,6 +1630,8 @@ export class Horde {
     }
 
     const noiseBoost = this.w.noiseField.spawnBoost();
+    const lead = this.nearestFriendlyTruck(refX, refZ);
+    if (lead) this.tickBig(lead, Math.hypot(lead.s[T.VX], lead.s[T.VZ]));
     if (this.phase === 'breather' && noiseBoost < 0.25) return;
     this.streamCd -= DT;
     if (this.streamCd > 0) return;
@@ -1481,7 +1699,7 @@ export class Horde {
       if (bx * bx + by * by + bz * bz > rad * rad) return;
 
       const sy = Math.sin(zyaw), cyaw = Math.cos(zyaw), rx = cyaw, rz = -sy;
-      const crawl = zst === ZState.CRAWL || (zst === ZState.CLING && z.clingSlot >= BONNET_L) || (zst === ZState.ROPED && sc === 1);
+      const crawl = zst === ZState.CRAWL || (zst === ZState.CLING && upFront(z.clingSlot)) || (zst === ZState.ROPED && sc === 1);
 
       // A big one on a line lies on its front, head to the truck.
       if (zst === ZState.ROPED && sc > 1) {
@@ -1493,7 +1711,7 @@ export class Horde {
       // Abomination weak point check first!
       const def = ABOM_DEFS[z.kind];
       if (def) {
-        const wx = zx + sy * def.weakZ, wy = zy + (z.kind === ZKind.LANDSLIDE && zst === ZState.KNEEL ? def.weakY * 0.65 : def.weakY), wz = zz + cyaw * def.weakZ;
+        const wx = zx + sy * def.weakZ, wy = zy + (z.kind === ZKind.LANDSLIDE && zst === ZState.KNEEL ? def.weakY * 0.65 : z.kind === ZKind.TAILGATER && zst === ZState.CLING ? def.weakY + 0.1 : def.weakY), wz = zz + cyaw * def.weakZ;
         const wt = castCapsule(ox, oy, oz, nx, ny, nz, maxD, wx, wy - 0.1, wz, wx, wy + 0.1, wz, def.weakR);
         if (wt < maxD) { h.z = z; h.t = wt / len; h.part = LimbBit.TORSO; h.weak = true; return; }
         // Landslide knee knots drop it to kneeling!
@@ -1514,6 +1732,15 @@ export class Horde {
       if (crawl) {
         tryCap(LimbBit.HEAD, zx + sy * 0.65, zy + 0.35, zz + cyaw * 0.65, zx + sy * 0.85, zy + 0.38, zz + cyaw * 0.85, 0.22);
         tryCap(LimbBit.TORSO, zx - sy * 0.2, zy + 0.28, zz - cyaw * 0.2, zx + sy * 0.5, zy + 0.32, zz + cyaw * 0.5, 0.28);
+      } else if (z.kind === ZKind.TAILGATER) {
+        // Long and low; on the tailgate its front is up and its hind feet are on the road.
+        const up = zst === ZState.CLING ? 0.45 : 0;
+        tryCap(LimbBit.HEAD, zx + sy * 0.72, zy + 0.78 + up, zz + cyaw * 0.72, zx + sy * 0.98, zy + 0.8 + up, zz + cyaw * 0.98, 0.24);
+        tryCap(LimbBit.TORSO, zx - sy * 0.72, zy + 0.6 - up * 0.3, zz - cyaw * 0.72, zx + sy * 0.6, zy + 0.7 + up * 0.8, zz + cyaw * 0.6, 0.3);
+        for (let q = -1; q <= 1; q += 2) {
+          tryCap(q < 0 ? LimbBit.ARM_L : LimbBit.ARM_R, zx + sy * 0.5 + rx * 0.25 * q, zy + 0.65 + up * 0.8, zz + cyaw * 0.5 + rz * 0.25 * q, zx + sy * 0.85 + rx * 0.4 * q, zy + 0.1 + up * 2, zz + cyaw * 0.85 + rz * 0.4 * q, 0.13);
+          tryCap(q < 0 ? LimbBit.LEG_L : LimbBit.LEG_R, zx - sy * 0.6 + rx * 0.15 * q, zy + 0.55, zz - cyaw * 0.6 + rz * 0.15 * q, zx - sy * 0.8 + rx * 0.35 * q, zy + 0.1, zz - cyaw * 0.8 + rz * 0.35 * q, 0.15);
+        }
       } else if (z.kind === ZKind.HOUND) {
         // Low quadrupedal hound profile (~0.45..0.75 m tall) so aiming at its body connects cleanly.
         tryCap(LimbBit.HEAD, zx + sy * 0.45, zy + 0.52, zz + cyaw * 0.45, zx + sy * 0.68, zy + 0.58, zz + cyaw * 0.68, 0.22);
@@ -1611,7 +1838,19 @@ export class Horde {
       } else if (z.kind === ZKind.TRAWLER) {
         z.weakHp -= damage * 1.6;
         if (z.weakHp <= 0) damage *= 2.5;
-      }
+      } else if (z.kind === ZKind.HOWLER) {
+        damage *= 1.6;
+        // Out of breath: the scream does not come, and the next has to wait its turn.
+        if (z.state === ZState.SWELL) {
+          z.state = ZState.STAGGER; z.staggerT = HOWL.choke; z.timer = 0; z.vx = -Math.sin(z.yaw) * 2; z.vz = -Math.cos(z.yaw) * 2; z.changed = this.w.tick;
+          this.w.event(Ev.RIG, by < 0 ? 255 : by, 255, Rig.HOWL, 2, z.x, z.y + 1.6, z.z, z.yaw, 0);
+        }
+      } else if (z.kind === ZKind.TAILGATER && z.state !== ZState.CLING) damage *= 1.5;
+    }
+    // What hurts a Tailgater loosens its grip.
+    if (z.state === ZState.CLING && z.clingSlot === TAIL && damage < z.hp) {
+      z.weakHp -= damage * (weak ? TAILGATE.knot : 1);
+      if (z.weakHp <= 0) { const v = this.w.fleet.list[z.clingTruck]; if (v) this.unhand(z, v, z.slot & 1 ? 3 : -3); }
     }
 
     // Riot frontal armour: shooting the shield from the front cuts torso/limb damage by 80%; flank or headshot bypasses it!

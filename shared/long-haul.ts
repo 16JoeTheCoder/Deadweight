@@ -50,6 +50,8 @@ export const HAUL_PLATEAU_M = 60_000, HAUL_CAP_M = 100_000, HAUL_HOLD_S = 60;
 export const haulDifficulty = (distanceM: number): number => clamp(distanceM / HAUL_PLATEAU_M, 0, 1);
 const TRIGGER_M = 150, CHECKPOINT_M = 2500;
 
+/** The fused ones a place may hold from 10 km out. */
+const SMALLER = [ZKind.YOKE, ZKind.HOWLER, ZKind.TAILGATER] as const;
 export class LongHaul implements Boss {
   readonly w: World;
   readonly land: Land;
@@ -371,7 +373,9 @@ export class LongHaul implements Boss {
       default: z += r.cm(-35, 35); off = side * r.cm(12, 28);
     }
     const x = this.beside(z, off), km = Math.min(e.z, HAUL_PLATEAU_M) / 1000, n = this.owed;
-    const kind = km >= 18 && n === 2 ? ZKind.TRAWLER : km >= 10 && n === 1 ? ZKind.YOKE : km >= 3 && r.chance(Math.min(0.3, km / 60) + (e.def.id === 'lighthouse' ? 0.6 : 0)) ? ZKind.LEAPER : ZKind.RUNNER;
+    // One big one to a place at most, and none while another is about: the Trawler at every other place far out, else the three smaller ones in turn.
+    const big = n <= 2 && km >= 10 && !this.horde.alive() ? (n === 2 ? (km >= 18 && e.i & 1 ? ZKind.TRAWLER : -1) : SMALLER[e.i % 3]) : -1;
+    const kind = big >= 0 ? big : km >= 3 && r.chance(Math.min(0.3, km / 60) + (e.def.id === 'lighthouse' ? 0.6 : 0)) ? ZKind.LEAPER : ZKind.RUNNER;
     if (this.horde.spawn(x - this.ox, this.floor(x, z), z - this.oz, kind, off > 0 ? -Math.PI / 2 : Math.PI / 2)) this.owed--;
   }
 

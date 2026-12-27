@@ -20,6 +20,22 @@ export const LATE: Record<string, { file: string; bytes: number }> = {
   "file": "dead/landslide-far-6915ea71.glb",
   "bytes": 313948
  },
+ "dead/howler-mid.glb": {
+  "file": "dead/howler-mid-4fa9af5e.glb",
+  "bytes": 636412
+ },
+ "dead/howler-far.glb": {
+  "file": "dead/howler-far-ec5a9271.glb",
+  "bytes": 147412
+ },
+ "dead/tailgater-mid.glb": {
+  "file": "dead/tailgater-mid-72a0db40.glb",
+  "bytes": 514492
+ },
+ "dead/tailgater-far.glb": {
+  "file": "dead/tailgater-far-036f0ebe.glb",
+  "bytes": 149336
+ },
  "sfx/ambience.mp3": {
   "file": "sfx/ambience-584e1b49.mp3",
   "bytes": 96404

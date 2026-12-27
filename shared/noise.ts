@@ -41,7 +41,7 @@ export const NOISE_TABLE: readonly NoiseDef[] = [
   { loudness: 78, radius: 135, decay: 1.8 },  // SHOCK_CAGE
   { loudness: 85, radius: 145, decay: 2.2 },  // CRASH
   { loudness: 100, radius: 220, decay: 3.0 }, // THUMPER (Slice 18)
-  { loudness: 96, radius: 200, decay: 3.2 },  // HOWLER (Slice 19)
+  { loudness: 96, radius: 200, decay: 0.8 },  // HOWLER (Slice 19)
 ] as const;
 
 export const MAX_NOISE_SLOTS = 24;

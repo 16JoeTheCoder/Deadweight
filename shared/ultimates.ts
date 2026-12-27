@@ -2,7 +2,7 @@
 // Damage & Navigation Volumes (never editing static colliders), Stasis Field held bullets (max 96), and all 12 Ultimates!
 // Deterministic 60 Hz simulation in shared/, server-authoritative from player view at Op tick.
 import { Ev, FULL_BODY_MASK, LOW_POWER, LimbBit, Move, PartMode, truckOf } from './contracts.ts';
-import { ZKind, ZState, type Zombie } from './horde.ts';
+import { ZKind, ZState, isAbom, type Zombie } from './horde.ts';
 import { clamp, nextSeed, rand, segSeg } from './math.ts';
 import { newTrace, type Collider } from './collide.ts';
 import type { PlayerState } from './player.ts';
@@ -155,9 +155,9 @@ export class Ultimates {
     return avail[Math.floor(this.rnd() * avail.length)];
   }
 
-  /** Drop an ultimate core from an abomination kill (Yoke 15%, Trawler 50%, Landslide 100%) or event/torso loss. */
+  /** Drop an ultimate core from an abomination kill (Yoke 15%, Howler and Tailgater 20%, Trawler 50%, Landslide 100%) or event/torso loss. */
   maybeDropFromAbom(kind: number, x: number, y: number, z: number): CoreDrop | null {
-    const chance = kind === ZKind.LANDSLIDE ? 1 : kind === ZKind.TRAWLER ? 0.5 : kind === ZKind.YOKE ? 0.15 : 0;
+    const chance = kind === ZKind.LANDSLIDE ? 1 : kind === ZKind.TRAWLER ? 0.5 : kind === ZKind.YOKE ? 0.15 : isAbom(kind) ? 0.2 : 0;
     if (chance <= 0 || this.rnd() > chance) return null;
     return this.dropCore(x, y, z, 0);
   }

@@ -1494,6 +1494,16 @@ export class Game {
           if (e.value < 2) { snd.play('land', 1, 0.75, e, 40); if (ours) { this.shake += 0.3; this.say(e.value ? 'On the roof' : 'On the bonnet'); } }
           else { snd.play('impact_body', 1, 0.8, e, 35); if (ours) this.shake += e.value > 2 ? 0.4 : 0.15; }
         }
+        else if (e.bits === Rig.HOWL) {
+          if (e.value === 0) snd.play('howl_swell', 1, 1, e, 90);
+          else if (e.value === 1) { snd.play('howl_scream', 1, 0.97 + Math.random() * 0.06, e, 170); for (let i = 0; i < 6; i++) this.fx.puff(e.x + Math.sin(e.yaw) * (0.8 + i * 0.5), e.y + 0.1, e.z + Math.cos(e.yaw) * (0.8 + i * 0.5), 0.25 + i * 0.09, 1, 0.5); if (this.session.truck?.id === e.other) this.say('It called them'); }
+          else { snd.play('howl_choke', 1, 1, e, 70); if (mine) this.say('Choked'); }
+        }
+        else if (e.bits === Rig.TAILED) {
+          const ours = this.session.truck?.id === e.other;
+          if (e.value < 100) { snd.play('tail_grab', 1, 1, e, 60); snd.play('tail_snarl', 0.9, 0.95, e, 60); if (ours) { this.shake += 0.45; this.say('On the tailgate'); } }
+          else { snd.play('tail_snarl', 0.8, 1.35, e, 50); snd.play('kick', 0.7, 0.6, e, 40); if (ours) this.say('Off the tailgate'); }
+        }
         else if (e.bits === Rig.SHAKEN) {
           snd.play('kick', 0.7, 0.7, e, 40);
           if (this.session.truck?.id === e.other) this.say(`${e.value} shaken off`);

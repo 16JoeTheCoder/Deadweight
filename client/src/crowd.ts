@@ -7,7 +7,7 @@ import { Mesh } from '@babylonjs/core/Meshes/mesh';
 import { VertexData } from '@babylonjs/core/Meshes/mesh.vertexData';
 import { Collider, box, newTrace } from '@shared/collide';
 import { Ev, LimbBit, type GameEvent } from '@shared/contracts';
-import { ABOM_DEFS, BONNET_L, CLING_SLOTS, ROOF_EDGE, MAX_PILES, ZKind, ZOMBIE_SLOTS, ZState, isAbom } from '@shared/horde';
+import { ABOM_DEFS, CLING_SLOTS, HOWL, ROOF_EDGE, MAX_PILES, TAIL, upFront, ZKind, ZOMBIE_SLOTS, ZState, isAbom } from '@shared/horde';
 import type { TrackId } from '@shared/gen/tracks';
 import { WildMachines } from './wild-machines';
 import { Land } from '@shared/land';
@@ -18,7 +18,7 @@ import { T, axesOf, newAxes, onTruck } from '@shared/truck';
 import type { Sound } from './audio';
 import { FALLS, Fallen, LIFE, SPARE, type Body, type Plane } from './dead-fall';
 import { Batch, Poses, deadMaterial, fetched, loadModel, place, type Model, type Skinned } from './dead-mesh';
-import { STRIDE, bakeAbom, bakeRunner, type Baked, type ClipFile, type Range } from './dead-rig';
+import { type AbomKey, STRIDE, bakeAbom, bakeRunner, type Baked, type ClipFile, type Range } from './dead-rig';
 import { EyeShine, type EyeTarget } from './eye-shine';
 import { Cell, type Effects } from './fx';
 import type { Gore } from './gore';
@@ -32,17 +32,24 @@ const TINTS: [number, number, number][] = [
   [0.78, 0.84, 0.82], [1.16, 1.02, 0.9], [1.02, 0.92, 0.84], [0.86, 0.82, 0.92],
 ];
 /** Who is what: model files, the size that fills its hitboxes, and its weak sacs (mesh range; where it is shot, in the game's metres). */
-interface AbomDef { kind: number; key: 'yoke' | 'trawler' | 'landslide'; high: string; low: string; scale: number; cap: number; shadow: number }
+interface AbomDef { kind: number; key: AbomKey; high: string; low: string; scale: number; cap: number; shadow: number }
 const ABOMS: readonly AbomDef[] = [
   { kind: ZKind.YOKE, key: 'yoke', high: 'yoke-mid.glb', low: 'yoke-far.glb', scale: 1.06, cap: 16, shadow: 0.75 },
   { kind: ZKind.TRAWLER, key: 'trawler', high: 'trawler-far.glb', low: 'trawler-far.glb', scale: 1.3, cap: 5, shadow: 1.6 },
   { kind: ZKind.LANDSLIDE, key: 'landslide', high: 'landslide-far.glb', low: 'landslide-far.glb', scale: 1.08, cap: 4, shadow: 1.5 },
+  { kind: ZKind.HOWLER, key: 'howler', high: 'howler-mid.glb', low: 'howler-far.glb', scale: ABOM_DEFS[ZKind.HOWLER].scale, cap: 5, shadow: 0.7 },
+  { kind: ZKind.TAILGATER, key: 'tailgater', high: 'tailgater-mid.glb', low: 'tailgater-far.glb', scale: ABOM_DEFS[ZKind.TAILGATER].scale, cap: 5, shadow: 0.95 },
 ];
+/** Place in that list, by kind. */
+const WHICH = new Int8Array(16).fill(-1);
+ABOMS.forEach((a, i) => { WHICH[a.kind] = i; });
 /** For each weak sac: where it should sit (game metres ahead of and above the feet) and how big, or null to leave it on its limb. */
 const SACS: Record<string, ([number, number, number, number] | null)[]> = {
   yoke: [[0, ABOM_DEFS[ZKind.YOKE].weakY, ABOM_DEFS[ZKind.YOKE].weakZ, 0.19]],
   trawler: [[0, ABOM_DEFS[ZKind.TRAWLER].weakY, ABOM_DEFS[ZKind.TRAWLER].weakZ, 0.2], null, null, null, null],
   landslide: [[-0.57, 0.92, 0.16, 0.18], [0.57, 0.92, 0.16, 0.18], [0, ABOM_DEFS[ZKind.LANDSLIDE].weakY, ABOM_DEFS[ZKind.LANDSLIDE].weakZ, 0.23]],
+  howler: [[0, ABOM_DEFS[ZKind.HOWLER].weakY, ABOM_DEFS[ZKind.HOWLER].weakZ, 0.25]],
+  tailgater: [[0, ABOM_DEFS[ZKind.TAILGATER].weakY, ABOM_DEFS[ZKind.TAILGATER].weakZ, 0.16]],
 };
 const MID_NEAR = 13.5, LIVE_MID = 6, DEAD_MID = 4, GROUND_BUDGET = 32, PILE_HIGH = 48, PILE_LOW = 16, FELLS = 8;
 /** Deaths at once: how many may tumble at a time and start in one frame, how many recorded falls start in one, and the
@@ -80,7 +87,7 @@ const death = (): Death => ({ on: false, x: 0, y: 0, z: 0, toward: 0, value: 0, 
 interface Fell { on: boolean; kind: number; x: number; y: number; z: number; yaw: number; pitch: number; roll: number; t: number; scale: number; tint: number }
 interface Abom { high: Batch; low: Batch; baked: Baked; poses: Poses; def: AbomDef }
 /** Sizes of the near fused one that stands in for the big ones until their own models have come. */
-const STAND_IN = [1, 1.7, 2.1];
+const STAND_IN = [1, 1.7, 2.1, 1, 0.8];
 /** What a pile was, so that its bodies can be thrown down when it goes. */
 interface Heap { live: boolean; x: number; y: number; z: number; nx: number; nz: number; height: number }
 
@@ -352,7 +359,7 @@ export class Crowd {
         batch.set(n, r[0], r[1], r[2], mask, TINTS[w.tint], 0, w.prev, w.fade);
         this.blob(w.x, w.z, w.y, w.ground, w.state === ZState.LEAP || w.state === ZState.CLIMB || w.state === ZState.CLING ? 0 : 0.45);
       } else {
-        const a = this.aboms[w.kind - ZKind.YOKE], batch = low ? a.low : a.high, n = batch.n;
+        const a = this.aboms[WHICH[w.kind]], batch = low ? a.low : a.high, n = batch.n;
         if (n >= batch.cap) continue;
         batch.matrix.set(w.m, n * 16); batch.n++;
         batch.set(n, r[0], r[1], r[2], 63, TINTS[(w.tint * 3) % 16], 0.55 + 0.25 * Math.sin(this.time * 6 + i) + w.hot, w.prev, w.fade);
@@ -383,6 +390,7 @@ export class Crowd {
       if (!v.present || !q) continue;
       axesOf(q, gripAxes);
       for (let i = 0; i < CLING_SLOTS.length; i++) {
+        if ((i === TAIL) !== (z.kind === ZKind.TAILGATER)) continue;
         const h = CLING_SLOTS[i]; onTruck(q, gripAxes, h[0], h[1], h[2], grip);
         const d = Math.hypot(grip.x - z.tx, grip.z - z.tz);
         if (d < best && !this.walkers.some((o) => o !== w && o.on && o.truck === v.id && o.hold === i)) { best = d; w.truck = v.id; w.hold = i; }
@@ -465,7 +473,7 @@ export class Crowd {
     w.moving = w.speed > (w.moving ? 0.5 : 0.9);
     if (s === ZState.LEAP) { range = c.leap; phase = Math.min(0.8, 0.34 + t * 0.6); }
     else if (s === ZState.PIN) { range = c.leap; phase = 0.6 + 0.07 * Math.sin(t * 11 + w.tint); up = -0.3; pitch += 0.08 * Math.sin(t * 7); }
-    else if (s === ZState.CLING && w.truck >= 0 && w.hold >= BONNET_L) {
+    else if (s === ZState.CLING && w.truck >= 0 && upFront(w.hold)) {
       // It crawls up the bonnet at the glass; on the roof it lies flat and holds on.
       range = c.crawl;
       if (w.hold === ROOF_EDGE) phase = (w.phase += dt * 0.35);
@@ -488,7 +496,7 @@ export class Crowd {
   }
 
   private fused(w: Walker, dt: number, went: number, session: ClientSession): void {
-    const a = this.aboms[w.kind - ZKind.YOKE], c = a.baked.clips, def = ABOM_DEFS[w.kind], s = w.state, t = w.since;
+    const a = this.aboms[WHICH[w.kind]], c = a.baked.clips, def = ABOM_DEFS[w.kind], s = w.state, t = w.since;
     let range = c.walk, phase = (w.phase += w.speed > 0.4 ? went / (STRIDE[a.def.key] * a.def.scale) : dt * 0.03), pitch = w.fp * 0.3;
     // Somebody within reach is slammed at.
     if (w.attack <= 0 && s === ZState.RUN) {
@@ -507,7 +515,12 @@ export class Crowd {
       place(w.m, 0, w.x, w.y + 0.36 * def.scale * down, w.z, w.yaw, 1.42 * down + 0.05 * Math.sin(this.time * 9), 0.14 * Math.sin(this.time * 5 + w.tint), a.def.scale);
       return;
     }
-    if (s === ZState.KNEEL && c.kneel) { range = c.kneel; phase = t / c.kneel.duration; w.attack = 0; }
+    // The Howler stands and looks at you; its throat lights up as it fills.
+    if (s === ZState.RUN && c.stand && w.speed < 0.6) { range = c.stand; phase = (this.time / c.stand.duration + w.tint * 0.13) % 1; w.attack = 0; }
+    if (s === ZState.SWELL && c.swell) { range = c.swell; phase = t / HOWL.swell; w.hot = Math.max(w.hot, 1.5 * Math.min(1, t / HOWL.swell)); w.attack = 0; }
+    else if (s === ZState.SCREAM) { range = c.attack; phase = t / HOWL.scream; w.attack = 0; }
+    else if (s === ZState.CLING && c.hang) { range = c.hang; phase = (w.phase = this.time / c.hang.duration % 1); w.attack = 0; }
+    else if (s === ZState.KNEEL && c.kneel) { range = c.kneel; phase = t / c.kneel.duration; w.attack = 0; }
     else if (s === ZState.CHARGE && t < 0.9) { range = c.attack; phase = (t / 0.9) * 0.45; }
     else if (s === ZState.CHARGE) pitch += 0.14;
     else if (s === ZState.STAGGER) { pitch -= 0.16 * Math.max(0, 1 - t); w.attack = 0; }
@@ -625,7 +638,7 @@ export class Crowd {
       f.t += dt;
       const sink = Math.max(0, f.t - LIFE);
       if (sink > 4) { f.on = false; continue; }
-      const a = this.aboms[f.kind - ZKind.YOKE], batch = this.low ? a.low : a.high;
+      const a = this.aboms[WHICH[f.kind]], batch = this.low ? a.low : a.high;
       rowsAt(a.baked.clips.die, f.t / a.baked.clips.die.duration, this.scratch);
       const n = batch.add(f.x, f.y - sink * 0.4, f.z, f.yaw, f.pitch, f.roll, f.scale);
       batch.set(n, this.scratch[0], this.scratch[1], this.scratch[2], 63, TINTS[f.tint], Math.max(0, 0.6 - f.t * 0.5), 0, 0, 1);
@@ -764,7 +777,7 @@ export class Crowd {
     if (Math.abs(w.gx - w.x) > 1) this.ground(w.x, w.z, w.y + 1, p);
     f.on = true; f.kind = kind; f.t = 0; f.x = w.x; f.y = p.h > -1e8 ? p.h : w.y; f.z = w.z; f.yaw = w.yaw;
     f.pitch = -Math.atan(p.gx * s + p.gz * c); f.roll = Math.atan(p.gx * c - p.gz * s);
-    f.scale = ABOMS[kind - ZKind.YOKE].scale; f.tint = (w.tint * 3) % 16;
+    f.scale = ABOMS[WHICH[kind]].scale; f.tint = (w.tint * 3) % 16;
   }
 
   /** How a slot is drawn right now, or null. For tests. */

@@ -51,7 +51,9 @@ export const Rig = { FITTED: 0, TAKEN: 1, GUN: 2, FLAME: 3, HARPOON: 4, MINE: 5,
   /** One of the dead lands on the front (`value` 0 the bonnet, 1 the roof), or strikes from there (`value` 2 the glass, 3 through it). */
   CLIMBER: 50,
   /** The road is closed ahead (`value` 0), or has been searched (`value` the scrap it held). */
-  BLOCK: 51 } as const;
+  BLOCK: 51,
+  /** A Howler (`value` 0 takes breath, 1 screams, `other` the truck it calls the dead to, 2 is cut short); a Tailgater takes hold (`value` robots it threw off) or, at 100, loses it. */
+  HOWL: 52, TAILED: 53 } as const;
 
 /** A part in a crate: on the ground, or in somebody's arms (`by`, else -1). `price`: what a garage wants for it. */
 export interface Crate { id: number; live: boolean; up: number; x: number; y: number; z: number; by: number; price: number; changed: number }
@@ -277,7 +279,7 @@ export class Workshop {
     if (w.horde) for (const q of w.horde.list) {
       if (!q.live || q.state === ZState.CLING || q.state === ZState.ROPED) continue;
       const d = near(q.x, q.y + 1, q.z);
-      if (d < best) { best = d; aim.zed = q.slot; aim.man = -1; aim.x = q.x; aim.y = q.y + (q.kind > ZKind.LEAPER ? 2 : 1.1); aim.z = q.z; }
+      if (d < best) { best = d; aim.zed = q.slot; aim.man = -1; aim.x = q.x; aim.y = q.y + (q.kind === ZKind.TAILGATER ? 0.8 : q.kind > ZKind.LEAPER ? 2 : 1.1); aim.z = q.z; }
     }
     for (const p of w.players) {
       if (!p.s.alive || allied(p.team, 0)) continue;

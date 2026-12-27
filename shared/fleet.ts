@@ -586,7 +586,8 @@ export class Fleet implements TruckEnv {
   /** The tow ring as it was that many ticks ago. Raiders' trucks have none that anybody may use, and it holds two. */
   tow(truck: number, back: number, who: Player): Ring | null {
     const v = this.list[truck];
-    if (!v || !v.live || v.kind >= 4 || v.s[T.DEAD]) return null;
+    // A Tailgater has its hands on it.
+    if (!v || !v.live || v.kind >= 4 || v.s[T.DEAD] || v.s[T.TAIL]) return null;
     if (who.s.rwho !== towId(truck)) { let n = 0; for (const p of this.w.players) if (p !== who && p.s.alive && p.s.rwho === towId(truck)) n++; if (n >= TOW.most) return null; }
     const now = this.at(v, back);
     return ringOf(now, v.hist[(((this.w.tick - Math.min(HN - 1, Math.max(0, back) + RING_APART)) % HN) + HN) % HN], this.ring);
@@ -594,7 +595,7 @@ export class Fleet implements TruckEnv {
   /** Up the tow rope: into the bed, or onto the tailgate while that is full. */
   board(p: Player, truck: number): void {
     const v = this.list[truck], { s } = p, { w } = this;
-    if (!v || !v.live || v.s[T.DEAD] || !s.alive || s.seat) return;
+    if (!v || !v.live || v.s[T.DEAD] || v.s[T.TAIL] || !s.alive || s.seat) return;
     const seat = this.bedSeat(v);
     if (seat >= 0) { s.rwho = -1; s.rbit = 0; this.enter(p, v, seat); return; }
     const k = v.hung.indexOf(-1);
