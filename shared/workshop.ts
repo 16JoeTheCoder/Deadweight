@@ -5,7 +5,7 @@ import { Broke, Ev, LimbBit, Note, Op, Use, allied, placeOf, truckOf, useOf } fr
 import type { Vehicle } from './fleet.ts';
 import { ZKind, ZState } from './horde.ts';
 import { clamp, nextSeed, rand } from './math.ts';
-import { Pane, PartBit, T, TRUCK_SCALE, TW, W0, WN, onTruck, push, speedOf } from './truck.ts';
+import { HULK, Pane, PartBit, T, TRUCK_SCALE, TW, W0, WN, onTruck, push, speedOf } from './truck.ts';
 import { DT, TICK_HZ } from './tuning.ts';
 import { HABITS, Habit, LOOKS, LOOK_MOST, MOUNTS, MOUNT_AT, Mount, TIERS, UP, Up, costOf, fits, habit, offer, packUp, pool, power, soundUp, tune, upAt } from './upgrades.ts';
 import type { Player, World } from './world.ts';
@@ -306,7 +306,7 @@ export class Workshop {
       const q = WORKSHOP.harpoon;
       const back = kit[Mount.TAIL] && upAt(kit, Mount.TAIL) === Up.HARPOON;
       let prey: Vehicle | null = null;
-      for (const o of w.fleet.list) if (o.live && !o.s[T.DEAD] && !this.ids.includes(o.id) && Math.hypot(o.s[T.X] - s[T.X], o.s[T.Z] - s[T.Z]) < q.range) prey = o;
+      for (const o of w.fleet.list) if (o.live && o.kind !== HULK && !o.s[T.DEAD] && !this.ids.includes(o.id) && Math.hypot(o.s[T.X] - s[T.X], o.s[T.Z] - s[T.Z]) < q.range) prey = o;
       if (prey) {
         // It drags the other truck's nose about, and whatever hangs off it.
         this.ready(v, Up.HARPOON, q.ticks / (0.7 + 0.3 * pull));
@@ -352,7 +352,7 @@ export class Workshop {
   private chased(v: Vehicle, x: number, z: number, reach: number): boolean {
     const { w } = this;
     if (w.horde) for (const q of w.horde.list) if (q.live && Math.hypot(q.x - x, q.z - z) < reach) return true;
-    for (const o of w.fleet.list) if (o !== v && o.live && !o.s[T.DEAD] && !this.ids.includes(o.id) && Math.hypot(o.s[T.X] - x, o.s[T.Z] - z) < reach + 8) return true;
+    for (const o of w.fleet.list) if (o !== v && o.live && o.kind !== HULK && !o.s[T.DEAD] && !this.ids.includes(o.id) && Math.hypot(o.s[T.X] - x, o.s[T.Z] - z) < reach + 8) return true;
     return false;
   }
   private smoke(v: Vehicle): void {

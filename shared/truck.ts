@@ -131,6 +131,8 @@ export interface TruckEnv {
 const RPM = 60 / (2 * Math.PI), SUB = 4, H = DT / SUB;
 export const rpmOf = (s: TruckState): number => s[T.REV] * RPM;
 
+/** A burnt-out truck: in the way, to push, ram or drag, and nothing else. (4 to 7 are the raiders'.) */
+export const HULK = 9;
 export function newTruck(x = 0, y = 0, z = 0, yaw = 0): TruckState {
   const s = new Float32Array(TRUCK_SIZE);
   s[T.X] = x; s[T.Y] = y + TRUCK.stand; s[T.Z] = z; s[T.QY] = Math.sin(yaw / 2); s[T.QW] = Math.cos(yaw / 2);

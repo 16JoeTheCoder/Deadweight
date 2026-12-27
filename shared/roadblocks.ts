@@ -9,13 +9,13 @@ import type { HapHost } from './happenings.ts';
 import { ZKind } from './horde.ts';
 import type { Land } from './land.ts';
 import { NoiseKind } from './noise.ts';
-import { T, truckSpeed } from './truck.ts';
+import { HULK, T, truckSpeed } from './truck.ts';
 import { DT, TICK_HZ, dayCycle } from './tuning.ts';
 import { Rig } from './workshop.ts';
 import type { World } from './world.ts';
 
 /** Metres: laid out this far ahead, forgotten this far behind; searched within `reach`. Seconds to search it. What it holds, who comes. */
-export const BLOCK = { ahead: 460, behind: 140, late: 280, held: 200, reach: 17, search: 6, scrap: 14, flares: 2, dead: 12, raiders: 3, /** A burnt-out car weighs this much less than ours. */ light: -1500, kind: 7 };
+export const BLOCK = { ahead: 460, behind: 140, late: 280, held: 200, reach: 17, search: 6, scrap: 14, flares: 2, dead: 12, raiders: 3, /** A burnt-out car weighs this much less than ours. */ light: -1500 };
 export const BlockState = { AHEAD: 0, UP: 1, OVER: 2 } as const;
 /** Across, along and turned (from straight across) for each of the three, by kind. */
 const LAY: readonly (readonly (readonly [number, number, number])[])[] = [
@@ -103,8 +103,8 @@ export class Roadblocks {
     this.up = b.i; this.since = w.tick; this.state[b.i] = BlockState.UP;
     const put = (off: number, along: number, up: number): [number, number, number] => { const z = b.z + along, x = road.x(z) + off; return [x - land.originX * CHUNK, road.height(x, z) + up, z - land.originZ * CHUNK]; };
     for (const [off, along, turn] of LAY[b.kind]) {
-      const [x, y, z] = put(off, along, 0.3), v = w.fleet.add(x, y, z, Math.atan2(road.slope(b.z), 1) + Math.PI / 2 + turn, BLOCK.kind);
-      v.s[T.LOAD] = BLOCK.light; v.s[T.STALL] = 1; v.s[T.REV] = 0; v.s[T.FUEL] = 0; v.s[T.LAMP_L] = v.s[T.LAMP_R] = 0; v.glass.fill(3);
+      const [x, y, z] = put(off, along, 0.3), v = w.fleet.add(x, y, z, Math.atan2(road.slope(b.z), 1) + Math.PI / 2 + turn, HULK);
+      v.s[T.LOAD] = BLOCK.light; v.s[T.STALL] = 1; v.s[T.REV] = 0; v.s[T.FUEL] = v.s[T.CHARGE] = 0; v.s[T.LAMP_L] = v.s[T.LAMP_R] = 0; v.glass.fill(3);
       w.fleet.dent(v, -0.7, 0.3, 1.9, 0.6, 0, -0.8, 160_000); w.fleet.dent(v, 0.9, 0.3, -0.6, -1, 0, 0, 120_000);
       this.cars.push(v); this.height.push(v.s[T.Y]);
     }

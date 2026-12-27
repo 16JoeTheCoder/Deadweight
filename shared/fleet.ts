@@ -10,6 +10,7 @@ import { isDown } from './player.ts';
 import {
   BONNET_BOX, BOXES, CRADLE, LEDGE, LEDGES, DOCK_SEAT, Gear, METAL, PANE, Pane, PLOUGH_HIGH_BOX, PartBit, REACH, SEATS, SHELL, SPOTS, Seat, T, TRUCK, TRUCK_SCALE, TRUCK_SIZE, TW, W0, WN, axesOf, driveOf, enters, newAxes, newDrive, newRide, newTruck, onTruck, push,
   rideOf, rpmOf, shownAt, speedOf, stepTruck, wheelX, wheelZ, type Drive, type Ride, type TruckEnv, type TruckState,
+  HULK,
 } from './truck.ts';
 import { DT, HEAD, TICK_HZ } from './tuning.ts';
 import { HABITS, Habit, LOOKS, MOUNTS, MOUNT_AT, Mount, Up, power, tune, upAt } from './upgrades.ts';
@@ -543,7 +544,7 @@ export class Fleet implements TruckEnv {
 
   /** Put somebody in a seat, whatever they were doing. */
   enter(p: Player, v: Vehicle, seat: number): boolean {
-    if (!v.live || v.s[T.DEAD] || seat < 0 || seat >= SEATS || v.seats[seat] >= 0) return false;
+    if (!v.live || v.s[T.DEAD] || v.kind === HULK || seat < 0 || seat >= SEATS || v.seats[seat] >= 0) return false;
     if (seat === Seat.ROOF && power(v.kit, Up.PLATFORM) <= 0) return false;
     const { s } = p, { w } = this;
     if (s.seat) this.leave(p, false, true);
@@ -697,7 +698,7 @@ export class Fleet implements TruckEnv {
     const core = this.w.ultimates?.coreBy(p);
     if (core && Math.hypot(core.x - s.x, core.z - s.z) < 1.4) return 0;
     for (const v of this.list) {
-      if (!v.live || v.s[T.DEAD] || Math.hypot(v.s[T.X] - s.x, v.s[T.Z] - s.z) > 4.6 * TRUCK_SCALE || Math.abs(v.s[T.Y] - s.y) > 2.5 * TRUCK_SCALE) continue;
+      if (!v.live || v.s[T.DEAD] || v.kind === HULK || Math.hypot(v.s[T.X] - s.x, v.s[T.Z] - s.z) > 4.6 * TRUCK_SCALE || Math.abs(v.s[T.Y] - s.y) > 2.5 * TRUCK_SCALE) continue;
       const a = v.axes, x = s.x - v.s[T.X], z = s.z - v.s[T.Z], lx = x * a[0] + z * a[2], lz = x * a[6] + z * a[8], fast = Math.hypot(v.s[T.VX], v.s[T.VZ]);
       if (a[4] < 0.5) return fast < STILL ? (useOf(Use.RIGHT, v.id) << 16) >>> 0 : 0;
       if (fast > SLOW || v.seats.some((id) => { const o = id >= 0 ? this.w.byId(id) : undefined; return o && !allied(o.team, p.team); })) continue;

@@ -12,12 +12,13 @@ import { TransformNode } from '@babylonjs/core/Meshes/transformNode';
 import { Move, placeOf, truckOf } from '@shared/contracts';
 import { clamp, lerp, wrapAngle } from '@shared/math';
 import { TRUCK_POSE as P, type ClientSession, type TruckView, type View } from '@shared/net';
-import { CRADLE, LEDGE, Gear, HANG, MODEL_Y, MODEL_Z, PLACES, Pane, PartBit, Seat, TRUCK, TRUCK_SCALE, newAxes, onTruck } from '@shared/truck';
+import { CRADLE, HULK, LEDGE, Gear, HANG, MODEL_Y, MODEL_Z, PLACES, Pane, PartBit, Seat, TRUCK, TRUCK_SCALE, newAxes, onTruck } from '@shared/truck';
 import type { Sound } from './audio';
 import { emitFaultWarningFx, emitShockCageBurstFx } from './bonnet-fx';
 import { CrumpleCage, DebrisPanels } from './crumple';
 import { Dash, type Reading } from './dash';
 import { Cell, type Effects } from './fx';
+import { Hulks } from './hulk';
 import { buildPickup, type Pickup } from './pickup';
 import { TruckRig } from './rig';
 import { LightPriority, movingLights } from './moving-lights';
@@ -261,6 +262,7 @@ export class Trucks {
   private readonly stage: Stage; private readonly fx: Effects; private readonly sound: Sound;
   private readonly shown = new Map<number, Shown>();
   private readonly debris = new DebrisPanels();
+  private readonly hulks: Hulks;
   private readonly glassMats: [StandardMaterial, StandardMaterial, StandardMaterial];
   /** Low-resolution rear mirror (High only, inside a cab). */
   private mirrorTex: RenderTargetTexture | null = null;
@@ -271,8 +273,8 @@ export class Trucks {
   private readonly skids: Skids;
   private readonly modParams: ModuleSyncParams = {};
   floorAt: (x: number, z: number) => number = () => 0;
-  constructor(stage: Stage, fx: Effects, sound: Sound) { this.stage = stage; this.fx = fx; this.sound = sound; this.skids = new Skids(stage); this.glassMats = [stage.glass, makeGlassMat(stage, false), makeGlassMat(stage, true)]; }
-  clear(): void { this.skids.clear(); this.setMirror(null, null); this.debris.clear(); for (const s of this.shown.values()) s.dispose(); this.shown.clear(); this.hush(); }
+  constructor(stage: Stage, fx: Effects, sound: Sound) { this.stage = stage; this.fx = fx; this.sound = sound; this.hulks = new Hulks(stage); this.skids = new Skids(stage); this.glassMats = [stage.glass, makeGlassMat(stage, false), makeGlassMat(stage, true)]; }
+  clear(): void { this.hulks.clear(); this.skids.clear(); this.setMirror(null, null); this.debris.clear(); for (const s of this.shown.values()) s.dispose(); this.shown.clear(); this.hush(); }
   shift(dx: number, dz: number): void { this.debris.shift(dx, dz); this.skids.move(dx, dz); }
   private hush(): void { for (const k of ['engine', 'engine_load', 'tyres', 'skid', 'horn_on']) this.sound.loop(k, 0); }
   private setMirror(t: Shown | null, v: TruckView | null): void {
@@ -314,7 +316,9 @@ export class Trucks {
     const mp = this.modParams;
     for (const v of s.trucks) {
       let t = this.shown.get(v.id);
+      if (!v.present || v.kind !== HULK) this.hulks.drop(v.id);
       if (!v.present) { if (t) { if (this.mirrorOn === t) this.setMirror(null, null); t.dispose(); this.shown.delete(v.id); } continue; }
+      if (v.kind === HULK) { if (t) { t.dispose(); this.shown.delete(v.id); } this.hulks.show(v); continue; }
       if (t && t.kind !== v.kind) { if (this.mirrorOn === t) this.setMirror(null, null); t.dispose(); t = undefined; }
       if (!t) this.shown.set(v.id, (t = new Shown(this.stage, v.kind, low)));
       const d = Math.hypot(v.now[0] - cam.x, v.now[1] - cam.y, v.now[2] - cam.z), mine = me.move === Move.SEAT && truckOf(me.seat) === v.id;
