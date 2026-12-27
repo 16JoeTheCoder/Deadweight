@@ -37,7 +37,7 @@ test('the plan: 10 to 14 on a Short road, apart, off everything else, no kind tw
   }
 });
 
-test('a way past each: a lane or the shoulder is free of anything solid, all the way', () => {
+test('a way past each: the middle of the road is free of anything solid, and so is the path by the mines', () => {
   for (const dead of [false, true]) for (const road of roads(dead).slice(0, 12)) for (const h of happeningsOf(road)) {
     const c = Math.floor(h.z / CHUNK), cx = Math.round(road.x((c + 0.5) * CHUNK) / CHUNK), list = furnish(road, c, cx).filter((b) => !b.deco);
     // Some line within the tarmac or a shoulder, 2.6 m wide, for the whole length of the chunk.
@@ -45,7 +45,9 @@ test('a way past each: a lane or the shoulder is free of anything solid, all the
       const z = b.z + c * CHUNK, x = b.x + cx * CHUNK, rx = Math.abs(b.axes[0]) * b.hx + Math.abs(b.axes[3]) * b.hy + Math.abs(b.axes[6]) * b.hz;
       return b.y - b.hy > road.height(x, z) + 3 || b.y + b.hy < road.height(x, z) + 0.12 || Math.abs(x - road.x(z) - lane) > rx + 1.3;
     });
-    assert.ok([-3, -1.6, 0, 1.6, 3, h.side * PATH].some(free), `kind ${h.kind} on ${road.seed} at ${h.z}`);
+    // The middle itself: a driver who knows of none of this keeps to it, raiders too.
+    assert.ok(free(0), `kind ${h.kind} on ${road.seed} at ${h.z}`);
+    if (h.kind === K.MINES) assert.ok(free(h.side * PATH), `no path at ${h.z}`);
   }
 });
 

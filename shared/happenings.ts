@@ -18,7 +18,7 @@ import type { Extra, Player, World } from './world.ts';
 /** How far on a place is. What 1 and 2 mean belongs to its kind; DONE is over, and stays so in a save. */
 export const DONE = 3;
 /** Hits to break: the turret, the nest, a drone, the winch, the tanker. */
-export const HITS = { TURRET: 14, NEST: 4, DRONE: 6, WINCH: 3, TANKER: 4 } as const;
+export const HITS = { TURRET: 14, NEST: 4, DRONE: 9, WINCH: 3, TANKER: 4 } as const;
 /** Scrap: what the toll costs and what each thing holds. */
 export const TOLL = 10;
 const PAY = { DROP: 5, SMOKE: 12, TURRET: 18, NEST: 12, SIREN: 18, MINES: 14, CONVOY: 7, BROKEN: 16, SNIPER: 18, ROOFS: 14, BUS: 16, HERD: 8, ALARM: 12, TANKER: 6 } as const;
@@ -137,6 +137,8 @@ export class Happenings implements Extra {
     return g;
   }
   private rouse(): void { for (const g of this.guards) g.calm = false; }
+  private calm(): boolean { for (const g of this.guards) if (g.calm) return true; return false; }
+  private hurt(): boolean { for (const g of this.guards) if (!g.p.s.alive) return true; return false; }
   private down(): boolean { for (const g of this.guards) if (g.p.s.alive && this.w.byId(g.p.id) === g.p) return false; return true; }
   /** Everything within earshot comes. */
   private call(h: Happening): void {
@@ -157,7 +159,7 @@ export class Happenings implements Extra {
       case K.BROKEN: this.raider(h, 8.2, -6.2); this.raider(h, 10.6, -6, 0, true); break;
       case K.SNIPER: { const s = this.raider(h, 17.1, 0.3, DECK_H + 0.35, true, true); if (s) s.scope = true; break; }
       case K.TOLL: this.raider(h, 11, -3); this.raider(h, -11, -3, 0, true); this.raider(h, 11.5, 5); break;
-      case K.ROOFS: for (const e of [-1, 1]) for (const d of [-1.6, 1.6]) this.raider(h, e * 10.2, e * h.side * 3 + d, ROOF_H + 0.3, d > 0 && e > 0, true); break;
+      case K.ROOFS: for (const e of [-1, 1]) for (const d of e > 0 ? [-1.6, 1.6] : [0]) this.raider(h, e * 10.2, e * h.side * 3 + d, ROOF_H + 0.3, d > 0 && e > 0, true); break;
       case K.HERD: break;
     }
     return true;
@@ -186,9 +188,9 @@ export class Happenings implements Extra {
     const speed = truckSpeed(lead.s);
     this.still = speed < 1.2 && Math.abs(along) < 60 ? this.still + DT : 0;
     // Raiders of a place mind their own business until it is loud, one of them is hurt, or somebody hangs about.
-    if (this.guards.length && this.guards.some((g) => g.calm)) {
-      const hurt = this.guards.some((g) => !g.p.s.alive), near = h.kind === K.SNIPER ? along > -150 : h.kind === K.ROOFS ? along > -62 : h.kind === K.TOLL ? false : this.still > 2.5;
-      if (hurt || near || this.loud(h) > 46) this.rouse();
+    if (this.calm()) {
+      const near = h.kind === K.SNIPER ? along > -150 : h.kind === K.ROOFS ? along > -62 : h.kind === K.TOLL ? false : this.still > 2.5;
+      if (this.hurt() || near || this.loud(h) > 46) this.rouse();
     }
     this.run(h, i, lead, along, speed);
     if (lead.s[T.DEAD]) this.limit = Infinity;
@@ -222,8 +224,8 @@ export class Happenings implements Extra {
         if (Math.abs(along) < 105) { this.lane = s * 5; this.limit = 16; }
         return;
       case K.SMOKE: {
-        const f = this.at(h, 3.4, 0);
-        for (const id of this.host.friendlyIds) { const v = w.fleet.list[id]; if (v?.live && !v.s[T.DEAD] && Math.hypot(v.s[T.X] - f.x, v.s[T.Z] - f.z) < 3.6) w.fleet.weakenBy(v, 0.02 * DT); }
+        const f = this.at(h, 4.6, 0);
+        for (const id of this.host.friendlyIds) { const v = w.fleet.list[id]; if (v?.live && !v.s[T.DEAD] && Math.hypot(v.s[T.X] - f.x, v.s[T.Z] - f.z) < 3.5) w.fleet.weakenBy(v, 0.02 * DT); }
         // Whoever hunted them has lost them on the other side.
         if (!(bits[i] & 1) && along > 12) { bits[i] |= 1; this.host.lose?.(); }
         if (!over && this.work(i, h, 5, 1.5, 3, 11)) this.pay(PAY.SMOKE, i);
@@ -278,10 +280,10 @@ export class Happenings implements Extra {
         if (over) return;
         const post = this.guards[0];
         if (h.kind === K.SNIPER) bits[i] = post && post.p.s.alive ? Math.min(255, post.glint) : 0;
-        phase[i] = this.down() ? 2 : this.guards.some((g) => g.calm) ? 0 : 1;
+        phase[i] = this.down() ? 2 : this.calm() ? 0 : 1;
         if (h.kind !== K.SNIPER) bits[i] = 0;
         // What they kept is there for whoever pulls up once nobody minds any more.
-        const [off, dz] = h.kind === K.BROKEN ? [9, 0] : h.kind === K.SNIPER ? [13, 0] : [10, 3];
+        const off = h.kind === K.BROKEN ? 9 : h.kind === K.SNIPER ? 13 : 10, dz = h.kind === K.ROOFS ? 3 : 0;
         if (phase[i] !== 2) { t[i] = 0; return; }
         if (this.work(i, h, off, dz, 3, 12)) { this.pay(h.kind === K.BROKEN ? PAY.BROKEN : h.kind === K.SNIPER ? PAY.SNIPER : PAY.ROOFS, i); if (h.kind !== K.ROOFS) { const o = this.at(h, 11, 6); w.workshop?.lay(o.x, o.z, 900 + i, 1, 1, false); } }
         return;
@@ -340,7 +342,7 @@ export class Happenings implements Extra {
     for (let k = 0; k < 3; k++) {
       if (!(bits[i] & (1 << k))) continue;
       droneAt(k, this.held, x, y, z, lead.s[T.X], lead.s[T.Y], lead.s[T.Z], spot);
-      this.aim(k, spot.x, spot.y, spot.z, 0.75, this.held > 3.5);
+      this.aim(k, spot.x, spot.y, spot.z, 0.75, this.held > 6);
       if (this.held > 4 && (w.tick + k * 60) % 180 === 0) this.sting(lead, 0.008);
     }
     if (this.held > DRONE_S || !(bits[i] & 7)) this.finish(i);
@@ -384,7 +386,7 @@ export class Happenings implements Extra {
     if (phase[i] >= 2) { if (along > 60) this.finish(i); return; }
     const c = this.at(h, 7.3, 0);
     this.aim(0, c.x, c.y + 0.9, c.z, 0.7, phase[i] === 1);
-    const calm = this.guards.some((g) => g.calm);
+    const calm = this.calm();
     phase[i] = calm ? 0 : 1;
     if (calm && this.host.scrap >= TOLL && along < 0 && along > -150) this.limit = this.stopIn(-along - 8);
     if (calm && this.halted(h, 0, -9, 8)) {
