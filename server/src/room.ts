@@ -177,6 +177,7 @@ export class Room {
       case 'start':
         if (!first || this.phase !== 'lobby' || this.seats.some((q, k) => q?.here && k !== i && !q.ready)) return;
         if (!this.fitsIn()) break;
+        this.sling = m.sling === true;
         this.go(
           typeof m.save === 'string' && m.save.length < 40_000 ? m.save : '',
           typeof m.startLeg === 'number' && Number.isInteger(m.startLeg) ? Math.max(0, Math.min(11, m.startLeg)) : 0,
@@ -209,6 +210,8 @@ export class Room {
   /** The highest seat taken, so that everybody has a machine of their own number. */
   private get many(): number { return this.seats.reduce((n, p, i) => (p ? i + 1 : n), 0); }
 
+  /** The host's page asked for the man-sling. */
+  private sling = false;
   private go(saved: string, startLeg = 0, runLength?: 'short' | 'long' | 'story' | 'haul', wantWeekly = false, track: TrackId = this.track, conditions: RoadConditionId[] = this.conditions): void {
     const wk = weeklyInfo();
     const weekly = wantWeekly || this.mode === 'weekly';
@@ -237,7 +240,7 @@ export class Room {
       this.run = run; this.before = save(run);
       const trucks = effConds.includes('one-truck-six') ? 1 : trucksFor(this.people || this.many);
       const wrecks = weekly ? [...this.weeklyWrecks()] : undefined;
-      this.launch({ mode: 'open', seed: run.seed, open: { seed: run.seed, trucks, length, track: effTrack, trip: true, dead, haul, checkpoint: run.open, blueprints, startLeg: restored?.open ? 0 : startLeg, weekly, conditions: effConds, wrecks } });
+      this.launch({ mode: 'open', seed: run.seed, open: { seed: run.seed, trucks, length, track: effTrack, trip: true, dead, haul, checkpoint: run.open, blueprints, startLeg: restored?.open ? 0 : startLeg, weekly, conditions: effConds, wrecks, sling: this.sling && !weekly } });
       return;
     }
     if (this.mode === 'road') {

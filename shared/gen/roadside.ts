@@ -411,7 +411,9 @@ export function furnish(road: Highway, index: number, cx: number): Tagged[] {
   // A stretch with a land shape of its own keeps such places out, and buildings from where the land rises, falls or is under water.
   const env = road.environIn(index), shut = !!env?.def.shut, build = (x: number, z: number): boolean => {
     if (!env || strength(env, z) < 0.12) return true;
-    if (env.kind === 'canyon' || env.kind === 'dunes' || env.kind === 'terraces' || env.kind === 'birch-bog' || env.kind === 'arches' || (env.kind === 'lake-shore' && (x > road.x(z) ? 1 : -1) === env.side)) return false;
+    // Between canyon walls there is room only where they stand back.
+    if (env.kind === 'canyon') return Math.abs(road.height(x, z) - road.y(z)) < 1.5;
+    if (env.kind === 'birch-bog' || env.kind === 'arches' || (env.kind === 'lake-shore' && (x > road.x(z) ? 1 : -1) === env.side)) return false;
     const y = road.height(x, z) - road.y(z); return env.kind === 'causeway' || (y > -1.6 && y < 9);
   };
   if (!stop && index >= 3 && index % 5 === 3 && !shut) {
@@ -490,7 +492,7 @@ export function furnish(road: Highway, index: number, cx: number): Tagged[] {
         });
         midChunk(road, index, at, clear, placed.map((h) => h.kind), false);
       }
-      if (!shut && !place) dressChunk(road, index, (off, z, size) => at(off, z, size), free, (off, z, hx = 4, hz = 6) => { const [x] = spot(off, z); if (homes.some((h) => Math.abs(h.off - off) < h.hx + hx + 0.5 && Math.abs(h.z - z) < h.hz + hz + 0.5)) return false; for (let i = 0; i < out.brushes.length; i++) { const b = out.brushes[i]; if ((b.hy > 0.4 || (b.art && b.solid)) && Math.abs(b.x - (x - x0)) < b.hx + hx + 0.5 && Math.abs(b.z - z) < b.hz + hz + 0.5) return false; } return true; });
+      if ((!shut || env!.kind === 'dunes' || env!.kind === 'terraces' || env!.kind === 'snow-pass' || env!.kind === 'quarry-edge') && !place) dressChunk(road, index, (off, z, size) => at(off, z, size), free, (off, z, hx = 4, hz = 6) => { const [x, wz] = spot(off, z); if (!build(x, wz)) return false; if (homes.some((h) => Math.abs(h.off - off) < h.hx + hx + 0.5 && Math.abs(h.z - z) < h.hz + hz + 0.5)) return false; for (let i = 0; i < out.brushes.length; i++) { const b = out.brushes[i]; if ((b.hy > 0.4 || (b.art && b.solid)) && Math.abs(b.x - (x - x0)) < b.hx + hx + 0.5 && Math.abs(b.z - z) < b.hz + hz + 0.5) return false; } return true; });
     } else if (!stop && !planned && !detour && !bfork && index > 1) {
       // Special-place chunks still get outer middle-distance silhouettes (68-125 m) so the horizon stays rich.
       const f = net.forkAt(z0 + 64);

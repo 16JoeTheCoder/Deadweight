@@ -46,6 +46,8 @@ export interface GasCloud {
 }
 export const ZState = {
   RUN: 0, LEAP: 1, PIN: 2, CRAWL: 3, STAGGER: 4, CLIMB: 5, CLING: 6, FUSE: 7, CHARGE: 8, KNEEL: 9, DEAD: 10,
+  /** On a harpoon's line, dragged along the ground: harpoon.ts moves it. */
+  ROPED: 11,
 } as const;
 
 /** Data-driven fusion & abomination definitions (Slice 9 item 17: future fusions are added here as data). */
@@ -192,6 +194,8 @@ export interface Boss {
   /** Metres along the ray to its first hit, or Infinity. */
   struck(ox: number, oy: number, oz: number, nx: number, ny: number, nz: number, max: number, cast: typeof castCapsule): number;
   hurt(damage: number, by: number): void;
+  /** Where the leg that was last hit is, for a spear stuck in it; false once there is none. */
+  at?(out: { x: number; y: number; z: number }): boolean;
 }
 
 export interface ZombieHit {
@@ -647,7 +651,7 @@ export class Horde {
   bowl(x: number, y: number, z0: number, vx: number, vz: number): number {
     let hit = 0;
     for (const z of this.list) {
-      if (!z.live || z.kind >= ZKind.YOKE || z.state === ZState.STAGGER || z.state === ZState.CLING || z.state === ZState.DEAD || Math.abs(z.y - y) > 1.8 || (z.x - x) ** 2 + (z.z - z0) ** 2 > 1.3) continue;
+      if (!z.live || z.kind >= ZKind.YOKE || z.state === ZState.STAGGER || z.state === ZState.ROPED || z.state === ZState.CLING || z.state === ZState.DEAD || Math.abs(z.y - y) > 1.8 || (z.x - x) ** 2 + (z.z - z0) ** 2 > 1.3) continue;
       z.state = ZState.STAGGER; z.staggerT = 1.8; z.asleep = false; z.vx = vx * 0.55; z.vz = vz * 0.55; z.vy = 2; z.changed = this.w.tick; hit++;
     }
     return hit;
@@ -703,6 +707,7 @@ export class Horde {
   private stepZombie(z: Zombie, fullThink: boolean): void {
     const { w } = this;
     z.animT += DT * (z.state === ZState.RUN ? 1.35 : 1.0);
+    if (z.state === ZState.ROPED) return;
     if (z.blindCd > 0) z.blindCd = Math.max(0, z.blindCd - DT);
 
     // 1. Stagger or Kneel (Landslide weak-point window).
@@ -1403,7 +1408,7 @@ export class Horde {
     if (this.w.tick % 20 === 0) {
       for (let i = 0; i < ZOMBIE_SLOTS; i++) {
         const z = this.list[i];
-        if (!z.live || z.state === ZState.CLING || z.state === ZState.PIN) continue;
+        if (!z.live || z.state === ZState.CLING || z.state === ZState.PIN || z.state === ZState.ROPED) continue;
         if (Math.hypot(z.x - refX, z.z - refZ) > 195) { z.live = false; z.state = ZState.DEAD; z.changed = this.w.tick; }
       }
     }
@@ -1472,11 +1477,18 @@ export class Horde {
       const cx = zx - ox, cy = zy + 0.95 * sc - oy, cz = zz - oz;
       const proj = clamp(cx * nx + cy * ny + cz * nz, 0, maxD);
       const bx = cx - nx * proj, by = cy - ny * proj, bz = cz - nz * proj;
-      const rad = 1.45 * sc;
+      const rad = (zst === ZState.ROPED ? 2 : 1.45) * sc;
       if (bx * bx + by * by + bz * bz > rad * rad) return;
 
       const sy = Math.sin(zyaw), cyaw = Math.cos(zyaw), rx = cyaw, rz = -sy;
-      const crawl = zst === ZState.CRAWL || (zst === ZState.CLING && z.clingSlot >= BONNET_L);
+      const crawl = zst === ZState.CRAWL || (zst === ZState.CLING && z.clingSlot >= BONNET_L) || (zst === ZState.ROPED && sc === 1);
+
+      // A big one on a line lies on its front, head to the truck.
+      if (zst === ZState.ROPED && sc > 1) {
+        const lt = castCapsule(ox, oy, oz, nx, ny, nz, maxD, zx, zy + 0.4 * sc, zz, zx + sy * 1.55 * sc, zy + 0.4 * sc, zz + cyaw * 1.55 * sc, 0.42 * sc);
+        if (lt < maxD) { h.z = z; h.t = lt / len; h.part = LimbBit.TORSO; h.weak = false; }
+        return;
+      }
 
       // Abomination weak point check first!
       const def = ABOM_DEFS[z.kind];
@@ -1554,6 +1566,7 @@ export class Horde {
   blow(yaw: number, force: number): void { this.blowYaw = yaw; this.blowForce = force; }
   /** The number a hit goes out under: the slot, or a pile's after the last of them. 255 if it hit nothing. */
   get hitId(): number { return this.hit.pile ? ZOMBIE_SLOTS + this.hit.pile.id : this.hit.z ? this.hit.z.id - ZOMBIE_MIN : 255; }
+  get hitBoss(): boolean { return this.bossHit; }
   get hitBody(): Zombie | null { return this.hit.pile ? null : this.hit.z; }
   takeHit(damage: number, by: number): void {
     const h = this.hit;
@@ -1617,7 +1630,7 @@ export class Horde {
       if (part === LimbBit.HEAD) damage *= 2.2;
       if (part >= LimbBit.ARM_L && part <= LimbBit.LEG_R && damage >= 22) {
         z.mask &= ~part;
-        if (!this.hasLegs(z) && z.state !== ZState.PIN && z.state !== ZState.CLING && z.kind !== ZKind.PICKER) z.state = ZState.CRAWL;
+        if (!this.hasLegs(z) && z.state !== ZState.PIN && z.state !== ZState.CLING && z.state !== ZState.ROPED && z.kind !== ZKind.PICKER) z.state = ZState.CRAWL;
         z.changed = this.w.tick;
       }
       z.hp -= damage;
@@ -1647,6 +1660,7 @@ export class Horde {
     if (isAbom(z.kind)) {
       if (this.w.pods) { const p = this.w.byId(by); if (p) this.w.pods.prize(p, z.kind); }
       if (this.w.workshop) {
+        this.w.workshop.loot.burst(z.x, z.z, 2);
         const trophy = Math.min(LOOK_MOST[Look.TROPHY], z.kind === ZKind.LANDSLIDE ? 3 : z.kind === ZKind.TRAWLER ? 2 : 1);
         for (const id of this.w.workshop.ids) { const v = this.w.fleet.list[id]; if (v?.live && trophy > v.looks[Look.TROPHY]) { v.looks[Look.TROPHY] = trophy; v.changed = this.w.tick; } }
       }

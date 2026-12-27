@@ -155,15 +155,15 @@ export class HappeningsView {
         return;
       }
       case K.SMOKE: {
-        const f = this.at(h, 3.4, 0), { x, y, z } = f;
+        const { x, y, z } = this.at(h, 4.2, 0);
         this.fire(x, y + 0.7, z, 1.5); this.fire(x + s * 3.2, y + 0.6, z + 3.4, 1);
         this.plume(x, y + 1.5, z, 26, 34, 3.4, 0.1, 0.85);
         // Low over the whole road, too thick to see through.
         for (let k = 0; k < 46; k++) {
           const a = k * 2.39996, r = 11 * Math.sqrt((k + 0.5) / 46), u = clock * 0.25 + k, g = (0.13 + (k % 5) * 0.018) * this.shade;
-          this.spot(this.smoke, x - s * 3 + Math.cos(a) * r * 0.95 + Math.sin(u) * 0.8, y + 1.2 + (k % 4) * 1.1, z + 2 + Math.sin(a) * r * 1.15 + Math.cos(u) * 0.8, 3.3, 2.9, g * 1.06, g, g * 0.94, 0.62);
+          this.spot(this.smoke, x - s * 3.8 + Math.cos(a) * r * 0.95 + Math.sin(u) * 0.8, y + 1.2 + (k % 4) * 1.1, z + 2 + Math.sin(a) * r * 1.15 + Math.cos(u) * 0.8, 3.3, 2.9, g * 1.06, g, g * 0.94, 0.62);
         }
-        if (!over) { const c = this.at(h, 6.7, 3.6); this.prize(c.x, c.y + 2.1, c.z); }
+        if (!over) { const c = this.at(h, 7.4, 3.6); this.prize(c.x, c.y + 2.1, c.z); }
         return;
       }
       case K.TANKER: {

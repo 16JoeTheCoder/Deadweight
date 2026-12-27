@@ -1,4 +1,5 @@
 // The open road as a running place: ground that comes and goes around the crew, their trucks, the trip director, and the frame that follows them.
+import { freeSeat } from './socket.ts';
 import type { Level } from './collide.ts';
 import { CHUNK, REBASE } from './frame.ts';
 import { legStartM, type TripLength } from './gen/network.ts';
@@ -18,7 +19,7 @@ import { RoadPhase, type OpenCheckpoint } from './road-types.ts';
 import { Tally } from './tally.ts';
 import { Stream } from './stream.ts';
 import { Ultimates } from './ultimates.ts';
-import { Up, packUp, starter } from './upgrades.ts';
+import { Mount, Up, packUp, power, starter } from './upgrades.ts';
 import { Workshop } from './workshop.ts';
 import { Batteries } from './battery.ts';
 import { Faults } from './faults.ts';
@@ -56,6 +57,8 @@ export interface OpenSpec {
   conditions?: RoadConditionId[];
   /** Slice 14: Weekly Road fallen crews' wrecks spawned along the road to strip. */
   wrecks?: FallenWreck[];
+  /** Slice 18: the man-sling can turn up (`?sling=1` on the host's page). */
+  sling?: boolean;
 }
 /** Where the first truck stands, metres down the road; the next ones stand behind it. */
 export const START = 40, APART = 12;
@@ -134,7 +137,9 @@ export class Open {
       w.tally = new Tally(w);
       w.pods = new Pods(w, friendlyIds, purse, (x, z) => land.height(x, z), spec.seed);
       const ws = w.workshop = new Workshop(w, friendlyIds, purse, (x, z) => land.height(x, z), spec.seed);
-      ws.seen = [...(spec.blueprints ?? [])];
+      ws.loot.road = (z) => this.stream.road.x(z);
+      ws.seen = [...(spec.blueprints ?? [])]; ws.sling = !!spec.sling;
+      if (!ws.sling) for (const id of friendlyIds) { const v = w.fleet.list[id]; if (v && power(v.kit, Up.SLING)) { v.kit[Mount.TAIL] = 0; ws.fit(v); } }
       w.batteries = new Batteries(w, friendlyIds, purse, (x, z) => land.height(x, z));
       if (!spec.checkpoint) {
         // Every new run starts with a bare truck regardless of blueprints; leg 0 starts with 1 Spare Engine Parts kit beside it.
@@ -165,7 +170,7 @@ export class Open {
     for (const p of w.players) {
       if (p.team !== 0) continue;
       if (!p.s.alive) this.gone.add(p.id);
-      else if (this.gone.delete(p.id) && !p.s.seat && Math.hypot(v.s[T.VX], v.s[T.VZ]) > 3) { const k = v.seats.findIndex((s) => s < 0); if (k >= 0) w.fleet.enter(p, v, k); }
+      else if (this.gone.delete(p.id) && !p.s.seat && Math.hypot(v.s[T.VX], v.s[T.VZ]) > 3) { const k = freeSeat(v); if (k >= 0) w.fleet.enter(p, v, k); }
       if (p.s.alive && !p.s.seat && p.s.move !== Move.CARRIED && w.tick % 30 === p.id % 30) this.fetch(p);
       const side = p.id & 1 ? 2.6 : -2.6, back = (p.id % 3) * 1.3;
       p.spawn.x = v.s[T.X] + v.axes[0] * side - v.axes[6] * back; p.spawn.z = v.s[T.Z] + v.axes[2] * side - v.axes[8] * back;
@@ -178,7 +183,7 @@ export class Open {
     let v: Vehicle | null = null, d = STRAY;
     for (const q of w.fleet.list) if (q.live && !q.s[T.DEAD] && this.friendly.includes(q.id)) { const l = Math.hypot(q.s[T.X] - s.x, q.s[T.Z] - s.z); if (l < STRAY) return; if (!v || l < d) { v = q; d = l; } }
     if (!v) return;
-    const k = v.seats.findIndex((o) => o < 0);
+    const k = freeSeat(v);
     if (k >= 0) { w.fleet.enter(p, v, k); return; }
     const side = p.id & 1 ? 2.6 : -2.6;
     s.x = Math.fround(v.s[T.X] + v.axes[0] * side); s.z = Math.fround(v.s[T.Z] + v.axes[2] * side); s.y = Math.fround(this.land.height(s.x, s.z) + 0.1);

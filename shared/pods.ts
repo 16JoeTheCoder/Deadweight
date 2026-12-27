@@ -1,5 +1,6 @@
 // Nobody sits out: a robot that is finished blows its head out in a small rocket pod, which comes down in a cradle on the truck's dashboard.
 // From there it is welded together again, by friends with scrap or, after a while, by the cradle itself out of junk.
+import { seatBlocked } from './socket.ts';
 import { Stat } from './tally.ts';
 import { isHead, standing } from './arsenal.ts';
 import { Ev, FULL_BODY_MASK, LOW_POWER, LimbBit, Move, Note, allied, machine, placeOf, seatOf, truckOf, type Cmd } from './contracts.ts';
@@ -204,7 +205,7 @@ export class Pods {
     w.event(Ev.REPAIR, p.id, 0, 0, 0, x, y, z, 0, 0);
     if (!v) return;
     s.seat = seat;
-    const k = [1, 2, 3, 4, 5, 0].find((q) => v.seats[q] < 0);
+    const k = [1, 2, 3, 4, 5, 0].find((q) => v.seats[q] < 0 && !seatBlocked(v.kit, q));
     if (k === undefined || !w.fleet.enter(p, v, k)) w.fleet.leave(p);
   }
   /** At a stop where things are made whole: prizes are worn out, junk is swapped for what the bin and the garage have. */

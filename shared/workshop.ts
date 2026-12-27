@@ -3,11 +3,13 @@
 import { standing } from './arsenal.ts';
 import { Broke, Ev, LimbBit, Note, Op, Use, allied, placeOf, truckOf, useOf } from './contracts.ts';
 import type { Vehicle } from './fleet.ts';
+import { Harpoons } from './harpoon.ts';
+import { MagnetLoot } from './magnet-loot.ts';
 import { ZKind, ZState } from './horde.ts';
 import { clamp, nextSeed, rand } from './math.ts';
 import { HULK, Pane, PartBit, T, TRUCK_SCALE, TW, W0, WN, onTruck, push, speedOf } from './truck.ts';
 import { DT, TICK_HZ } from './tuning.ts';
-import { HABITS, Habit, LOOKS, LOOK_MOST, MOUNTS, MOUNT_AT, Mount, TIERS, UP, Up, costOf, fits, habit, offer, packUp, pool, power, soundUp, tune, upAt } from './upgrades.ts';
+import { HABITS, Habit, LOOKS, LOOK_MOST, MOUNTS, MOUNT_AT, TIERS, UP, Up, canMove, clashes, costOf, fits, habit, offer, packUp, pool, power, soundUp, tune, upAt } from './upgrades.ts';
 import type { Player, World } from './world.ts';
 
 export const CRATES = 12, MINES = 8, CLOUDS = 4;
@@ -22,7 +24,7 @@ export const WORKSHOP = {
   fit: 1.2, reach: 2.4,
   /** How long what somebody pointed out goes first, in ticks. */
   told: 5 * TICK_HZ,
-  gun: { range: 48, damage: 20, ticks: [11, 9, 7] }, flame: { range: 11, damage: 9 }, harpoon: { range: 30, ticks: 6 * TICK_HZ },
+  gun: { range: 48, damage: 20, ticks: [11, 9, 7] }, flame: { range: 11, damage: 9 },
   mine: { ticks: 5 * TICK_HZ, arm: 0.6, reach: 2.6, blast: 5.5, damage: 260 }, mortar: { least: 22, range: 75, ticks: 8 * TICK_HZ, fly: 1.7, blast: 6.5, damage: 230 },
   saw: { damage: 34 }, spike: { damage: 12 }, smoke: { ticks: 22 * TICK_HZ, seconds: 7, reach: 9 },
   /** Louder music: how much more of the dead, and how much more scrap, for each step of the knob. */
@@ -36,10 +38,20 @@ export const Rig = { FITTED: 0, TAKEN: 1, GUN: 2, FLAME: 3, HARPOON: 4, MINE: 5,
   THUMP: 14, FAULT: 15, BANG: 16, SHED: 17, BOLT: 18, LAMP: 19, FLARE: 20, SHOCK: 21, SEARCH: 22, PLOUGH: 23,
   /** Clingers thrown off by a hard turn, and the dead knocked over by a part of ours that came off (`value` how many). */
   SHAKEN: 24, BOWLED: 25,
+  /** The harpoon (harpoon.ts): a spear goes off, bites (`value` a `Catch`), what is dragged strikes something (`value` m/s), the line is cut, snaps, or comes free of a dead one; it hits nothing worth it. */
+  SPEAR: 30, HOOKED: 31, SMACK: 32, CUT: 33, SNAP: 34, LOOSE: 35, MISS: 36,
+  /** Something pulled in with the magnet is in the truck (`value` a `Pull`). */
+  PULLED: 37,
+  /** The Thumper: a beat of the loader (`value` 1 to 3, plus 4 off time), the shot (towards the place told), a shell that hit too near. */
+  LOADED: 40, SHOT: 41, DUD: 42,
+  /** A bullet of the arm socket ends here, 1 in somebody; an arm goes in (1), comes out (0) or out in pieces (2). */
+  SOCKET: 43, PLUGGED: 44,
+  /** The man-sling: the latch is pulled (0), somebody flies (1), and comes down on one of them (2). */
+  SLUNG: 45,
   /** One of the dead lands on the front (`value` 0 the bonnet, 1 the roof), or strikes from there (`value` 2 the glass, 3 through it). */
-  CLIMBER: 40,
+  CLIMBER: 50,
   /** The road is closed ahead (`value` 0), or has been searched (`value` the scrap it held). */
-  BLOCK: 41 } as const;
+  BLOCK: 51 } as const;
 
 /** A part in a crate: on the ground, or in somebody's arms (`by`, else -1). `price`: what a garage wants for it. */
 export interface Crate { id: number; live: boolean; up: number; x: number; y: number; z: number; by: number; price: number; changed: number }
@@ -56,6 +68,8 @@ export class Workshop {
   /** Parts first found in this run, for each player's own list. */
   found = 0;
   readonly ids: readonly number[];
+  readonly harpoons: Harpoons;
+  readonly loot: MagnetLoot;
   private readonly w: World; private readonly purse: { scrap: number }; private readonly ground: (x: number, z: number) => number;
   private seed: number; private had: number;
   private readonly next = new Map<number, number>();
@@ -63,19 +77,22 @@ export class Workshop {
   /** Kills counted towards the next bit of scrap of the magnet. */
   private pulled = 0;
   constructor(w: World, ids: readonly number[], purse: { scrap: number }, ground: (x: number, z: number) => number, seed: number) {
-    this.w = w; this.ids = ids; this.purse = purse; this.ground = ground; this.seed = nextSeed(seed ^ 0x574f524b); this.had = purse.scrap;
+    this.w = w; this.ids = ids; this.harpoons = new Harpoons(w, ids, ground); this.loot = new MagnetLoot(w, this, purse, ground, seed); this.purse = purse; this.ground = ground; this.seed = nextSeed(seed ^ 0x574f524b); this.had = purse.scrap;
   }
   private readonly rnd = (): number => { this.seed = nextSeed(this.seed); return rand(this.seed); };
   shift(dx: number, dz: number): void {
     for (const c of this.crates) { c.x += dx; c.z += dz; } for (const m of this.mines) { m.x += dx; m.z += dz; } for (const c of this.clouds) { c.x += dx; c.z += dz; }
+    this.harpoons.shift(dx, dz); this.loot.shift(dx, dz);
     this.told.x += dx; this.told.z += dz;
   }
-  reset(): void { for (const c of this.crates) { c.live = false; c.by = -1; c.changed = this.w.tick; } for (const m of this.mines) m.live = false; for (const c of this.clouds) c.t = 0; this.had = this.purse.scrap; }
+  reset(): void { this.harpoons.reset(); this.loot.reset(); for (const c of this.crates) { c.live = false; c.by = -1; c.changed = this.w.tick; } for (const m of this.mines) m.live = false; for (const c of this.clouds) c.t = 0; this.had = this.purse.scrap; }
 
   // ---------------------------------------------------------------- crates
 
   /** Everybody's blueprints and the common parts. */
-  get pool(): number { return pool(this.seen); }
+  get pool(): number { const all = pool(this.seen), one = 1 << Up.SLING; return (this.sling ? all | one : all & ~one) >>> 0; }
+  /** The man-sling can turn up here (`?sling=1`). */
+  sling = false;
   drop(up: number, x: number, z: number, price = 0): Crate {
     // The one nobody wants longest makes room.
     let c = this.crates.find((q) => !q.live);
@@ -87,6 +104,7 @@ export class Workshop {
   lay(x: number, z: number, stop: number, leg: number, n: number, sold: boolean): void {
     const items = offer(this.pool, Math.imul(stop + 1, 2654435761) ^ this.seed, leg, n);
     if (n >= 2 && !items.some((u) => (u & 63) === Up.PARTS)) items[items.length - 1] = packUp(Up.PARTS, 1);
+    for (const id of this.ids) { const v = this.w.fleet.list[id]; if (v?.live) this.w.thumper.refill(v); }
     items.forEach((up, i) => this.drop(up, x + (i - (n - 1) / 2) * 1.6, z, sold ? costOf(up & 63, up >> 6) : 0));
     this.w.event(Ev.RIG, 255, 255, Rig.FOUND, n, x, this.ground(x, z) + 1, z, 0, 0);
   }
@@ -108,12 +126,14 @@ export class Workshop {
     if ((c.up & 63) === Up.PARTS) {
       for (const id of this.ids) {
         const v = this.w.fleet.list[id];
-        if (v?.live && !v.s[T.DEAD]) { v.s[T.FLARES] = Math.min(8, Math.round(v.s[T.FLARES]) + 1); v.changed = this.w.tick; break; }
+        if (v?.live && !v.s[T.DEAD]) { v.s[T.FLARES] = Math.min(8, Math.round(v.s[T.FLARES]) + 1); v.changed = this.w.tick; this.w.thumper.refill(v, 2); break; }
       }
     }
     this.w.event(Ev.RIG, p.id, c.id, Rig.TAKEN, c.up, c.x, c.y + 0.4, c.z, 0, 0);
     return true;
   }
+  /** Into somebody's lap from afar: the crane's hook, or a magnet. */
+  hand(c: Crate, p: Player): void { c.by = p.id; c.changed = this.w.tick; this.found |= 1 << (c.up & 63); this.w.event(Ev.RIG, p.id, c.id, Rig.TAKEN, c.up, c.x, c.y + 0.4, c.z, 0, 0); }
   letGo(p: Player): void { const c = this.held(p); if (c) { c.by = -1; c.x = p.s.x + Math.sin(p.s.yaw) * 0.8; c.z = p.s.z + Math.cos(p.s.yaw) * 0.8; c.y = this.ground(c.x, c.z) + 0.02; c.changed = this.w.tick; } }
 
   // ---------------------------------------------------------------- mounts
@@ -124,7 +144,7 @@ export class Workshop {
     for (let m = 0; m < MOUNTS; m++) {
       if (!fits(up & 63, m)) continue;
       const on = v.kit[m], same = (on & 63) === (up & 63);
-      if (on && !same) continue;
+      if (clashes(v.kit, up & 63, m) & ~(same ? 1 << m : 0)) continue;
       if (same && on >> 6 >= TIERS) continue;
       const d = Math.hypot(MOUNT_AT[m][0] * TRUCK_SCALE - lx, MOUNT_AT[m][2] * TRUCK_SCALE - lz) - (same ? 50 : 0);
       if (d < far) { far = d; best = m; }
@@ -183,11 +203,19 @@ export class Workshop {
     let up = c.up;
     c.live = false; c.by = -1; c.changed = this.w.tick;
     if ((on & 63) === (up & 63)) up = packUp(up & 63, Math.min(TIERS, Math.max(on >> 6, up >> 6) + 1));
-    else if (on) this.drop(on, p.s.x, p.s.z);
+    else this.clear(v, up & 63, m, p.s.x, p.s.z);
     this.set(v, m, up, p.id);
   }
+  /** Whatever stands in the way of a part comes off and lies there in its crate. */
+  private clear(v: Vehicle, up: number, m: number, x: number, z: number): void {
+    const off = clashes(v.kit, up, m);
+    for (let o = 0, n = 0; o < MOUNTS; o++) if (off & (1 << o)) { if (upAt(v.kit, o) === Up.ARMSOCKET) this.w.socket.back(v); this.drop(v.kit[o], x + n++ * 1.2, z); v.kit[o] = 0; }
+  }
   set(v: Vehicle, m: number, up: number, by = 255): void {
+    if ((up & 63) !== upAt(v.kit, m) && ((up & 63) === Up.THUMPER || upAt(v.kit, m) === Up.THUMPER)) this.w.thumper.fitted(v);
+    const sock = (up & 63) === Up.ARMSOCKET || upAt(v.kit, m) === Up.ARMSOCKET;
     v.kit[m] = soundUp(up, m);
+    if (sock) this.w.socket.fitted(v);
     this.fit(v);
     onTruck(v.s, v.axes, MOUNT_AT[m][0] * TRUCK_SCALE, 0.4, MOUNT_AT[m][2] * TRUCK_SCALE, at);
     this.w.event(Ev.RIG, by, v.id, Rig.FITTED, m, at.x, at.y, at.z, 0, 0);
@@ -203,10 +231,8 @@ export class Workshop {
     if (!v || !this.open.has(v.id) || from >= MOUNTS || !v.kit[from]) return;
     const up = v.kit[from];
     if (to === 15) { this.purse.scrap += Math.round(costOf(up & 63, up >> 6) * 0.5); this.had = this.purse.scrap; this.set(v, from, 0, p.id); return; }
-    if (to >= MOUNTS || !fits(up & 63, to)) return;
-    const back = v.kit[to];
-    if (back && !fits(back & 63, from)) return;
-    v.kit[from] = back; this.set(v, to, up, p.id);
+    if (!canMove(v.kit, from, to)) return;
+    v.kit[from] = v.kit[to]; this.set(v, to, up, p.id);
   }
   look(p: Player, arg: number): void {
     const v = this.w.fleet.of(p) ?? this.beside(p), k = arg & 7, n = arg >> 3;
@@ -222,7 +248,9 @@ export class Workshop {
     this.w.event(Ev.RIG, p.id, v.id, Rig.RADIO, v.radio, p.s.x, p.s.y + 1, p.s.z, 0, 0);
   }
   request(p: Player, op: number, arg: number): boolean {
-    if (op === Op.RADIO) this.radio(p); else if (op === Op.FIT_MOVE) this.move(p, arg); else if (op === Op.LOOK) this.look(p, arg); else return false;
+    if (op === Op.RADIO) this.radio(p); else if (op === Op.FIT_MOVE) this.move(p, arg); else if (op === Op.LOOK) this.look(p, arg);
+    else if (op === Op.CUT_LINE) { const v = this.w.fleet.of(p); if (v && p.s.alive && this.ids.includes(v.id)) this.harpoons.cut(v, p.id); }
+    else return false;
     return true;
   }
   pointed(x: number, y: number, z: number): void { this.told = { x, y, z, tick: this.w.tick }; }
@@ -235,9 +263,9 @@ export class Workshop {
     this.next.set(k, this.w.tick + Math.round(ticks));
     return true;
   }
-  /** The nearest of them to a point, what was pointed out first. `big`: only what is worth a harpoon. */
+  /** The nearest of them to a point, what was pointed out first. */
   private readonly aim = { x: 0, y: 0, z: 0, zed: -1, man: -1, d: 0 };
-  private find(x: number, y: number, z: number, least: number, range: number, big = false): boolean {
+  private find(x: number, y: number, z: number, least: number, range: number): boolean {
     const { w, aim, told } = this, said = w.tick - told.tick < WORKSHOP.told;
     let best = Infinity;
     aim.zed = aim.man = -1;
@@ -247,11 +275,11 @@ export class Workshop {
       return said && Math.hypot(ox - told.x, oz - told.z) < 7 ? d - 1000 : d;
     };
     if (w.horde) for (const q of w.horde.list) {
-      if (!q.live || (big && q.kind <= ZKind.LEAPER) || q.state === ZState.CLING) continue;
+      if (!q.live || q.state === ZState.CLING || q.state === ZState.ROPED) continue;
       const d = near(q.x, q.y + 1, q.z);
       if (d < best) { best = d; aim.zed = q.slot; aim.man = -1; aim.x = q.x; aim.y = q.y + (q.kind > ZKind.LEAPER ? 2 : 1.1); aim.z = q.z; }
     }
-    if (!big) for (const p of w.players) {
+    for (const p of w.players) {
       if (!p.s.alive || allied(p.team, 0)) continue;
       const d = near(p.s.x, p.s.y + 1, p.s.z);
       if (d < best) { best = d; aim.man = p.id; aim.zed = -1; aim.x = p.s.x; aim.y = p.s.y + p.s.height * 0.6; aim.z = p.s.z; }
@@ -265,7 +293,7 @@ export class Workshop {
     else { const p = w.byId(aim.man); if (p) w.damage(p, by, LimbBit.TORSO, damage, p.s.x, p.s.y + 1, p.s.z, 0, 0, 0, 0); }
   }
   /** A burst that means only them: the dead, people of the other side and their trucks. */
-  private boom(x: number, y: number, z: number, reach: number, damage: number, by: number): void {
+  boom(x: number, y: number, z: number, reach: number, damage: number, by: number): void {
     const { w } = this;
     w.horde?.blast(x, y, z, reach, damage, by);
     for (const p of w.players) { const d = Math.hypot(p.s.x - x, p.s.y + 0.9 - y, p.s.z - z); if (p.s.alive && !allied(p.team, 0) && d < reach) w.damage(p, by, LimbBit.TORSO, damage * 0.7 * (1 - d / reach), p.s.x, p.s.y + 0.9, p.s.z, (p.s.x - x) / (d || 1), 0.4, (p.s.z - z) / (d || 1), 5); }
@@ -278,7 +306,7 @@ export class Workshop {
     const { w } = this, { s, kit, axes: a } = v, by = this.crewOf(v);
     if (by < 0) return;
     const who = by, fast = speedOf(s);
-    const gun = power(kit, Up.GUN), flame = power(kit, Up.FLAMER), pull = power(kit, Up.HARPOON), mines = power(kit, Up.MINES), tube = power(kit, Up.MORTAR), saws = power(kit, Up.SAWS), spikes = power(kit, Up.SPIKES);
+    const gun = power(kit, Up.GUN), flame = power(kit, Up.FLAMER), mines = power(kit, Up.MINES), tube = power(kit, Up.MORTAR), saws = power(kit, Up.SAWS), spikes = power(kit, Up.SPIKES);
     if (gun) {
       const q = WORKSHOP.gun;
       if (w.tick >= (this.next.get(v.id * 64 + Up.GUN) ?? 0)) {
@@ -301,25 +329,6 @@ export class Workshop {
         m.live = true; m.x = this.aim.x + (this.rnd() - 0.5) * 3; m.z = this.aim.z + (this.rnd() - 0.5) * 3; m.y = this.ground(m.x, m.z); m.falls = q.fly; m.t = 0; m.tier = Math.ceil(tube);
         w.event(Ev.RIG, who, v.id, Rig.MORTAR, q.fly, m.x, m.y, m.z, 0, 0);
       } else this.ready(v, Up.MORTAR, 30);
-    }
-    if (pull && w.tick >= (this.next.get(v.id * 64 + Up.HARPOON) ?? 0)) {
-      const q = WORKSHOP.harpoon;
-      const back = kit[Mount.TAIL] && upAt(kit, Mount.TAIL) === Up.HARPOON;
-      let prey: Vehicle | null = null;
-      for (const o of w.fleet.list) if (o.live && o.kind !== HULK && !o.s[T.DEAD] && !this.ids.includes(o.id) && Math.hypot(o.s[T.X] - s[T.X], o.s[T.Z] - s[T.Z]) < q.range) prey = o;
-      if (prey) {
-        // It drags the other truck's nose about, and whatever hangs off it.
-        this.ready(v, Up.HARPOON, q.ticks / (0.7 + 0.3 * pull));
-        const dx = s[T.X] - prey.s[T.X], dz = s[T.Z] - prey.s[T.Z], d = Math.hypot(dx, dz) || 1, j = 5200 * (0.8 + pull * 0.4), b = prey.axes, wx = (dx / d) * j, wz = (dz / d) * j;
-        push(prey.s, 0, 0.2, 1.6, wx, 900, wz); void b;
-        w.fleet.weakenBy(prey, 0.05 * pull); prey.touched = prey.moved = w.tick;
-        w.event(Ev.RIG, who, v.id, Rig.HARPOON, back ? 1 : 0, prey.s[T.X], prey.s[T.Y], prey.s[T.Z], 0, 0);
-      } else if (this.find(s[T.X], s[T.Y], s[T.Z], 0, q.range, true)) {
-        this.ready(v, Up.HARPOON, q.ticks / (0.7 + 0.3 * pull));
-        const z = w.horde!.list.find((o) => o.slot === this.aim.zed)!;
-        this.hurt(90 * pull, who); if (z.live) { z.state = ZState.STAGGER; z.staggerT = 1 + pull * 0.5; z.changed = w.tick; }
-        w.event(Ev.RIG, who, v.id, Rig.HARPOON, back ? 1 : 0, this.aim.x, this.aim.y, this.aim.z, 0, 0);
-      } else this.ready(v, Up.HARPOON, 30);
     }
     if (mines && fast > 5 && w.tick >= (this.next.get(v.id * 64 + Up.MINES) ?? 0)) {
       onTruck(s, a, 0, -0.4, -4.6, at);
@@ -394,6 +403,7 @@ export class Workshop {
 
   tick(): void {
     const { w, purse } = this;
+    this.loot.tick();
     for (const id of this.ids) {
       const v = w.fleet.list[id];
       if (!v?.live || v.s[T.DEAD]) continue;

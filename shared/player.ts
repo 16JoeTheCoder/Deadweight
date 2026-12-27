@@ -398,6 +398,7 @@ function sit(s: PlayerState, c: Cmd, pressed: number, env: PlayerEnv): void {
   // Hands on the wheel, or the gun would point through the truck.
   if (!r || off || r.place === Seat.DRIVER || r.place >= CRADLE) { c = idle(c); c.slot = s.weapon; pressed = 0; }
   else if (!fires(r.place, aimYaw(s) - r.yaw, aimPitch(s))) { const b = c.buttons & ~(Btn.FIRE | Btn.ADS); c = idle(c); c.buttons = b; pressed &= ~Btn.FIRE; s.trig = 0; }
+  if (r?.heavy) { const b = c.buttons & ~(Btn.FIRE | Btn.RELOAD); c = c === still ? c : idle(c); c.buttons = b; pressed &= ~(Btn.FIRE | Btn.RELOAD); s.trig = 0; }
   if (r?.place === Seat.GUNNER && c.slot !== 0) { const b = c.buttons; c = c === still ? c : idle(c); c.buttons = b; c.slot = 0; }
   weapons(s, c, pressed & ~Btn.SPRINT, env);
   // The mount takes most of the kick.

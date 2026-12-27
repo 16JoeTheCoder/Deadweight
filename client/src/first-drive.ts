@@ -12,8 +12,6 @@ import { Up, power } from '@shared/upgrades';
 import { safe } from './icons';
 import { keyName, save, settings } from './settings';
 
-/** Module number of the Thumper. */
-const THUMPER = 29;
 const key = (k: TipKey): string => (k === 'up' || k === 'down' ? keyName(settings.drive[k]) : k ? keyName(settings.binds[k]) : '');
 
 export class Coach {
@@ -30,7 +28,7 @@ export class Coach {
     if (drive.over || !t) return;
     d.at = t.now[P.X + 2] + s.originZ * CHUNK; d.dead = this.road.dead; d.seat = me.move === Move.SEAT && s.truck ? placeOf(me.seat) : -1;
     d.speed = Math.hypot(t.now[P.VX], t.now[P.VX + 2]); d.gear = t.gear; d.autoGears = settings.autoGears; d.wheel = wheel; d.flares = t.flares; d.night = night > 0.4;
-    d.lights = power(t.kit, Up.LIGHTS) > 0; d.lit = t.search; d.thumper = power(t.kit, THUMPER) > 0;
+    d.lights = power(t.kit, Up.LIGHTS) > 0; d.lit = t.search; d.thumper = power(t.kit, Up.THUMPER) > 0;
     d.warn = !!t.fault && !!t.warn; d.fault = !!t.fault; d.bonnet = t.fault === Fault.BONNET && !t.warn; d.towed = isTowed(me.rwho);
     d.block = -1;
     // Closed only when the wrecks are really there.

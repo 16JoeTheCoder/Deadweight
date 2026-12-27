@@ -16,6 +16,10 @@ import { NO_EXHAUST_MULT, NoiseField, NoiseKind } from './noise.ts';
 import { POD, PODS, type Pods } from './pods.ts';
 import { Mechanics } from './mechanics.ts';
 import { Ultimates } from './ultimates.ts';
+import { spearInHand, spears } from './harpoon.ts';
+import { ManSling } from './sling.ts';
+import { ArmSocket, leakWith } from './socket.ts';
+import { Thumper } from './thumper.ts';
 import { Rig, type Workshop } from './workshop.ts';
 import type { Batteries } from './battery.ts';
 import type { Ring } from './tow.ts';
@@ -159,7 +163,7 @@ export class World implements PlayerEnv {
   readonly rules: Rules = { shoot: false, hurt: true, jams: true, heat: true };
   /** Combat difficulty: defaults to 'hard' (1×) for raw unit tests; matches pass the player's chosen difficulty. */
   difficulty: Difficulty = 'hard';
-  get leakScale(): number { return DIFFICULTY[this.difficulty].leak; }
+  get leakScale(): number { const l = DIFFICULTY[this.difficulty].leak, p = this.actor; return p ? leakWith(l, p.s, this.socket.owns(p.id)) : l; }
   /** In a mode with enemies, guns change only at a locker or a spawn. */
   freeGuns = true;
   /** Bodies come back by themselves; otherwise the mode decides. */
@@ -197,9 +201,13 @@ export class World implements PlayerEnv {
   mechanics: Mechanics | null = null;
   /** Slice 12: truck upgrades, crates, mines, smoke, radio, and habits. */
   workshop: Workshop | null = null;
+  /** Slice 18: the cannon for two. */
+  readonly thumper = new Thumper(this);
+  readonly socket = new ArmSocket(this);
+  readonly manSling = new ManSling(this);
   batteries: Batteries | null = null;
   private actor!: Player;
-  private rewind = 0;
+  rewind = 0;
   /** The same without a limit: only for the seat a player sits in, which is nobody else's business. */
   private behind = 0;
   private catchUp = 0;
@@ -235,7 +243,7 @@ export class World implements PlayerEnv {
     this.flares.shift(dx, dz);
     this.horde?.shift(dx, dz);
     this.ultimates?.shift(dx, dz);
-    this.workshop?.shift(dx, dz); this.batteries?.shift(dx, dz);
+    this.thumper.shift(dx, dz); this.manSling.shift(dx, dz); this.workshop?.shift(dx, dz); this.batteries?.shift(dx, dz);
     this.seenFor = -1;
     for (const f of this.onShift) f(dx, dz);
   }
@@ -267,7 +275,7 @@ export class World implements PlayerEnv {
 
   remove(id: number): void {
     const gone = this.byId(id);
-    if (gone) this.fleet.leave(gone);
+    if (gone) { this.socket.gone(id); this.fleet.leave(gone); }
     const i = this.players.findIndex((p) => p.id === id);
     if (i >= 0) this.players.splice(i, 1);
     for (const q of this.parts) if (q.live && (q.owner === id || q.origin === id)) { q.live = false; q.changed = this.tick; }
@@ -846,6 +854,14 @@ export class World implements PlayerEnv {
           cmd.buttons &= ~Btn.FIRE;
         }
         if ((cmd.buttons & Btn.KICK) && !(p.s.prev & Btn.KICK)) this.horde?.shove(p, v, seat);
+        // Weapon 2 at the bed gun is the harpoon, where one is fitted.
+        if (seat === Seat.GUNNER && this.workshop && spears(v.kit)) {
+          const spear = spearInHand(v.kit, seat, cmd.slot);
+          this.workshop.harpoons.trigger(p, v, spear && (cmd.buttons & Btn.FIRE) !== 0, cmd.yaw, cmd.pitch);
+          if (spear) cmd.buttons &= ~Btn.FIRE;
+        }
+        cmd.buttons = this.thumper.before(p, v, cmd.buttons);
+        if (v.dockMount >= 0) this.manSling.before(p, v, cmd.buttons, this.tick + 1 - this.behind);
         if (seat <= Seat.PASSENGER && (cmd.buttons & Btn.MAGNET) && !(p.s.prev & Btn.MAGNET)) {
           this.fireShockCage(p, v);
           cmd.buttons &= ~Btn.MAGNET;
@@ -912,10 +928,12 @@ export class World implements PlayerEnv {
     this.foes.step();
     this.extra?.step();
     if (this.level.resupply) for (const p of this.players) if (p.s.alive && this.atLocker(p)) this.resupply(p);
+    this.workshop?.harpoons.tick();
     this.horde?.tick();
     this.pods?.tick();
     this.ultimates?.tick();
     this.mechanics?.tick();
+    this.thumper.tick(); this.socket.tick(); this.manSling.tick();
     this.workshop?.tick();
     this.batteries?.tick();
     this.looseParts.tick();

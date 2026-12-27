@@ -282,6 +282,20 @@ export class Effects {
     }
   }
 
+  /** A steel cable with `loose` metres too many: it hangs by them and lies on the ground where it reaches it. `shiver`: metres it trembles sideways. */
+  cable(x0: number, y0: number, z0: number, x1: number, y1: number, z1: number, loose: number, shiver: number, floor: (x: number, z: number) => number): void {
+    if (this.ropes >= 8) return;
+    const s = this.ropeSegs, v = this.ropeV, base = this.ropes++ * (s + 1) * 9, dx = x1 - x0, dz = z1 - z0, flat = Math.hypot(dx, dz) || 1, len = Math.hypot(flat, y1 - y0), eye = this.stage.camera.position;
+    const sag = Math.sqrt(0.375 * len * (loose + len * 0.002)), sx = dz / flat, sz = -dx / flat;
+    for (let i = 0; i <= s; i++) {
+      const u = i / s, e = 4 * u * (1 - u), hang = y0 + (y1 - y0) * u - e * sag, at = floor(x0 + dx * u, z0 + dz * u), low = Number.isFinite(at) ? at + 0.035 : hang;
+      // What does not hang lies in a lazy curve.
+      const lies = hang < low ? Math.min(0.7, (low - hang) * 0.5) : 0, w = lies * Math.sin(u * 9) + shiver * Math.sin(u * 19);
+      const x = x0 + dx * u + sx * w, y = Math.max(hang, low), z = z0 + dz * u + sz * w, r = Math.min(0.045, 0.014 + Math.hypot(x - eye.x, y - eye.y, z - eye.z) * 0.0012), o = base + i * 9;
+      v[o] = x + r; v[o + 1] = y; v[o + 2] = z; v[o + 3] = x - r * 0.5; v[o + 4] = y + r; v[o + 5] = z + r * 0.5; v[o + 6] = x - r * 0.5; v[o + 7] = y - r * 0.6; v[o + 8] = z - r;
+    }
+  }
+
   update(dt: number): void {
     const cam = this.stage.camera, m = cam.getWorldMatrix().m;
     const rx = m[0], ry = m[1], rz = m[2], ux = m[4], uy = m[5], uz = m[6];

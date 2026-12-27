@@ -54,16 +54,16 @@ test('every robot has a look of its own; version 1 and 2 saves migrate cleanly t
   // Version 1 -> Version 6 migration
   const old1 = JSON.parse(run.save(r)); old1.version = 1; for (const c of old1.crew) delete c.look;
   const now1 = run.load(JSON.stringify(old1))!;
-  assert.equal(now1.version, 7); assert.equal(now1.scrap, 44); assert.equal(now1.crew[2].mask, 0x3f); assert.deepEqual(now1.crew.map((c) => c.look), r.crew.map((c) => c.look));
+  assert.equal(now1.version, 8); assert.equal(now1.scrap, 44); assert.equal(now1.crew[2].mask, 0x3f); assert.deepEqual(now1.crew.map((c) => c.look), r.crew.map((c) => c.look));
   // Version 2 -> Version 6 migration
   const old2 = JSON.parse(run.save(r)); old2.version = 2;
   const now2 = run.load(JSON.stringify(old2))!;
-  assert.equal(now2.version, 7); assert.equal(now2.scrap, 44);
+  assert.equal(now2.version, 8); assert.equal(now2.scrap, 44);
   now2.crew[1].look = r.crew[0].look; assert.equal(run.load(run.save(now2))!.crew[1].look, r.crew[0].look, 'a changed look stays');
   // Open Road / Dead Road / Long Haul checkpoint & dents survive Save v6 round-trip
   now2.open = {
     length: 'short', distance: 4280, chunk: 33, stop: 3, scrap: 52, heat: 34, seconds: 420,
-    trucks: [{ live: true, kind: 0, fuel: 0.75, hull: 0.82, belt: 110, armOwner: -1, wear: [0.2, 0.1, 0, 0.05, 0, 0.4, 0, 0, 0.15], glass: [1, 2, 0, 0, 0, 3], dents: [[0.8, 0.2, 2.1, -1, 0, 0, 42.5]], kit: new Array(12).fill(0), looks: new Array(6).fill(0), habits: [0, 0, 0], trophies: 0, radio: 0, flares: 4, lost: 0, lamps: [1, 1], plough: 0 }],
+    trucks: [{ live: true, kind: 0, fuel: 0.75, hull: 0.82, belt: 110, armOwner: -1, wear: [0.2, 0.1, 0, 0.05, 0, 0.4, 0, 0, 0.15], glass: [1, 2, 0, 0, 0, 3], dents: [[0.8, 0.2, 2.1, -1, 0, 0, 42.5]], kit: new Array(12).fill(0), looks: new Array(6).fill(0), habits: [0, 0, 0], trophies: 0, radio: 0, flares: 4, lost: 0, lamps: [1, 1], plough: 0, shells: 4, socketOwner: -1 }],
     mode: 'haul', setPiecesUsed: [0], truckUpgrades: 3, nestsBurned: 1, region: 'desert', bestDistance: 4280, giantSeen: false, crewUlts: [[0, 1, 30]],
   };
   const back = run.load(run.save(now2))!;
@@ -73,5 +73,5 @@ test('every robot has a look of its own; version 1 and 2 saves migrate cleanly t
 });
 test('damaged, foreign and broken saves are refused without throwing', () => {
   const good = JSON.parse(run.save(run.newRun(5, [])));
-  for (const bad of ['', '{', 'null', '[]', '{}', JSON.stringify({ ...good, version: 8 }), JSON.stringify({ ...good, crew: [] }), JSON.stringify({ ...good, heat: 'x' }), JSON.stringify({ ...good, parts: [99999] }), JSON.stringify({ ...good, node: 1.5 }), JSON.stringify({ ...good, done: null }), JSON.stringify({ ...good, open: { length: 'bad' } })]) assert.equal(run.load(bad), null, bad.slice(0, 40));
+  for (const bad of ['', '{', 'null', '[]', '{}', JSON.stringify({ ...good, version: 9 }), JSON.stringify({ ...good, crew: [] }), JSON.stringify({ ...good, heat: 'x' }), JSON.stringify({ ...good, parts: [99999] }), JSON.stringify({ ...good, node: 1.5 }), JSON.stringify({ ...good, done: null }), JSON.stringify({ ...good, open: { length: 'bad' } })]) assert.equal(run.load(bad), null, bad.slice(0, 40));
 });

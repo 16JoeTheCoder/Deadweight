@@ -19,7 +19,7 @@ import { newRun, load, save } from '../run.ts';
 
 test('driving four kilometres down the road at 100 ms and 5% loss, over several moves of the world', () => {
   const open = { seed: 5, trucks: 1 }, m = new Match({ mode: 'open', rttMs: 100, lossPct: 5, bots: 0, open, rules: {}, tuning: {} });
-  const land = new Land(), stream = new Stream(open.seed, land, 3, 2), c = new ClientSession(levelOf('open', undefined, open), land, m.link.client), cmd = newCmd();
+  const land = new Land(), stream = new Stream(open.seed, land, 3, 2, 'short'), c = new ClientSession(levelOf('open', undefined, open), land, m.link.client), cmd = newCmd();
   stream.step(40, 40);
   c.onShift = () => { land.origin(c.originX, c.originZ); shifts++; };
   const me = m.host.clients[0].player, v = m.world.fleet.list[0];
@@ -70,8 +70,8 @@ test('Gate 1: 30 km by vehicle with Pilot AI, two clients stream identical chunk
   const host = new ServerHost(w2), aLink = new Loopback(0.05, 0.02), bLink = new Loopback(0.05, 0.02);
   const pa = host.join(aLink.server, 0, { x: -2, y: 0.2, z: 40, yaw: 0 }), pb = host.join(bLink.server, 0, { x: 2, y: 0.2, z: 40, yaw: 0 });
   w2.fleet.enter(pa, w2.fleet.list[0], Seat.DRIVER); w2.fleet.enter(pb, w2.fleet.list[0], Seat.GUNNER);
-  const lA = new Land(), sA = new Stream(spec2.seed, lA, 3, 2), cA = new ClientSession(levelOf('open', undefined, spec2), lA, aLink.client);
-  const lB = new Land(), sB = new Stream(spec2.seed, lB, 3, 2), cB = new ClientSession(levelOf('open', undefined, spec2), lB, bLink.client);
+  const lA = new Land(), sA = new Stream(spec2.seed, lA, 3, 2, 'short'), cA = new ClientSession(levelOf('open', undefined, spec2), lA, aLink.client);
+  const lB = new Land(), sB = new Stream(spec2.seed, lB, 3, 2, 'short'), cB = new ClientSession(levelOf('open', undefined, spec2), lB, bLink.client);
   sA.step(40, 40); sB.step(40, 40);
   cA.onShift = () => lA.origin(cA.originX, cA.originZ); cB.onShift = () => lB.origin(cB.originX, cB.originZ);
   let maxPkt = 0;
@@ -152,10 +152,10 @@ test('Stage 4: road network stops & out-of-date forks, trucks per squad, checkpo
   assert.ok(v.s[T.FUEL] > 0.9, `refueled at fuel station: ${v.s[T.FUEL]}`);
   assert.ok(trip.checkpoint.trucks[0].dents.length >= 1, 'checkpoint preserved truck dents');
 
-  // Persist checkpoint in Save v6, reload, and verify exact restoration on restart!
+  // Persist checkpoint in the save, reload, and verify exact restoration on restart!
   const r = newRun(spec.seed, []); r.open = trip.checkpoint;
   const reloaded = load(save(r))!;
-  assert.equal(reloaded.version, 7);
+  assert.equal(reloaded.version, 8);
   assert.deepEqual(reloaded.open, trip.checkpoint);
 
   // Wreck the only friendly truck: trip must resume automatically at the last checkpoint with saved dents!
@@ -224,7 +224,7 @@ test('nobody is left behind: on foot far from every truck you are put back in on
 });
 
 test('taking the wheel of a rolling truck at 150 ms does not make it jump on the screen', () => {
-  const open = { seed: 5, trucks: 1 }, m = new Match({ mode: 'open', rttMs: 150, lossPct: 0, bots: 0, open, rules: {}, tuning: {} }), land = new Land(), stream = new Stream(open.seed, land, 3, 2), c = new ClientSession(levelOf('open', undefined, open), land, m.link.client), cmd = newCmd();
+  const open = { seed: 5, trucks: 1 }, m = new Match({ mode: 'open', rttMs: 150, lossPct: 0, bots: 0, open, rules: {}, tuning: {} }), land = new Land(), stream = new Stream(open.seed, land, 3, 2, 'short'), c = new ClientSession(levelOf('open', undefined, open), land, m.link.client), cmd = newCmd();
   stream.step(40, 40); c.onShift = () => { land.origin(c.originX, c.originZ); };
   const me = m.host.clients[0].player, { fleet } = m.world, v = fleet.list[0];
   fleet.enter(me, v, 1);

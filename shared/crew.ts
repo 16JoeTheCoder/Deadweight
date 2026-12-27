@@ -9,6 +9,7 @@ import type { Happenings } from './happenings.ts';
 import { BONNET_L, ZKind, ZState, type Horde } from './horde.ts';
 import type { Land } from './land.ts';
 import { clamp, wrapAngle } from './math.ts';
+import { freeSeat } from './socket.ts';
 import { Pane, Seat, T, truckSpeed } from './truck.ts';
 import { DT, TICK_HZ, dayCycle } from './tuning.ts';
 import type { Player, World } from './world.ts';
@@ -38,7 +39,7 @@ export function catchUp(w: World, v: Vehicle | null, bots: readonly { p: Player 
   if (!v || w.tick % 60) return;
   for (const { p } of bots) {
     if (!p.s.alive || p.s.seat || p.s.pinned > 0 || (w.pods && isHead(p)) || Math.hypot(p.s.x - v.s[T.X], p.s.z - v.s[T.Z]) < LEFT) continue;
-    const k = v.seats.findIndex((q) => q < 0);
+    const k = freeSeat(v);
     if (k < 0) return;
     if (isHead(p)) w.restore(p);
     w.fleet.enter(p, v, k);
@@ -158,7 +159,7 @@ export class Crew {
       return;
     }
     if (v && this.tryNightFlare(v, b, cmd)) return;
-    if (!v) { const t = this.lead(); if (t && t.seats.some((s) => s < 0) && boardTruck(p, t, w, cmd)) return; }
+    if (!v) { const t = this.lead(); if (t && freeSeat(t) >= 0 && boardTruck(p, t, w, cmd)) return; }
     if ((p.s.jam || p.s.ammo0 === 0) && p.s.reloadT === 0 && w.tick % 20 === 0) cmd.buttons |= Btn.RELOAD;
     const z = this.target(p.s.x, p.s.z, v ? 95 : 75, v, v ? placeOf(p.s.seat) : 0);
     if (!z) { this.happenings?.shoot(p, cmd); return; }
@@ -204,8 +205,8 @@ export class Crew {
   private target(x: number, z: number, range: number, on: Vehicle | null = null, seat = 0): Horde['list'][number] | null {
     let best: Horde['list'][number] | null = null, top = -1e9;
     for (const q of this.horde.list) {
-      // Those asleep, or on their way past, are best left alone.
-      if (!q.live || q.asleep) continue;
+      // Those asleep, or on their way past, are best left alone; whoever hangs on the harpoon is dealt with.
+      if (!q.live || q.asleep || q.state === ZState.ROPED) continue;
       // The cab hides the bonnet from the bed, and the others leave it to the driver until the glass is nearly out.
       if (on && q.state === ZState.CLING && q.clingTruck === on.id && q.clingSlot >= BONNET_L && (on.glass[Pane.WIND] < 2 || (seat !== Seat.PASSENGER && seat !== Seat.ROOF && seat !== Seat.GUNNER))) continue;
       const d = Math.hypot(q.x - x, q.z - z), score = (q.state === ZState.PIN ? 500 : q.state === ZState.CLING ? 220 : q.kind >= ZKind.YOKE ? 120 : 0) - d;

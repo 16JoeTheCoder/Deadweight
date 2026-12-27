@@ -86,7 +86,8 @@ export function buildHappening(h: Happening, at: At): void {
   const s = h.side, z = cm(h.z - Math.floor(h.z / CHUNK) * CHUNK), K = HapKind;
   switch (h.kind) {
     case K.PLANE: plane(at(s * 24, z, 6).at(0, 0, s > 0 ? 2 : 0)); break;
-    case K.SMOKE: car(at(s * 3, z, 1), 0, 0, 'x', true); car(at(s * 6.7, z + 3.6, 1), 0, 0, 'z', true); break;
+    // One lane shut; whoever keeps to the middle just gets by.
+    case K.SMOKE: car(at(s * 4.2, z, 1), 0, 0, 'x', true); car(at(s * 7.4, z + 3.6, 1), 0, 0, 'z', true); break;
     case K.TANKER: truck(at(s * 9.6, z, 1.6), 0, 0, 'z', true); crates(at(s * 13.4, z - 3, 1), 0, 0, 2); break;
     case K.TURRET: {
       const post = at(s * 10.6, z, 0.8);

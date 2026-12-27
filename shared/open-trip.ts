@@ -18,7 +18,7 @@ import { clamp, nextSeed, rand } from './math.ts';
 import { newRoadView, RoadPhase, type OpenCheckpoint, type RoadView, type SavedTruck } from './road-types.ts';
 import { DT } from './tuning.ts';
 import { Seat, T, TW, W0, WN, axesOf, newTruck, speedOf } from './truck.ts';
-import { HABITS, LOOKS, Look, MOUNTS, soundUp, tune } from './upgrades.ts';
+import { HABITS, LOOKS, Look, MOUNTS, soundKit, tune } from './upgrades.ts';
 import type { Vehicle } from './fleet.ts';
 import type { Player, World } from './world.ts';
 
@@ -60,6 +60,8 @@ export function saveTruck(v: Vehicle): SavedTruck {
     lost: s[T.LOST] & 255,
     lamps: [+s[T.LAMP_L].toFixed(2), +s[T.LAMP_R].toFixed(2)],
     plough: Math.max(0, Math.min(2, Math.round(s[T.PLOUGH]))),
+    shells: Math.max(0, Math.min(4, s[T.SHELLS] + Number(s[T.BREECH] > 0))),
+    socketOwner: v.socketOwner,
   };
 }
 
@@ -84,7 +86,8 @@ export function restoreTruck(v: Vehicle, saved: SavedTruck, x: number, y: number
   v.armOwner = -1;
   v.dents.length = 0;
   for (const d of saved.dents) v.dents.push({ x: d[0], y: d[1], z: d[2], nx: d[3], ny: d[4], nz: d[5], e: d[6], at: tick });
-  for (let m = 0; m < MOUNTS; m++) v.kit[m] = saved.kit ? soundUp(saved.kit[m], m) : 0;
+  const kit = saved.kit ? soundKit(saved.kit) : null;
+  for (let m = 0; m < MOUNTS; m++) v.kit[m] = kit ? kit[m] : 0;
   for (let k = 0; k < LOOKS; k++) v.looks[k] = saved.looks ? (saved.looks[k] ?? 0) : 0;
   if (saved.trophies !== undefined) v.looks[Look.TROPHY] = saved.trophies;
   for (let h = 0; h < HABITS; h++) v.habits[h] = saved.habits ? (saved.habits[h] ?? 0) : 0;
@@ -94,6 +97,8 @@ export function restoreTruck(v: Vehicle, saved: SavedTruck, x: number, y: number
   v.s[T.LAMP_L] = saved.lamps?.[0] ?? 1;
   v.s[T.LAMP_R] = saved.lamps?.[1] ?? 1;
   v.s[T.PLOUGH] = saved.plough ?? 0;
+  v.s[T.SHELLS] = saved.shells ?? 4;
+  v.socketOwner = -1;
   v.docked = -1; v.dockMount = -1;
   tune(v.s, v.kit, v.habits);
   v.changed = v.touched = v.moved = tick;
@@ -430,7 +435,7 @@ export class OpenTrip implements HapHost {
     this.view.phase = RoadPhase.SNEAK;
     this.view.progress = clamp(cp.distance / this.network.totalM, 0, 1);
     this.happenings.restore(cp.happened); this.roadblocks.restore(cp.distance);
-    w.pods?.reset(); this.errands.reset(); w.flares.reset(); w.noiseField.reset(); w.looseParts.reset();
+    w.pods?.reset(); this.errands.reset(); w.flares.reset(); w.thumper.reset(); w.noiseField.reset(); w.looseParts.reset();
   }
 
   private clearEnemies(): void {
@@ -705,6 +710,8 @@ export class OpenTrip implements HapHost {
         this.w.fleet.list[id].s[T.TUNE] = 0;
         continue;
       }
+      // One on somebody's harpoon line stays as long as it hangs there.
+      if (this.w.workshop?.harpoons.holds(id)) continue;
       if (v.s[T.DEAD] || Math.abs(wz - refZ) > 320 || (empty && Math.abs(wz - refZ) > 120)) {
         if (v.s[T.DEAD]) { this.heat = Math.max(0, this.heat - 10); this.scrap += 8; }
         this.w.fleet.remove(v);
