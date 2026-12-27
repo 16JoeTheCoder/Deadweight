@@ -50,7 +50,7 @@ export class HappeningsView {
       mesh.material = m; mesh.hasVertexAlpha = true; mesh.applyFog = false;
       return new Swarm(mesh, cap);
     };
-    const solid = (mesh: Mesh, cap: number): Swarm => { const m = new StandardMaterial(`${mesh.name}-paint`, stage.scene); m.specularColor = new Color3(0.08, 0.08, 0.08); breathe(m, stage.tex); mesh.material = m; return new Swarm(mesh, cap); };
+    const solid = (mesh: Mesh, cap: number): Swarm => { const m = new StandardMaterial(`${mesh.name}-paint`, stage.scene); m.specularColor = new Color3(0.08, 0.08, 0.08); breathe(m, stage.tex); mesh.material = m; /* `boxes` winds its faces inwards. */ mesh.flipFaces(true); return new Swarm(mesh, cap); };
     this.smoke = soft('hap-smoke', Constants.ALPHA_COMBINE, 160); this.glow = soft('hap-glow', Constants.ALPHA_ADD, 96);
     this.box = solid(boxes(stage, 'hap-box', [[0, 0, 0, 1, 1, 1]], [1, 1, 1]), 220);
     const at: number[] = [], col: number[] = [], idx: number[] = [], N = 10, put = (a: number, y: number, r = 0.5): void => { at.push(Math.cos(a) * r, y, Math.sin(a) * r); col.push(1, 1, 1, 1); };
@@ -323,7 +323,7 @@ export class HappeningsView {
       const e = k & 1 ? 1 : -1, w = Math.sin(clock * (3 + rage * 9) + k * 1.9), q = -4.3 + (k >> 1) * 1.7;
       if (w > 0.4 - rage * 1.2) { this.block(e * 1.17, 1.85 + w * 0.15, q, 0.05, 0.42, 0.3, SKIN); this.block(e * 1.18, 2.1 + w * 0.12, q + 0.42, 0.04, 0.24, 0.14, SKIN, 0.8); }
     }
-    this.frame(x, y, z); for (const e of [-3.4, 3.2]) for (const q of [-1.1, 1.1]) this.pipe(q, 0.48, e, 0.48, 0.34, DARK, true);
+    this.frame(x, y, z); for (const e of [-3.4, 3.2]) for (const q of [-1.14, 1.14]) { this.pipe(q, 0.5, e, 0.5, 0.34, DARK, true); this.pipe(q, 0.5, e, 0.24, 0.38, STEEL, true); };
     if (ph !== DONE) this.prize(x, y + 1.2, z + 5.7);
     if (rage > 0.15 && this.beep <= 0) { this.beep = 0.9 - rage * 0.65; this.sound.play('impact_metal', 0.4 + rage * 0.6, 0.55, { x, y, z }, 50); }
   }
