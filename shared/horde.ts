@@ -5,6 +5,7 @@
 import { isHead } from './arsenal.ts';
 import type { Brush, Collider } from './collide.ts';
 import { newTrace } from './collide.ts';
+import { Rig } from './workshop.ts';
 import { Broke, Btn, Ev, LimbBit, Move, Note, PartMode, bitIndex, onFoot } from './contracts.ts';
 import { newFlareLureOut } from './flares.ts';
 import { newNoiseOut } from './noise.ts';
@@ -168,6 +169,8 @@ export interface Zombie {
   fuseT: number;
   /** Off-road sleeping horde member (wakes on noise, proximity, or gunfire). */
   asleep: boolean;
+  /** Asleep on its feet: how fast it walks on, m/s, whichever way it faces. */
+  march: number;
   /** Seconds before this runner can be blinded by a searchlight again (6 s immunity). */
   blindCd: number;
   changed: number;
@@ -325,7 +328,7 @@ export class Horde {
         id: ZOMBIE_MIN + i, slot: i, gen: 0, live: false, kind: ZKind.RUNNER, state: ZState.DEAD,
         x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, yaw: 0, mask: ZMASK_FULL, hp: 85, weakHp: 0, joints: 0,
         target: -1, pinTarget: -1, clingTruck: -1, clingSlot: -1, haulHead: -1, haulPart: -1,
-        animT: 0, timer: 0, leapT: 0, staggerT: 0, fuseT: 0, asleep: false, blindCd: 0, changed: 0, hist: new Float32Array(HN * HF),
+        animT: 0, timer: 0, leapT: 0, staggerT: 0, fuseT: 0, asleep: false, march: 0, blindCd: 0, changed: 0, hist: new Float32Array(HN * HF),
       });
     }
     for (let i = 0; i < MAX_PILES; i++) {
@@ -394,6 +397,7 @@ export class Horde {
     z.animT = (z.slot * 0.37) % 1;
     z.timer = 0; z.leapT = 0; z.staggerT = 0; z.fuseT = 0;
     z.asleep = asleep && !isAbom(kind) && kind !== ZKind.PICKER;
+    z.march = 0;
     z.blindCd = 0;
     z.changed = this.w.tick;
     for (let k = 0; k < HN; k++) this.recordHist(z, k);
@@ -561,7 +565,7 @@ export class Horde {
 
       // Count clinging zombies on this truck and apply shake-off if lateral G held >= 10 ticks.
       let cling = 0;
-      const shakeOff = this.truckLatTicks[id] >= 10;
+      const shakeOff = this.truckLatTicks[id] >= 10; let off = 0;
       for (let i = 0; i < ZOMBIE_SLOTS; i++) {
         const z = this.list[i];
         if (!z.live || z.state !== ZState.CLING || z.clingTruck !== id) continue;
@@ -571,10 +575,11 @@ export class Horde {
           const side = (i & 1 ? 1 : -1);
           z.vx = v.s[T.VX] * 0.5 + v.axes[0] * side * 6;
           z.vz = v.s[T.VZ] * 0.5 + v.axes[2] * side * 6;
-          z.changed = w.tick;
+          z.changed = w.tick; off++;
         } else cling++;
       }
       if (shakeOff) this.truckLatTicks[id] = 0;
+      if (shakeOff && off && v.kind < 4 && !v.s[T.DEAD]) w.event(Ev.RIG, 255, v.id, Rig.SHAKEN, off, v.s[T.X], v.s[T.Y] + 1, v.s[T.Z], 0, 0);
       // Server sets clingLoad on this tick; shared stepTruck applies drag purely from s[T.CLING]!
       if (v.s[T.CLING] !== cling) { v.s[T.CLING] = cling; v.touched = w.tick; }
 
@@ -621,6 +626,16 @@ export class Horde {
         }
       }
     }
+  }
+
+  /** Something heavy tumbles through here at this speed: whoever it meets goes down. How many. */
+  bowl(x: number, y: number, z0: number, vx: number, vz: number): number {
+    let hit = 0;
+    for (const z of this.list) {
+      if (!z.live || z.kind >= ZKind.YOKE || z.state === ZState.STAGGER || z.state === ZState.CLING || z.state === ZState.DEAD || Math.abs(z.y - y) > 1.8 || (z.x - x) ** 2 + (z.z - z0) ** 2 > 1.3) continue;
+      z.state = ZState.STAGGER; z.staggerT = 1.8; z.asleep = false; z.vx = vx * 0.55; z.vz = vz * 0.55; z.vy = 2; z.changed = this.w.tick; hit++;
+    }
+    return hit;
   }
 
   /** Stage 4 item 13: Shock cage discharge — throws every zombie clinging to `v` (or pressed against its cab) 3–5 m outward and staggers them. */
@@ -848,15 +863,16 @@ export class Horde {
 
     // Stage 3 item 10b: Sleeping off-road hordes stay quiet until noise reaches them, someone approaches within 16 m, or they are shot.
     if (z.asleep) {
-      if (dPlayer < 16 || dTruck < 16) {
+      const near = z.march ? 6 : 16;
+      if (dPlayer < near || dTruck < near) {
         z.asleep = false; z.changed = w.tick;
-      } else if (w.noiseField.wakes(z.x, z.z)) {
+      } else if (w.noiseField.wakes(z.x, z.z, z.march ? 45 : 10)) {
         z.asleep = false;
         w.noiseField.query(z.x, z.z, tmpNoise);
         if (tmpNoise.heard) z.yaw = Math.atan2(tmpNoise.x - z.x, tmpNoise.z - z.z);
         z.changed = w.tick;
       } else {
-        z.vx = z.vz = 0;
+        if (z.march) this.steerDir(z, Math.sin(z.yaw), Math.cos(z.yaw), z.march, 6, 2); else z.vx = z.vz = 0;
         return;
       }
     }

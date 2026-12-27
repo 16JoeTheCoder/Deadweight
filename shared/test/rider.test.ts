@@ -19,7 +19,7 @@ for (const [rtt, loss, limit] of [[0.1, 0.05, 0.3], [0.15, 0.03, 0.45]]) test(`t
     return { send: (d) => { last = Math.max(last, now + rtt / 2 + rnd() * 0.008 + (rnd() < loss ? 0.04 + rtt : 0)); q.push([last, d.slice()]); }, receive: () => (q.length && q[0][0] <= now ? q.shift()![1] : null) };
   };
   const seats = [0, 1].map((seat) => {
-    const up = pipe(), down = pipe(), land = new Land(), stream = new Stream(open.seed, land, 3, 2);
+    const up = pipe(), down = pipe(), land = new Land(), stream = new Stream(open.seed, land, 3, 2, 'short');
     m.world.fleet.enter(m.attach({ send: down.send, receive: up.receive }, -1, null).player, truck, seat);
     const c = new ClientSession(levelOf('open', undefined, open), land, { send: up.send, receive: down.receive });
     stream.step(40, 40); c.onShift = () => land.origin(c.originX, c.originZ);

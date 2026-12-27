@@ -393,6 +393,9 @@ export class Trucks {
       const lowBat = v.charge < 0.1 && Math.sin(now * 0.021 + v.id) > 0.55 ? 0.35 : 1;
       const baseK = clamp((air.night - 0.25) / 0.4, 0, 1) * (0.25 + 0.75 * q) * lowBat * elec;
       const submitLight = v.id === nearId;
+      // One lamp left: knocked askew, it lights its own side of the road and leaves the other dark.
+      const lit = (i: 0 | 1): boolean => (v.glass[i ? Pane.LAMP_R : Pane.LAMP_L] ?? 0) < 3 && (i ? v.lampR : v.lampL) > 0.01, skew = lit(0) === lit(1) ? 0 : lit(0) ? -0.16 : 0.16;
+      const hx = a[6] + a[0] * skew, hy = a[7] + a[1] * skew, hz = a[8] + a[2] * skew;
       for (let i = 0; i < 2; i++) {
         const pane = v.glass[i === 0 ? Pane.LAMP_L : Pane.LAMP_R] ?? 0;
         const hp = i === 0 ? v.lampL : v.lampR;
@@ -403,12 +406,12 @@ export class Trucks {
         if (k < 0.01) continue;
         const side = i === 0 ? -0.62 : 0.62;
         onTruck(n, a, side * TRUCK_SCALE, 0.78 * TRUCK_SCALE + MODEL_Y, 2.3 * TRUCK_SCALE + MODEL_Z, at);
-        this.fx.headlamp(at.x, at.y, at.z, a[6], a[7] - 0.05, a[8], k, this.floorAt, low || d > 60);
+        this.fx.headlamp(at.x, at.y, at.z, hx, hy - 0.05, hz, k, this.floorAt, low || d > 60);
         if (submitLight) {
           movingLights.addSpot(
             LightPriority.HEADLIGHT,
             at.x, at.y, at.z, 52,
-            a[6], a[7] - 0.07, a[8], 0.86,
+            hx, hy - (skew ? 0.1 : 0.07), hz, 0.86,
             1.55 * k, 1.44 * k, 1.18 * k,
             0.1, d + i * 0.01,
           );

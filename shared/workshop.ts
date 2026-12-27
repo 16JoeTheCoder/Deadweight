@@ -33,7 +33,9 @@ export const Rig = { FITTED: 0, TAKEN: 1, GUN: 2, FLAME: 3, HARPOON: 4, MINE: 5,
   /** The heavy battery: `value` hands on it now (`other` is its number); in the truck, `value` scrap with it. */
   LIFTED: 12, POWERED: 13,
   /** The truck's own troubles (faults.ts): a fist on it (`value` the fault, plus 16 if that did it), one lands, the exhaust bangs, a part sheds/bolts, lamp scavenged, flare thrown, shock cage, searchlight, plough. */
-  THUMP: 14, FAULT: 15, BANG: 16, SHED: 17, BOLT: 18, LAMP: 19, FLARE: 20, SHOCK: 21, SEARCH: 22, PLOUGH: 23 } as const;
+  THUMP: 14, FAULT: 15, BANG: 16, SHED: 17, BOLT: 18, LAMP: 19, FLARE: 20, SHOCK: 21, SEARCH: 22, PLOUGH: 23,
+  /** Clingers thrown off by a hard turn, and the dead knocked over by a part of ours that came off (`value` how many). */
+  SHAKEN: 24, BOWLED: 25 } as const;
 
 /** A part in a crate: on the ground, or in somebody's arms (`by`, else -1). `price`: what a garage wants for it. */
 export interface Crate { id: number; live: boolean; up: number; x: number; y: number; z: number; by: number; price: number; changed: number }

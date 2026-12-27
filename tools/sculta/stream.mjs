@@ -4,15 +4,18 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { pack, preview, solids } from './kit.mjs';
+import { packSmall, preview, solids } from './kit.mjs';
 import { ART } from '../../shared/gen/stream-art.ts';
 import { MODELS, code } from './stream/models.mjs';
+import { DESERT } from './stream/desert.mjs';
+import { EUROPE } from './stream/europe.mjs';
+import { FAR } from './stream/far.mjs';
 import { MATS } from '../../client/src/stream-mats.ts';
 
 const args = process.argv.slice(2), dir = args.includes('--preview') ? args[args.indexOf('--preview') + 1] : '', only = args[0] && !args[0].startsWith('--') ? args[0].split(',') : null;
 const OUT = 'client/public/assets/stream', LIST = 'client/src/stream-list.ts', names = Object.keys(MATS);
 const was = fs.existsSync(LIST) ? JSON.parse(/= (\{[\s\S]*\}) as/.exec(fs.readFileSync(LIST, 'utf8'))[1]) : {};
-for (const [name, make] of Object.entries(MODELS)) {
+for (const [name, make] of Object.entries({ ...MODELS, ...DESERT, ...EUROPE, ...FAR })) {
   if (only && !only.includes(name)) continue;
   const groups = make(), out = {};
   for (const [part, shapes] of Object.entries(groups)) {
@@ -22,8 +25,8 @@ for (const [name, make] of Object.entries(MODELS)) {
     if (dir) preview(script, path.join(dir, `${name}-${part}.png`), 'iso', 900);
   }
   const tmp = `${OUT}/${name}.tmp`; fs.mkdirSync(`${OUT}/${ART[name].pack}`, { recursive: true });
-  // The alpha of a corner is the number of its material; the colour is kept as it is meant to be seen.
-  const counts = await pack(tmp, out, (t) => { const i = names.indexOf(t.mat); if (i < 0) throw new Error(`${name}: no material ${t.mat}`); return [...MATS[t.mat].c, i / 255]; });
+  // A corner carries the number of its material; what that looks like is the game's to know.
+  const counts = packSmall(tmp, out, (t) => { const i = names.indexOf(t.mat); if (i < 0) throw new Error(`${name}: no material ${t.mat}`); return i; });
   const bytes = fs.readFileSync(tmp), hash = crypto.createHash('sha256').update(bytes).digest('hex').slice(0, 8), file = `${ART[name].pack}/${name}.${hash}.glb`;
   fs.renameSync(tmp, `${OUT}/${file}`);
   if (was[name] && was[name].file !== file && fs.existsSync(`${OUT}/${was[name].file}`)) fs.unlinkSync(`${OUT}/${was[name].file}`);

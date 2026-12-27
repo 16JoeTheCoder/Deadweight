@@ -1,4 +1,5 @@
 // Asset loading. Models are plain GLB read by a few lines here, which is far smaller than a full loader.
+import { late } from './late';
 import { MIRROR_Q } from './pose';
 import { unpackRobots, type RobotLevel } from './robot-mesh';
 
@@ -41,8 +42,10 @@ export interface Assets {
   /** Our own robots, near, mid and far. */
   robots: RobotLevel[];
   rig: Rig;
-  /** Every gun part, near and far versions, by model name. */
+  /** Gun parts by model name: every far version and the near ones of the guns everybody starts with. */
   parts: MeshData[];
+  /** The other near versions, when they have come (see late.ts). */
+  moreParts: Promise<MeshData[]>;
   /** Forearm launcher and hook, pointing along +Z. */
   launcher: MeshData; hook: MeshData;
 }
@@ -59,7 +62,7 @@ const get = async (path: string): Promise<Response> => {
 };
 
 /** Bytes of each file at start, near enough for a bar. */
-const SIZES: Record<string, number> = { 'guns/parts.glb': 4021780, 'body/soldiers.glb': 422016, 'body/robots.bin': 190289, 'body/clips.bin': 368928, 'grapple/grapple.glb': 48524 };
+const SIZES: Record<string, number> = { 'guns/parts.glb': 1497172, 'body/soldiers.glb': 422016, 'body/robots.bin': 190289, 'body/clips.bin': 368928, 'grapple/grapple.glb': 48524 };
 const FULL = Object.values(SIZES).reduce((a, b) => a + b);
 let done = 0, onLoad: (part: number) => void = () => {};
 
@@ -321,8 +324,9 @@ export async function loadAssets(on: (part: number) => void = () => {}): Promise
     get('body/robots.bin').then((r) => r.arrayBuffer()).then(unpackRobots),
   ]);
   bodies.forEach(dress);
+  const moreParts = late('guns/rest.glb').then((b) => readGlb(b, true));
   return {
     human: bodies.find((m) => m.name === 'militia')!, robots, rig, launcher: grapple.find((m) => m.name === 'launcher')!, hook: grapple.find((m) => m.name === 'hook')!,
-    parts,
+    parts, moreParts,
   };
 }

@@ -119,6 +119,8 @@ export const Op = {
   SEAT_PICK: 43,
   /** Slice 17: throw road flare, toggle passenger searchlight, set ram plough blade (0=mid,1=low,2=high), fire cab shock cage. */
   FLARE: 44, SEARCHLIGHT: 45, PLOUGH_POS: 46, SHOCK_CAGE: 47,
+  /** The driver leans on the horn: every ear within earshot turns to the truck. */
+  HORN: 48,
 } as const;
 
 /** Battery floor below which ultimates, feeding, and overclock drain refuse to go (robot shuts down at 0). */

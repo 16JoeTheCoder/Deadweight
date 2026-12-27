@@ -5,6 +5,7 @@ import { installDebug } from './debug';
 import { Game } from './game';
 import { Hud } from './hud';
 import { logo } from './icons';
+import { fetchLate } from './late';
 import { Menu } from './menu';
 import { Input } from './input';
 import { benchmark, photograph } from './perf';
@@ -41,6 +42,8 @@ async function main(): Promise<void> {
   // Compile shaders first, so play does not start on a blank screen. Start anyway if one never gets ready.
   await Promise.race([stage.scene.whenReadyAsync(), new Promise((r) => setTimeout(r, 6000))]);
   bar(1); load.classList.add('off'); setTimeout(() => load.remove(), 400);
+  // Now, not sooner: what was left out of the first download.
+  requestIdleCallback(fetchLate, { timeout: 500 });
   stage.engine.runRenderLoop(() => {
     const dt = Math.min(0.1, stage.engine.getDeltaTime() / 1000);
     if (menu.bench.open) menu.bench.frame(dt); else if (!game.paused) game.frame(dt);

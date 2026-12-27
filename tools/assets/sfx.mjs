@@ -1,5 +1,5 @@
 // Builds client/public/assets/sfx/*.mp3 + sfx.json (mono MP3, 48 kHz). Needs ffmpeg on PATH.
-// Run from the repo root: node tools/assets/sfx.mjs
+// Run from the repo root: node tools/assets/sfx.mjs, then node tools/late.mjs for the wind.
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';

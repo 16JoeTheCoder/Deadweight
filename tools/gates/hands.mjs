@@ -34,6 +34,14 @@ try {
   for (const [dx, dz] of [[3.2, 0], [-3.2, 0], [0, -6.5], [0, 6.5], [3.2, 4], [-3.2, 4]]) { q = await at(); if (!q.lost) break; const [x, , z] = q.truck; await go(x + dx, z + dz, x, z); const o = (await at()).offer; if (dx === 3.2 && !dz) await w.shot(join(out, `${track}-4-bolt.png`)); if (((o >> 0) & 255) > 0) { const b = await at(); await w.key('KeyX', 90); await w.wait(600); if ((await at()).lost === b.lost) await w.key('KeyX', 90); } await w.wait(500); }
   q = await at(); check('bolted back on', q.lost === 0, q); await w.shot(join(out, `${track}-5-whole.png`));
   await w.down('KeyQ'); await w.wait(500); await w.shot(join(out, `${track}-6-wheel.png`)); await w.up('KeyQ'); await w.wait(300);
+  // In the driver's seat: holding the key opens the wheel and keeps the seat, the horn is on it, a tap gets out.
+  await w.ev(() => __DW__.give({ seat: 0, calm: true })); await w.wait(900); const sat = (await at()).seat;
+  await w.down('KeyX'); await w.wait(600); await w.shot(join(out, `${track}-7-seats.png`)); q = await at();
+  const horn = await w.ev(() => { const g = __DW__.game, n = g.seatTargets.findIndex((s) => s.op === 48); g.wheel.pick = n; return n; });
+  const quiet = await w.ev(() => __DW__.game.session.truck?.noise ?? -1); await w.up('KeyX'); await w.wait(300);
+  const loud = await w.ev(() => __DW__.game.session.truck?.noise ?? -1), still = (await at()).seat;
+  check('holding the key keeps the seat', sat > 0 && q.seat === sat && still === sat, { sat, held: q.seat, still }); check('horn from the wheel', horn >= 0 && loud > quiet + 15, { horn, quiet, loud });
+  await w.key('KeyX', 90); await w.wait(800); check('a tap gets out', (await at()).seat === 0);
   const errs = w.errors.filter((e) => !/502|favicon/.test(e)); check('no console errors', !errs.length, errs);
   await w.browser.close();
 } catch (e) { bad++; console.log('gate broke', e.message); }

@@ -2,6 +2,7 @@
 // plus seeded stops (towns with no rim so trucks drive right through, fuel stations, traders, roadblocks, raider camps, wrecks,
 // home base gate, and out-of-date blocked forks). All solid, deterministic from the seed alone.
 import { DESERT, makeKit, makeRng, newOut, type Kit, type Tagged } from './kit.ts';
+import { buildHappening, happeningIn } from './happening-plan.ts';
 import { bareTree, boulder, car, crates, jersey, palm, truck } from './props.ts';
 import { fuelStation, haulFurnish, powerStation } from './haul-props.ts';
 import { HERO_Z, dressChunk, heroesOf, houseChunk, midChunk, standArt, townHouse, yardChunk } from './stream-art.ts';
@@ -245,6 +246,7 @@ function buildDetour(detour: DetourSite, track: TrackId, at: (off: number, z: nu
 }
 
 function buildStop(
+  road: Highway,
   stop: RoadStop,
   index: number,
   track: TrackId,
@@ -285,7 +287,7 @@ function buildStop(
         for (let row = 0; row < 3; row++) {
           const z = 20 + row * 40 + r.cm(-4, 4);
           // The main street: all six kinds in each half, in another order across the road.
-          townHouse(track, seed + stop.chunk + (second ? 3 : 0) + row + (side > 0 ? 3 : 0), side, 19.5, z, at, room);
+          townHouse(road, stop.chunk, seed + stop.chunk + (second ? 3 : 0) + row + (side > 0 ? 3 : 0), side, 19.5, z, at, room);
           slot++;
           if (r.chance(0.65)) {
             const w2 = r.cm(8, 12), d2 = r.cm(10, 15), h2 = r.cm(4.0, 8.2);
@@ -392,7 +394,7 @@ export function furnish(road: Highway, index: number, cx: number): Tagged[] {
   const track = road.track;
   const net = networkOf(road, road.length);
   const stop = net.stopAt(index);
-  if (stop) buildStop(stop, index, track, road.seed, at, r, (off, z, hx, hz) => {
+  if (stop) buildStop(road, stop, index, track, road.seed, at, r, (off, z, hx, hz) => {
     const s = road.slope(z0 + z), x = road.x(z0 + z) + off * Math.sqrt(1 + s * s) - x0;
     return !out.brushes.some((b) => { const wx = Math.max(b.hx, b.hz), flat = b.hy < 0.4; return !flat && Math.abs(b.x - x) < hx + wx && Math.abs(b.z - z) < hz + wx; });
   });
@@ -433,7 +435,10 @@ export function furnish(road: Highway, index: number, cx: number): Tagged[] {
   }
 
   const side = (): number => (r.chance(0.5) ? 1 : -1);
-  const busy = !!stop || planned || hasSpecial;
+  // What the crew runs into here (shared/happenings.ts): houses keep their distance from it.
+  const hap = happeningIn(road, index);
+  if (hap) buildHappening(hap, at);
+  const busy = !!stop || planned || hasSpecial || !!hap;
   const minOff = busy ? 80 : 17;
   for (let n = Math.round(r.int(2, busy ? 3 : 5) * stones); n > 0; n--) {
     const off = side() * r.cm(minOff, 170), z = r.cm(6, CHUNK - 6), big = r.cm(1.2, 3.4);
@@ -454,11 +459,12 @@ export function furnish(road: Highway, index: number, cx: number): Tagged[] {
   if (!road.haul) {
     const hero = heroesOf(road).find((h) => h.chunk === index);
     if (hero) standArt(at(hero.side * hero.off, HERO_Z, 3), hero.kind, hero.side < 0);
-    else if (!busy && !detour && !bfork) {
+    else if ((!busy || hap) && !detour && !bfork) {
       const f = net.forkAt(z0 + 64), free = (off: number): boolean => !f || Math.abs(off - f.offset) > 18;
       const spot = (off: number, z: number): [number, number] => { const s = road.slope(z0 + z); return [road.x(z0 + z) + off * Math.sqrt(1 + s * s), z0 + z]; };
       const clear = (off: number, z: number, hx: number, hz: number, maxSlope = 1.2): boolean => {
         if (z < hz + 2 || z > CHUNK - hz - 2) return false;
+        if (hap && Math.abs(z0 + z - hap.z) < 34 + hz && Math.abs(off) < 36 + hx) return false;
         const [x, wz] = spot(off, z), was = out.brushes;
         if (!build(x, wz)) return false;
         // The road bends: both ends of the house/prop have to keep off it.
@@ -471,8 +477,9 @@ export function furnish(road: Highway, index: number, cx: number): Tagged[] {
         for (const b of was) { const w = Math.max(b.hx, b.hz); if (Math.abs(b.x - (x - x0)) < hx + w && Math.abs(b.z - z) < hz + w) return false; }
         return true;
       };
+      let homes: readonly { off: number; z: number; hx: number; hz: number }[] = [];
       if (index > 1) {
-        const placed = houseChunk(road, index, at, clear);
+        const placed = homes = houseChunk(road, index, at, clear);
         yardChunk(road, index, placed, at, clear, {
           crates: (off, z, n) => crates(at(off, z, 0.8), 0, 0, n),
           car: (off, z, axis) => car(at(off, z, 1.2), 0, 0, axis, true),
@@ -482,7 +489,7 @@ export function furnish(road: Highway, index: number, cx: number): Tagged[] {
         });
         midChunk(road, index, at, clear, placed.map((h) => h.kind), false);
       }
-      if (!shut || env!.kind === 'dunes' || env!.kind === 'terraces' || env!.kind === 'snow-pass' || env!.kind === 'quarry-edge') dressChunk(road, index, (off, z, size) => at(off, z, size), free, (off, z, hx = 4, hz = 6) => { const [x, wz] = spot(off, z); if (!build(x, wz)) return false; for (let i = 0; i < out.brushes.length; i++) { const b = out.brushes[i]; if ((b.hy > 0.4 || b.art?.kind.startsWith('model:')) && Math.abs(b.x - (x - x0)) < b.hx + hx + 0.5 && Math.abs(b.z - z) < b.hz + hz + 0.5) return false; } return true; });
+      if ((!shut || env!.kind === 'dunes' || env!.kind === 'terraces' || env!.kind === 'snow-pass' || env!.kind === 'quarry-edge') && !hap) dressChunk(road, index, (off, z, size) => at(off, z, size), free, (off, z, hx = 4, hz = 6) => { const [x, wz] = spot(off, z); if (!build(x, wz)) return false; if (homes.some((h) => Math.abs(h.off - off) < h.hx + hx + 0.5 && Math.abs(h.z - z) < h.hz + hz + 0.5)) return false; for (let i = 0; i < out.brushes.length; i++) { const b = out.brushes[i]; if ((b.hy > 0.4 || (b.art && b.solid)) && Math.abs(b.x - (x - x0)) < b.hx + hx + 0.5 && Math.abs(b.z - z) < b.hz + hz + 0.5) return false; } return true; });
     } else if (!stop && !planned && !detour && !bfork && index > 1) {
       // Special-place chunks still get outer middle-distance silhouettes (68-125 m) so the horizon stays rich.
       const f = net.forkAt(z0 + 64);

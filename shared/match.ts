@@ -79,7 +79,7 @@ export type Control =
   | { k: 'teleport'; x: number; y: number; z: number; /** Bring the crew. */ all?: boolean }
   | { k: 'net'; rttMs: number; lossPct: number }
   /** For tests: an ultimate in hand, a core at our feet, a broken part (0 to 8) on the nearest truck, some of the dead `far` metres ahead (or in a ring of `spread`), no more of them by themselves. */
-  | { k: 'give'; /** Trouble for the nearest truck (fault-kinds.ts), after `soon` seconds. */ fault?: number; soon?: number; /** To the first stop of that kind on the road, a little before it. */ stop?: 'power' | 'fuel'; /** To this landmark of the road, `far` metres before it. */ hero?: number; /** To this many metres down the road. */ along?: number; ult?: number; core?: number; part?: number; dead?: number; kind?: number; far?: number; spread?: number; calm?: boolean; power?: number; glass?: number; go?: number; giant?: number; /** Junk to wear (junk.ts), who goes down (-1: oneself), scrap. */ junk?: number; /** On the nearest truck: module and tier in this mount (`packUp`), as [mount, pack] pairs, and a full battery and flares. */ kit?: [number, number][]; /** Into this seat of the nearest truck; a machine in it makes room. */ seat?: number; all?: boolean; end?: boolean; down?: number[]; scrap?: number }
+  | { k: 'give'; /** Trouble for the nearest truck (fault-kinds.ts), after `soon` seconds. */ fault?: number; soon?: number; /** To the first stop of that kind on the road, a little before it. */ stop?: 'power' | 'fuel'; /** To this landmark of the road, `far` metres before it. */ hero?: number; /** To this many metres down the road. */ along?: number; /** To the first happening of this kind (`HapKind`) or, below 0, number -1-n of the road; `far` metres before it. */ happen?: number; ult?: number; core?: number; part?: number; dead?: number; kind?: number; far?: number; spread?: number; calm?: boolean; power?: number; glass?: number; go?: number; giant?: number; /** Junk to wear (junk.ts), who goes down (-1: oneself), scrap. */ junk?: number; /** On the nearest truck: module and tier in this mount (`packUp`), as [mount, pack] pairs, and a full battery and flares. */ kit?: [number, number][]; /** Into this seat of the nearest truck; a machine in it makes room. */ seat?: number; /** Health of its two headlights. */ lamps?: [number, number]; all?: boolean; end?: boolean; down?: number[]; scrap?: number }
   | { k: 'tune'; group: string; key: string; value: number };
 
 const round = (n: number) => +n.toFixed(3);
@@ -118,6 +118,7 @@ export class Match {
     else if (this.open?.dead) this.host.road = this.open.dead.view;
     else if (this.open?.haul) { this.host.road = this.open.haul.view; this.host.giant = this.open.haul.giant; }
     else if (o.zombies && !w.horde) w.horde = new Horde(w, o.seed ?? 7);
+    this.host.happenings = (this.open?.trip ?? this.open?.dead)?.happenings ?? null;
     this.link = new Loopback(o.rttMs / 2000, o.lossPct / 100);
     const me = o.online ? (this.open && w.players[0]) || w.add(0, level.spawn) : this.host.join(this.link.server, 0, level.spawn);
     if (o.bots) for (let i = 0; i < o.bots; i++) w.add(i % 2 ? 1 : 2, { x: -8 + (i % 8) * 2.6, y: 0, z: -7 + (i % 3) * 3 + (i >> 3) * 5, yaw: 0 }, endless);
@@ -238,10 +239,12 @@ export class Match {
         if (m.stop && trip) { const to = trip.network.stops.find((q) => (m.stop === 'power' ? q.power : q.kind === 'fuel')); if (to) trip.applyCheckpoint({ ...trip.checkpoint, distance: to.z + (m.stop === 'power' ? 144 : -25) }); }
         if (m.along !== undefined && trip) trip.applyCheckpoint({ ...trip.checkpoint, distance: m.along });
         if (m.hero !== undefined && trip) { const h = heroesOf(this.open!.stream.road)[m.hero]; if (h) trip.applyCheckpoint({ ...trip.checkpoint, distance: h.chunk * CHUNK + HERO_Z - (m.far ?? 90) }); }
+        if (m.happen !== undefined && trip) { const h = trip.happenings.plan.find((q) => (m.happen! < 0 ? q.i === -1 - m.happen! : q.kind === m.happen)); if (h) trip.applyCheckpoint({ ...trip.checkpoint, happened: [], distance: h.z - (m.far ?? 90) }); }
         if (m.end && purse) purse.view.phase = RoadPhase.WON;
         for (const id of m.down ?? []) { const p = id < 0 ? me : w.byId(id); if (p) w.kill(p, p.id); }
         if (m.fault && this.open) { const v = w.fleet.of(me) ?? w.fleet.list.find((q) => q.live); if (v) this.open.faults.begin(v, m.fault, m.soon ?? 2); }
         if (m.kit) { const v = w.fleet.of(me) ?? w.fleet.list.find((q) => q.live && q.kind < 4); if (v) { for (const [at, pack] of m.kit) v.kit[at] = pack; v.s[T.CHARGE] = 1; v.s[T.FLARES] = 4; v.changed = v.touched = w.tick; } }
+        if (m.lamps) { const v = w.fleet.of(me) ?? w.fleet.list.find((q) => q.live && q.kind < 4); if (v) { v.s[T.LAMP_L] = m.lamps[0]; v.s[T.LAMP_R] = m.lamps[1]; v.changed = v.touched = w.tick; } }
         if (m.seat !== undefined) { const v = w.fleet.of(me) ?? w.fleet.list.find((q) => q.live && q.kind < 4), o = v && v.seats[m.seat] >= 0 ? w.byId(v.seats[m.seat]) : undefined; if (v && o !== me && !(o && !o.brain)) { if (o) w.fleet.leave(o, false, true); if (me.s.seat) w.fleet.leave(me, false, true); w.fleet.enter(me, v, m.seat); } }
         if (m.core !== undefined) u.dropCore(s.x + sy * 2, s.y, s.z + cy * 2, m.core);
         if (m.part !== undefined || m.glass) { const v = w.fleet.list.filter((q) => q.live).sort((a, b) => Math.hypot(a.s[T.X] - s.x, a.s[T.Z] - s.z) - Math.hypot(b.s[T.X] - s.x, b.s[T.Z] - s.z))[0]; if (v && m.part !== undefined) w.fleet.setPart(v, m.part, 1); if (v && m.glass) for (let i = 0; i < 6; i++) w.fleet.breakPane(v, i, m.glass); }

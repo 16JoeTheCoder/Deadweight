@@ -2,6 +2,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { CHUNK } from '../frame.ts';
+import { Land } from '../land.ts';
+import { Match } from '../match.ts';
+import { Stream } from '../stream.ts';
 import { ENV_KINDS, environsOf, strength } from '../gen/environs.ts';
 import { Highway, hashChunk } from '../gen/highway.ts';
 import { networkOf } from '../gen/network.ts';
@@ -71,4 +74,12 @@ test('nothing solid of a stretch stands on the tarmac or hangs over it too low',
     }
   }
   assert.ok(solids > 2000, `only ${solids}`);
+});
+
+test('server and client agree on the land, and it depends on the length of the trip', () => {
+  const m = new Match({ mode: 'open', rttMs: 0, lossPct: 0, bots: 0, open: { seed: 5, trucks: 1 }, rules: {}, tuning: {} }), a = m.open!.stream.road, b = new Stream(5, new Land(), 3, 2, 'short').road;
+  assert.equal(a.length, b.length);
+  for (let i = 0; i < 20; i++) assert.equal(hashChunk(a.chunk(i)), hashChunk(b.chunk(i)), `chunk ${i}`);
+  // Stops lie elsewhere on a longer trip, so a client has to be told which it is.
+  assert.notDeepEqual(environsOf(a).map((e) => e.from), environsOf(new Highway(5, 'long')).map((e) => e.from));
 });

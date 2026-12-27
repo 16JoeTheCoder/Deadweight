@@ -211,6 +211,8 @@ export class Ground {
     const stand = new Shape(), models: Tile['models'] = [], wait: ArtName[] = [], seen = new Set<Art>(), lamps = new Set<Art>();
     const main = new Shape(), little = new Shape(), p: Place = { act: 1, main, small: little, lamps: [], sparks: [], poles: [], stain: () => {}, far: !fine }, things = new Map<Art, ReturnType<typeof furnish>>();
     for (const b of furnish(road, index, cx)) {
+      // Drawn by the hand that moves it (happenings-view.ts).
+      if (b.art?.kind === 'moving') continue;
       // What has no picture of its own is drawn as the boxes it is made of, turned as they are.
       if (b.art && THINGS[b.art.kind]) { const l = things.get(b.art); if (l) l.push(b); else things.set(b.art, [b]); continue; }
       const model = b.art && modelOf(b.art.kind);

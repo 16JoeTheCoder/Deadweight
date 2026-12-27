@@ -1,3 +1,4 @@
+import { slowness } from './machine.ts';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { box, Collider, newTrace, type Brush, type Level } from '../collide.ts';
@@ -170,11 +171,12 @@ LEVELS.forEach(([name, level], v) => test(`${name}: cover points match the playe
   assert.deepEqual(out.slice(0, n).sort((a, b) => a - b), nav.covers.flatMap((c, i) => (Math.hypot(c.x - level.spawn.x, c.z - level.spawn.z) <= 20 ? [i] : [])));
 }));
 
+const SLOW = slowness();
 test('building is quick and always gives the same answer', (t) => {
   for (const [v, most] of [[0, 160], [3, 420]]) {
     const again = [1, 2, 3, 4].map(() => build(LEVELS[v][1])), ms = again.map((q) => q.buildMs);
     t.diagnostic(`${LEVELS[v][0]}: ${ms.map((q) => q.toFixed(0)).join(', ')} ms`);
-    assert.ok(Math.min(...ms) < most, `${ms}`);
+    assert.ok(Math.min(...ms) < most * SLOW, `${ms} at ${SLOW.toFixed(2)}`);
     for (const k of ['x', 'y', 'z', 'start', 'to', 'kind', 'cost', 'region', 'covers'] as const) assert.deepEqual(again[0][k], NAVS[v][k], k);
   }
 });
@@ -191,6 +193,6 @@ test('searching stays inside its budget', (t) => {
       ms += performance.now() - t0;
     }
     t.diagnostic(`${name}: step(200) takes ${(ms / steps).toFixed(3)} ms, ${(steps / 300).toFixed(1)} steps a search`);
-    assert.ok(ms / steps < 0.2);
+    assert.ok(ms / steps < 0.2 * SLOW);
   }
 });

@@ -2,7 +2,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import { FAR_SKIPS, PRESETS, STOCK_LOADOUT, loadout, clone, decode, defOf, encode, faults, legal, misfit, partOf, pointsOf, walk, type Build } from '../gunsmith.ts';
+import { LATE } from '../../client/src/late-list.ts';
+import { FAR_SKIPS, PRESETS, STOCK, STOCK_LOADOUT, loadout, clone, decode, defOf, encode, faults, legal, misfit, partOf, pointsOf, walk, type Build } from '../gunsmith.ts';
 import { BOLTS, FITS, PARTS, PART } from '../parts.ts';
 import { WEAPONS } from '../tuning.ts';
 import { Btn } from '../contracts.ts';
@@ -11,13 +12,27 @@ import { ClientSession, Loopback, ServerHost } from '../net.ts';
 import { YARD } from '../yard.ts';
 
 // Mesh boxes straight from the shipped file, in part space (mm; x muzzle, y left, z up), and triangle counts.
-const glb = fs.readFileSync(new URL('../../client/public/assets/guns/parts.glb', import.meta.url));
-const json = JSON.parse(glb.subarray(20, 20 + glb.readUInt32LE(12)).toString());
 const boxes = new Map<string, { lo: number[]; hi: number[]; tris: number }>();
-for (const m of json.meshes) {
-  const p = m.primitives[0], a = json.accessors[p.attributes.POSITION], [x0, y0, z0] = a.min, [x1, y1, z1] = a.max;
-  boxes.set(m.name, { lo: [z0 * 1000, x0 * 1000, y0 * 1000], hi: [z1 * 1000, x1 * 1000, y1 * 1000], tris: json.accessors[p.indices].count / 3 });
-}
+// The file of the first download and the rest of the near parts (tools/late.mjs).
+const assets = '../../client/public/assets/', files = ['guns/parts.glb', `stream/late/${LATE['guns/rest.glb'].file}`];
+const [first, rest] = files.map((file) => {
+  const glb = fs.readFileSync(new URL(assets + file, import.meta.url));
+  const json = JSON.parse(glb.subarray(20, 20 + glb.readUInt32LE(12)).toString());
+  return json.meshes.map((m: { name: string; primitives: { attributes: { POSITION: number }; indices: number }[] }) => {
+    const p = m.primitives[0], a = json.accessors[p.attributes.POSITION], [x0, y0, z0] = a.min, [x1, y1, z1] = a.max;
+    boxes.set(m.name, { lo: [z0 * 1000, x0 * 1000, y0 * 1000], hi: [z1 * 1000, x1 * 1000, y1 * 1000], tris: json.accessors[p.indices].count / 3 });
+    return m.name;
+  }) as string[];
+});
+
+test('the first download has a far version of everything and the near parts of the guns everybody starts with', () => {
+  const have = new Set(first);
+  for (const n of rest) assert.ok(!have.has(n) && !n.endsWith('.far') && have.has(`${n}.far`), n);
+  for (const b of STOCK) {
+    walk(b, (p) => assert.ok(have.has(p.model), p.model));
+    if (BOLTS[b.part]) assert.ok(have.has(BOLTS[b.part]), BOLTS[b.part]);
+  }
+});
 
 test('the table is sound: unique ids, a model and a fitting name for everything, every slot fillable', () => {
   assert.equal(new Set(PARTS.map((p) => p.id)).size, PARTS.length);
