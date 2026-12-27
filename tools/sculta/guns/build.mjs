@@ -1,4 +1,5 @@
 // Builds every gun part into client/public/assets/guns/parts.glb, full and far versions. From the repo root: node tools/sculta/guns/build.mjs
+// Then node tools/late.mjs, which cuts the file in two.
 import { BOLTS, FLAT, PARTS } from '../../../shared/parts.ts';
 import { pack, solids } from '../kit.mjs';
 import * as ak from './ak.mjs';

@@ -13,6 +13,7 @@ import '@babylonjs/core/Meshes/thinInstanceMesh';
 import type { SubMesh } from '@babylonjs/core/Meshes/subMesh';
 import type { Scene } from '@babylonjs/core/scene';
 import { skeleton, type Skel } from './dead-rig';
+import { isLate, late } from './late';
 import { attachEnemyRim } from './outline';
 import { breathe } from './scenery-material';
 import type { Stage } from './stage';
@@ -30,6 +31,7 @@ export interface Model {
 }
 
 export const fetched = async (path: string): Promise<Response> => {
+  if (isLate(`dead/${path}`)) return new Response(await late(`dead/${path}`));
   const r = await fetch(`${import.meta.env.BASE_URL}assets/dead/${path}`);
   if (!r.ok) throw new Error(`Could not load ${path} (${r.status})`);
   return r;
