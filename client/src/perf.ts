@@ -60,7 +60,11 @@ export async function benchmark(game: Game, seconds = 20): Promise<string> {
     parts.push(`${g} ${Math.round(1000 / at(gaps, 0.5))} fps (worst 5%: ${Math.round(1000 / at(gaps, 0.95))}), graphics ${at(gpu, 0.5).toFixed(1)} ms, main ${at(cpu, 0.5).toFixed(1)} ms, ${Math.round(at(draws, 0.5))} draws (${Math.round(at(draws, 1))} most)`);
   }
   Object.assign(settings, was); game.applySettings(); game.held = true;
-  const c = game.input.canvas, line = `Deadweight ${__BUILD__} | ${parts.join(' | ')} | ${gl.renderer} | ${c.width}x${c.height} | ${navigator.hardwareConcurrency} threads`;
+  const mem = (performance as unknown as { memory?: { usedJSHeapSize: number } }).memory;
+  const heapStr = mem ? ` | heap ${Math.round(mem.usedJSHeapSize / 1e6)} MB` : '';
+  const texMb = game.textureMemoryMb();
+  const texStr = texMb > 0 ? ` | tex ${texMb} MB` : '';
+  const c = game.input.canvas, line = `Deadweight ${__BUILD__} | ${parts.join(' | ')}${heapStr}${texStr} | ${gl.renderer} | ${c.width}x${c.height} | ${navigator.hardwareConcurrency} threads`;
   const text = Object.assign(document.createElement('textarea'), { value: line, readOnly: true, rows: 5 });
   text.setAttribute('aria-label', 'Result');
   const copy = Object.assign(document.createElement('button'), { type: 'button', textContent: 'Copy', onclick: () => { text.select(); document.execCommand('copy'); copy.textContent = 'Copied'; } });

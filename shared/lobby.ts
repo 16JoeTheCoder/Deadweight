@@ -3,6 +3,7 @@ import type { LegSpec, MatchOptions } from './match.ts';
 import type { OpenSpec } from './open.ts';
 import type { TrackId } from './gen/tracks.ts';
 import type { RoadConditionId } from './conditions.ts';
+import type { Difficulty } from './tuning.ts';
 import type { LegResult, OpenCheckpoint, RoadSetup, RunState } from './road-types.ts';
 import type { SaveEnvelope } from './saves.ts';
 
@@ -11,14 +12,14 @@ export const ROOM_MODES = ['haul', 'dead', 'dead-long', 'dead-story', 'open', 'o
 export type RoomMode = (typeof ROOM_MODES)[number];
 /** `here`: connected now. An empty seat is null; the number of a seat is the number of the machine in the crew. */
 export interface Seat { name: string; ready: boolean; here: boolean }
-export interface RoomState { code: string; mode: RoomMode; track?: TrackId; conditions?: RoadConditionId[]; hostMode?: boolean; host: number; seats: (Seat | null)[]; phase: 'lobby' | 'truck' | 'play'; run: RunState | null; /** What just happened, for the truck. */ news: string }
+export interface RoomState { code: string; mode: RoomMode; track?: TrackId; conditions?: RoadConditionId[]; difficulty?: Difficulty; hostMode?: boolean; host: number; seats: (Seat | null)[]; phase: 'lobby' | 'truck' | 'play'; run: RunState | null; /** What just happened, for the truck. */ news: string }
 /** Everything a screen needs to build the same place. */
 export interface Start { gen: number; mode: 'open' | 'road' | 'skirmish'; seed: number; leg?: LegSpec; road?: RoadSetup; open?: OpenSpec }
 
 export type ToRoom =
   /** `build`: which page is speaking; `dev` for one that was never built. */
   | { t: 'make'; name: string; build?: string; blueprints?: number } | { t: 'join'; name: string; code: string; key?: string; build?: string; blueprints?: number }
-  | { t: 'name'; name: string } | { t: 'ready'; on: boolean } | { t: 'mode'; mode: RoomMode } | { t: 'track'; track: TrackId } | { t: 'conditions'; conditions: RoadConditionId[] } | { t: 'host-mode'; on: boolean } | { t: 'blueprints'; bits: number }
+  | { t: 'name'; name: string } | { t: 'ready'; on: boolean } | { t: 'mode'; mode: RoomMode } | { t: 'track'; track: TrackId } | { t: 'conditions'; conditions: RoadConditionId[] } | { t: 'difficulty'; difficulty: Difficulty } | { t: 'host-mode'; on: boolean } | { t: 'blueprints'; bits: number }
   | { t: 'start'; save?: string; startLeg?: number; runLength?: 'short' | 'long' | 'story' | 'haul'; weekly?: boolean; track?: TrackId; conditions?: RoadConditionId[] }
   | { t: 'host-who'; gen: number; bodies: number[] }
   | { t: 'host-checkpoint'; gen: number; cp: OpenCheckpoint }

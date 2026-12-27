@@ -351,8 +351,14 @@ export class Horde {
     const cost = slotCostOf(kind);
     if (!ignoreCap && this.weight + cost > this.cap) return null;
     const def = ABOM_DEFS[kind];
-    if (def?.unique && this.list.some((o) => o.live && (o.kind === ZKind.TRAWLER || o.kind === ZKind.LANDSLIDE))) return null;
-    const z = this.list.find((o) => !o.live);
+    if (def?.unique) {
+      for (let i = 0; i < ZOMBIE_SLOTS; i++) {
+        const o = this.list[i];
+        if (o.live && (o.kind === ZKind.TRAWLER || o.kind === ZKind.LANDSLIDE)) return null;
+      }
+    }
+    let z: Zombie | null = null;
+    for (let i = 0; i < ZOMBIE_SLOTS; i++) if (!this.list[i].live) { z = this.list[i]; break; }
     if (!z) return null;
     z.gen = (z.gen + 1) & 255;
     this.prey[z.slot] = this.wheels[z.slot] = undefined;
@@ -958,20 +964,25 @@ export class Horde {
   private tryGrabLoose(z: Zombie): boolean {
     const { w } = this;
     // Check live rolling robot heads first (`head.s.on === 0`).
-    for (const p of w.players) {
-      if (p.team === 0 && p.s.alive && isHead(p) && p.s.on === 0 && Math.hypot(p.s.x - z.x, p.s.z - z.z) < 2.2) {
-        if (this.list.some((o) => o.live && o.haulHead === p.id)) continue;
-        z.haulHead = p.id;
-        z.changed = w.tick;
-        return true;
-      }
+    for (let pi = 0; pi < w.players.length; pi++) {
+      const p = w.players[pi];
+      if (p.team !== 0 || !p.s.alive || !isHead(p) || p.s.on !== 0) continue;
+      const dx = p.s.x - z.x, dz = p.s.z - z.z;
+      if (dx * dx + dz * dz >= 4.84) continue;
+      let taken = false;
+      for (let j = 0; j < ZOMBIE_SLOTS; j++) if (this.list[j].live && this.list[j].haulHead === p.id) { taken = true; break; }
+      if (taken) continue;
+      z.haulHead = p.id;
+      z.changed = w.tick;
+      return true;
     }
     // Check loose robot limbs.
-    const grabR = z.kind === ZKind.PICKER ? 2.8 : 2.0;
+    const grabR = z.kind === ZKind.PICKER ? 2.8 : 2.0, grabR2 = grabR * grabR;
     for (let i = 0; i < w.parts.length; i++) {
       const pt: Part = w.parts[i];
       if (!pt.live || pt.mode !== PartMode.LOOSE) continue;
-      if (Math.hypot(pt.x - z.x, pt.z - z.z) < grabR) {
+      const dx = pt.x - z.x, dz = pt.z - z.z;
+      if (dx * dx + dz * dz < grabR2) {
         pt.mode = PartMode.HAULED;
         pt.by = -1; // `by` stays internal (never sent over network)
         pt.changed = w.tick;
@@ -1080,9 +1091,21 @@ export class Horde {
     const kind = this.unlockedFusionKind();
     if (kind < 0) return false;
     // Must be near a kill mark that is >= 8 s old AND have another live runner within 3.5 m!
-    const mark = this.killMarks.find((m) => this.runSeconds - m.t >= 8 && Math.hypot(m.x - z.x, m.z - z.z) < 4.5);
-    if (!mark) return false;
-    const mate = this.list.find((o) => o.live && o !== z && o.kind === ZKind.RUNNER && o.state === ZState.RUN && Math.hypot(o.x - z.x, o.z - z.z) < 3.5);
+    let hasMark = false;
+    for (let i = 0; i < this.killMarks.length; i++) {
+      const m = this.killMarks[i];
+      if (this.runSeconds - m.t < 8) continue;
+      const dx = m.x - z.x, dz = m.z - z.z;
+      if (dx * dx + dz * dz < 20.25) { hasMark = true; break; }
+    }
+    if (!hasMark) return false;
+    let mate: Zombie | null = null;
+    for (let i = 0; i < ZOMBIE_SLOTS; i++) {
+      const o = this.list[i];
+      if (!o.live || o === z || o.kind !== ZKind.RUNNER || o.state !== ZState.RUN) continue;
+      const dx = o.x - z.x, dz = o.z - z.z;
+      if (dx * dx + dz * dz < 12.25) { mate = o; break; }
+    }
     if (!mate) return false;
     z.state = ZState.FUSE; z.fuseT = 0; z.vx = z.vz = 0; z.changed = this.w.tick;
     mate.state = ZState.FUSE; mate.fuseT = 0; mate.vx = mate.vz = 0; mate.changed = this.w.tick;
@@ -1408,21 +1431,25 @@ export class Horde {
   }
 
   private nearestFriendly(x: number, z: number): Player | null {
-    let best: Player | null = null, bestD = Infinity;
-    for (const p of this.w.players) {
+    let best: Player | null = null, bestD2 = Infinity;
+    const ps = this.w.players;
+    for (let i = 0; i < ps.length; i++) {
+      const p = ps[i];
       if (p.team !== 0 || !p.s.alive || p.s.move === Move.SEAT) continue;
-      const d = Math.hypot(p.s.x - x, p.s.z - z);
-      if (d < bestD) { bestD = d; best = p; }
+      const dx = p.s.x - x, dz = p.s.z - z, d2 = dx * dx + dz * dz;
+      if (d2 < bestD2) { bestD2 = d2; best = p; }
     }
     return best;
   }
 
   private nearestFriendlyTruck(x: number, z: number): Vehicle | null {
-    let best: Vehicle | null = null, bestD = Infinity;
-    for (const v of this.w.fleet.list) {
+    let best: Vehicle | null = null, bestD2 = Infinity;
+    const fl = this.w.fleet.list;
+    for (let i = 0; i < fl.length; i++) {
+      const v = fl[i];
       if (!v.live || v.s[T.DEAD] || v.kind >= 4) continue;
-      const d = Math.hypot(v.s[T.X] - x, v.s[T.Z] - z);
-      if (d < bestD) { bestD = d; best = v; }
+      const dx = v.s[T.X] - x, dz = v.s[T.Z] - z, d2 = dx * dx + dz * dz;
+      if (d2 < bestD2) { bestD2 = d2; best = v; }
     }
     return best;
   }

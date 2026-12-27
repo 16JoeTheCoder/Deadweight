@@ -153,3 +153,36 @@ test('200 random walls: always hidden or not in cover at all, never stuck', () =
   }
   assert.ok(took > 25, `${took}`);
 });
+
+test('shooting from low cover (LMB or RMB+LMB) and high cover corner clears the wall and hits targets', () => {
+  // Low cover up to 1.45 m tall: aiming over the top in 3rd-person hits an enemy behind it instead of clipping the wall.
+  for (const buttons of [Btn.THIRD | Btn.ADS | Btn.FIRE, Btn.THIRD | Btn.FIRE]) {
+    const r = make(level(wall(0, 1, 1.45, 5, 0, 0.5)), { yaw: 0 });
+    const foe = r.w.add(1, { x: 0, y: 0, z: 12, yaw: Math.PI });
+    r.press(Btn.COVER);
+    r.run(40);
+    assert.equal(r.s.cover, 1);
+    r.c.buttons = buttons;
+    r.c.pitch = 0.03;
+    r.run(35);
+    assert.ok(r.count(Ev.FIRE) > 0, `fired with buttons=${buttons}`);
+    assert.ok(r.count(Ev.HIT) > 0 || !foe.s.alive, `hit target over low cover (buttons=${buttons})`);
+  }
+  // High cover corner: RMB+LMB leans out in sync with peek and hits a target right past the thick corner.
+  const r = make(level(wall(0, 1, 3, 5, -2.1, 0.6)), { yaw: 0 });
+  const foe = r.w.add(1, { x: 0.65, y: 0, z: 10, yaw: Math.PI });
+  r.press(Btn.COVER);
+  r.run(40);
+  r.c.mx = 1; r.run(60); r.c.mx = 0; r.run(15);
+  assert.equal(r.s.cover, 2);
+  r.c.buttons = Btn.THIRD | Btn.ADS;
+  r.run(20);
+  assert.ok(r.s.peek === 1 && r.s.lean > 0.95);
+  // Aim crosshair straight at the enemy from the leaned-out camera/eye.
+  r.c.yaw = Math.atan2(foe.s.x - (eyeX(r.s) + 0.45), foe.s.z - eyeZ(r.s));
+  r.c.pitch = 0.04;
+  r.c.buttons = Btn.THIRD | Btn.ADS | Btn.FIRE;
+  r.run(25);
+  assert.ok(r.count(Ev.FIRE) > 0, 'fired around high cover');
+  assert.ok(r.count(Ev.HIT) > 0 || !foe.s.alive, 'hit target around high cover corner');
+});

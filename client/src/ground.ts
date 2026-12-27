@@ -57,8 +57,8 @@ export class Ground {
   private place(t: Tile): void {
     for (const m of t.meshes) { m.unfreezeWorldMatrix(); m.position.set((t.cx - this.land.originX) * CHUNK, 0, (t.index - this.land.originZ) * CHUNK); m.freezeWorldMatrix(); }
   }
-  /** Once a frame. `all` builds everything at once, behind a loading screen. */
-  update(x: number, y: number, z: number, low: boolean, all = false): void {
+  /** Once a frame. `all` builds everything at once, behind a loading screen. `lookZ` culls chunks completely behind the viewer. */
+  update(x: number, y: number, z: number, low: boolean, all = false, lookZ = 0): void {
     const { land } = this, here = Math.floor(z / CHUNK) + land.originZ, far = low ? FAR.low : FAR.high;
     this.hills.position.set(x, y * 0.6, z);
     const wz = z + land.originZ * CHUNK;
@@ -74,9 +74,10 @@ export class Ground {
     for (const [k, t] of this.tiles) {
       const d = t.index - here, gone = t.fine ? d < FINE[0] - 1 || d > FINE[1] + 1 : d < far[0] - 1 || d > far[1] + 1;
       if (gone) { this.drop(t); this.tiles.delete(k); continue; }
-      const covered = !t.fine && this.tiles.has(`${t.index}f`), near = Math.max(0, t.index * CHUNK - (z + land.originZ * CHUNK), z + land.originZ * CHUNK - (t.index + 1) * CHUNK);
+      const behind = (lookZ > 0.35 && d < -1) || (lookZ < -0.35 && d > 1);
+      const covered = behind || (!t.fine && this.tiles.has(`${t.index}f`)), near = Math.max(0, t.index * CHUNK - (z + land.originZ * CHUNK), z + land.originZ * CHUNK - (t.index + 1) * CHUNK);
       for (const m of t.meshes) { const on = !covered && (!t.small.includes(m) || near < (low ? 60 : 190)); if (m.isEnabled() !== on) m.setEnabled(on); }
-      const cast = t.fine && !low && near < 60;
+      const cast = t.fine && !low && !behind && near < 60;
       if (cast !== t.caster) { t.caster = cast; for (const m of t.meshes.slice(1)) if (cast) this.stage.shadows.addShadowCaster(m, false); else this.stage.shadows.removeShadowCaster(m, false); }
     }
     for (;;) {

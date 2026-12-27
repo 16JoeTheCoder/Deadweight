@@ -9,7 +9,7 @@ export interface MeshData {
   colors: Float32Array;
   joints: Float32Array | null;
   weights: Float32Array | null;
-  indices: Uint32Array;
+  indices: Uint16Array | Uint32Array;
   /** Index [start, count] per LimbBit, for bodies. */
   ranges: [number, number][];
 }
@@ -55,12 +55,28 @@ function readGlb(buf: ArrayBuffer, raw = false): MeshData[] {
     const a = json.accessors[i], v = json.bufferViews[a.bufferView], n = SIZE[a.type];
     const [bytes, scale] = ({ 5120: [1, 127], 5121: [1, 255], 5123: [2, 65535], 5125: [4, 1], 5126: [4, 1] } as Record<number, [number, number]>)[a.componentType];
     const stride = v.byteStride ?? n * bytes, at = bin + (v.byteOffset ?? 0) + (a.byteOffset ?? 0);
+    // Tightly-packed Float32 fast path avoids per-component DataView overhead.
+    if (a.componentType === 5126 && stride === n * 4 && n === want && (at & 3) === 0) {
+      return new Float32Array(buf.slice(at, at + a.count * want * 4));
+    }
     const out = new Float32Array(a.count * want);
     for (let k = 0; k < a.count; k++) for (let c = 0; c < want; c++) {
       const o = at + k * stride + c * bytes;
-      const raw = c >= n ? 1 : a.componentType === 5120 ? dv.getInt8(o) : a.componentType === 5121 ? dv.getUint8(o)
+      const val = c >= n ? 1 : a.componentType === 5120 ? dv.getInt8(o) : a.componentType === 5121 ? dv.getUint8(o)
         : a.componentType === 5123 ? dv.getUint16(o, true) : a.componentType === 5125 ? dv.getUint32(o, true) : dv.getFloat32(o, true);
-      out[k * want + c] = a.normalized && c < n ? raw / scale : raw;
+      out[k * want + c] = a.normalized && c < n ? val / scale : val;
+    }
+    return out;
+  };
+  /** Read indices directly into compact Uint16Array whenever vertex count fits (halves GPU/RAM footprint). */
+  const readIndices = (i: number, vertCount: number): Uint16Array | Uint32Array => {
+    const a = json.accessors[i], v = json.bufferViews[a.bufferView];
+    const bytes = a.componentType === 5121 ? 1 : a.componentType === 5123 ? 2 : 4;
+    const stride = v.byteStride ?? bytes, at = bin + (v.byteOffset ?? 0) + (a.byteOffset ?? 0);
+    const out = vertCount <= 65535 ? new Uint16Array(a.count) : new Uint32Array(a.count);
+    for (let k = 0; k < a.count; k++) {
+      const o = at + k * stride;
+      out[k] = bytes === 1 ? dv.getUint8(o) : bytes === 2 ? dv.getUint16(o, true) : dv.getUint32(o, true);
     }
     return out;
   };
@@ -70,7 +86,7 @@ function readGlb(buf: ArrayBuffer, raw = false): MeshData[] {
     for (let i = 0; i < positions.length; i += 3) { positions[i] *= -1; normals[i] *= -1; }
     if (!raw) for (let i = 0; i < colors.length; i += 4) for (let c = 0; c < 3; c++) colors[i + c] = srgb(colors[i + c]);
     // Mirroring also reverses the winding, which is what Babylon's left-handed default expects.
-    const indices = Uint32Array.from(accessor(p.indices, 1));
+    const indices = readIndices(p.indices, positions.length / 3);
     return {
       name: node.name, positions, normals, colors, indices,
       joints: at.JOINTS_0 === undefined ? null : accessor(at.JOINTS_0, 4),

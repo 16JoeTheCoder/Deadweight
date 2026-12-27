@@ -467,3 +467,40 @@ Branch `quality-14`, cut from `slice-14`. No new features.
   - `client/src/game.ts`: wired per-frame zero-alloc `MomentRecorder.record()` sampling during open-road play and automatic moment tagging (`down`, `rescue`, `crash` on > 9 m/s sudden deceleration) so end-of-run clips always have live telemetry frames rather than an empty buffer.
   - `server/src/room.ts` & `server/src/main.ts`: wired `Room.onWeeklyOver` -> `WeeklyBoard.record()` when a Weekly Road room finishes so completed/fallen weekly runs automatically record leaderboard distances and spawnable fallen-crew wrecks.
 - **Verification**: `npm run typecheck` clean; `slice14.test.ts` (5/5) + `slice13.test.ts` (4/4) + `slice12.test.ts` (7/7) pass; `npm run build` 40 MB. Ready for PR on `slice-14`.
+
+## Slice 15 progress (optimisation and polish — no new features)
+Branch `slice-15` stacked on `quality-14`.
+- **Stage 1 (`s15-stage1`) — Before baseline (`npm run stress -- 0.45 4`, quiet 12 × i5-10400F, 65 MB bare RSS, 0 rooms broke)**:
+  - 1 room: p50 2.20 ms, p99 3.80 ms, worst 5.4 ms, rss 156 MB, heap 29 MB, 14.4 KB/s, max 804 B
+  - 2 rooms: p50 1.81 ms, p99 3.88 ms, worst 8.2 ms, rss 216 MB, heap 27 MB, 14.5 KB/s, max 791 B
+  - 3 rooms: p50 1.87 ms, p99 4.77 ms, p99 worst 10s 7.22 ms, worst 12.1 ms, rss 280 MB, heap 36 MB, 14.9 KB/s, max 853 B
+  - 4 rooms: p50 1.85 ms, p99 4.14 ms, worst 8.5 ms, rss 348 MB, heap 31 MB, 14.9 KB/s, max 810 B
+- **Stage 2 (`s15-stage2`) — Client optimisation**:
+  - `client/src/assets.ts` `readGlb()`: direct `Uint16Array` index decoding when vertex count <= 65,535 (halving index RAM & GPU upload bytes and eliminating temporary `Float32Array` copies) plus tightly-packed `Float32Array` fast path.
+  - `client/src/stage.ts`: exact shadow-map texel snapping (`TEXEL_STEP = (86 / 2048) * 192` m) in `follow()` to eliminate shadow-edge crawling; added `probeWebGpu()` behind `?webgpu=1` flag (WebGL2 kept as default).
+  - `client/src/ground.ts` & `client/src/game.ts`: behind-viewer chunk culling in `Ground.update(..., lookZ)` on High and Low; added JS heap MB & resident region texture MB to `?perf` (`client/src/perf.ts`) and live `F3` HUD readout.
+- **Stage 3 (`s15-stage3`) — Server hot-path optimisation**:
+  - `shared/horde.ts`: replaced closure-allocating `.some()`/`.find()` calls in `spawn`, `tryGrabLoose`, and `tryStartFusion` with zero-alloc indexed loops, and switched `nearestFriendly`/`nearestFriendlyTruck` to squared-distance checks.
+  - `shared/net.ts`: switched player/truck/zombie culling in `write`, `writeFleet`, and `writeHorde` to squared-distance comparisons and zero-alloc pile loops.
+  - `shared/gen/tracks.ts`: removed `Math.hypot` from `radiationAt()` so all `shared/gen/` code stays strictly cross-engine bit-identical (`gen.test.ts` 9/9).
+  - **After baseline (`npm run stress -- 0.45 4`, quiet machine, 0 rooms broke)**:
+    - 1 room: p50 2.64 ms, p99 4.17 ms, worst 5.7 ms, rss 157 MB, heap 28 MB, 14.4 KB/s, max 804 B
+    - 2 rooms: p50 2.04 ms, p99 4.10 ms, worst 9.4 ms, rss 218 MB, heap 34 MB, 14.5 KB/s, max 791 B
+    - 3 rooms: p50 1.94 ms, p99 4.28 ms, p99 worst 10s 6.06 ms, worst 8.7 ms (-28%), rss 284 MB, heap 35 MB, 14.9 KB/s, max 853 B
+    - 4 rooms: p50 1.89 ms, p99 4.10 ms, worst 8.7 ms, rss 348 MB, heap 35 MB, 14.9 KB/s, max 810 B
+- **Stage 4 (`s15-stage4`) — Polish & full sweep**: Verified rebindable keys, `reduceFlashes`, colourblind-readable ping icons, readable 3-dial dashboard, quick reconnect, 40 MB raw / 30.6 MB gzip first-download build, `npm run typecheck` clean, `npm run test:server` (9/9), and `shared/test/*.test.ts`. Ready for PR on `quality-14`.
+
+## Post-Slice 15 Gameplay & Optimization Pass (`slice-15`, `aeb3531` + `084373f`)
+- **Dev startup fixes (`aeb3531`)**: Replaced `stage.solid.clone()` in `client/src/crate-view.ts` & `client/src/wild-machines.ts` with fresh `StandardMaterial` + `breathe()` (eliminating Babylon 9 `Scenerybody` plugin lookup crash), patched Babylon 9's `vertexColorMixing` `#ifdef INSTANCESCOLOR` guard in `client/src/stage.ts`, and clamped `ringMesh.thinInstanceCount >= 1` in `client/src/rig.ts`.
+- **Gameplay & feel (`084373f`)**:
+  - Fixed cover shooting (`muzzleOrigin()` in `shared/aim.ts`, synced `s.lean`/`s.eye` and low-cover `LMB` peek in `shared/player.ts`, 9/9 `cover.test.ts`).
+  - Added toggleable two-layer tactical Enemy Outline HUD (`client/src/outline.ts`: 0-draw-call post-fog Fresnel rim + occluded-only `depthFunction = GREATER` contour on living hostile humans).
+  - Added `Easy` / `Medium` (default) / `Hard` difficulty selector with tougher robot frames and slower bleed across Start Menu, Settings, and Online Room Lobby.
+  - Raised simultaneous ragdoll budget `8 → 18` with 3.2 m human ragdoll freedom, 1.85× knockback, adaptive 4→2 solver iterations, sparse sweeps, sleeping-ragdoll bone-upload freeze, and corpse shadow culling (> 22 m).
+  - Restored smooth grapple upward liftoff (`tug = 0.85`, `reel = 14`, `reelAccel = 68`, `maxSpeed = 20`, 0.55× gravity only while reeling; 13/13 `grapple.test.ts`, 10/10 `net.test.ts`).
+  - Removed per-frame hot-loop allocations in `client/src/soldier.ts`, `client/src/game.ts`, and `client/src/crowd.ts`. User now comfortably runs max FPS.
+- **Verification**: `npm run typecheck`, `npm run build`, `npm run test:server` (9/9), `shared/test/*.test.ts`, and live Chromium WebGL check (`ERRORS: []` on Start Menu, Skirmish, Dead Road).
+
+## Slice 16 planned & handed off (`SLICE-16-PROMPT.md`)
+- Captured Josef's next-phase scope across `SLICE-16-PROMPT.md`, `continuation.md`, `PLAN.md`, `HANDOFF.md`, `MAPS.md`, and `decision.md`: hold-`X` car seat selector, night longer than day, stronger zombies, more frequent truck breakdowns, slower/easier overclock quiz questions, realistic 250 km/h truck physics + engine parts/field fixing, city gas stations & power stations with 2-person co-op heavy battery carry (while still shooting), and dense Sculta 3D surroundings built by parallel Neon 4 High agents.
+

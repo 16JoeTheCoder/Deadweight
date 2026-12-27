@@ -2,7 +2,7 @@
 import { STOCK_LOADOUT } from '@shared/gunsmith';
 import { BINDS, mergeBinds, upgradeBinds } from '@shared/binds';
 import { DRIVE_KEYS, DRIVE_LIST, type DriveKey } from '@shared/driving';
-import { GRAPPLE } from '@shared/tuning';
+import { GRAPPLE, type Difficulty } from '@shared/tuning';
 
 export const ACTIONS = {
   forward: ['Forward', 'KeyW'], back: ['Back', 'KeyS'], left: ['Left', 'KeyA'], right: ['Right', 'KeyD'],
@@ -41,6 +41,10 @@ const defaults = () => ({
   jams: true,
   heat: true,
   graphics: 'high' as 'high' | 'low',
+  /** Tactical IFF enemy Fresnel rim + occluded-cover silhouette HUD. */
+  enemyOutlines: true,
+  /** Combat difficulty: 'easy' | 'medium' | 'hard'. */
+  difficulty: 'medium' as Difficulty,
   grapple: {} as Record<string, number>,
   /** The physics those numbers were made for. */
   grappleV: ROPE,
@@ -52,8 +56,8 @@ export type Settings = ReturnType<typeof defaults>;
 
 /** The longest name. */
 export const NAME = 14;
-/** 1: a real pendulum with a slow winch. Numbers saved for an older rope are dropped. */
-const ROPE = 1;
+/** 2: smoother upward liftoff & reel while preserving pendulum swing. Numbers saved for an older rope are dropped. */
+const ROPE = 2;
 const KEY = 'deadweight.settings';
 /** The shipped grapple numbers, for the reset button. */
 export const GRAPPLE_STOCK: Record<string, number> = { ...GRAPPLE };
@@ -77,6 +81,7 @@ function load(): Settings {
   d.grappleV = ROPE;
   d.name = d.name.slice(0, NAME);
   if (d.graphics !== 'low') d.graphics = 'high';
+  if (d.difficulty !== 'easy' && d.difficulty !== 'hard') d.difficulty = 'medium';
   return d;
 }
 export const settings = load();

@@ -64,13 +64,13 @@ export const GRAPPLE = {
   /** Half angle of the aim-assist cone on enemies and anchors. */
   assist: 0.12,
   /** The winch: metres per second in (W) and out (S), and how hard it pulls. */
-  reel: 12,
+  reel: 14,
   letOut: 7,
-  reelAccel: 55,
+  reelAccel: 68,
   /** A/D push sideways, square to the rope. */
   swing: 6,
   gravityScale: 1,
-  maxSpeed: 22,
+  maxSpeed: 20,
   arrive: 1.7,
   /** Speed kept when you reach the hook, so a ledge catches you instead of launching you. */
   arriveSpeed: 9,
@@ -78,7 +78,7 @@ export const GRAPPLE = {
   cooldown: 4,
   miss: 0.4,
   /** As it bites, the winch takes you off your feet for this long by itself. */
-  tug: 0.45,
+  tug: 0.85,
   releaseHop: 3,
   /** One extra push in the air per hook. */
   boost: 5.5,
@@ -229,6 +229,15 @@ export const ROAD = {
   heavy: 22, scout: -18, plates: [4, 8, 4, 8, 16, 32],
   heat: { human: 3, drone: 6, camera: 4, shot: 2, body: 5, fall: 0.35, low: 5 }, scrap: { body: 1, drone: 4, cell: 20 },
   gate: 240, cell: 20, cool: 12, most: [14, 15], drones: 8, alone: 12, between: 60,
+};
+
+export type Difficulty = 'easy' | 'medium' | 'hard';
+export const DIFFICULTIES: readonly Difficulty[] = ['easy', 'medium', 'hard'];
+/** Damage & bleed multipliers per difficulty. Medium reinforces friendly robot frames; Hard keeps the raw 1× baseline. */
+export const DIFFICULTY: Record<Difficulty, { label: string; desc: string; robotIn: number; foeIn: number; leak: number; hordeIn: number }> = {
+  easy:   { label: 'Easy',   desc: 'Heavy frames, lighter hits',    robotIn: 0.45, foeIn: 1.35, leak: 0.5,  hordeIn: 0.55 },
+  medium: { label: 'Medium', desc: 'Balanced — reinforced frames',  robotIn: 0.65, foeIn: 1.15, leak: 0.72, hordeIn: 0.75 },
+  hard:   { label: 'Hard',   desc: 'Brutal original tuning',        robotIn: 1.0,  foeIn: 1.0,  leak: 1.0,  hordeIn: 1.0  },
 };
 
 export const NET = { snapshotEvery: 2, interpTicks: 4, maxRewindTicks: 12, maxQueuedCmds: 15, resendTicks: 24 };

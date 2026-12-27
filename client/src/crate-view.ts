@@ -1,5 +1,7 @@
 // Ground & carried upgrade crates plus dropped mines / falling mortar shells.
 // Total draw-call budget: exactly 2 thin-instanced draw calls (1 for crates + tier stripes, 1 for mines + shells + target discs).
+import { StandardMaterial } from '@babylonjs/core/Materials/standardMaterial';
+import { Color3 } from '@babylonjs/core/Maths/math.color';
 import { Matrix, Vector3 } from '@babylonjs/core/Maths/math.vector';
 import { Viewport } from '@babylonjs/core/Maths/math.viewport';
 import { Mesh } from '@babylonjs/core/Meshes/mesh';
@@ -8,6 +10,7 @@ import '@babylonjs/core/Meshes/thinInstanceMesh';
 import { UP, type Group } from '@shared/upgrades';
 import { Forge, type V } from './forge';
 import { GROUP_COLORS } from './rig-parts';
+import { breathe } from './scenery-material';
 import type { Stage } from './stage';
 import { Swarm } from './swarm';
 
@@ -68,7 +71,11 @@ function forgeToMesh(stage: Stage, name: string, f: Forge): Mesh {
   vd.colors = new Float32Array(f.c);
   vd.indices = idx;
   vd.applyToMesh(m);
-  m.material = stage.solid.clone(`${name}-mat`);
+  const mat = new StandardMaterial(`${name}-mat`, stage.scene);
+  mat.specularColor = new Color3(0.12, 0.12, 0.12);
+  mat.specularPower = 24;
+  breathe(mat, stage.tex);
+  m.material = mat;
   m.hasVertexAlpha = false;
   m.receiveShadows = true;
   return m;

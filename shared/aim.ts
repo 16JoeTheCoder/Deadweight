@@ -65,11 +65,38 @@ export function shoulder(col: Collider, x: number, y: number, z: number, yaw: nu
 export interface Aim { x: number; y: number; z: number; yaw: number; pitch: number; who: number; bit: number }
 export const newAim = (): Aim => ({ x: 0, y: 0, z: 0, yaw: 0, pitch: 0, who: -1, bit: 0 });
 const cam: CamPose = { x: 0, y: 0, z: 0 };
+const muz: CamPose = { x: 0, y: 0, z: 0 };
+const mtr = newTrace();
+
+/** Where a shot leaves the body: the eye normally, or cleared over low cover / past a high-cover corner while peeking. */
+export function muzzleOrigin(s: PlayerState, col: Collider, out: CamPose): void {
+  let x = eyeX(s), y = s.y + s.eye, z = eyeZ(s);
+  if (s.cover === 1 && s.peek >= COVER.fire) {
+    // Rise slightly and extend over the low wall lip so shots never clip the top edge of cover.
+    const up = 0.16, fwd = 0.44;
+    col.sweep(x, y, z, 0, up, 0, 0.06, 0, mtr);
+    y += up * mtr.t;
+    const fx = -s.cnx * fwd, fz = -s.cnz * fwd;
+    col.sweep(x, y, z, fx, 0, fz, 0.06, 0, mtr);
+    x += fx * mtr.t; z += fz * mtr.t;
+  } else if (s.cover === 2 && s.peek >= COVER.fire) {
+    // Extend past the corner brick along the open side and forward past the wall face.
+    const side = 0.24 * s.cside, fwd = 0.36;
+    const sx = -s.cnz * side, sz = s.cnx * side;
+    col.sweep(x, y, z, sx, 0, sz, 0.06, 0, mtr);
+    x += sx * mtr.t; z += sz * mtr.t;
+    const fx = -s.cnx * fwd, fz = -s.cnz * fwd;
+    col.sweep(x, y, z, fx, 0, fz, 0.06, 0, mtr);
+    x += fx * mtr.t; z += fz * mtr.t;
+  }
+  out.x = x; out.y = y; out.z = z;
+}
 
 export function solveAim(s: PlayerState, yaw: number, pitch: number, col: Collider, seen: Targets, out: Aim): Aim {
   const cp = Math.cos(pitch), fx = Math.sin(yaw) * cp, fy = -Math.sin(pitch), fz = Math.cos(yaw) * cp;
   const ex = eyeX(s), ey = s.y + s.eye, ez = eyeZ(s);
-  let ox = ex, oy = ey, oz = ez;
+  muzzleOrigin(s, col, muz);
+  let ox = muz.x, oy = muz.y, oz = muz.z;
   if (s.cam > 0) {
     shoulder(col, ex, ey, ez, yaw, pitch, s.cam, s.ads, cam, handOf(s), COVER.lift * s.cup);
     // Start level with the eye, so nothing between the camera and the player is picked.
@@ -86,16 +113,17 @@ export function solveAim(s: PlayerState, yaw: number, pitch: number, col: Collid
   }
   out.x = ox + fx * R * t; out.y = oy + fy * R * t; out.z = oz + fz * R * t;
   if (s.cam > 0) {
-    const dx = out.x - ex, dy = out.y - ey, dz = out.z - ez;
+    const dx = out.x - muz.x, dy = out.y - muz.y, dz = out.z - muz.z;
     out.yaw = Math.atan2(dx, dz);
     out.pitch = -Math.atan2(dy, Math.hypot(dx, dz));
   } else { out.yaw = yaw; out.pitch = pitch; }
   return out;
 }
 
-/** What a round from the eye really meets on its way to `aim`: 1 when the line is free. Writes the point to `out`. */
+/** What a round from the muzzle really meets on its way to `aim`: 1 when the line is free. Writes the point to `out`. */
 export function lineOfFire(s: PlayerState, aim: Aim, col: Collider, seen: Targets, out: CamPose): number {
-  const ex = eyeX(s), ey = s.y + s.eye, ez = eyeZ(s), dx = aim.x - ex, dy = aim.y - ey, dz = aim.z - ez;
+  muzzleOrigin(s, col, muz);
+  const ex = muz.x, ey = muz.y, ez = muz.z, dx = aim.x - ex, dy = aim.y - ey, dz = aim.z - ez;
   let t = col.sweep(ex, ey, ez, dx, dy, dz, 0, 0, tr).t;
   for (let i = 0; i < seen.n; i++) t = castBody(seen.list[i], ex, ey, ez, dx, dy, dz, t);
   out.x = ex + dx * t; out.y = ey + dy * t; out.z = ez + dz * t;

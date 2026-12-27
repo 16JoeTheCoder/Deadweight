@@ -27,6 +27,7 @@ import { Pose, qBasis, qEuler, qHand, qMul, qRot, type Q } from './pose';
 import { dressed, painted, type Worn } from './looks';
 import { fades, finishes } from './robot-finish';
 import { settings } from './settings';
+import { enemyMaterials, outlineState } from './outline';
 import { Ragdoll, type Shove } from './ragdoll';
 import { toMesh, type Stage } from './stage';
 
@@ -79,8 +80,8 @@ export class Models {
     });
     // Compile the variants first needed mid-fight now, so nothing hitches or blinks later.
     this.hook.receiveShadows = true;
-    const { dry, wet } = finishes(stage);
-    for (const m of [stage.solid, stage.bloody, stage.oily, dry, wet]) void m.forceCompilationAsync(this.hook);
+    const { dry, wet } = finishes(stage), enemy = enemyMaterials(stage);
+    for (const m of [stage.solid, stage.bloody, stage.oily, enemy.solid, enemy.bloody, dry, wet]) void m.forceCompilationAsync(this.hook);
     void stage.ember.forceCompilationAsync(this.barrel);
     // A robot that is only ever here: what bodies need, changes of level and wounds included, so that nobody blinks.
     const warm = this.copy(dressed(NOBODY, settings.graphics === 'low' ? 1 : 0, assets.robots, JOINTS(assets.rig.joints), make).mesh, 'warm', null);
@@ -139,6 +140,8 @@ export class GunRig {
     this.load = l;
     for (const c of this.slots) for (const m of Object.values(c.meshes)) m.dispose();
     this.slots.length = 0;
+    this.allCache.length = 0;
+    this.glassCache.length = 0;
     const { stage, armoury } = this.models;
     l.builds.forEach((b, i) => {
       const shape = armoury.get(b), from = this.full ? shape.full : shape.far, meshes: Partial<Record<Group, Mesh>> = {};
@@ -150,6 +153,7 @@ export class GunRig {
         if (this.group === 1) m.layerMask = 0x2;
         m.receiveShadows = g !== 'glass' && this.group === 0;
         m.setEnabled(false);
+        if (g === 'glass') this.glassCache.push(m); else this.allCache.push(m);
       }
       this.slots.push({ def: l.guns[i], at: shape.at, meshes });
     });
@@ -157,9 +161,12 @@ export class GunRig {
   private get now3(): Carried { return this.slots[Math.max(0, this.weapon)]; }
   get at(): GunPoints { return this.now3.at; }
   get def(): WeaponDef { return this.now3.def; }
-  /** Everything that throws a shadow. */
-  get all(): Mesh[] { return this.slots.flatMap((c) => Object.entries(c.meshes).filter(([g]) => g !== 'glass').map(([, m]) => m)); }
-  get glass(): Mesh[] { return this.slots.flatMap((c) => c.meshes.glass ?? []); }
+  /** Everything that throws a shadow (cached per loadout so hot loops don't allocate). */
+  private allCache: Mesh[] = [];
+  private glassCache: Mesh[] = [];
+  get all(): readonly Mesh[] { return this.allCache; }
+  get glass(): readonly Mesh[] { return this.glassCache; }
+  get falling(): boolean { return this.fallT >= 0 && this.fallT < 0.7; }
 
   show(weapon: number, visible: boolean): void {
     this.weapon = weapon; this.visible = visible;
@@ -559,14 +566,22 @@ export class Soldier {
   private kickT = 9;
   private hx = 0; private hz = 0; private hvx = 0; private hvz = 0;
   private readonly stage: Stage;
+  private readonly models: Models;
   private hadGun = false;
   private wasAir = false;
   private fallV = 0;
+  private hostile = false;
+  private soaked = false;
+  private ragFrozen = false;
+  private xray: Mesh | null = null;
+  private xrayMask = -1;
+  private meshCache: Mesh[] | null = null;
   private readonly footGoal = new Float32Array(6);
 
   /** `own`: the player's body, whose gun keeps every detail. */
   constructor(models: Models, id: number, kind: number, own = false) {
     this.id = id;
+    this.models = models;
     this.skin = new Skin(models, `soldier${id}`, kind, 0);
     this.gun = new GunRig(models, `gun${id}`, this.skin.root, 0, own);
     this.human = kind !== 0;
@@ -578,16 +593,51 @@ export class Soldier {
     this.skin.mesh.receiveShadows = true;
     for (const m of [this.skin.mesh, ...this.gun.all]) models.stage.shadows.addShadowCaster(m, false);
   }
-  get meshes(): Mesh[] { return [this.skin.mesh, ...this.gun.all, ...this.gun.glass, ...(this.launcher ? [this.launcher.mesh] : []), ...this.gear.all]; }
+  get meshes(): readonly Mesh[] {
+    return (this.meshCache ??= [this.skin.mesh, ...this.gun.all, ...this.gun.glass, ...(this.launcher ? [this.launcher.mesh] : []), ...this.gear.all]);
+  }
   equip(l: Loadout): void {
     if (l === this.gun.load) return;
     const { shadows } = this.stage;
     for (const m of this.gun.all) shadows.removeShadowCaster(m);
     this.gun.equip(l);
+    this.meshCache = null;
     for (const m of this.gun.all) shadows.addShadowCaster(m, false);
   }
+  /** Mark a human soldier as hostile for tactical IFF Fresnel rim + occluded-behind-cover contour pass. */
+  setHostile(on: boolean): void {
+    if (!this.human || this.hostile === on) return;
+    this.hostile = on;
+    this.applyHumanMat();
+    if (on && !this.xray) {
+      const xm = this.models.copy(this.models.human, `xray${this.id}`, this.skin.root);
+      xm.material = enemyMaterials(this.stage).xray;
+      xm.skeleton = this.skin.mesh.skeleton;
+      xm.numBoneInfluencers = 4;
+      xm.receiveShadows = false;
+      xm.renderingGroupId = 0;
+      xm.setEnabled(false);
+      this.xray = xm;
+      this.xrayMask = -1;
+    } else if (!on && this.xray) {
+      this.xray.setEnabled(false);
+    }
+  }
+  private applyHumanMat(): void {
+    if (!this.human) return;
+    if (this.hostile) {
+      const em = enemyMaterials(this.stage);
+      this.skin.mesh.material = this.soaked ? em.bloody : em.solid;
+    } else {
+      this.skin.mesh.material = this.soaked ? this.stage.bloody : this.stage.solid;
+    }
+  }
   /** Wounded bodies stay soaked until they respawn. */
-  soak(on: boolean): void { if (this.human) this.skin.mesh.material = on ? this.stage.bloody : this.stage.solid; else this.skin.soak(on); }
+  soak(on: boolean): void {
+    this.soaked = on;
+    if (this.human) this.applyHumanMat();
+    else this.skin.soak(on);
+  }
   /** Where a missing limb was, and which way it pointed. */
   stump(bit: number, at: { x: number; y: number; z: number }, dir: { x: number; y: number; z: number }): void {
     const [a, b] = STUMP[bit] ?? ['spine_03', 'neck_01'];
@@ -596,7 +646,7 @@ export class Soldier {
     const x = dir.x - at.x, y = dir.y - at.y, z = dir.z - at.z, l = Math.hypot(x, y, z) || 1;
     dir.x = x / l; dir.y = y / l; dir.z = z / l;
   }
-  dispose(): void { this.rag?.stop(); this.gun.node.dispose(); this.skin.dispose(); }
+  dispose(): void { this.rag?.stop(); this.xray?.dispose(); this.gun.node.dispose(); this.skin.dispose(); }
   /** Falling, or lying where it fell. */
   rag: Ragdoll | null = null;
   /** Something to do while nobody shoots: bends the pose before it is solved, then places hands and feet. */
@@ -607,10 +657,10 @@ export class Soldier {
   /** Hit just now: if this was the last one, this is the way it falls. */
   struck(x: number, y: number, z: number, dx: number, dy: number, dz: number, power: number): void {
     Object.assign(this.shove, { x, y, z, dx, dy, dz, power }); this.hitT = 0.35;
-    this.rag?.push(this.shove);
+    if (this.rag) { this.rag.push(this.shove); this.ragFrozen = false; }
   }
   /** Start upright, as the body it takes over from stood. */
-  stand(from?: Soldier): void { this.w.fill(0); this.time.fill(0); this.w[from ? from.state : S.ground] = 1; this.state = -1; this.hadGun = false; this.shownMask = FULL_BODY_MASK; this.gun.held(); this.rag?.stop(); this.rag = null; this.living = false; }
+  stand(from?: Soldier): void { this.w.fill(0); this.time.fill(0); this.w[from ? from.state : S.ground] = 1; this.state = -1; this.hadGun = false; this.shownMask = FULL_BODY_MASK; this.gun.held(); this.rag?.stop(); this.rag = null; this.ragFrozen = false; this.living = false; }
 
   kick(): void { this.kickT = 0; }
   /** Flinch away from a hit. The direction is in world space, `yaw` is the body's. */
@@ -631,6 +681,12 @@ export class Soldier {
   /** Like `update`, but limbs move only every `every` frames (0: not at all); the body itself is always where it should be. */
   glide(v: View, dt: number, every: number): void {
     this.owed = Math.min(this.owed + dt, 0.1);
+    // Sleeping ragdolls are frozen: skip all animation & bone uploads until revived or pushed.
+    if (!v.alive && this.rag?.asleep && this.ragFrozen && !this.gun.falling) {
+      if (this.xray?.isEnabled()) this.xray.setEnabled(false);
+      this.owed = 0;
+      return;
+    }
     // What starts or ends here (a fall, a fresh body) is never put off.
     const due = every === 1 || (every > 0 && (++this.frame + this.id) % every === 0) || this.rag !== null || this.living !== (v.alive === 1 && onDuty(v.move));
     if (due) { this.update(v, this.owed); this.owed = 0; }
@@ -657,8 +713,8 @@ export class Soldier {
   private draw(v: View, dt: number, hidden: number): void {
     const { pose } = this.skin, { J } = pose, c = this.clips;
     this.hitT -= dt;
-    if (v.alive) { if (this.rag) { this.rag.stop(); this.rag = null; } }
-    else if (this.living && Ragdoll.col && onDuty(v.move)) { const r = this.skin.root, q = r.rotationQuaternion!, e = r.position; this.rag = new Ragdoll(pose, [q.x, q.y, q.z, q.w], e.x, e.y, e.z, v.vx, v.vy, v.vz, this.hitT > 0 ? this.shove : null); }
+    if (v.alive) { if (this.rag) { this.rag.stop(); this.rag = null; this.ragFrozen = false; } }
+    else if (this.living && Ragdoll.col && onDuty(v.move)) { const r = this.skin.root, q = r.rotationQuaternion!, e = r.position; this.rag = new Ragdoll(pose, [q.x, q.y, q.z, q.w], e.x, e.y, e.z, v.vx, v.vy, v.vz, this.hitT > 0 ? this.shove : null, this.human); this.ragFrozen = false; }
     this.living = v.alive === 1 && onDuty(v.move);
     const sin = Math.sin(v.yaw), cos = Math.cos(v.yaw);
     const lx = v.vx * cos - v.vz * sin, lz = v.vz * cos + v.vx * sin;
@@ -781,7 +837,11 @@ export class Soldier {
     if (useLeft && v.alive) this.reachRope(v, sin, cos);
     this.act(v, dt);
     this.idle?.after(pose);
-    if (this.rag) { this.rag.update(dt, v.x, v.y, v.z); this.rag.write(pose, tmpQ4(root.rotationQuaternion!), root.position.x, root.position.y, root.position.z); }
+    if (this.rag) {
+      this.rag.update(dt, v.x, v.y, v.z);
+      this.rag.write(pose, tmpQ4(root.rotationQuaternion!), root.position.x, root.position.y, root.position.z);
+      if (this.rag.asleep) this.ragFrozen = true;
+    }
     if (v.move === Move.HEAD || v.move === Move.CARRIED || v.mask === LimbBit.HEAD) this.loosely(v, raw, dt);
     this.skin.paint(v);
     const shown = v.mask & this.shownMask & ~this.veil;
@@ -789,6 +849,11 @@ export class Soldier {
     this.gear.update(v, pose, shown);
     this.skin.setMask(shown);
     this.skin.upload();
+    if (this.xray) {
+      const showXray = this.hostile && v.alive === 1 && shown !== 0 && outlineState.on && settings.graphics === 'high';
+      if (showXray && this.xrayMask !== shown) { this.xrayMask = shown; cut(this.xray, this.skin.data, shown); }
+      if (this.xray.isEnabled() !== showXray) this.xray.setEnabled(showXray);
+    }
   }
 
   /** Where the aim points as seen by a body that leans with its truck. */

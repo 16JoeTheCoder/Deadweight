@@ -1,6 +1,6 @@
 // Start menu, pause menu, settings and the test-mode panels. Plain DOM over the canvas; nothing here touches the simulation.
 import { legOf } from '@shared/match';
-import { GRAPPLE } from '@shared/tuning';
+import { DIFFICULTIES, DIFFICULTY, GRAPPLE, type Difficulty } from '@shared/tuning';
 import { awardCards } from './awards';
 import { Bench } from './bench';
 import { Chat } from './chat';
@@ -338,6 +338,11 @@ export class Menu {
         const next = curConds.length >= MAX_CONDITIONS ? [] : [...curConds, ROAD_CONDITIONS[nextIdx].id];
         o.say({ t: 'conditions', conditions: next });
       }));
+      const curDiff: Difficulty = room.difficulty ?? 'medium';
+      modes.append(pick('open', 'settings', `Difficulty: ${DIFFICULTY[curDiff].label}`, DIFFICULTY[curDiff].desc, () => {
+        const next = DIFFICULTIES[(DIFFICULTIES.indexOf(curDiff) + 1) % DIFFICULTIES.length];
+        o.say({ t: 'difficulty', difficulty: next });
+      }));
     }
     if (room.hostMode) {
       const note = el('div', 'note');
@@ -468,7 +473,14 @@ export class Menu {
       const prof = loadProfile();
       const totalAwards = Object.values(prof.awards).reduce((a, b) => a + b, 0);
       const unlockedFrames = ROBOT_FRAMES.filter((f) => totalAwards >= f.unlockRuns).length;
+      const dInfo = DIFFICULTY[settings.difficulty];
       modes.append(
+        pick('open', 'settings', `Difficulty: ${dInfo.label}`, `${dInfo.desc} — click to switch`, () => {
+          settings.difficulty = DIFFICULTIES[(DIFFICULTIES.indexOf(settings.difficulty) + 1) % DIFFICULTIES.length];
+          save();
+          this.game.applySettings();
+          this.render();
+        }),
         pick('open', 'road', `Track: ${this.track === 'europe' ? 'Europe' : 'Desert'}`, this.track === 'europe' ? '8 kits incl. Exclusion Zone — click to switch' : '6 desert kits (heat rule) — click to switch', () => { this.track = this.track === 'europe' ? 'desert' : 'europe'; this.startLeg = 0; this.render(); }),
         pick('open', 'settings', `Conditions (${this.conditions.length}/${MAX_CONDITIONS}) · ×${mult}`, this.conditions.length ? this.conditions.join(', ') : `Crew Wall: ${totalAwards} awards · ${unlockedFrames}/${ROBOT_FRAMES.length} frames`, () => {
           if (this.conditions.length >= MAX_CONDITIONS) { this.conditions = []; }
@@ -594,10 +606,20 @@ export class Menu {
     const col = el('div', 'col'), keys = el('div', 'panel keys');
     col.append(el('h1', '', 'Settings'));
     const wide = (v: number) => `${Math.round((2 * Math.atan(Math.tan((v * Math.PI) / 360) * (innerWidth / innerHeight)) * 180) / Math.PI)}° across`;
+    const diffRow = el('div', 'row');
+    const diffBtn = button(`${DIFFICULTY[settings.difficulty].label} — ${DIFFICULTY[settings.difficulty].desc}`, () => {
+      settings.difficulty = DIFFICULTIES[(DIFFICULTIES.indexOf(settings.difficulty) + 1) % DIFFICULTIES.length];
+      save();
+      this.game.applySettings();
+      this.render();
+    });
+    diffRow.append(el('span', '', 'Difficulty'), diffBtn);
     col.append(
+      diffRow,
       slider('Field of view', settings.fov, 45, 85, 1, (v) => { settings.fov = v; save(); }, wide),
       slider('Mouse sensitivity', settings.sensitivity, 0.1, 4, 0.05, (v) => { settings.sensitivity = v; save(); }, (v) => v.toFixed(2)),
       toggle('High graphics', settings.graphics === 'high', (v) => { settings.graphics = v ? 'high' : 'low'; save(); this.game.applySettings(); }),
+      toggle('Enemy outlines (HUD)', settings.enemyOutlines, (v) => { settings.enemyOutlines = v; save(); this.game.applySettings(); }),
       toggle('Gore', settings.gore, (v) => { settings.gore = v; save(); this.game.applySettings(); }),
       toggle('Robot voices', settings.voices, (v) => { settings.voices = v; save(); this.game.applySettings(); }),
       toggle('Typed messages (Enter)', settings.chat, (v) => { settings.chat = v; save(); }),

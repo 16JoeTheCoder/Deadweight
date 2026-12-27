@@ -15,14 +15,14 @@ import { Ultimates } from './ultimates.ts';
 import type { Workshop } from './workshop.ts';
 import { T, type Ride } from './truck.ts';
 import { Collider, newTrace, type Level } from './collide.ts';
-import { Targets, bodyHit, castBody } from './aim.ts';
+import { Targets, bodyHit, castBody, muzzleOrigin } from './aim.ts';
 import { Bullets } from './bullets.ts';
 import { CHUNK, shiftSpot, shiftState } from './frame.ts';
 import { lerp, segSeg } from './math.ts';
 import { copyState, isDown, newPlayerState, stepPlayer, type PlayerEnv, type PlayerState, type Rules } from './player.ts';
-import { CAPS, eyeX, eyeZ, newCapsules, poseCapsules } from './poses.ts';
+import { CAPS, newCapsules, poseCapsules } from './poses.ts';
 import { STOCK_LOADOUT, type Loadout } from './gunsmith.ts';
-import { BODY, COMBAT, DT, GEAR, GRAPPLE, MAGNET, MOVE, NET, TICK_HZ, WEAPONS, type WeaponDef, SENTRY } from './tuning.ts';
+import { BODY, COMBAT, DIFFICULTY, DT, GEAR, GRAPPLE, MAGNET, MOVE, NET, TICK_HZ, WEAPONS, type Difficulty, type WeaponDef, SENTRY } from './tuning.ts';
 
 export { PartMode };
 
@@ -132,6 +132,7 @@ export const newCmd = (): Cmd => ({ seq: 0, mx: 0, mz: 0, yaw: 0, pitch: 0, butt
 
 const tr = newTrace();
 const hitT = { t: 0 };
+const fireAt = { x: 0, y: 0, z: 0 };
 
 export class World implements PlayerEnv {
   readonly level: Level;
@@ -147,6 +148,9 @@ export class World implements PlayerEnv {
   eventCount = 0;
   /** Switches for calm testing. `hurt` is whether human players take damage. */
   readonly rules: Rules = { shoot: false, hurt: true, jams: true, heat: true };
+  /** Combat difficulty: defaults to 'hard' (1×) for raw unit tests; matches pass the player's chosen difficulty. */
+  difficulty: Difficulty = 'hard';
+  get leakScale(): number { return DIFFICULTY[this.difficulty].leak; }
   /** In a mode with enemies, guns change only at a locker or a spawn. */
   freeGuns = true;
   /** Bodies come back by themselves; otherwise the mode decides. */
@@ -346,8 +350,9 @@ export class World implements PlayerEnv {
 
   fire(s: PlayerState, seed: number, yaw: number, pitch: number, spread: number): void {
     const p = this.actor;
-    if (s.gear & Kit.ROCKET && s.weapon === 1) { this.foes.launch(p, eyeX(s), s.y + s.eye, eyeZ(s), yaw, pitch); return; }
-    const ex = eyeX(s), ey = s.y + s.eye, ez = eyeZ(s);
+    muzzleOrigin(s, this.col, fireAt);
+    const ex = fireAt.x, ey = fireAt.y, ez = fireAt.z;
+    if (s.gear & Kit.ROCKET && s.weapon === 1) { this.foes.launch(p, ex, ey, ez, yaw, pitch); return; }
     this.event(Ev.FIRE, p.id, s.weapon, seed, spread, ex, ey, ez, yaw, pitch);
     const cp = Math.cos(pitch);
     this.noise(ex, ey, ez, earshot(p.guns[s.weapon].noise), p.id, Math.sin(yaw) * cp, -Math.sin(pitch), Math.cos(yaw) * cp);
@@ -512,7 +517,7 @@ export class World implements PlayerEnv {
         const id = this.horde.hitId, weak = this.horde.hit.weak ? 8 : 0, bit = this.horde.hit.part, yaw = Math.atan2(dx, dz);
         this.horde.blow(yaw, Math.min(6, 1.5 + w.damage * 0.03));
         const z = this.horde.hitBody;
-        this.horde.takeHit(w.damage, owner);
+        this.horde.takeHit(w.damage * DIFFICULTY[this.difficulty].foeIn, owner);
         const by = this.pods && z ? this.byId(owner) : undefined;
         if (by && z) this.pods!.struck(by, z, w.damage);
         if (!hitZ || hitZ.live) this.event(Ev.ZHIT, owner, id, (bit ? bitIndex(bit) : 1) | weak, 0, px + dx * zDist, py + dy * zDist, pz + dz * zDist, yaw, 0);
@@ -543,6 +548,14 @@ export class World implements PlayerEnv {
     // On its way home, or in the cradle, nothing gets at a head.
     if (this.pods && (s.on === POD || (s.seat && isHead(p)))) return;
     if (s.titanT > 0) { amount *= 0.15; push = 0; }
+    const diff = DIFFICULTY[this.difficulty];
+    if (human) {
+      if (by !== p.id) amount *= diff.foeIn;
+    } else if (by !== p.id) {
+      const src = by < 64 ? this.byId(by) : undefined;
+      if (by >= 64) amount *= diff.hordeIn;
+      else if (!src || !allied(src.team, p.team)) amount *= diff.robotIn;
+    }
     if (this.pods && s.junk && (amount = this.pods.softened(p, amount, bit, dx, dz)) <= 0) return;
     // A vest without plates in it stops nothing.
     if (human && p.armour === 1 && isPlate(bit)) bit = PARENT_LIMB[bit] ?? LimbBit.TORSO;

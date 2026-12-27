@@ -45,7 +45,8 @@ import { aimPitch, aimYaw, ammoOf, faint, findCover, findHook, isDown, newHook, 
 import { eyeX, eyeZ } from '@shared/poses';
 import { newCmd } from '@shared/world';
 import { HostLink } from './link';
-import { COVER, DT, FOES, GRAPPLE, GUN, SENTRY, type WeaponDef } from '@shared/tuning';
+import { COVER, DIFFICULTY, DT, FOES, GRAPPLE, GUN, SENTRY, type WeaponDef } from '@shared/tuning';
+import { setEnemyOutlines } from './outline';
 import { Ragdoll } from './ragdoll';
 import { TURRET_TOP, Tripod, rise, seat } from './turret';
 import { loadout } from '@shared/gunsmith';
@@ -354,7 +355,7 @@ export class Game {
     ropeFor(!trip?.online && mode === 'yard');
     if (!trip?.online) {
       const openWithBp = open ? { ...open, blueprints: open.blueprints ?? [loadProfile().blueprints] } : undefined;
-      this.link.start({ mode, rttMs: net.rttMs, lossPct: net.lossPct, bots: net.bots, wave: net.wave, leg, open: openWithBp, road: trip?.road, seed: Math.floor(Math.random() * 1e9), rules: this.rules, tuning: { GRAPPLE: { ...GRAPPLE } } });
+      this.link.start({ mode, rttMs: net.rttMs, lossPct: net.lossPct, bots: net.bots, wave: net.wave, leg, open: openWithBp, road: trip?.road, seed: Math.floor(Math.random() * 1e9), difficulty: settings.difficulty, rules: this.rules, tuning: { GRAPPLE: { ...GRAPPLE } } });
     }
     this.session = new ClientSession(level, this.col, trip?.online ?? this.link);
     this.hold();
@@ -383,7 +384,18 @@ export class Game {
   private get rules() { return { hurt: settings.hurt, jams: settings.jams, heat: settings.heat }; }
   /** Change a tuning number on both sides. */
   tune(group: string, key: string, value: number): void { tune(group, key, value); this.link.control({ k: 'tune', group, key, value }); }
-  applySettings(): void { this.chatter.on = settings.voices; this.link.control({ k: 'rules', rules: this.rules }); const low = settings.graphics === 'low'; this.stage.preset(low); this.fx.low = this.gore.low = low; this.gore.on = settings.gore; if (!settings.gore) this.gore.clear(); }
+  applySettings(): void {
+    this.chatter.on = settings.voices;
+    this.link.control({ k: 'rules', rules: this.rules });
+    this.link.control({ k: 'difficulty', difficulty: settings.difficulty });
+    this.session.leakScale = DIFFICULTY[settings.difficulty].leak;
+    setEnemyOutlines(settings.enemyOutlines);
+    const low = settings.graphics === 'low';
+    this.stage.preset(low);
+    this.fx.low = this.gore.low = low;
+    this.gore.on = settings.gore;
+    if (!settings.gore) this.gore.clear();
+  }
 
   /** Ask the server for the guns chosen at the bench. */
   carry(): void { const l = loadout(settings.loadout); if (l) this.session.request(l); }
@@ -409,6 +421,10 @@ export class Game {
     this.stream?.step(this.session.s.z, this.session.s.z);
     // Behind cover one always looks over the shoulder.
     if (this.third || this.session.s.cover || this.session.s.cgt > 0) this.cmd.buttons |= Btn.THIRD;
+    if (this.session.s.cover === 2 && (this.cmd.buttons & Btn.FIRE) !== 0 && (this.cmd.buttons & Btn.ADS) === 0 && !this.coverHinted) {
+      this.coverHinted = true;
+      this.say(`Hold ${keyName(settings.binds.aim)} to peek around high cover`, 3.5);
+    }
     this.paint();
     this.session.tick(this.now, this.cmd);
     this.now += DT;
@@ -417,6 +433,7 @@ export class Game {
     this.followWall();
   }
 
+  private coverHinted = false;
   /** The power key: paint a spot first if it needs one, and again to fire. */
   private power(): void {
     const s = this.session.s, f = this.ultFx;
@@ -521,7 +538,10 @@ export class Game {
     this.me.update(v, dt);
     this.me.skin.root.scaling.setAll(ultFx.size(s.id));
     for (const m of this.me.meshes) if (first && !own) this.hidden.add(m); else this.hidden.delete(m);
-    if (own) for (const m of [...this.me.gun.all, ...this.me.gun.glass]) this.hidden.add(m);
+    if (own) {
+      for (const m of this.me.gun.all) this.hidden.add(m);
+      for (const m of this.me.gun.glass) this.hidden.add(m);
+    }
     const mine = s.loadoutOf(s.id);
     this.me.equip(mine); this.arms.equip(mine);
     this.arms.setVisible(first && !this.bare && !holds && onDuty(v.move) && !(v.ads > 0.86 && s.guns[v.weapon].zoom < 0.6));
@@ -532,6 +552,7 @@ export class Game {
       let q = this.soldiers.get(id);
       if (!r.view.present) { if (q) { this.stopCasting(q); q.dispose(); this.soldiers.delete(id); } continue; }
       if (!q) { q = new Soldier(this.models, id, machine(r.view.team) ? 0 : 1); this.soldiers.set(id, q); }
+      q.setHostile(!allied(r.view.team, s.team));
       q.equip(s.loadoutOf(id)); if (r.view.team === 0) q.skin.wear(lookOfBody(id));
       q.veil = junkVeil(r.view.junk);
       const every = this.paceOf(r.view); q.ride = this.trucks.riding(r.view); q.glide(r.view, dt, every); q.skin.root.scaling.setAll(ultFx.size(id));
@@ -554,7 +575,7 @@ export class Game {
     this.warn(dt);
     this.stage.follow(this.cam.x, this.cam.z);
     this.view?.update(this.cam.x, this.cam.z, settings.graphics === 'low');
-    this.ground?.update(this.stage.camera.position.x, this.stage.camera.position.y, this.stage.camera.position.z, settings.graphics === 'low');
+    this.ground?.update(this.stage.camera.position.x, this.stage.camera.position.y, this.stage.camera.position.z, settings.graphics === 'low', false, Math.cos(this.cam.yaw));
     this.haulView?.update(dt, this.session);
     if (this.mode === 'open' && !this.haulView && (this.session.road?.phase ?? 0) >= RoadPhase.WON && this.ended < 3 && (this.ended += dt) >= 3) this.onTripOver(this.session.road!.phase === RoadPhase.WON, (this.session.s.z + this.session.originZ * CHUNK) / 1000, this.session.serverTick / 60);
     this.drawBeams(first);
@@ -616,7 +637,9 @@ export class Game {
   private readonly shadeless = new Set<Soldier>();
   /** Not drawn at all when well out of the picture, and no shadow from where nobody could make it out. */
   private offstage(q: Soldier, v: View, every: number): void {
-    const c = this.cam, d = Math.hypot(v.x - c.x, v.z - c.z), show = every > 0 || (d < 24 && this.stage.scene.shadowsEnabled), dark = d > 55;
+    const c = this.cam, dx = v.x - c.x, dz = v.z - c.z, d2 = dx * dx + dz * dz;
+    const show = every > 0 || (d2 < 24 * 24 && this.stage.scene.shadowsEnabled);
+    const dark = d2 > 55 * 55 || (!v.alive && !!q.rag?.asleep && d2 > 22 * 22);
     if (q.skin.root.isEnabled() !== show) q.skin.root.setEnabled(show);
     if (dark === this.shadeless.has(q)) return;
     if (dark) { this.shadeless.add(q); this.stopCasting(q); } else { this.shadeless.delete(q); for (const m of q.meshes) this.stage.shadows.addShadowCaster(m); }
@@ -782,8 +805,8 @@ export class Game {
   private drawBeams(first: boolean): void {
     const c = this.cam;
     for (const [id, q] of this.soldiers) {
-      const v = this.session.remotes.get(id)!.view, far = Math.hypot(v.x - c.x, v.z - c.z);
-      if (far < 60) this.beam(q.gun, v, v.yaw, v.pitch, false);
+      const v = this.session.remotes.get(id)!.view, dx = v.x - c.x, dz = v.z - c.z;
+      if (dx * dx + dz * dz < 3600) this.beam(q.gun, v, v.yaw, v.pitch, false);
     }
     const v = this.session.self;
     this.beam(first ? this.arms.gun : this.me.gun, v, c.yaw, c.pitch, first);
@@ -907,12 +930,15 @@ export class Game {
     // The arm hangs from the grip by its own hand, shoulder down and back.
     if (!l.hand || !l.root) return;
     g.node.computeWorldMatrix(true);
-    const grip = Vector3.TransformCoordinates(new Vector3(g.at.grip[0], g.at.grip[1], g.at.grip[2]), g.node.getWorldMatrix()), way = l.hand.subtract(l.root).normalize();
-    const turn = Quaternion.FromUnitVectorsToRef(way, new Vector3(sin * 0.6 + cos * 0.12, 0.79, cos * 0.6 - sin * 0.12).normalize(), new Quaternion());
-    Quaternion.SlerpToRef(l.rot, turn, ease(20, dt), l.rot);
+    sgIn.set(g.at.grip[0], g.at.grip[1], g.at.grip[2]);
+    Vector3.TransformCoordinatesToRef(sgIn, g.node.getWorldMatrix(), sgGrip);
+    l.hand.subtractToRef(l.root, sgWay).normalize();
+    sgGoal.set(sin * 0.6 + cos * 0.12, 0.79, cos * 0.6 - sin * 0.12).normalize();
+    Quaternion.FromUnitVectorsToRef(sgWay, sgGoal, sgTurn);
+    Quaternion.SlerpToRef(l.rot, sgTurn, ease(20, dt), l.rot);
     m.rotationQuaternion!.copyFrom(l.rot);
     l.hand.rotateByQuaternionToRef(l.rot, m.position);
-    m.position.subtractInPlace(grip).scaleInPlace(-1);
+    m.position.subtractInPlace(sgGrip).scaleInPlace(-1);
   }
   /** Called back: the legs close and the gun comes along. True once it is off the ground. */
   private fold(l: Loose, dt: number): boolean {
@@ -1274,7 +1300,7 @@ export class Game {
       aiming: (v.ads > 0.6 && this.boom < 0.35) || !v.alive || !!drive, message: this.messageT > 0 ? this.message : '',
       note: c.waiting ? 'Guns at the locker' : '', ask: s.pinned > 0 ? `<span><kbd>${safe(keyName(settings.binds.jump))}</kbd>${icon('lost')}<b>Tap: struggle (${s.pinned})</b><i class="hold" style="--v:${s.struggle.toFixed(2)}"></i></span><span><kbd>${safe(keyName(settings.binds.magnet))}</kbd>${icon('arm')}<b>Hold: sacrifice arm</b><i class="hold" style="--v:${s.sacHold.toFixed(2)}"></i></span>` : this.giveUp > 0 ? `<span><kbd>${safe(keyName(settings.binds.interact))}</kbd>${icon('lost')}<b>Give up</b><i class="hold" style="--v:${this.giveUp.toFixed(2)}"></i></span>` : v.alive ? this.offer() : '',
       askLow: s.seat !== 0, askDim: s.seat !== 0 && this.askT > 4, drive,
-      info: this.hud.showInfo ? `${Math.round(e.getFps())} fps  cpu ${this.frameMs.toFixed(1)} ms  gpu ${this.stage.gpuMs().toFixed(1)} ms  sim ${this.link.tickMs.toFixed(2)} ms (${this.link.tickWorst.toFixed(1)})${this.online ? `  round trip ${this.online.ping} ms` : ''}  draws ${this.draws()}\n${MOVE_NAMES[v.move]}  ${Math.hypot(v.vx, v.vz).toFixed(1)} m/s\nlost ${(c.loss * 100).toFixed(1)}%  corrections ${c.corrections} (worst ${c.worst.toFixed(2)} m)` : '',
+      info: this.hud.showInfo ? `${Math.round(e.getFps())} fps  cpu ${this.frameMs.toFixed(1)} ms  gpu ${this.stage.gpuMs().toFixed(1)} ms  sim ${this.link.tickMs.toFixed(2)} ms (${this.link.tickWorst.toFixed(1)})${this.online ? `  round trip ${this.online.ping} ms` : ''}  draws ${this.draws()}  tex ${this.textureMemoryMb()} MB\n${MOVE_NAMES[v.move]}  ${Math.hypot(v.vx, v.vz).toFixed(1)} m/s\nlost ${(c.loss * 100).toFixed(1)}%  corrections ${c.corrections} (worst ${c.worst.toFixed(2)} m)` : '',
     });
   }
   private *views(): Iterable<View> { for (const r of this.session.remotes.values()) if (r.view.present) yield r.view; }
@@ -1335,12 +1361,14 @@ export class Game {
     this.onScreen.x = (hookV.x * 0.5 + 0.5) * innerWidth; this.onScreen.y = (0.5 - hookV.y * 0.5) * innerHeight;
     return hookV.z > 0 && hookV.z < 1;
   }
+  textureMemoryMb(): number { return this.ground?.streamer.textureMemoryMb ?? 0; }
   draws(): number { return this.perf.drawCallsCounter.current; }
   aim(): { yaw: number; pitch: number } { return { yaw: aimYaw(this.session.s), pitch: aimPitch(this.session.s) }; }
 }
 const lookQ = new Quaternion(), lookE = new Vector3(), still = newView(0);
 const PARTS = ['Engine', 'Radiator', 'Oil sump', 'Clutch', 'Fuel tank', 'Front left wheel', 'Front right wheel', 'Rear left wheel', 'Rear right wheel', 'Truck'], SEAT_NAMES = ['Drive', 'Ride in front', 'Man the gun', 'Ride left', 'Ride right', 'Ride at the back', 'Roof platform'];
 const spinQ = Quaternion.Identity(), hookV = Vector3.Zero(), hookM = Matrix.Identity();
+const sgIn = Vector3.Zero(), sgGrip = Vector3.Zero(), sgWay = Vector3.Zero(), sgGoal = Vector3.Zero(), sgTurn = Quaternion.Identity();
 const JOINT: Record<number, string> = {
   [LimbBit.HEAD]: 'Head', [LimbBit.ARM_L]: 'lowerarm_l', [LimbBit.ARM_R]: 'lowerarm_r', [LimbBit.LEG_L]: 'calf_l', [LimbBit.LEG_R]: 'calf_r',
   [LimbBit.PLATE_SH_L]: 'upperarm_l', [LimbBit.PLATE_SH_R]: 'upperarm_r', [LimbBit.PLATE_ARM_L]: 'lowerarm_l', [LimbBit.PLATE_ARM_R]: 'lowerarm_r',

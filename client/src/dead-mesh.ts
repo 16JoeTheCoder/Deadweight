@@ -13,6 +13,7 @@ import '@babylonjs/core/Meshes/thinInstanceMesh';
 import type { SubMesh } from '@babylonjs/core/Meshes/subMesh';
 import type { Scene } from '@babylonjs/core/scene';
 import { skeleton, type Skel } from './dead-rig';
+import { attachEnemyRim } from './outline';
 import { breathe } from './scenery-material';
 import type { Stage } from './stage';
 
@@ -122,6 +123,8 @@ export function deadMaterial(stage: Stage, poses: Poses, name: string): Standard
   m.specularPower = 28;
   breathe(m, stage.tex);
   new DeadPlugin(m, poses);
+  // Crisp tactical crimson-amber Fresnel rim on zombies & abominations (0 extra draw calls, live toggleable).
+  attachEnemyRim(m, [1.0, 0.3, 0.1], 0.9);
   return m;
 }
 
