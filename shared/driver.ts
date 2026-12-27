@@ -202,10 +202,15 @@ export class Pilot {
     if (this.role === 'road' && this.road && !stopHere && wantSpeed > 2) {
       if (Math.hypot(xOff - this.pinX, wz - this.pinZ) > PIN) { this.pinX = xOff; this.pinZ = wz; this.pinned = 0; }
       else if ((this.pinned += DT) > SHOVE_AFTER && s[T.ENGINE] < 0.94) {
-        const way = Math.floor((this.pinned - SHOVE_AFTER) / 3) % SHOVES.length, slope = this.road.slope(wz), home = xOff > 0 ? -1 : 1;
+        // Each round of ways lasts longer than the one before, so that they do not undo each other.
+        let on = this.pinned - SHOVE_AFTER, round = 0;
+        while (on >= SHOVES.length * (3 + 3 * round)) { on -= SHOVES.length * (3 + 3 * round); round++; }
+        const way = Math.floor(on / (3 + 3 * round)), slope = this.road.slope(wz), home = xOff > 0 ? -1 : 1;
         const along = SHOVES[way][0], over = SHOVES[way][1] * home, n = SHOVE / Math.hypot(along + 1e-3, over);
         s[T.VX] = (over + along * slope) * n; s[T.VZ] = along * n;
         s[T.WY] = clamp(wrapAngle(Math.atan2(slope, 1) - have), -0.35, 0.35);
+        // Hung up on something low: lifted at the start of each second, once plain shoving has failed.
+        if (round > 0 && on % 1 < DT && s[T.VY] < 0.5) s[T.VY] = 2.4;
         v.touched = w.tick; this.stuck = this.back = 0; this.wantGear = Gear.FIRST;
         c.mx = c.mz = 0; c.drive = 16 | Gear.N;
         return;
