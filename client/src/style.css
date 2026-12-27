@@ -317,3 +317,5 @@ body:has(.job:not([hidden])) .power { opacity: .35; } body:has(.job:not([hidden]
 .chase .skew { position: absolute; right: 136px; bottom: 48px; width: 48px; display: flex; flex-direction: column; align-items: center; gap: 8px; color: var(--amber); } .chase .skew[hidden] { display: none; }
 .chase .skew i { width: 9px; height: 34px; border-radius: 3px; background: currentColor; } .chase .skew b { font-size: 18px; line-height: 1; }
 .soon { animation: soon .5s steps(2, jump-none) infinite; } @keyframes soon { from { opacity: 1; } to { opacity: .25; } }
+/* An open wheel has the middle of the screen to itself. */
+#hud:has(.wheel:not([hidden])) :is(.ask, .msg) { opacity: 0; transition: none; }

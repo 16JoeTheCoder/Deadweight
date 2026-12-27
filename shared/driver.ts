@@ -84,7 +84,7 @@ export class Pilot {
         c.mx = 0;
       }
       c.mz = 1; c.drive = 16 | Gear.N;
-      this.wantGear = Gear.FIRST;
+      this.wantGear = Gear.FIRST; this.stuck = 0;
       return;
     }
 
@@ -211,8 +211,9 @@ export class Pilot {
       }
     }
     if (!stopHere && wantSpeed > 3 && sp < 0.8) {
-      this.stuck += DT;
-      if (this.stuck > 1.5) {
+      // A gear going in is not being stuck, and a dry or hurt engine takes its time to pull away.
+      if (s[T.SHIFT] <= 0) this.stuck += DT;
+      if (this.stuck > 1.5 + (s[T.FUEL] > 0 ? 0 : 2) + 1.5 * s[T.ENGINE]) {
         this.stuck = 0;
         this.back = Math.min(2.4, 1.8 + 0.3 * this.tries);
         this.backSpent = 0;

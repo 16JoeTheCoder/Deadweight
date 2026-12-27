@@ -617,3 +617,12 @@ The two old gate scripts passed without testing anything (one faked modules the 
 - Zombies past the end of the loaded road got an endless height, which broke the sound.
 - The searchlight pointed by the compass instead of from the truck. The shock cage's arcs were white. The outside view's speed lay over its bars.
 - The cab mirror drew everything a second time; robots behind the camera and unseen pedals were drawn too.
+
+## Quality pass 17 progress (`quality-17`, cut from `slice-17`)
+- **Riders at 150 ms and 3%:** the truck still leapt up to 1.49 m. Three causes: a window looked at most 9 ticks past its newest snapshot (now 16), the server carried the truck on for at most 12 ticks (now 24), and a driver who had long run a little behind and then caught up moved it ahead with nothing to hide it (the count may now go below zero). Now 0.27 m at worst at 150 ms and 0.20 m at 100 ms, in real windows. `shared/test/rider.test.ts` plays both lines.
+- **A crew with an empty tank stood still for good** (Open europe seed 6, 11.93 km): the driver called it stuck after 1.5 s, gear changes and cranking included, and changed between first and reverse for ever. A dry engine needs longer than that to pull away. Two trips that ran out of time (desert 21, europe 2) now finish too. Twenty Open and Dead trips after the fix or untouched by it: all won.
+- **By hand, with real keys, both tracks** (`tools/gates/hands.mjs`, new): a door falls off, is picked up, carried, bolted on; settings survive a reload. With the crew alive a machine fetches it before you can.
+- **Looks:** an open wheel no longer has the prompt and the message showing through it.
+- **Speed:** flat out p50 0.40, p99 1.07 to 1.16 ms (Slice 16: 0.39, 1.01). Two rooms: 15.2 KB/s, 837 B, none broke. Night fight 60 fps on High and Low, both tracks. First download 30.55 MiB of 30.6.
+- **Tests:** all 47 shared files and 9 server tests pass. `nav` misses its 420 ms limit now and then while the laptop saves power (430 to 437).
+- **Not checked:** nobody has played it by hand; the Lighthouse box.

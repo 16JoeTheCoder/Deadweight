@@ -117,6 +117,8 @@ node tools/gates/two-windows.mjs --mode dead --track desert --rtt 100 --loss 5 -
 node tools/gates/night.mjs --track europe --low --out /tmp/night
 ```
 
+`node tools/gates/hands.mjs --track desert` plays the jobs done by hand (a part falls off and is bolted back on) with real keys.
+
 `tools/gates/inject.mjs` belongs to these checks only. Never load it into the real server.
 
 **With a domain (do this):** Caddy fetches and renews the certificate by itself and passes the sockets through.

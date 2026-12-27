@@ -348,3 +348,7 @@ Items 4 (reloads, jams, heat) and 5 (recoil, high-ready run) landed in one commi
 - **An empty raider car lets go of its brake when a truck leans on it.** Anything else could close a narrow road for good.
 - **The shock cage's arcs cover what is behind them** instead of being added to it: orange added to a blue sky is white.
 - **Ramming is not predicted by the driver's window.** It would need the dead in the present, and they are shown 100 ms late. The correction is eased and does not show.
+
+## Quality pass 17
+- **A driver's lateness is counted below zero as well as above.** Catching up after having long been behind is a leap too, and is eased the same way.
+- **The machine driver's patience depends on the engine:** 1.5 s, 2 s more on an empty tank, up to 1.5 s more with a hurt engine, and only while a gear is in.
