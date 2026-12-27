@@ -545,7 +545,7 @@ export class ServerHost {
       if (vx * vx + vz * vz > 250000) continue; // 500²
       // News of its parts goes out for a while after each change, smoothly while searchlight sweeps, and periodically in any case.
       const wantNews = w.tick - v.changed < 8 || (v.s[T.SEARCH] > 0 && ((w.tick / NET.snapshotEvery) & 1) === 0) || (w.tick / NET.snapshotEvery + v.id * 2) % 12 === 0;
-      writeTruck(b, v, wantNews, !!w.workshop?.open.has(v.id));
+      writeTruck(b, v, wantNews, !!w.workshop?.open.has(v.id), v.owes);
       b.bytes[count]++;
     }
     const dents = b.at;
@@ -587,12 +587,18 @@ const HANDOVER = 12;
 const POSE = 21;
 const P = { X: 0, QX: 3, VX: 7, STEER: 10, REV: 11, GAS: 12, SPRING: 13, SLIP: 17 } as const;
 const axes = newAxes();
-function writeTruck(b: Buf, v: Vehicle, news: boolean, garageOpen = false): void {
+/** `late`: riders see it where its own speed has carried it by now, not halting and leaping with its driver's line. */
+function writeTruck(b: Buf, v: Vehicle, news: boolean, garageOpen = false, late = 0): void {
   const { s } = v;
   b.u8(v.id | (v.kind << 3) | (news ? 128 : 0));
   b.u8(s[T.GEAR] | (s[T.DEAD] ? 8 : 0) | (v.fire > 0 ? 16 : 0) | (s[T.STALL] ? 32 : 0) | (v.drive.brake > 0.1 || v.drive.hand ? 64 : 0) | (s[T.CRANK] > 0 ? 128 : 0));
-  b.spot(s[T.X], s[T.Y], s[T.Z]);
-  for (let i = 0; i < 4; i++) b.i16(s[T.QX + i] * 32767);
+  const on = late * DT;
+  b.spot(s[T.X] + s[T.VX] * on, s[T.Y] + s[T.VY] * on, s[T.Z] + s[T.VZ] * on);
+  if (on > 0) {
+    const h = on / 2, wx = s[T.WX] * h, wy = s[T.WY] * h, wz = s[T.WZ] * h, x = s[T.QX], y = s[T.QY], z = s[T.QZ], w = s[T.QW];
+    const qx = x + wx * w + wy * z - wz * y, qy = y + wy * w + wz * x - wx * z, qz = z + wz * w + wx * y - wy * x, qw = w - wx * x - wy * y - wz * z, k = 32767 / Math.sqrt(qx * qx + qy * qy + qz * qz + qw * qw);
+    b.i16(qx * k); b.i16(qy * k); b.i16(qz * k); b.i16(qw * k);
+  } else for (let i = 0; i < 4; i++) b.i16(s[T.QX + i] * 32767);
   for (let i = 0; i < 3; i++) b.i16(s[T.VX + i] * VEL);
   b.i8((s[T.STEER] / TRUCK.lock) * 127); b.u8(Math.min(255, rpmOf(s) / 25)); b.u8(s[T.GAS] * 255);
   axesOf(s, axes);

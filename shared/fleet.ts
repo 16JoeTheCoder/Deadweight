@@ -54,6 +54,8 @@ export interface Vehicle {
   drive: Drive;
   /** Tick its driver last moved it, and when it last did anything at all. */
   driven: number; moved: number;
+  /** Ticks a person at the wheel is late with: it stands still here until their words come, then makes up for them two at a time. Riders are shown where it will be. */
+  owes: number;
   /** Tick another truck last pushed against it. */
   shoved: number;
   /** Tick a head on the dashboard last held the wheel. */
@@ -103,7 +105,7 @@ export class Fleet implements TruckEnv {
     let v = this.list.find((o) => !o.live);
     if (!v) {
       if (this.list.length >= TRUCKS) throw new Error('Too many trucks');
-      v = { id: this.list.length, live: true, kind, s: newTruck(), axes: newAxes(), seats: new Int16Array(SEATS).fill(-1), drive: newDrive(), driven: -99, moved: 0, shoved: -999, steered: -999, glass: new Uint8Array(6), paneHurt: new Float64Array(6), dents: [], hull: 1, fire: 0, belt: MOUNT.guns[0].mag, heat: 0, put: null, changed: 0, touched: 0, hist: Array.from({ length: HN }, () => new Float64Array(HF)), armOwner: -1, fixing: -1, kit: new Uint8Array(MOUNTS), looks: new Uint8Array(LOOKS), habits: new Float32Array(HABITS), radio: 0, docked: -1, dockMount: -1, hurtAt: -99, hurt: 0 };
+      v = { id: this.list.length, live: true, kind, s: newTruck(), axes: newAxes(), seats: new Int16Array(SEATS).fill(-1), drive: newDrive(), driven: -99, moved: 0, owes: 0, shoved: -999, steered: -999, glass: new Uint8Array(6), paneHurt: new Float64Array(6), dents: [], hull: 1, fire: 0, belt: MOUNT.guns[0].mag, heat: 0, put: null, changed: 0, touched: 0, hist: Array.from({ length: HN }, () => new Float64Array(HF)), armOwner: -1, fixing: -1, kit: new Uint8Array(MOUNTS), looks: new Uint8Array(LOOKS), habits: new Float32Array(HABITS), radio: 0, docked: -1, dockMount: -1, hurtAt: -99, hurt: 0 };
       this.list.push(v);
       this.movers.push({ on: true, x: 0, y: 0, z: 0, axes: newAxes(), col: SHELL, reach: REACH });
     }
@@ -172,7 +174,7 @@ export class Fleet implements TruckEnv {
     driveOf(c, v.s, v.drive);
     if (off) { v.drive.gas = v.drive.brake = v.drive.steer = 0; }
     this.run(v);
-    v.driven = this.w.tick;
+    v.driven = this.w.tick; v.owes--;
   }
   /** A head has no hands: it leans on the wheel, which jerks about, and now and then on the horn. */
   private nod(v: Vehicle, c: Cmd): void {
@@ -211,6 +213,8 @@ export class Fleet implements TruckEnv {
     for (const v of this.list) {
       if (!v.live) continue;
       const d = this.driver(v), { s } = v;
+      // One tick more owed, and those driven taken off; what is left over from lost words fades.
+      v.owes = d && !d.brain && w.tick - v.driven <= 15 ? clamp((v.owes + 1) * (v.driven === w.tick ? 0.98 : 1), 0, 12) : v.owes > 0.1 ? v.owes * 0.8 : 0;
       // A driver whose words are late catches up later; one who is gone lets it roll out.
       if (!d && w.tick - v.steered < 15) { v.moved = w.tick; this.run(v); }
       else if (!d || (!d.brain && w.tick - v.driven > 15) || (d.brain && v.driven !== w.tick)) {

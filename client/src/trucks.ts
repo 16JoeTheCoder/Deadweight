@@ -6,7 +6,8 @@ import { StandardMaterial } from '@babylonjs/core/Materials/standardMaterial';
 import { DynamicTexture } from '@babylonjs/core/Materials/Textures/dynamicTexture';
 import { RenderTargetTexture } from '@babylonjs/core/Materials/Textures/renderTargetTexture';
 import { Color3 } from '@babylonjs/core/Maths/math.color';
-import { Quaternion, Vector3 } from '@babylonjs/core/Maths/math.vector';
+import { Frustum } from '@babylonjs/core/Maths/math.frustum';
+import { Matrix, Quaternion, TmpVectors as Tmp, Vector3 } from '@babylonjs/core/Maths/math.vector';
 import { TransformNode } from '@babylonjs/core/Meshes/transformNode';
 import { Move, placeOf, truckOf } from '@shared/contracts';
 import { clamp, lerp, wrapAngle } from '@shared/math';
@@ -250,6 +251,9 @@ class Shown {
 const reading: Reading = { rpm: 0, kmh: 0, fuel: 1, temp: 70, oil: 1, gear: 1, wear: 0, engine: 0, radiator: 0, sump: 0, tank: 0, flat: [0, 0, 0, 0], bent: [0, 0, 0, 0], stall: false, hand: false, hull: 1, km: 0 };
 const aim = new Quaternion(), back = new Quaternion(), at = { x: 0, y: 0, z: 0 }, rearQ = Quaternion.RotationYawPitchRoll(Math.PI, 0.08, 0), slPos = new Vector3(), slDir = new Vector3();
 
+/** Too small to matter in a mirror a hand wide. */
+const MIRROR_SKIPS = /^(scrub|roadside-small|decals|gore|launcher|far-beacons|dials|screen|deadShade|dust|far-landmarks|frame$|load$|rig-|gun\d|body$|tailgate)/;
+
 export class Trucks {
   private readonly stage: Stage; private readonly fx: Effects; private readonly sound: Sound;
   private readonly shown = new Map<number, Shown>();
@@ -283,7 +287,15 @@ export class Trucks {
       const cam = new FreeCamera('mirrorCam', Vector3.Zero(), scene);
       cam.inputs.clear(); cam.fov = 0.4; cam.minZ = 0.1; cam.maxZ = 420; cam.layerMask = 0x1; cam.rotationQuaternion = Quaternion.Identity();
       const tex = new RenderTargetTexture('mirrorRTT', { width: 640, height: 160 }, scene, false, true);
-      tex.activeCamera = cam; tex.refreshRate = 2; tex.renderParticles = false; tex.renderList = null;
+      tex.activeCamera = cam; tex.refreshRate = 2; tex.renderParticles = false;
+      // Only what lies behind, seen from the mirror: left to itself it draws the main camera's list, everything ahead of the truck too.
+      const planes = Frustum.GetPlanes(Matrix.Identity()); let at = -1;
+      tex.renderListPredicate = (m) => {
+        if (!(m.layerMask & 1) || !m.isVisible || !m.isEnabled() || MIRROR_SKIPS.test(m.name)) return false;
+        const f = scene.getFrameId(); if (f !== at) { at = f; Frustum.GetPlanesToRef(cam.getViewMatrix().multiplyToRef(cam.getProjectionMatrix(), Tmp.Matrix[0]), planes); }
+        // The crew on the bed sits under the camera, not before it.
+        return m.alwaysSelectAsActiveMesh || (m.isInFrustum(planes) && !(m.name.startsWith('soldier') && Vector3.DistanceSquared(m.getBoundingInfo().boundingSphere.centerWorld, cam.position) < 12));
+      };
       this.mirrorCam = cam; this.mirrorTex = tex;
     }
     if (!scene.customRenderTargets.includes(this.mirrorTex)) scene.customRenderTargets.push(this.mirrorTex);
