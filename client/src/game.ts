@@ -285,6 +285,7 @@ export class Game {
       if (a === 'interact' && this.seatAt) {
         const up = this.seatMode && this.wheel.open;
         this.seatAt = 0; this.seatMode = false;
+        if (!up) this.tapped = 3;
         if (up) {
           input.onMove = input.onScroll = null;
           this.wheel.close();
@@ -318,6 +319,10 @@ export class Game {
   private askAt = 0;
   /** Car mode hold-X seat picker state. */
   private seatAt = 0;
+  /** How often each trouble has come up this run. */
+  private readonly known = new Uint8Array(16);
+  /** Ticks left of a tap on the use key that is being passed on. */
+  private tapped = 0;
   private seatMode = false;
   private seatTargets: { op: number; arg: number; off?: boolean; sub?: { op: number; arg: number }[] }[] = [];
   private closeWheels(): void { this.askAt = 0; this.seatAt = 0; this.seatMode = false; this.wheel.close(); this.squad.close(); this.input.onMove = this.input.onScroll = null; }
@@ -349,6 +354,7 @@ export class Game {
       slices.push({ icon: 'searchlight', text: truck.search ? 'Searchlight off' : 'Searchlight on', off: !truck.search && truck.charge < 0.05 });
       this.seatTargets.push({ op: Op.SEARCHLIGHT, arg: 0, off: !truck.search && truck.charge < 0.05 });
     }
+    if (cur === Seat.DRIVER && !truck.dead) { slices.push({ icon: 'horn', text: 'Horn', off: truck.charge < 0.02 }); this.seatTargets.push({ op: Op.HORN, arg: 0, off: truck.charge < 0.02 }); }
     // Stage 4: Driver ram plough elevation submenu (Low=1, Mid=0, High=2).
     if (cur === Seat.DRIVER && upPower(truck.kit, Up.PLOUGH) > 0) {
       const pName = truck.plough === 1 ? 'Low' : truck.plough === 2 ? 'High' : 'Mid';
@@ -462,7 +468,7 @@ export class Game {
     for (const h of this.husks) { h.t = 0; h.body.skin.root.setEnabled(false); }
     this.tails.clear();
     this.acc = 0;
-    this.message = '';
+    this.message = ''; this.known.fill(0);
     const { net } = this, leg = mode === 'road' ? trip?.leg ?? net.leg ?? { seed: 1, node: 0, kind: 'town' as const, act: 1 as const } : undefined, open = mode === 'open' ? trip?.open ?? net.open ?? { seed: 1 + Math.floor(Math.random() * 1e6), trucks: 1, length: 'short', trip: true } : undefined, level = levelOf(mode, leg, open);
     this.awards.length = 0; this.ended = 0; this.chatter.clear(); this.garage.close(); this.lastFound = 0; this.lastFlareSeq = 0; this.bayCam = 0;
     this.looseParts.update(EMPTY_LOOSE); this.flareView.update(EMPTY_FLARES, 0);
@@ -566,8 +572,9 @@ export class Game {
     const t0 = performance.now();
     this.input.drive(this.session.driving ? this.session.own : null);
     this.input.fill(this.cmd);
-    // While choosing a seat on the hold-X car wheel, suppress Btn.USE so server hold-swap does not conflict.
-    if (this.seatMode) this.cmd.buttons &= ~Btn.USE;
+    // In a seat the server hears of the key only once it is known to be a tap: a hold opens the wheel, and a press cut short by it would read as one and put you out.
+    if (this.seatAt || this.seatMode) this.cmd.buttons &= ~Btn.USE;
+    else if (this.tapped > 0) { this.tapped--; this.cmd.buttons |= Btn.USE; }
     // Stage 4 item 12: passenger holding the searchlight cannot fire while aiming the beam.
     if (this.session.truck && placeOf(this.session.s.seat) === Seat.PASSENGER && this.session.truck.search) {
       this.cmd.buttons &= ~(Btn.FIRE | Btn.ADS);
@@ -1248,7 +1255,7 @@ export class Game {
         break; }
       case Ev.HAUL: if (e.other === this.session.id) this.say(e.value ? `Your ${limbName(e.bits)}! Stop him` : `${limbName(e.bits)} gone`); snd.play('switch', 0.6, 0.6, e, 20); break;
       case Ev.EMOTE:
-        if (e.bits === 5) { snd.play('horn', 0.8, body ? 1.5 : 1, e, 60); break; }
+        if (e.bits === 5) { snd.play('horn', e.value ? 1 : 0.8, e.value ? 0.72 : body ? 1.5 : 1, e, e.value ? 110 : 60); break; }
         if (e.bits === 6) { snd.play('reload_out', 0.8, 1.6, at, 20); this.fx.puff(e.x, e.y + 0.1, e.z, 0.15, 3); break; }
         body?.gesture(e.bits); if (mine) this.boomFor = 1.7; break;
       case Ev.UPGRADE: snd.play('reload_in', 0.8, 0.8, at, 20); if (mine) this.say(`Fitted: ${[[Upgrade.ACTUATORS, 'leg actuators'], [Upgrade.OPTICS, 'head optics'], [Upgrade.SHIELD, 'forearm shield']].filter(([b]) => e.bits & Number(b)).map(([, n]) => n).join(', ')}`); break;
@@ -1402,12 +1409,17 @@ export class Game {
           snd.play('part_drop', 0.88, 0.92 + Math.random() * 0.16, e, 45);
           if (this.session.truck?.id === e.other) { this.shake += 0.2; this.say(`Lost ${partBitName(e.value)}`); }
         }
+        else if (e.bits === Rig.SHAKEN) {
+          snd.play('kick', 0.7, 0.7, e, 40);
+          if (this.session.truck?.id === e.other) this.say(`${e.value} shaken off`);
+        }
+        else if (e.bits === Rig.BOWLED) { snd.play('kick', 0.9, 0.55, e, 45); this.fx.puff(e.x, e.y, e.z, 0.5, 5, 1.2); if (this.session.truck?.id === e.other) this.say(`${e.value} knocked down`); }
         else if (e.bits === Rig.BOLT) {
           snd.play('impact_metal', 0.85, 0.75, e, 30); snd.play('reload_in', 0.75, 0.85, e, 25);
           if (mine) this.say(`Bolted ${partBitName(e.value)} back on`);
         }
         else if (e.bits === Rig.THUMP) { snd.play((e.value & 15) === Fault.BONNET ? 'kick' : 'impact_plate', 0.8, (e.value & 15) === Fault.BONNET ? 0.6 : 0.9, e, 30); if (e.value & 16) snd.play('reload_in', 0.6, 0.8, e, 20); if (this.session.truck?.id === e.other) this.shake += 0.25; }
-        else if (e.bits === Rig.FAULT) { if (e.value === Fault.BONNET) snd.play('kick', 0.9, 0.5, e, 40); else if (e.value === Fault.GEARBOX || e.value === Fault.WOBBLE) snd.play('impact_metal', 0.9, 0.5, e, 40); else if (e.value === Fault.ELECTRICS) snd.play('ult_zap', 0.35, 1.5, e, 25); }
+        else if (e.bits === Rig.FAULT) { if (this.session.truck?.id === e.other && ++this.known[e.value] === 3 && HABITS[e.value]) this.say(`${HABITS[e.value]}, this truck`, 3); if (e.value === Fault.BONNET) snd.play('kick', 0.9, 0.5, e, 40); else if (e.value === Fault.GEARBOX || e.value === Fault.WOBBLE) snd.play('impact_metal', 0.9, 0.5, e, 40); else if (e.value === Fault.ELECTRICS) snd.play('ult_zap', 0.35, 1.5, e, 25); }
         else if (e.bits === Rig.LIFTED) { snd.play(e.value ? 'reload_in' : 'impact_metal', 0.7, e.value ? 0.55 : 0.5, e, 24); }
         else if (e.bits === Rig.POWERED) { snd.play('reload_in', 1, 0.5, e, 40); snd.play('ult_ice', 0.5, 0.7, e, 40); this.fx.spark(e.x, e.y + 0.6, e.z, 22); this.say(`Battery in  +${e.value}`); }
         else if (e.bits === Rig.BOOM) { this.fx.puff(e.x, e.y + 0.5, e.z, Math.max(1.2, e.value * 0.35), 14, 2.5); this.fx.spark(e.x, e.y + 0.5, e.z, 18); snd.play('shotgun_mid', 1, 0.38, e, 90); snd.play('kick', 0.9, 0.4, e, 90); }
@@ -1552,6 +1564,7 @@ export class Game {
     if (this.bare && this.input.active && this.input.holding('interact') && !(s.offer & 15)) { if (this.giveUp < 1 && (this.giveUp += dt / 1.5) >= 1) this.input.op(Op.GIVE_UP); } else this.giveUp = 0;
     this.marks.update(dt, (id) => this.viewOf(id), (p) => (this.project(p) ? this.onScreen : null));
     this.hud.blocked(this.onScreen.x, this.onScreen.y, stop);
+    this.wayHome(s, v);
     let pins = 0;
     for (const k of c.cores) {
       const far = Math.hypot(k.x - v.x, k.z - v.z);
@@ -1645,6 +1658,17 @@ export class Game {
   private readonly aimAt = newAim();
   private readonly stopAt = { x: 0, y: 0, z: 0 };
   readonly onScreen = { x: 0, y: 0 };
+  /** On foot with the truck out of sight: a small arrow on the way back to it. */
+  private wayHome(s: { seat: number; alive: number }, v: { x: number; y: number; z: number }): void {
+    let far = 1e9, home: { now: ArrayLike<number> } | null = null;
+    if (!s.seat && s.alive && !this.bare) for (const t of this.session.trucks) if (t.present && !t.dead && t.kind < 4) { const d = Math.hypot(t.now[0] - v.x, t.now[2] - v.z); if (d < far) { far = d; home = t; } }
+    if (home && far > 14) {
+      homeAt.x = home.now[0]; homeAt.y = home.now[1] + 1; homeAt.z = home.now[2];
+      const seen = this.project(homeAt) && this.onScreen.x > 0 && this.onScreen.x < innerWidth && this.onScreen.y > 0 && this.onScreen.y < innerHeight;
+      if (!seen) { this.hud.home(Math.atan2(homeAt.x - this.cam.x, homeAt.z - this.cam.z) - aimYaw(this.session.s), Math.round(far)); return; }
+    }
+    this.hud.home(0, 0);
+  }
   /** World point to CSS pixels in `onScreen`; false when behind the camera. */
   /** The ground under a point near height y. */
   floorAt(x: number, y: number, z: number): number { this.col.sweep(x, y + 1.2, z, 0, -3, 0, 0, 0, floorTrace); return floorTrace.brush < 0 ? y : y + 1.2 - 3 * floorTrace.t; }
@@ -1662,6 +1686,7 @@ export class Game {
 }
 const lookQ = new Quaternion(), lookE = new Vector3(), still = newView(0);
 const EMPTY_FLARES: readonly FlareLike[] = [];
+const homeAt = { x: 0, y: 0, z: 0 };
 const EMPTY_LOOSE: readonly never[] = [];
 const beamBuf = { x: 0, z: 0, dx: 0, dz: 1, cosCone: 1, range: 0, night: 0 };
 const bayPt = { x: 0, y: 0, z: 0 };
@@ -1677,6 +1702,8 @@ const PART_BIT_NAMES: Record<number, string> = {
 };
 const partBitName = (bit: number): string => PART_BIT_NAMES[bit] ?? 'part';
 /** What a fist does about each trouble, and its sign on the dash. */
+/** Said when the same trouble comes a third time in a run: by then one knows the truck. */
+const HABITS: readonly string[] = ['', 'Always backfiring', 'Always stalling', 'Always the bonnet', 'Always the horn', 'Always the gearbox', 'Always the electrics', 'Always the throttle', 'Always the wheels'];
 const FISTS: Record<number, string> = { [Fault.BONNET]: 'Slam bonnet', [Fault.HORN]: 'Thump horn', [Fault.GEARBOX]: 'Clear gearbox', [Fault.ELECTRICS]: 'Fix under dash', [Fault.THROTTLE]: 'Free pedal', [Fault.WOBBLE]: 'Tighten nuts' };
 const SIGNS: readonly Icon[] = ['fault', 'bang', 'power', 'bonnet', 'horn', 'gearbox', 'light', 'pedal', 'nut', 'engine', 'heat', 'oil', 'clutch', 'tyre'];
 const PARTS = ['Engine', 'Radiator', 'Oil sump', 'Clutch', 'Fuel tank', 'Front left wheel', 'Front right wheel', 'Rear left wheel', 'Rear right wheel', 'Truck'], SEAT_NAMES = ['Drive', 'Ride in front', 'Man the gun', 'Ride left', 'Ride right', 'Ride at the back', 'Roof platform'];

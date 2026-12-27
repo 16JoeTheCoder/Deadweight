@@ -315,3 +315,19 @@ test('Bonnet-up repairs prop bonnet (T.BONNET=2), block frontal shots and zombie
   w.fleet.moduleOffer = null;
   assert.equal(w.fleet.choices(pass) & 0x7fff, useOf(Use.SEAT, 0), 'exit when no fault or module job');
 });
+
+test('every truck has one habit for the run: it comes up most, but not twice in a row', () => {
+  const habits = new Set<number>();
+  for (let seed = 1; seed <= 8; seed++) {
+    const { w, v } = crewed(), f = new Faults(w, seed); w.difficulty = 'hard'; habits.add(f.habit);
+    assert.equal(new Faults(w, seed).habit, f.habit); assert.ok(f.habit >= Fault.BACKFIRE && f.habit <= Fault.WOBBLE);
+    const n = new Array<number>(15).fill(0); let was = 0, last = 0; v.s[T.VZ] = 20;
+    for (let t = 1; t <= 60 * 5000; t++) {
+      w.tick = t; f.tick(v, 1, false, false); const k = v.s[T.FAULT];
+      if (k && !was) { assert.notEqual(k, last); n[k]++; last = k; v.s[T.WARN] = 0; } else if (k) v.s[T.FAULT] = v.s[T.LEFT] = 0;
+      for (const p of [T.ENGINE, T.RADIATOR, T.SUMP, T.WEAR]) v.s[p] = 0; was = v.s[T.FAULT];
+    }
+    assert.ok(n[f.habit] >= Math.max(...n) * 0.8, `seed ${seed}, habit ${f.habit}: ${n}`);
+  }
+  assert.ok(habits.size >= 4, `${habits.size}`);
+});

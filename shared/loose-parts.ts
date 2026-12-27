@@ -392,6 +392,8 @@ export class LooseParts {
 
       q.vy += MOVE.gravity * DT;
       const horiz = Math.hypot(q.vx, q.vz);
+      // Off a moving truck it goes through whoever runs behind.
+      if (horiz > 5 && w.horde) { const n = w.horde.bowl(q.x, q.y, q.z, q.vx, q.vz); if (n) { q.vx *= 0.85 ** n; q.vz *= 0.85 ** n; w.event(Ev.RIG, 255, q.truckId, Rig.BOWLED, n, q.x, q.y + 0.4, q.z, 0, 0); } }
       q.yaw = wrapAngle(q.yaw + 4.5 * DT * Math.min(1, horiz * 0.2));
 
       let dx = q.vx * DT, dy = q.vy * DT, dz = q.vz * DT;

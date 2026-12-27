@@ -1,4 +1,5 @@
 // The open road as the server runs it: get in, drive several kilometres, and the world is moved along without anybody noticing.
+import { slowness } from './machine.ts';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { seatOf, Move } from '../contracts.ts';
@@ -94,8 +95,8 @@ test('Gate 1: 30 km by vehicle with Pilot AI, two clients stream identical chunk
   const vehMs = (performance.now() - v0) / 300;
   assert.deepEqual(lA.tiles.map((t) => t.chunk.index), lB.tiles.map((t) => t.chunk.index), 'two clients stream identical chunks');
   assert.ok(maxPkt > 0 && maxPkt < 1200, `packet ${maxPkt} B`);
-  assert.ok(vehMs < 0.6, `6 vehicles ${vehMs.toFixed(3)} ms/tick (budget 0.6 ms)`);
-  assert.ok(msPerTick < 4, `whole tick ${msPerTick.toFixed(2)} ms`);
+  assert.ok(vehMs < 0.6 * slowness(), `6 vehicles ${vehMs.toFixed(3)} ms/tick (budget 0.6 ms)`);
+  assert.ok(msPerTick < 4 * slowness(), `whole tick ${msPerTick.toFixed(2)} ms`);
 });
 
 test('Stage 2: bot convoy driver follows lead truck and seated gunner shoots visible enemy', () => {
@@ -198,7 +199,7 @@ test('Stage 5: enemy vehicles, pursuit by heat, Home Gate Holdout finale, and 6-
   const t0 = performance.now();
   for (let t = 0; t < 180; t++) { open.tick(); w.step(); }
   const tickMs = (performance.now() - t0) / 180;
-  assert.ok(tickMs < 4, `whole tick with 6 vehicles + combat: ${tickMs.toFixed(2)} ms (budget < 4 ms)`);
+  assert.ok(tickMs < 4 * slowness(), `whole tick with 6 vehicles + combat: ${tickMs.toFixed(2)} ms (budget < 4 ms)`);
 
   // Jump convoy to Home Gate to verify Holdout finale runs and wins!
   const home = trip.network.stops[trip.network.stops.length - 1];

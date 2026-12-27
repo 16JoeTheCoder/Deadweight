@@ -5,6 +5,7 @@
 import { isHead } from './arsenal.ts';
 import type { Brush, Collider } from './collide.ts';
 import { newTrace } from './collide.ts';
+import { Rig } from './workshop.ts';
 import { Broke, Btn, Ev, LimbBit, Move, Note, PartMode, bitIndex, onFoot } from './contracts.ts';
 import { newFlareLureOut } from './flares.ts';
 import { newNoiseOut } from './noise.ts';
@@ -561,7 +562,7 @@ export class Horde {
 
       // Count clinging zombies on this truck and apply shake-off if lateral G held >= 10 ticks.
       let cling = 0;
-      const shakeOff = this.truckLatTicks[id] >= 10;
+      const shakeOff = this.truckLatTicks[id] >= 10; let off = 0;
       for (let i = 0; i < ZOMBIE_SLOTS; i++) {
         const z = this.list[i];
         if (!z.live || z.state !== ZState.CLING || z.clingTruck !== id) continue;
@@ -571,10 +572,11 @@ export class Horde {
           const side = (i & 1 ? 1 : -1);
           z.vx = v.s[T.VX] * 0.5 + v.axes[0] * side * 6;
           z.vz = v.s[T.VZ] * 0.5 + v.axes[2] * side * 6;
-          z.changed = w.tick;
+          z.changed = w.tick; off++;
         } else cling++;
       }
       if (shakeOff) this.truckLatTicks[id] = 0;
+      if (shakeOff && off && v.kind < 4 && !v.s[T.DEAD]) w.event(Ev.RIG, 255, v.id, Rig.SHAKEN, off, v.s[T.X], v.s[T.Y] + 1, v.s[T.Z], 0, 0);
       // Server sets clingLoad on this tick; shared stepTruck applies drag purely from s[T.CLING]!
       if (v.s[T.CLING] !== cling) { v.s[T.CLING] = cling; v.touched = w.tick; }
 
@@ -621,6 +623,16 @@ export class Horde {
         }
       }
     }
+  }
+
+  /** Something heavy tumbles through here at this speed: whoever it meets goes down. How many. */
+  bowl(x: number, y: number, z0: number, vx: number, vz: number): number {
+    let hit = 0;
+    for (const z of this.list) {
+      if (!z.live || z.kind >= ZKind.YOKE || z.state === ZState.STAGGER || z.state === ZState.CLING || z.state === ZState.DEAD || Math.abs(z.y - y) > 1.8 || (z.x - x) ** 2 + (z.z - z0) ** 2 > 1.3) continue;
+      z.state = ZState.STAGGER; z.staggerT = 1.8; z.asleep = false; z.vx = vx * 0.55; z.vz = vz * 0.55; z.vy = 2; z.changed = this.w.tick; hit++;
+    }
+    return hit;
   }
 
   /** Stage 4 item 13: Shock cage discharge — throws every zombie clinging to `v` (or pressed against its cab) 3–5 m outward and staggers them. */

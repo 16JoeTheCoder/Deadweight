@@ -59,3 +59,9 @@ test('noise field respects slot cap, decay, exhaust multiplier, quiet hiding, an
   const perTick = (performance.now() - t0) / 600;
   assert.ok(perTick < 0.3, `noise step + 60 queries took ${perTick.toFixed(4)} ms/tick (limit 0.3 ms)`);
 });
+
+test('a new sound takes a free slot and leaves the others alone', () => {
+  const f = new NoiseField();
+  f.emit(0, 0, NoiseKind.HORN, 1, 0); f.emit(50, 0, NoiseKind.GUNFIRE, 1, -1); f.emit(0, 50, NoiseKind.CRASH, 1, -1);
+  assert.deepEqual(f.slots.filter((s) => s.live).map((s) => s.kind), [NoiseKind.HORN, NoiseKind.GUNFIRE, NoiseKind.CRASH]);
+});

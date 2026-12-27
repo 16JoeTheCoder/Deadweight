@@ -55,10 +55,12 @@ export class Faults {
   private readonly late = new Float32Array(8);
   private readonly lastEnd = new Int32Array(8).fill(-999999);
   private readonly recent: number[] = [];
+  /** This truck's own habit for the whole run: it comes up three times as often, and again sooner. Never one that does lasting damage. */
+  readonly habit: number;
   private r: number;
   private readonly start: number;
   private readonly w: World;
-  constructor(w: World, seed: number) { this.w = w; this.r = (seed * 2654435761 + 97) >>> 0; this.start = w.tick; }
+  constructor(w: World, seed: number) { this.w = w; this.r = (seed * 2654435761 + 97) >>> 0; this.start = w.tick; this.habit = 1 + ((seed * 7919 + 3) >>> 0) % 8; }
   private roll(): number { this.r = (Math.imul(this.r ^ (this.r >>> 15), 2246822519) + 3266489917) >>> 0; return this.r / 4294967296; }
   private pick(v: Vehicle, night: boolean): number {
     const { s } = v, sick = (k: number): number => (k === Fault.HOSE ? s[T.RADIATOR] : k === Fault.OIL ? s[T.SUMP] : k === Fault.ENGINE || k === Fault.BACKFIRE ? s[T.ENGINE] : k === Fault.GEARBOX || k === Fault.CLUTCH ? s[T.WEAR] : 0);
@@ -66,7 +68,7 @@ export class Faults {
     let flats = 0; for (let i = 0; i < 4; i++) flats += s[W0 + i * WN + TW.FLAT];
     const bad = s[T.ENGINE] > 0.4 || s[T.RADIATOR] > 0.5 || s[T.SUMP] > 0.5 || s[T.TEMP] > 114, spare = (k: number): boolean => (bad && k >= Fault.ENGINE && k <= Fault.OIL) || (k === Fault.CLUTCH && s[T.WEAR] > 0.5) || (k === Fault.TYRE && flats > 0.5) || (k === Fault.LOOSE_PART && !eligiblePartBits(v));
     const noExhaust = (s[T.LOST] & PartBit.EXHAUST) !== 0;
-    const odds = ODDS.map((o, k) => (this.recent.includes(k) || spare(k) ? 0 : o * (1 + sick(k)) * (k === Fault.ELECTRICS && night ? 1.8 : 1) * (k === Fault.BACKFIRE && noExhaust ? 2 : 1)));
+    const odds = ODDS.map((o, k) => ((k === this.habit ? this.recent[this.recent.length - 1] === k : this.recent.includes(k)) || spare(k) ? 0 : o * (k === this.habit ? 3 : 1) * (1 + sick(k)) * (k === Fault.ELECTRICS && night ? 1.8 : 1) * (k === Fault.BACKFIRE && noExhaust ? 2 : 1)));
     let at = this.roll() * odds.reduce((a, b) => a + b, 0);
     for (let k = 1; k < odds.length; k++) if ((at -= odds[k]) < 0) return k;
     return Fault.BACKFIRE;

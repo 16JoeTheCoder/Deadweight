@@ -61,6 +61,8 @@ export interface Part {
 
 /** Places looked at per tick, all searches of a fight together. */
 const WAYS = 480;
+/** Least ticks between two pulls on the horn. */
+const HONK_TICKS = 40;
 export interface Noise { x: number; y: number; z: number; range: number; who: number; team: number; dx: number; dy: number; dz: number }
 /** Metres at which things other than shots and steps are heard. */
 const HEARD: Record<number, number> = { [Ev.LAND]: 12, [Ev.SLIDE]: 14, [Ev.ROPE_HIT]: 22, [Ev.KICK]: 12, [Ev.RELOAD]: 9, [Ev.TEAR]: 25, [Ev.SEVER]: 14, [Ev.DOWN]: 12 };
@@ -856,6 +858,7 @@ export class World implements PlayerEnv {
       else if (cmd.op === Op.SEAT_PICK) this.fleet.pickSeat(p, cmd.opArg);
       else if (cmd.op === Op.FLARE) this.throwFlare(p);
       else if (cmd.op === Op.SEARCHLIGHT) this.toggleSearchlight(p);
+      else if (cmd.op === Op.HORN) this.honk(p);
       else if (cmd.op === Op.PLOUGH_POS) this.setPloughPos(p, cmd.opArg);
       else if (cmd.op === Op.SHOCK_CAGE) { const v = this.fleet.of(p); if (v && placeOf(p.s.seat) <= Seat.PASSENGER) this.fireShockCage(p, v); }
       else if (this.workshop?.request(p, cmd.op, cmd.opArg)) { /* handled */ }
@@ -981,6 +984,16 @@ export class World implements PlayerEnv {
   }
 
   /** Stage 4 item 14: Driver sets ram plough blade height (`0` mid, `1` low scoop, `2` high shield; `255` cycles). */
+  /** The horn on purpose: it calls the dead to the truck and away from whoever is on foot. */
+  honk(p: Player): boolean {
+    const v = this.fleet.of(p);
+    if (!p.s.alive || !v || !v.live || v.s[T.DEAD] || placeOf(p.s.seat) !== Seat.DRIVER || v.s[T.CHARGE] < 0.02 || this.tick - v.honked < HONK_TICKS) return false;
+    v.honked = this.tick; v.s[T.CHARGE] = Math.max(0, v.s[T.CHARGE] - 0.002); v.touched = this.tick;
+    this.noiseField.emit(v.s[T.X], v.s[T.Z], NoiseKind.HORN, 1, v.id);
+    this.noise(v.s[T.X], v.s[T.Y], v.s[T.Z], 60, p.id);
+    this.event(Ev.EMOTE, p.id, v.id, 5, 1, v.s[T.X], v.s[T.Y] + 1, v.s[T.Z], 0, 0);
+    return true;
+  }
   setPloughPos(p: Player, arg: number): boolean {
     const v = this.fleet.of(p);
     if (!p.s.alive || !v || !v.live || v.s[T.DEAD] || placeOf(p.s.seat) !== Seat.DRIVER) return false;
