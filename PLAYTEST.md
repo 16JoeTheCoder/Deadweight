@@ -4,6 +4,10 @@ Newest first. Copy the block, fill in what you remember, leave the rest empty. E
 
 Before playing, everybody opens the game once with `?perf=1` behind the address and sends the line it shows.
 
+## 2026-12-26, Quality pass 12 (Slice 12 audit)
+- **Found & fixed**: `syncGarage()` used raw numeric indices and allocated per frame (switched to reused `Float32Array(TRUCK_SIZE)` with `T.*`); added missing `'Roof platform'` name to `SEAT_NAMES`; exposed starting-leg selector in menu when legs are unlocked.
+- **150 ms / 3% loss sync check**: 8-upgrade truck + roof platform rider ran 30 s with 0 corrections on both windows and 8/8 parts synced.
+
 ## 2026-12-26, Quality pass 11 (Slice 11 audit)
 - **Found & fixed (`client/src/soldier.ts`)**: Robot 3-LOD dithered fade failed to re-enable the outgoing `ghost` mesh on the second and later LOD transitions (causing visible pop/hollow fade), and left stale ghosts if a robot went off-screen mid-fade. Fixed cleanly.
 - **150 ms / 3% loss sync check**: Dead Road head pod flight -> cradle -> junk auto-weld -> moving exit -> 4-part junk movement produced 0 corrections for the riding driver and 0 corrections during junk-part walking.

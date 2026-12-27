@@ -22,7 +22,7 @@ import type { Award } from './awards';
 import { Chatter } from './chatter';
 import { CHUNK } from '@shared/frame';
 import { RoadPhase } from '@shared/road-types';
-import { CRADLE, Gear, PLACES, SPOTS, Seat, TRUCK, gearName, onTruck } from '@shared/truck';
+import { CRADLE, Gear, PLACES, SPOTS, Seat, T, TRUCK, TRUCK_SIZE, gearName, onTruck } from '@shared/truck';
 import { OVERCLOCK, REBUILD } from '@shared/fleet';
 import { Ground } from './ground';
 import { HaulView } from './haul-view';
@@ -283,9 +283,11 @@ export class Game {
     this.garage.open();
     this.syncGarage(t);
   }
+  private readonly dialBuf = new Float32Array(TRUCK_SIZE);
   private syncGarage(t: (typeof this.session.trucks)[number]): void {
-    const d = dials({ [0]: 0, 21: t.temp, 23: t.fuel, 24: t.wear, 25: t.engine, 26: t.radiator, 27: t.sump, 28: t.tank } as unknown as Float32Array, t.hull);
-    this.garage.update(t.kit, t.looks, t.habits, this.session.road?.loot ?? 0, d);
+    const b = this.dialBuf;
+    b[T.TEMP] = t.temp; b[T.FUEL] = t.fuel; b[T.WEAR] = t.wear; b[T.ENGINE] = t.engine; b[T.RADIATOR] = t.radiator; b[T.SUMP] = t.sump; b[T.TANK] = t.tank;
+    this.garage.update(t.kit, t.looks, t.habits, this.session.road?.loot ?? 0, dials(b, t.hull));
   }
   /** Only the head is left: holding interact, with nothing to use, ends it. */
   private giveUp = 0;
@@ -1312,7 +1314,7 @@ export class Game {
   aim(): { yaw: number; pitch: number } { return { yaw: aimYaw(this.session.s), pitch: aimPitch(this.session.s) }; }
 }
 const lookQ = new Quaternion(), lookE = new Vector3(), still = newView(0);
-const PARTS = ['Engine', 'Radiator', 'Oil sump', 'Clutch', 'Fuel tank', 'Front left wheel', 'Front right wheel', 'Rear left wheel', 'Rear right wheel', 'Truck'], SEAT_NAMES = ['Drive', 'Ride in front', 'Man the gun', 'Ride left', 'Ride right', 'Ride at the back'];
+const PARTS = ['Engine', 'Radiator', 'Oil sump', 'Clutch', 'Fuel tank', 'Front left wheel', 'Front right wheel', 'Rear left wheel', 'Rear right wheel', 'Truck'], SEAT_NAMES = ['Drive', 'Ride in front', 'Man the gun', 'Ride left', 'Ride right', 'Ride at the back', 'Roof platform'];
 const spinQ = Quaternion.Identity(), hookV = Vector3.Zero(), hookM = Matrix.Identity();
 const JOINT: Record<number, string> = {
   [LimbBit.HEAD]: 'Head', [LimbBit.ARM_L]: 'lowerarm_l', [LimbBit.ARM_R]: 'lowerarm_r', [LimbBit.LEG_L]: 'calf_l', [LimbBit.LEG_R]: 'calf_r',
