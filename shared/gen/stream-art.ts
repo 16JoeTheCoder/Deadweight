@@ -142,8 +142,11 @@ export function heroesOf(road: Highway): readonly Hero[] {
   if (list) return list;
   const out: Hero[] = [], net = networkOf(road, road.length), r = makeRng((road.seed ^ 0x4e20c1) >>> 0), last = net.totalChunks - 8;
   if (!road.haul) for (let at = r.int(18, 26), n = r.int(0, 2); at < last; n++) {
+    const taken = (q: number): boolean => !!(net.stopAt(q) || net.stopAt(q - 1) || net.stopAt(q + 1) || net.forkAt((q + 0.5) * CHUNK) || q % 5 === 3 || road.environIn(q)?.def.shut), prev = out[out.length - 1]?.chunk;
     let c = at;
-    while (c < last && (net.stopAt(c) || net.stopAt(c - 1) || net.stopAt(c + 1) || net.forkAt((c + 0.5) * CHUNK) || c % 5 === 3 || road.environIn(c)?.def.shut)) c++;
+    while (c < last && taken(c)) c++;
+    // A long closed stretch, a tunnel or a town, would push it more than 8 km on: before that stretch, then.
+    if (prev !== undefined && c > prev + 64) for (let q = Math.min(at, prev + 64); q >= prev + 40; q--) if (!taken(q)) { c = q; break; }
     if (c >= last) break;
     const kinds = heroKinds(trackRegionAt(road.track, road.seed, (c + 0.5) * CHUNK).id), was = out[out.length - 1]?.kind;
     let kind = kinds[n % kinds.length]; if (kind === was) kind = kinds[(n + 1) % kinds.length];

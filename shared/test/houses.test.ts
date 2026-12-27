@@ -30,6 +30,8 @@ test('the open road is never bare for long, and its houses keep off it', () => {
     for (let i = 0; i < chunks; i++) {
       const cx = Math.round(road.x((i + 0.5) * CHUNK) / CHUNK), arts = new Set<object>(), midArts = new Set<object>(), here: string[] = [];
       const brushes = furnish(road, i, cx);
+      // A stretch with a land of its own (a lake, a tunnel, a graveyard of ships) is something to look at too.
+      if (road.environIn(i)?.def.shut) near.push(i * CHUNK, (i + 0.5) * CHUNK);
       const isOrdinary = i > 1 && !net.stopAt(i) && i % 5 !== 3 && !net.blockedForkAt(i);
       const artBoxes = new Map<object, { kind: string; minX: number; maxX: number; minZ: number; maxZ: number }>();
       for (const b of brushes) {
