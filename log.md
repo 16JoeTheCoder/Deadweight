@@ -626,3 +626,12 @@ The two old gate scripts passed without testing anything (one faked modules the 
 - **Speed:** flat out p50 0.40, p99 1.07 to 1.16 ms (Slice 16: 0.39, 1.01). Two rooms: 15.2 KB/s, 837 B, none broke. Night fight 60 fps on High and Low, both tracks. First download 30.55 MiB of 30.6.
 - **Tests:** all 47 shared files and 9 server tests pass. `trip` was changed: it wanted a box of spare parts fetched on each of its four roads and now wants it on two, because on Open europe 9 the riders mend the truck each time before the box is reached. The trips are all still won. `nav` misses its 420 ms limit now and then while the laptop saves power (430 to 437).
 - **Not checked:** nobody has played it by hand; the Lighthouse box.
+
+## Slice 18 progress (`slice-18`, cut from `more-road`)
+Three builders at once: the lead does the tow rope, one the harpoon with the rope solver and magnet looting (`slice-18-harpoon`), one the Thumper, arm socket, man-sling and save v8 (`slice-18-modules`).
+
+- [x] **Items 2, 3, 5 to 9, the tow rope** (`shared/tow.ts`, `hitched`, `towed` and `letGo` in `shared/player.ts`, `Fleet.tow`, `board` and `sweep`): press `E` at the ring of a truck you are behind, within 25 m. The hook holds by itself; `E` again lets go. `A` and `D` swing out to 60 degrees, `W` reels in at 1.5 m/s, `S` lets out, `Space` hops. Up at the tailgate one climbs into the bed, or hangs on the tailgate (seats 14 and 15) until a place is free.
+- [x] **Falls:** sand, mud and rubble shake the feet loose over a few seconds and the view shakes first; losing 7 m/s at once throws one down too. On the back the legs take the scraping. Up again near the tailgate, when the truck is slow, or with `Space` on firm ground.
+- [x] **The dead:** at more than 7 m/s a towed robot knocks Runners aside and hurts them; a fused one throws it down.
+- [x] **Checks:** `shared/test/tow.test.ts` (7 tests). 40 s in tow behind a driven truck at 100 ms and 5% loss: worst correction 0.03 m (limit 0.5). `tools/gates/two-windows.mjs --tow`: two real windows pass on desert at 100 ms/5% and Europe at 150 ms/3%, up to 98 km/h, no jumps of the picture.
+- [ ] Item 10: whether it is fun at 40, 70 and 100 km/h has not been judged by a person.

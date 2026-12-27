@@ -352,3 +352,13 @@ Items 4 (reloads, jams, heat) and 5 (recoil, high-ready run) landed in one commi
 ## Quality pass 17
 - **A driver's lateness is counted below zero as well as above.** Catching up after having long been behind is a leap too, and is eased the same way.
 - **The machine driver's patience depends on the engine:** 1.5 s, 2 s more on an empty tank, up to 1.5 s more with a hurt engine, and only while a gear is in.
+
+# Decisions: Slice 18 (27 Dec 2026)
+
+## The tow rope
+- **The hook holds without the key.** Everywhere else the grapple holds only while `E` is held, but a minute in tow with a finger on `E`, two on the wheel of `W A S D` and one on fire is no fun. Pressing `E` again lets go.
+- **The ring's speed is worked out from two of its places four ticks apart**, on both ends of the wire, instead of from the truck's own speed. Client and server look at the same places, so they get the same speed.
+- **The winch slips instead of yanking.** Hooking a truck that is 20 m/s faster would throw a robot forward in one tick; the line pulls at most 34 m/s² and lets rope out for the rest.
+- **A fall on bad ground builds up and is announced** by the view shaking, so it can be prevented by hopping or steering back onto the tarmac. A dice roll would feel unfair.
+- **Only one client-side guess is left out:** a window does not know that two others already hold the ring, so a third hook flies out and is put right by the server.
+- **The seat key** now reaches the server only once it is known to be a tap. Before, holding `X` for the seat wheel also put you out of the truck (found in the backlog pass).

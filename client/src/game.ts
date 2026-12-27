@@ -701,6 +701,8 @@ export class Game {
     this.crowd.update(s, dt, settings.graphics === 'low');
     const ride = this.trucks.riding(v);
     this.hitch(v, dt);
+    // The feet are about to go: hop, or steer back onto the tarmac.
+    if (v.tow === 1 && s.s.rtear > 0.35) this.shake = Math.max(this.shake, (s.s.rtear - 0.35) * 0.5);
     this.turnWith(v, ride, real);
     this.moveCamera(v, alpha, real, ride);
     if (this.fly) { const c = this.cam, { camera } = this.stage; Object.assign(c, this.fly); c.roll = 0; camera.position.set(c.x, c.y, c.z); camera.rotation.set(c.pitch, c.yaw, 0); camera.computeWorldMatrix(); }

@@ -28,7 +28,7 @@ export const TOW = {
   walk: 2.5, most: 2,
 } as const;
 /** How soon each ground trips a skier: 1 in `TOW.rough` seconds, 0 never. */
-const TRIPS: Partial<Record<Mat, number>> = { rubble: 1, mud: 0.75, sand: 0.4, wood: 0.15 };
+const TRIPS: Partial<Record<Mat, number>> = { rubble: 1, mud: 0.75, sand: 0.28, wood: 0.15 };
 
 /** `rwho` of a robot on the ring of that truck; -1 is no target and 0 upwards somebody. */
 export const towId = (truck: number): number => -2 - truck;
