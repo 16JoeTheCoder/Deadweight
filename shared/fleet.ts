@@ -470,6 +470,8 @@ export class Fleet implements TruckEnv {
   }
 
   /** A stretch of a bullet's path against every truck but the shooter's own, `back` ticks ago: how far along something stops it, or 9. */
+  /** What `struck` found last. */
+  get struckBy(): Readonly<{ v: Vehicle | null; lx: number; lz: number }> { return this.hit; }
   private readonly hit = { v: null as Vehicle | null, what: 0, t: 9, lx: 0, lz: 0 };
   private readonly panes: number[] = [];
   struck(owner: Player | undefined, x: number, y: number, z: number, dx: number, dy: number, dz: number, back: number): number {

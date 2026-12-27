@@ -170,8 +170,8 @@ const HULL: readonly (readonly [number, number, number, number])[] = (() => {
   return l;
 })();
 
-/** The tow ring under the tailgate, in the truck's own axes from the middle of mass: every line holds the truck here. */
-export const RING = { x: 0, y: 0.5 * S - TRUCK.stand, z: -2.72 * S } as const;
+/** The tow ring under the tailgate, in the truck's own axes from the middle of mass: every line holds the truck here. `over`: pulled aside the cable rides up on the tailgate, so it leans the truck from there. */
+export const RING = { x: 0, y: 0.5 * S - TRUCK.stand, z: -2.72 * S, over: 0.8 } as const;
 const A = newAxes(), B = newAxes(), tr = newTrace();
 /** Per wheel: ground there or not, a point of it, its normal, grip and drag. */
 const HIT = new Uint8Array(4), GP = new Float64Array(12), GN = new Float64Array(12), GRIP = new Float64Array(4), DRAG = new Float64Array(4);
@@ -374,7 +374,7 @@ export function stepTruck(s: TruckState, d: Drive, env: TruckEnv): void {
     // ---- what hangs on the line: it holds back, swings the tail and leans the truck over, but never speeds it up
     if (s[T.TOWX] !== 0 || s[T.TOWZ] !== 0) {
       let px = s[T.TOWX], pz = s[T.TOWZ];
-      const rx = A[3] * RING.y + A[6] * RING.z, ry = A[4] * RING.y + A[7] * RING.z, rz = A[5] * RING.y + A[8] * RING.z;
+      const rx = A[3] * RING.over + A[6] * RING.z, ry = A[4] * RING.over + A[7] * RING.z, rz = A[5] * RING.over + A[8] * RING.z;
       // Whatever would push along the way the ring already goes is left out: it can only take energy away.
       const vx = s[T.VX] + s[T.WY] * rz - s[T.WZ] * ry, vz = s[T.VZ] + s[T.WX] * ry - s[T.WY] * rx, flat = vx * vx + vz * vz, along = px * vx + pz * vz;
       if (along > 0 && flat > 1e-6) { px -= (vx * along) / flat; pz -= (vz * along) / flat; }

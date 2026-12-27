@@ -121,6 +121,8 @@ export const Op = {
   FLARE: 44, SEARCHLIGHT: 45, PLOUGH_POS: 46, SHOCK_CAGE: 47,
   /** The driver leans on the horn: every ear within earshot turns to the truck. */
   HORN: 48,
+  /** Slice 18: somebody aboard cuts the harpoon's line. */
+  CUT_LINE: 56,
 } as const;
 
 /** Battery floor below which ultimates, feeding, and overclock drain refuse to go (robot shuts down at 0). */

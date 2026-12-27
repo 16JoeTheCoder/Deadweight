@@ -199,7 +199,7 @@ export class Crew {
   private target(x: number, z: number, range: number): Horde['list'][number] | null {
     let best: Horde['list'][number] | null = null, top = -1e9;
     for (const q of this.horde.list) {
-      if (!q.live) continue;
+      if (!q.live || q.state === ZState.ROPED) continue;
       const d = Math.hypot(q.x - x, q.z - z), score = (q.state === ZState.PIN ? 500 : q.state === ZState.CLING ? 220 : q.kind >= ZKind.YOKE ? 120 : 0) - d;
       if (d <= range && score > top) { top = score; best = q; }
     }
