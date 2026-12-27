@@ -240,6 +240,6 @@ test('Long Haul: 8 regions, a road planned by place, < 120 s quiet, towns, The G
   assert.deepEqual(back.open?.crewUlts, [[0, Ult.ORBITAL_STRIKE, 45], [1, Ult.ARC_BLAST, 0]]);
   // Verify v4 migrates cleanly to v6!
   const v4 = JSON.parse(save(r)); v4.version = 4; delete v4.open.crewUlts;
-  assert.equal(load(JSON.stringify(v4))?.version, 7);
+  assert.equal(load(JSON.stringify(v4))?.version, 8);
   void Op; void TICK_HZ; void Highway;
 });

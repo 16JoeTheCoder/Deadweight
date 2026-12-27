@@ -204,7 +204,7 @@ test('abomination weak points (Yoke split, Landslide kneel, Trawler charge) and 
 
   // V3 migrates cleanly to V6
   const v3 = JSON.parse(save(r)); v3.version = 3; delete v3.open.setPiecesUsed;
-  assert.equal(load(JSON.stringify(v3))?.version, 7);
+  assert.equal(load(JSON.stringify(v3))?.version, 8);
 });
 
 test('Slice 9 budgets: 6 players, 2 trucks, 60 active zombies + pile + chunk streaming < 4 ms/tick & packets < 1,200 B (< 25 KB/s)', () => {
