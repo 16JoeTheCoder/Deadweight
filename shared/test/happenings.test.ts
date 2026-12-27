@@ -83,6 +83,11 @@ test('goods by the road pay whoever stops, or runs over them', () => {
   const f = at(K.TANKER, 100, true); f.run(1); f.v.s[T.FUEL] = 0.3; f.stay(2, 0); f.run(20, () => f.v.s[T.FUEL] > 0.6); assert.ok(f.v.s[T.FUEL] > 0.6, `fuel ${f.v.s[T.FUEL]}`);
 });
 
+test('the tanker serves a truck in the far lane, and no place keeps a crew for good', () => {
+  const f = at(K.TANKER, 100, true); f.run(1); f.v.s[T.FUEL] = 0.3; f.stay(-2.5, -1); f.run(12, () => f.state().phase === DONE); assert.equal(f.state().phase, DONE); assert.ok(f.v.s[T.FUEL] > 0.6);
+  const g = at(K.TANKER, 100, true); g.run(1); g.v.s[T.FUEL] = 0.3; g.stay(-9, -1); g.run(2); assert.equal(g.hap.limit, 0); g.run(21); assert.equal(g.hap.limit, Infinity);
+});
+
 test('the toll: paid it drops and they stay calm; the winch drops it too, and they do not', () => {
   const g = at(K.TOLL, 100, false); g.run(1); g.host.scrap = 40; g.stay(0, -9);
   assert.ok(g.run(6, () => g.state().phase === 2)); assert.equal(g.host.scrap, 40 - TOLL); assert.equal(g.state().bits, 1);

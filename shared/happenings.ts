@@ -83,7 +83,9 @@ export class Happenings implements Extra {
     this.phase.fill(0); this.t.fill(0); this.bits.fill(0); this.put.fill(0); this.guards.length = 0; this.leave();
     for (const i of done) if (i >= 0 && i < this.plan.length) { this.phase[i] = DONE; this.bits[i] = 255; this.put[i] = 1; }
   }
-  private leave(): void { this.near = -1; this.limit = Infinity; this.lane = 0; for (const a of this.aims) a.on = false; }
+  /** Seconds a driver has stood where the place wants them, over all: none keeps a crew for good. */
+  private kept = 0;
+  private leave(): void { this.kept = 0; this.near = -1; this.limit = Infinity; this.lane = 0; for (const a of this.aims) a.on = false; }
 
   // ---------------------------------------------------------------- where
 
@@ -193,7 +195,8 @@ export class Happenings implements Extra {
       if (this.hurt() || near || this.loud(h) > 46) this.rouse();
     }
     this.run(h, i, lead, along, speed);
-    if (lead.s[T.DEAD]) this.limit = Infinity;
+    if (this.limit < 1 && speed < 1.2) this.kept += DT;
+    if (lead.s[T.DEAD] || this.kept > 20) this.limit = Infinity;
   }
   private aim(n: number, x: number, y: number, z: number, r: number, foe = false): void { const a = this.aims[n]; a.x = x; a.y = y; a.z = z; a.r = r; a.on = true; a.foe = foe; }
   /** Fills `t` over `s` seconds of standing there; true when full. */
@@ -237,7 +240,7 @@ export class Happenings implements Extra {
         const c = this.at(h, 9.6, 0), x = c.x, y = c.y, z = c.z;
         this.aim(0, x, y + 1.9, z - 2.4, 1.3); this.aim(1, x, y + 1.9, z, 1.3);
         if (over) return;
-        if (this.halted(h, 9.6, 0, 11.5)) {
+        if (this.halted(h, 9.6, 0, 14)) {
           // It runs over by itself; the pump is heard.
           let full = true;
           for (const id of this.host.friendlyIds) { const v = w.fleet.list[id]; if (v?.live && !v.s[T.DEAD]) { v.s[T.FUEL] = Math.min(1, v.s[T.FUEL] + (DT * 0.4) / 9); if (v.s[T.FUEL] < 1) full = false; if (w.tick % 30 === 0) v.changed = w.tick; } }
