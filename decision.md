@@ -320,3 +320,7 @@ Items 4 (reloads, jams, heat) and 5 (recoil, high-ready run) landed in one commi
 - Lasting damage is left out for a truck already in a bad way. Without this rule a bot crew was stranded at 8.9 km (Open Road, Europe, seed 7).
 - A bot in the front hits what is stuck after 4 s, so a player gets the first chance.
 - Not saved: a resumed trip starts without trouble.
+
+## Quality pass 16
+- **Desert heat is felt, not deadly:** the sun alone never brings an engine to where it is hurt; it only leaves less room for a worn radiator and an overclock.
+- **Taking the wheel:** the truck goes on from where the new driver saw it, and the delay is made up over about a second. Honest place at once would be a leap.

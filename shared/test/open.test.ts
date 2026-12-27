@@ -221,3 +221,23 @@ test('nobody is left behind: on foot far from every truck you are put back in on
   const d = Math.hypot(me.s.x - v.s[0], me.s.z - v.s[2]);
   assert.ok(me.s.seat > 0 || d < 20, `still ${d.toFixed(0)} m away`);
 });
+
+test('taking the wheel of a rolling truck at 150 ms does not make it jump on the screen', () => {
+  const open = { seed: 5, trucks: 1 }, m = new Match({ mode: 'open', rttMs: 150, lossPct: 0, bots: 0, open, rules: {}, tuning: {} }), land = new Land(), stream = new Stream(open.seed, land, 3, 2), c = new ClientSession(levelOf('open', undefined, open), land, m.link.client), cmd = newCmd();
+  stream.step(40, 40); c.onShift = () => { land.origin(c.originX, c.originZ); };
+  const me = m.host.clients[0].player, { fleet } = m.world, v = fleet.list[0];
+  fleet.enter(me, v, 1);
+  let worst = 0, took = -1, z = 0;
+  for (let t = 0; t < 420; t++) {
+    if (t >= 60 && t < 240) { v.s[T.VZ] = 15; v.s[T.VX] = 0; v.moved = m.world.tick; }
+    if (t === 240) { fleet.leave(me, false, true); fleet.enter(me, v, 0); }
+    c.tick(t * DT, cmd); c.interpolate(1); stream.step(c.s.z, c.s.z); m.tick();
+    const n = c.trucks[0].now[2];
+    if (c.own && took < 0) took = t;
+    if (t > 150) worst = Math.max(worst, Math.abs(n - z));
+    z = n;
+  }
+  assert.ok(took > 240, 'the wheel was taken');
+  assert.ok(worst < 0.6, `moved ${worst.toFixed(2)} m in one tick; 0.25 is its speed`);
+  assert.ok(c.truckWorst < 0.2, `counted as a correction of ${c.truckWorst.toFixed(2)} m`);
+});

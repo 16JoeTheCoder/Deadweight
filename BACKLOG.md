@@ -1,0 +1,29 @@
+# Backlog: ideas met along the way
+
+Ideas, not plans. Nothing here is agreed or scheduled; Josef picks. Builders add what they come across while working (newest section first) and never build from this list unasked. An idea that gets picked moves into a slice prompt and is marked **picked** here, not deleted. Check "Decided against" in `DONT-TOUCH.md` before adding.
+
+Size: **S** an hour or two, **M** part of a slice, **L** a slice stage of its own.
+
+## From Slice 16 and quality pass 16 (26 Dec 2026)
+
+### Truck and driving
+- **Drift to shake them off (S):** a held drift already throws clingers by its sideways pull. Show it: they fly off one by one, with a count.
+- **Drift skill for the crew (S):** gunners on the bed get a steadier aim if the driver holds a clean angle, so a good drift helps everybody.
+- **Horn on purpose (S):** a key or wheel slice for the horn. It draws the dead away from someone on foot. Fits the noise stage of Slice 17.
+- **Shoulder rescue (S):** a friend on foot sees a small arrow to the truck while it is out of sight.
+- **Look back (S):** hold a key in the follow camera to see behind the truck.
+- **Tyre marks as a trail (M):** raiders follow fresh skid marks; driving on hard ground leaves none.
+
+### Breakdowns
+- **Two troubles that meet (M):** a stuck throttle on a jammed gearbox, a horn during a stall. Rare, on Hard only.
+- **The truck has moods (M):** each truck gets one habit for the run, such as "hates the cold" or "always the horn", so crews get to know theirs.
+- **Learn the sound (S):** every trouble gets its own warning sound, so a good crew knows it without the icon.
+
+### Road and places
+- **Shelter in landmarks (M):** a crane or an overpass gives cover from a storm or a drone for a minute.
+- **Battery swap race (S):** a medal for the fastest battery carry of the run.
+
+### Under the hood
+- **Room in the first download (M):** 0.08 MiB is left. Streaming the guns nobody carries at the start would free the most.
+- **Kinder machine crews on Hard (M):** they lose the truck to raiders because they keep driving at 0 hull instead of stopping to mend behind cover.
+- **Timing tests that judge the machine first (S):** `nav` and `open` fail on a warm PC; measure a fixed job first and scale the limit.

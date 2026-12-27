@@ -4,6 +4,10 @@ Newest first. Copy the block, fill in what you remember, leave the rest empty. E
 
 Before playing, everybody opens the game once with `?perf=1` behind the address and sends the line it shows.
 
+## 2026-12-26, Quality pass 16, by script
+- **Found & fixed:** the truck leapt up to 1.4 m ahead for whoever took the wheel while it rolled; the desert heat rule never did anything.
+- **Josef:** the road still feels too empty; more buildings and more types, good models. First thing in Slice 17 (`SLICE-17-PROMPT.md`, Stage 0).
+
 ## 2026-12-26, Quality pass 12 (Slice 12 audit)
 - **Found & fixed**: `syncGarage()` used raw numeric indices and allocated per frame (switched to reused `Float32Array(TRUCK_SIZE)` with `T.*`); added missing `'Roof platform'` name to `SEAT_NAMES`; exposed starting-leg selector in menu when legs are unlocked.
 - **150 ms / 3% loss sync check**: 8-upgrade truck + roof platform rider ran 30 s with 0 corrections on both windows and 8/8 parts synced.
