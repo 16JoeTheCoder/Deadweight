@@ -16,6 +16,7 @@ import { NO_EXHAUST_MULT, NoiseField, NoiseKind } from './noise.ts';
 import { POD, PODS, type Pods } from './pods.ts';
 import { Mechanics } from './mechanics.ts';
 import { Ultimates } from './ultimates.ts';
+import { Thumper } from './thumper.ts';
 import { Rig, type Workshop } from './workshop.ts';
 import type { Batteries } from './battery.ts';
 import { PartBit, Seat, T, limitOf, rpmOf, type Ride } from './truck.ts';
@@ -196,6 +197,8 @@ export class World implements PlayerEnv {
   mechanics: Mechanics | null = null;
   /** Slice 12: truck upgrades, crates, mines, smoke, radio, and habits. */
   workshop: Workshop | null = null;
+  /** Slice 18: the cannon for two. */
+  readonly thumper = new Thumper(this);
   batteries: Batteries | null = null;
   private actor!: Player;
   private rewind = 0;
@@ -234,7 +237,7 @@ export class World implements PlayerEnv {
     this.flares.shift(dx, dz);
     this.horde?.shift(dx, dz);
     this.ultimates?.shift(dx, dz);
-    this.workshop?.shift(dx, dz); this.batteries?.shift(dx, dz);
+    this.thumper.shift(dx, dz); this.workshop?.shift(dx, dz); this.batteries?.shift(dx, dz);
     this.seenFor = -1;
     for (const f of this.onShift) f(dx, dz);
   }
@@ -834,6 +837,7 @@ export class World implements PlayerEnv {
           v.s[T.SPITCH] = Math.fround(clamp(cmd.pitch, -0.7, 0.7));
           cmd.buttons &= ~Btn.FIRE;
         }
+        cmd.buttons = this.thumper.before(p, v, cmd.buttons);
         if (seat <= Seat.PASSENGER && (cmd.buttons & Btn.MAGNET) && !(p.s.prev & Btn.MAGNET)) {
           this.fireShockCage(p, v);
           cmd.buttons &= ~Btn.MAGNET;
@@ -902,6 +906,7 @@ export class World implements PlayerEnv {
     this.pods?.tick();
     this.ultimates?.tick();
     this.mechanics?.tick();
+    this.thumper.tick();
     this.workshop?.tick();
     this.batteries?.tick();
     this.looseParts.tick();

@@ -85,6 +85,8 @@ function load(): Settings {
   return d;
 }
 export const settings = load();
+/** `?sling=1`: the man-sling, a trial part, can turn up in what this page starts. */
+export const SLING = typeof location !== 'undefined' && new URLSearchParams(location.search).get('sling') === '1';
 /** The player's own rope, in the yard and alone; the shipped one everywhere else, since a server knows no other. */
 export function ropeFor(own: boolean): void {
   Object.assign(GRAPPLE, GRAPPLE_STOCK);

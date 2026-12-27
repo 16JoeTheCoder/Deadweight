@@ -7,7 +7,7 @@ import { ZKind, ZState } from './horde.ts';
 import { clamp, nextSeed, rand } from './math.ts';
 import { Pane, PartBit, T, TRUCK_SCALE, TW, W0, WN, onTruck, push, speedOf } from './truck.ts';
 import { DT, TICK_HZ } from './tuning.ts';
-import { HABITS, Habit, LOOKS, LOOK_MOST, MOUNTS, MOUNT_AT, Mount, TIERS, UP, Up, costOf, fits, habit, offer, packUp, pool, power, soundUp, tune, upAt } from './upgrades.ts';
+import { HABITS, Habit, LOOKS, LOOK_MOST, MOUNTS, MOUNT_AT, Mount, TIERS, UP, Up, canMove, clashes, costOf, fits, habit, offer, packUp, pool, power, soundUp, tune, upAt } from './upgrades.ts';
 import type { Player, World } from './world.ts';
 
 export const CRATES = 12, MINES = 8, CLOUDS = 4;
@@ -35,7 +35,9 @@ export const Rig = { FITTED: 0, TAKEN: 1, GUN: 2, FLAME: 3, HARPOON: 4, MINE: 5,
   /** The truck's own troubles (faults.ts): a fist on it (`value` the fault, plus 16 if that did it), one lands, the exhaust bangs, a part sheds/bolts, lamp scavenged, flare thrown, shock cage, searchlight, plough. */
   THUMP: 14, FAULT: 15, BANG: 16, SHED: 17, BOLT: 18, LAMP: 19, FLARE: 20, SHOCK: 21, SEARCH: 22, PLOUGH: 23,
   /** Clingers thrown off by a hard turn, and the dead knocked over by a part of ours that came off (`value` how many). */
-  SHAKEN: 24, BOWLED: 25 } as const;
+  SHAKEN: 24, BOWLED: 25,
+  /** The Thumper: a beat of the loader (`value` 1 to 3, plus 4 off time), the shot (towards the place told), a shell that hit too near. */
+  LOADED: 40, SHOT: 41, DUD: 42 } as const;
 
 /** A part in a crate: on the ground, or in somebody's arms (`by`, else -1). `price`: what a garage wants for it. */
 export interface Crate { id: number; live: boolean; up: number; x: number; y: number; z: number; by: number; price: number; changed: number }
@@ -71,7 +73,9 @@ export class Workshop {
   // ---------------------------------------------------------------- crates
 
   /** Everybody's blueprints and the common parts. */
-  get pool(): number { return pool(this.seen); }
+  get pool(): number { const all = pool(this.seen), one = 1 << Up.SLING; return (this.sling ? all | one : all & ~one) >>> 0; }
+  /** The man-sling can turn up here (`?sling=1`). */
+  sling = false;
   drop(up: number, x: number, z: number, price = 0): Crate {
     // The one nobody wants longest makes room.
     let c = this.crates.find((q) => !q.live);
@@ -83,6 +87,7 @@ export class Workshop {
   lay(x: number, z: number, stop: number, leg: number, n: number, sold: boolean): void {
     const items = offer(this.pool, Math.imul(stop + 1, 2654435761) ^ this.seed, leg, n);
     if (n >= 2 && !items.some((u) => (u & 63) === Up.PARTS)) items[items.length - 1] = packUp(Up.PARTS, 1);
+    for (const id of this.ids) { const v = this.w.fleet.list[id]; if (v?.live) this.w.thumper.refill(v); }
     items.forEach((up, i) => this.drop(up, x + (i - (n - 1) / 2) * 1.6, z, sold ? costOf(up & 63, up >> 6) : 0));
     this.w.event(Ev.RIG, 255, 255, Rig.FOUND, n, x, this.ground(x, z) + 1, z, 0, 0);
   }
@@ -104,7 +109,7 @@ export class Workshop {
     if ((c.up & 63) === Up.PARTS) {
       for (const id of this.ids) {
         const v = this.w.fleet.list[id];
-        if (v?.live && !v.s[T.DEAD]) { v.s[T.FLARES] = Math.min(8, Math.round(v.s[T.FLARES]) + 1); v.changed = this.w.tick; break; }
+        if (v?.live && !v.s[T.DEAD]) { v.s[T.FLARES] = Math.min(8, Math.round(v.s[T.FLARES]) + 1); v.changed = this.w.tick; this.w.thumper.refill(v, 2); break; }
       }
     }
     this.w.event(Ev.RIG, p.id, c.id, Rig.TAKEN, c.up, c.x, c.y + 0.4, c.z, 0, 0);
@@ -120,7 +125,7 @@ export class Workshop {
     for (let m = 0; m < MOUNTS; m++) {
       if (!fits(up & 63, m)) continue;
       const on = v.kit[m], same = (on & 63) === (up & 63);
-      if (on && !same) continue;
+      if (clashes(v.kit, up & 63, m) & ~(same ? 1 << m : 0)) continue;
       if (same && on >> 6 >= TIERS) continue;
       const d = Math.hypot(MOUNT_AT[m][0] * TRUCK_SCALE - lx, MOUNT_AT[m][2] * TRUCK_SCALE - lz) - (same ? 50 : 0);
       if (d < far) { far = d; best = m; }
@@ -179,10 +184,16 @@ export class Workshop {
     let up = c.up;
     c.live = false; c.by = -1; c.changed = this.w.tick;
     if ((on & 63) === (up & 63)) up = packUp(up & 63, Math.min(TIERS, Math.max(on >> 6, up >> 6) + 1));
-    else if (on) this.drop(on, p.s.x, p.s.z);
+    else this.clear(v, up & 63, m, p.s.x, p.s.z);
     this.set(v, m, up, p.id);
   }
+  /** Whatever stands in the way of a part comes off and lies there in its crate. */
+  private clear(v: Vehicle, up: number, m: number, x: number, z: number): void {
+    const off = clashes(v.kit, up, m);
+    for (let o = 0, n = 0; o < MOUNTS; o++) if (off & (1 << o)) { this.drop(v.kit[o], x + n++ * 1.2, z); v.kit[o] = 0; }
+  }
   set(v: Vehicle, m: number, up: number, by = 255): void {
+    if ((up & 63) !== upAt(v.kit, m) && ((up & 63) === Up.THUMPER || upAt(v.kit, m) === Up.THUMPER)) this.w.thumper.fitted(v);
     v.kit[m] = soundUp(up, m);
     this.fit(v);
     onTruck(v.s, v.axes, MOUNT_AT[m][0] * TRUCK_SCALE, 0.4, MOUNT_AT[m][2] * TRUCK_SCALE, at);
@@ -199,10 +210,8 @@ export class Workshop {
     if (!v || !this.open.has(v.id) || from >= MOUNTS || !v.kit[from]) return;
     const up = v.kit[from];
     if (to === 15) { this.purse.scrap += Math.round(costOf(up & 63, up >> 6) * 0.5); this.had = this.purse.scrap; this.set(v, from, 0, p.id); return; }
-    if (to >= MOUNTS || !fits(up & 63, to)) return;
-    const back = v.kit[to];
-    if (back && !fits(back & 63, from)) return;
-    v.kit[from] = back; this.set(v, to, up, p.id);
+    if (!canMove(v.kit, from, to)) return;
+    v.kit[from] = v.kit[to]; this.set(v, to, up, p.id);
   }
   look(p: Player, arg: number): void {
     const v = this.w.fleet.of(p) ?? this.beside(p), k = arg & 7, n = arg >> 3;
@@ -261,7 +270,7 @@ export class Workshop {
     else { const p = w.byId(aim.man); if (p) w.damage(p, by, LimbBit.TORSO, damage, p.s.x, p.s.y + 1, p.s.z, 0, 0, 0, 0); }
   }
   /** A burst that means only them: the dead, people of the other side and their trucks. */
-  private boom(x: number, y: number, z: number, reach: number, damage: number, by: number): void {
+  boom(x: number, y: number, z: number, reach: number, damage: number, by: number): void {
     const { w } = this;
     w.horde?.blast(x, y, z, reach, damage, by);
     for (const p of w.players) { const d = Math.hypot(p.s.x - x, p.s.y + 0.9 - y, p.s.z - z); if (p.s.alive && !allied(p.team, 0) && d < reach) w.damage(p, by, LimbBit.TORSO, damage * 0.7 * (1 - d / reach), p.s.x, p.s.y + 0.9, p.s.z, (p.s.x - x) / (d || 1), 0.4, (p.s.z - z) / (d || 1), 5); }

@@ -17,11 +17,14 @@ export const Up = {
   TURBO: 22, RADIATOR: 23, CLUTCH: 24, TYRES: 25, BANK: 26, SOLAR: 27,
   /** Slice 16: consumable roadside engine/mechanical repair kit carried like a crate. */
   PARTS: 28,
+  /** Slice 18: the two-man cannon, a post for a robot's own arm with a gun, and the thing that throws a robot (only behind its flag). */
+  THUMPER: 29, ARMSOCKET: 30, SLING: 31,
 } as const;
-export const UPS = 29;
+/** Full: blueprints are one bit each in a 32-bit number. */
+export const UPS = 32;
 export type Group = 'armour' | 'weapon' | 'utility' | 'engine';
-export interface UpDef { name: string; group: Group; mounts: readonly number[]; /** Kilograms and scrap at tier 1; each tier more adds 40% and 80%. */ kg: number; cost: number; /** Common enough for a starter pack. */ common?: boolean }
-const def = (name: string, group: Group, mounts: readonly number[], kg: number, cost: number, common = false): UpDef => ({ name, group, mounts, kg, cost, common });
+export interface UpDef { name: string; group: Group; mounts: readonly number[]; /** Kilograms and scrap at tier 1; each tier more adds 40% and 80%. */ kg: number; cost: number; /** Common enough for a starter pack. */ common?: boolean; /** Mounts it takes as well as its own: nothing else goes there while it is on. */ span?: readonly number[] }
+const def = (name: string, group: Group, mounts: readonly number[], kg: number, cost: number, common = false, span?: readonly number[]): UpDef => ({ name, group, mounts, kg, cost, common, ...(span ? { span } : {}) });
 export const UP: readonly UpDef[] = [
   def('', 'utility', [], 0, 0),
   def('Plough', 'armour', [BUMPER], 180, 20, true), def('Door plates', 'armour', SIDES, 90, 14, true), def('Window cages', 'armour', [CAB], 60, 12, true), def('Wheel guards', 'armour', SIDES, 70, 14), def('Spiked wheels', 'armour', SIDES, 60, 18), def('Ram frame', 'armour', [BUMPER, UNDER], 220, 24),
@@ -29,6 +32,8 @@ export const UP: readonly UpDef[] = [
   def('Spotlights', 'utility', [...ROOF, BUMPER], 25, 10, true), def('Crane arm', 'utility', [BED_RL, BED_RR], 160, 22), def('Scrap magnet', 'utility', [TAIL, BED_RL, BED_RR], 90, 18), def('Radar dish', 'utility', ROOF, 45, 22), def('Roof platform', 'utility', [ROOF_R], 120, 22), def('Workbench', 'utility', BED, 110, 20, true), def('Fuel bladder', 'utility', [...BED, UNDER], 100, 16, true), def('Smoke launchers', 'utility', [ROOF_F, ...SIDES], 35, 14), def('Dashcams', 'utility', [CAB, ROOF_F], 10, 8, true),
   def('Turbo', 'engine', [LEFT, RIGHT], 40, 24), def('Big radiator', 'engine', [BUMPER, BED_FL, BED_FR], 60, 18, true), def('Hard clutch', 'engine', [UNDER], 20, 16), def('Off-road tyres', 'engine', [UNDER], 80, 20), def('Battery bank', 'engine', [...BED, UNDER], 150, 22), def('Solar panel', 'engine', [ROOF_F, ROOF_R], 30, 16),
   def('Spare engine parts', 'engine', [], 35, 12, true),
+  // Its byte lies on the front left of the bed only, so it weighs and counts once.
+  def('Thumper', 'weapon', [BED_FL], 260, 40, true, [BED_FR]), def('Arm socket', 'weapon', [BED_RR, BED_RL], 70, 20, true), def('Man-sling', 'utility', [TAIL], 190, 26, false, BED),
 ];
 export const TIERS = 3;
 
@@ -39,6 +44,38 @@ export const tierAt = (kit: ArrayLike<number>, mount: number): number => (kit[mo
 export const costOf = (up: number, tier: number): number => Math.round(UP[up].cost * (1 + 0.8 * (tier - 1)));
 export const kgOf = (byte: number): number => (byte & 63 ? UP[byte & 63]?.kg ?? 0 : 0) * (1 + 0.4 * ((byte >> 6) - 1));
 export const fits = (up: number, mount: number): boolean => !!UP[up]?.mounts.includes(mount);
+/** Whether a part here takes that mount: its own, or one it reaches over. */
+const takes = (up: number, at: number, m: number): boolean => at === m || !!UP[up]?.span?.includes(m);
+/** The mount whose part takes this one (itself, or a wide part's own mount); -1 when free. */
+export function heldBy(kit: ArrayLike<number>, m: number): number {
+  if (kit[m] & 63) return m;
+  for (let o = 0; o < MOUNTS; o++) if (kit[o] & 63 && takes(kit[o] & 63, o, m)) return o;
+  return -1;
+}
+/** The mounts, as bits, whose parts must come off before this one goes on there: what lies under it, what reaches over it, a second arm socket. */
+export function clashes(kit: ArrayLike<number>, up: number, at: number): number {
+  let bits = 0;
+  for (let m = 0; m < MOUNTS; m++) {
+    const on = kit[m] & 63;
+    if (on && (takes(up, at, m) || takes(on, m, at) || UP[up]?.span?.some((s) => takes(on, m, s)) || (up === on && up === Up.ARMSOCKET))) bits |= 1 << m;
+  }
+  return bits;
+}
+/** Whether a part may change places with whatever is there (garage). */
+export function canMove(kit: ArrayLike<number>, from: number, to: number): boolean {
+  const up = kit[from] & 63, back = kit[to] & 63;
+  if (from === to || from >= MOUNTS || to >= MOUNTS || !up || !fits(up, to) || (back && !fits(back, from))) return false;
+  const rest = Array.from(kit, (b, m) => (m === from || m === to ? 0 : b));
+  if (clashes(rest, up, to)) return false;
+  rest[to] = kit[from];
+  return !back || !clashes(rest, back, from);
+}
+/** Kit bytes from outside: only parts that can be there, and no two in the same place (the first one stays). */
+export function soundKit(bytes: ArrayLike<unknown>, sling = true): number[] {
+  const kit = Array<number>(MOUNTS).fill(0);
+  for (let m = 0; m < MOUNTS; m++) { const b = soundUp(bytes[m], m); if (b && (sling || (b & 63) !== Up.SLING) && !clashes(kit, b & 63, m)) kit[m] = b; }
+  return kit;
+}
 /** A byte from outside (a save, the wire): kept only if such a part can be there. */
 export const soundUp = (byte: unknown, mount: number): number => (typeof byte === 'number' && Number.isInteger(byte) && byte > 0 && byte < 256 && byte >> 6 >= 1 && fits(byte & 63, mount) ? byte : 0);
 

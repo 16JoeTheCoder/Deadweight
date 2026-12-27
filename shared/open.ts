@@ -18,7 +18,7 @@ import { RoadPhase, type OpenCheckpoint } from './road-types.ts';
 import { Tally } from './tally.ts';
 import { Stream } from './stream.ts';
 import { Ultimates } from './ultimates.ts';
-import { Up, packUp, starter } from './upgrades.ts';
+import { Mount, Up, packUp, power, starter } from './upgrades.ts';
 import { Workshop } from './workshop.ts';
 import { Batteries } from './battery.ts';
 import { Faults } from './faults.ts';
@@ -56,6 +56,8 @@ export interface OpenSpec {
   conditions?: RoadConditionId[];
   /** Slice 14: Weekly Road fallen crews' wrecks spawned along the road to strip. */
   wrecks?: FallenWreck[];
+  /** Slice 18: the man-sling can turn up (`?sling=1` on the host's page). */
+  sling?: boolean;
 }
 /** Where the first truck stands, metres down the road; the next ones stand behind it. */
 export const START = 40, APART = 12;
@@ -134,7 +136,8 @@ export class Open {
       w.tally = new Tally(w);
       w.pods = new Pods(w, friendlyIds, purse, (x, z) => land.height(x, z), spec.seed);
       const ws = w.workshop = new Workshop(w, friendlyIds, purse, (x, z) => land.height(x, z), spec.seed);
-      ws.seen = [...(spec.blueprints ?? [])];
+      ws.seen = [...(spec.blueprints ?? [])]; ws.sling = !!spec.sling;
+      if (!ws.sling) for (const id of friendlyIds) { const v = w.fleet.list[id]; if (v && power(v.kit, Up.SLING)) { v.kit[Mount.TAIL] = 0; ws.fit(v); } }
       w.batteries = new Batteries(w, friendlyIds, purse, (x, z) => land.height(x, z));
       if (!spec.checkpoint) {
         // Every new run starts with a bare truck regardless of blueprints; leg 0 starts with 1 Spare Engine Parts kit beside it.

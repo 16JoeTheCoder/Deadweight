@@ -23,7 +23,7 @@ import { choices, depart, finishLeg, newRun, setupFor } from '@shared/run';
 import type { LegResult, RoadMode } from '@shared/road-types';
 import { STOCK_LOADOUT, decode, partOf, type Build } from '@shared/gunsmith';
 import { PARTS } from '@shared/parts';
-import { NAME, ACTIONS, ACTION_LIST, newKeys, toldKeys, GRAPPLE_STOCK, bind, bindDrive, canBind, keyName, resetBinds, save, settings, type Action } from './settings';
+import { NAME, ACTIONS, ACTION_LIST, newKeys, toldKeys, GRAPPLE_STOCK, bind, bindDrive, canBind, keyName, resetBinds, save, settings, SLING, type Action } from './settings';
 import { DRIVE_KEYS, DRIVE_LIST, type DriveKey } from '@shared/driving';
 
 const HAUL_BEST = 'deadweight.haulBest';
@@ -352,7 +352,7 @@ export class Menu {
     if (room.phase === 'truck') { modes.append(pick('main', 'road', 'To the truck', '', () => this.toTruck(room.news))); if (o.first) modes.append(pick('fresh', 'back', 'End the trip', '', () => o.say({ t: 'lobby' }))); return; }
     if (!o.first) { modes.append(pick(`main${me?.ready ? ' set' : ''}`, me?.ready ? 'ready' : 'play', me?.ready ? 'Ready' : 'Ready up', me?.ready ? `Waiting for ${safe(room.seats[room.host]?.name ?? '')}` : '', () => o.say({ t: 'ready', on: !me?.ready }))); return; }
     const wait = room.seats.filter((p, i) => p?.here && i !== o.seat && !p.ready).map((p) => p!.name), old = room.mode === 'road' && runs.shared.text;
-    const go = pick('main', 'play', old ? 'Continue' : 'Start', wait.length ? `Waiting for ${safe(wait.join(', '))}` : '', () => { void this.game.sound.start(); o.say({ t: 'start', save: old || undefined }); });
+    const go = pick('main', 'play', old ? 'Continue' : 'Start', wait.length ? `Waiting for ${safe(wait.join(', '))}` : '', () => { void this.game.sound.start(); o.say({ t: 'start', save: old || undefined, sling: SLING || undefined }); });
     go.disabled = wait.length > 0; modes.append(go);
     if (old) { const b = pick('fresh', 'fresh', 'New run', '', () => { if (b.classList.contains('sure')) { runs.shared.set(null); this.render(); } else { b.classList.add('sure'); b.querySelector('b')!.textContent = 'Drop this run?'; } }); modes.append(b); }
   }

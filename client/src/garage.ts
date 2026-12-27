@@ -1,6 +1,6 @@
 // Lightweight Garage overlay UI opened ONLY when stopped at a garage stop (never in a fight).
 // Lets the player move/swap/sell parts across the 12 mounts and customize the 6 Look categories.
-import { HABITS, LOOKS, LOOK_MOST, Look, MOUNTS, UP, costOf, fits, habit, kgOf, tierAt, upAt, weight } from '@shared/upgrades';
+import { HABITS, LOOKS, LOOK_MOST, Look, MOUNTS, UP, canMove, costOf, habit, heldBy, kgOf, tierAt, upAt, weight } from '@shared/upgrades';
 import { LOOK_NAMES, MOUNT_NAMES, groupHex, lookSvg, mountSvg, upSvg } from './rig-icons';
 import { BODY_NAMES, DECAL_NAMES, HORN_NAMES, PAINT_SWATCHES, TOY_NAMES, TROPHY_NAMES } from './rig-parts';
 import type { ModulePreview, Stage4ModuleId } from './truck-modules';
@@ -133,7 +133,7 @@ export class GarageUI {
     const tabMounts = document.createElement('button');
     tabMounts.type = 'button';
     tabMounts.className = 'dw-g-tab active';
-    tabMounts.textContent = 'Mounts (12)';
+    tabMounts.textContent = 'Mounts';
     tabMounts.onclick = () => { this.tab = 'mounts'; this.selectedMount = -1; this.syncTabs(); this.dirty = true; this.render(); };
     const tabLooks = document.createElement('button');
     tabLooks.type = 'button';
@@ -234,11 +234,7 @@ export class GarageUI {
   }
 
   private canSwap(from: number, to: number): boolean {
-    if (from < 0 || from >= MOUNTS || to < 0 || to >= MOUNTS || from === to) return false;
-    const up = upAt(this.kit, from);
-    if (!up || !fits(up, to)) return false;
-    const back = upAt(this.kit, to);
-    return !back || fits(back, from);
+    return from >= 0 && to >= 0 && canMove(this.kit, from, to);
   }
 
   private render(): void {
@@ -330,6 +326,8 @@ export class GarageUI {
     for (let m = 0; m < MOUNTS; m++) {
       const up = upAt(this.kit, m);
       const tier = tierAt(this.kit, m);
+      // A wide part shows, faded, on every mount it takes.
+      const over = up ? -1 : heldBy(this.kit, m), wide = over >= 0 ? upAt(this.kit, over) : 0;
       const isSel = sel === m;
       const isTarget = sel >= 0 && this.canSwap(sel, m);
 
@@ -339,7 +337,8 @@ export class GarageUI {
       const row = document.createElement('div');
       row.className = 'dw-g-row';
       const iconBox = document.createElement('div');
-      iconBox.innerHTML = up ? upSvg(up, 28, tier) : mountSvg(m, 28);
+      iconBox.innerHTML = up ? upSvg(up, 28, tier) : wide ? upSvg(wide, 28) : mountSvg(m, 28);
+      if (wide) card.style.opacity = '0.55';
       const info = document.createElement('div');
       const mName = document.createElement('div');
       mName.className = 'dw-g-sub';
@@ -350,7 +349,7 @@ export class GarageUI {
         uName.textContent = `${UP[up].name} ${ROMAN[tier]}`;
         uName.style.color = groupHex(UP[up].group);
       } else {
-        uName.textContent = isTarget ? 'Move here' : 'Empty';
+        uName.textContent = isTarget ? 'Move here' : wide ? UP[wide].name : 'Empty';
         uName.style.color = isTarget ? '#38bdf8' : '#64748b';
       }
       info.append(mName, uName);

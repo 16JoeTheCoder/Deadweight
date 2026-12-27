@@ -1,6 +1,6 @@
-// Lightweight crisp SVG icon generator for all 27 upgrades, 12 mounts, and 6 Look categories.
+// Lightweight crisp SVG icon generator for all upgrades, 12 mounts, and 6 Look categories.
 // Used in HUD crate prompts and the 3D garage view.
-import { Look, MOUNTS, Mount, UP, Up, type Group } from '@shared/upgrades';
+import { Look, MOUNTS, Mount, UP, UPS, Up, type Group } from '@shared/upgrades';
 import { GROUP_COLORS } from './rig-parts';
 
 export const MOUNT_NAMES: readonly string[] = [
@@ -26,7 +26,7 @@ const wrap = (body: string, size: number, stroke: string, badge = ''): string =>
 /** Encode an SVG string as a safe data URL for `<img>` or CSS `background-image`. */
 export const svgDataUrl = (svg: string): string => `data:image/svg+xml;utf8,${encodeURIComponent(svg)}`;
 
-/** Distinct 24x24 vector glyph for each upgrade `Up` (1..27). */
+/** Distinct 24x24 vector glyph for each upgrade `Up` (1..31). */
 const UP_PATHS: readonly string[] = [
   '', // 0: NONE
   // 1: PLOUGH
@@ -83,6 +83,14 @@ const UP_PATHS: readonly string[] = [
   '<rect x="4" y="7" width="14" height="10" rx="1.5" fill="currentColor" fill-opacity="0.2"/><path d="M18 10h2v4h-2M12 9l-2 3h4l-2 3"/>',
   // 27: SOLAR
   '<path d="M4 17l3-10h10l3 10z" fill="currentColor" fill-opacity="0.22"/><path d="M6 12h12M12 7v10M8.5 7L7 17M15.5 7L17 17"/>',
+  // 28: PARTS
+  '<path d="M4 9h16v10H4z" fill="currentColor" fill-opacity="0.22"/><path d="M9 9V6h6v3M4 13h16M12 11.5v3"/>',
+  // 29: THUMPER
+  '<path d="M9 13L20 4.5l1.6 2.2L11.5 15z" fill="currentColor" fill-opacity="0.26"/><path d="M4 20h13M7 20l3-6 4 6M5 13v-3.5a1.2 1.2 0 0 1 2.4 0V13z"/>',
+  // 30: ARMSOCKET
+  '<path d="M7 20V12M4 20h6"/><circle cx="7" cy="9.5" r="2.5" fill="currentColor" fill-opacity="0.26"/><path d="M9.5 9.5l4 2.5 3.5-4M17 8l4-1M16 5.5l1 2.5 2.4 1.6"/>',
+  // 31: SLING
+  '<path d="M3 19h18M6 19L18 9" stroke-width="2"/><path d="M15 7c1 3 3.6 3.6 5.5 2" fill="currentColor" fill-opacity="0.26"/><circle cx="11" cy="5" r="1.8" fill="currentColor" fill-opacity="0.4"/><path d="M6 19v-4l4 .5"/>',
 ];
 
 /** Top-down miniature truck coordinate markers for each of the 12 mounts. */
@@ -120,7 +128,7 @@ const upCache = new Map<number, string>();
 const mountCache = new Map<number, string>();
 const lookCache = new Map<number, string>();
 
-/** Generate an SVG icon for upgrade `up` (1..27), optionally showing tier pips (1..3). */
+/** Generate an SVG icon for upgrade `up` (1..31), optionally showing tier pips (1..3). */
 export function upSvg(up: number, size = 24, tier = 0): string {
   const id = up & 63;
   const key = (id << 16) | (size << 4) | (tier & 7);
@@ -178,6 +186,6 @@ export function lookSvg(look: number, size = 24): string {
 }
 
 /** Export raw icon tables for quick inspection/tests. */
-export const ALL_UP_IDS: readonly number[] = Array.from({ length: 27 }, (_, i) => i + Up.PLOUGH);
+export const ALL_UP_IDS: readonly number[] = Array.from({ length: UPS - 1 }, (_, i) => i + Up.PLOUGH);
 export const ALL_MOUNT_IDS: readonly number[] = Array.from({ length: MOUNTS }, (_, i) => i);
 export const ALL_LOOK_IDS: readonly number[] = Array.from({ length: LOOK_PATHS.length }, (_, i) => i);

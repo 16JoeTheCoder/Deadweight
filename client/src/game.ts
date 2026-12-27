@@ -60,7 +60,7 @@ import { Gore } from './gore';
 import { CORE_PINS, type Hud } from './hud';
 import { cues } from './takes';
 import type { Input } from './input';
-import { keyName, ropeFor, settings } from './settings';
+import { keyName, ropeFor, settings, SLING } from './settings';
 import { Arms, GunRig, Models, Soldier, looksFrom } from './soldier';
 import { CreateLineSystem } from '@babylonjs/core/Meshes/Builders/linesBuilder';
 import type { LinesMesh } from '@babylonjs/core/Meshes/linesMesh';
@@ -508,7 +508,7 @@ export class Game {
     nameFriends(new Map());
     ropeFor(!trip?.online && mode === 'yard');
     if (!trip?.online) {
-      const openWithBp = open ? { ...open, blueprints: open.blueprints ?? [loadProfile().blueprints] } : undefined;
+      const openWithBp = open ? { ...open, sling: SLING, blueprints: open.blueprints ?? [loadProfile().blueprints] } : undefined;
       this.link.start({ mode, rttMs: net.rttMs, lossPct: net.lossPct, bots: net.bots, wave: net.wave, leg, open: openWithBp, road: trip?.road, seed: Math.floor(Math.random() * 1e9), difficulty: settings.difficulty, rules: this.rules, tuning: { GRAPPLE: { ...GRAPPLE } } });
     }
     this.session = new ClientSession(level, this.col, trip?.online ?? this.link);

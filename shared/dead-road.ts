@@ -233,7 +233,7 @@ export class DeadRoad {
     this.holdElapsed = 0;
     this.resumeTimer = -1;
     this.view.phase = RoadPhase.SNEAK;
-    w.pods?.reset(); this.errands?.reset(); w.flares.reset(); w.noiseField.reset(); w.looseParts.reset();
+    w.pods?.reset(); this.errands?.reset(); w.flares.reset(); w.thumper.reset(); w.noiseField.reset(); w.looseParts.reset();
   }
 
   tick(): void {

@@ -11,6 +11,7 @@ import {
   rideOf, rpmOf, shownAt, speedOf, stepTruck, wheelX, wheelZ, type Drive, type Ride, type TruckEnv, type TruckState,
 } from './truck.ts';
 import { DT, HEAD, TICK_HZ } from './tuning.ts';
+import { hasThumper } from './thumper.ts';
 import { HABITS, Habit, LOOKS, MOUNTS, MOUNT_AT, Mount, Up, power, tune, upAt } from './upgrades.ts';
 import { FIT, PARTS_MOUNT, Rig, THUMP, WORKSHOP, armour } from './workshop.ts';
 import { NoiseKind } from './noise.ts';
@@ -76,6 +77,8 @@ export interface Vehicle {
   hist: Float64Array[];
   /** Player id whose right arm is plugged into the engine to keep it running, or -1. */
   armOwner: number;
+  /** The same for the arm socket on the bed (socket.ts). */
+  socketOwner: number;
   /** The part the crew is patching, or -1. */
   fixing: number;
   /** Slice 12: mounted upgrades (1 byte each), show-off looks, squad habits, radio knob (0..3), and docked player (-1 none). */
@@ -109,11 +112,11 @@ export class Fleet implements TruckEnv {
     let v = this.list.find((o) => !o.live);
     if (!v) {
       if (this.list.length >= TRUCKS) throw new Error('Too many trucks');
-      v = { id: this.list.length, live: true, kind, s: newTruck(), axes: newAxes(), seats: new Int16Array(SEATS).fill(-1), drive: newDrive(), driven: -99, moved: 0, owes: 0, shoved: -999, honked: -999, steered: -999, glass: new Uint8Array(6), paneHurt: new Float64Array(6), dents: [], hull: 1, fire: 0, belt: MOUNT.guns[0].mag, heat: 0, put: null, changed: 0, touched: 0, hist: Array.from({ length: HN }, () => new Float64Array(HF)), armOwner: -1, fixing: -1, kit: new Uint8Array(MOUNTS), looks: new Uint8Array(LOOKS), habits: new Float32Array(HABITS), radio: 0, docked: -1, dockMount: -1, hurtAt: -99, hurt: 0 };
+      v = { id: this.list.length, live: true, kind, s: newTruck(), axes: newAxes(), seats: new Int16Array(SEATS).fill(-1), drive: newDrive(), driven: -99, moved: 0, owes: 0, shoved: -999, honked: -999, steered: -999, glass: new Uint8Array(6), paneHurt: new Float64Array(6), dents: [], hull: 1, fire: 0, belt: MOUNT.guns[0].mag, heat: 0, put: null, changed: 0, touched: 0, hist: Array.from({ length: HN }, () => new Float64Array(HF)), armOwner: -1, socketOwner: -1, fixing: -1, kit: new Uint8Array(MOUNTS), looks: new Uint8Array(LOOKS), habits: new Float32Array(HABITS), radio: 0, docked: -1, dockMount: -1, hurtAt: -99, hurt: 0 };
       this.list.push(v);
       this.movers.push({ on: true, x: 0, y: 0, z: 0, axes: newAxes(), col: SHELL, reach: REACH });
     }
-    v.live = true; v.kind = kind; v.s.set(newTruck(x, y, z, yaw)); v.seats.fill(-1); v.glass.fill(0); v.paneHurt.fill(0); v.dents.length = 0; v.hull = 1; v.fire = 0; v.belt = MOUNT.guns[0].mag; v.heat = 0; v.put = null; v.armOwner = -1;
+    v.live = true; v.kind = kind; v.s.set(newTruck(x, y, z, yaw)); v.seats.fill(-1); v.glass.fill(0); v.paneHurt.fill(0); v.dents.length = 0; v.hull = 1; v.fire = 0; v.belt = MOUNT.guns[0].mag; v.heat = 0; v.put = null; v.armOwner = -1; v.socketOwner = -1;
     v.kit.fill(0); v.looks.fill(0); v.habits.fill(0); v.radio = 0; v.docked = -1; v.dockMount = -1;
     tune(v.s, v.kit, v.habits);
     v.changed = v.touched = v.moved = this.w.tick;
@@ -153,7 +156,7 @@ export class Fleet implements TruckEnv {
     const v = this.of(p);
     if (!v) return null;
     const seat = placeOf(p.s.seat), q = this.at(v, seat === Seat.DRIVER ? 0 : back), r = this.seen;
-    rideOf(q, axesOf(q, ax), seat, r, p.s.yaw);
+    rideOf(q, axesOf(q, ax), seat, r, p.s.yaw); r.heavy = seat === Seat.GUNNER && hasThumper(v.kit);
     this.pull(v, r);
     return r;
   }
@@ -730,6 +733,7 @@ export class Fleet implements TruckEnv {
   use(p: Player, held: boolean): boolean {
     const { s } = p, { w } = this;
     if (!this.list.length) return false;
+    if (w.thumper.loads(p, held)) return true;
     if (p.using === 0) {
       if (!held) {
         if (p.brain || (w.tick + p.id) % 6) return !!s.seat;
