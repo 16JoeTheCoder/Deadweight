@@ -63,7 +63,7 @@ test('every robot has a look of its own; version 1 and 2 saves migrate cleanly t
   // Open Road / Dead Road / Long Haul checkpoint & dents survive Save v6 round-trip
   now2.open = {
     length: 'short', distance: 4280, chunk: 33, stop: 3, scrap: 52, heat: 34, seconds: 420,
-    trucks: [{ live: true, kind: 0, fuel: 0.75, hull: 0.82, belt: 110, armOwner: -1, wear: [0.2, 0.1, 0, 0.05, 0, 0.4, 0, 0, 0.15], glass: [1, 2, 0, 0, 0, 3], dents: [[0.8, 0.2, 2.1, -1, 0, 0, 42.5]], kit: new Array(12).fill(0), looks: new Array(6).fill(0), habits: [0, 0, 0], trophies: 0, radio: 0, flares: 4, lost: 0, lamps: [1, 1], plough: 0 }],
+    trucks: [{ live: true, kind: 0, fuel: 0.75, hull: 0.82, belt: 110, armOwner: -1, wear: [0.2, 0.1, 0, 0.05, 0, 0.4, 0, 0, 0.15], glass: [1, 2, 0, 0, 0, 3], dents: [[0.8, 0.2, 2.1, -1, 0, 0, 42.5]], kit: new Array(12).fill(0), looks: new Array(6).fill(0), habits: [0, 0, 0], trophies: 0, radio: 0, flares: 4, lost: 0, lamps: [1, 1], plough: 0, shells: 4, socketOwner: -1 }],
     mode: 'haul', setPiecesUsed: [0], truckUpgrades: 3, nestsBurned: 1, region: 'desert', bestDistance: 4280, giantSeen: false, crewUlts: [[0, 1, 30]],
   };
   const back = run.load(run.save(now2))!;

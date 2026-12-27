@@ -22,7 +22,7 @@ export const THUMPER = {
   fuse: 30,
   /** Metres: nearer than `least` the shell is not armed yet. Speed and drop of it, seconds it lasts. */
   least: 8, blast: 6, speed: 140, drop: 9.8, life: 2.5,
-  damage: 260, direct: 700,
+  damage: 340, direct: 700,
   /** N s that go into the truck. */
   kick: 2600,
 } as const;
