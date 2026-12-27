@@ -12,7 +12,7 @@ export function deadVoices(put: Put, rate: number): void {
     return (t: number, bend: number, open: number): number => {
       let x = 0;
       for (let i = 0; i < tune.length; i++) { at[i] += (tune[i] * bend * (1 + 0.025 * Math.sin(TAU * (5.1 + i * 1.3) * t + i))) / rate; x += saw(at[i]); }
-      x = x / tune.length + 0.35 * noise() * (0.6 + 0.4 * Math.sin(TAU * 61 * t));
+      x = (1.7 * x) / tune.length + 0.14 * noise() * (0.6 + 0.4 * Math.sin(TAU * 61 * t));
       return band(0, x, a[0] * open) + 0.7 * band(2, x, a[1] * open);
     };
   };

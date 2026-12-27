@@ -110,11 +110,11 @@ export const ABOM_DEFS: Record<number, AbomDef> = {
   },
   [ZKind.HOWLER]: {
     kind: ZKind.HOWLER, name: 'Howler', bodies: 5, slotCost: 4, scale: 1.2, hp: 420, speed: 6.7, accel: 9, turnRate: 3.4,
-    weakHp: 0, weakY: 1.8, weakZ: 0.54, weakR: 0.32, unlockShortS: 780, unlockLongS: 1400, pushesTruck: false, unique: false,
+    weakHp: 0, weakY: 1.8, weakZ: 0.54, weakR: 0.32, unlockShortS: 660, unlockLongS: 1200, pushesTruck: false, unique: false,
   },
   [ZKind.TAILGATER]: {
     kind: ZKind.TAILGATER, name: 'Tailgater', bodies: 3, slotCost: 4, scale: 1.1, hp: 640, speed: 19, accel: 17, turnRate: 3.6,
-    weakHp: 0, weakY: 1.0, weakZ: -0.33, weakR: 0.24, unlockShortS: 960, unlockLongS: 1780, pushesTruck: false, unique: false,
+    weakHp: 0, weakY: 1.0, weakZ: -0.33, weakR: 0.24, unlockShortS: 740, unlockLongS: 1380, pushesTruck: false, unique: false,
   },
 };
 /** Their order on the road: one of the first three by how late it is, and once unlocked the last two in turn with it. */

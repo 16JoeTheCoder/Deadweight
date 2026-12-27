@@ -51,7 +51,7 @@ test('two runners fuse into them too once it is late enough, one Howler at most;
     }
     return kinds;
   };
-  assert.deepEqual([...made(700)], [ZKind.YOKE]); assert.deepEqual([...made(1000)].sort((a, b) => a - b), [ZKind.YOKE, ZKind.HOWLER, ZKind.TAILGATER]);
+  assert.deepEqual([...made(630)], [ZKind.YOKE]); assert.deepEqual([...made(1000)].sort((a, b) => a - b), [ZKind.YOKE, ZKind.HOWLER, ZKind.TAILGATER]);
   const q = yard(16); q.sit(Seat.DRIVER); q.h.directorOn = true; q.h.runSeconds = 1000; const seen = new Set<number>(); let most = 0;
   q.step(60 * 200, undefined, () => { let n = 0; for (const z of q.h.list) if (z.live && z.kind >= ZKind.HOWLER) { n++; seen.add(z.kind); if (Math.hypot(z.x - q.v.s[T.X], z.z - q.v.s[T.Z]) > 160) z.live = false; } most = Math.max(most, n); if (q.v.s[T.Z] > 900) { q.v.s[T.Z] -= 900; for (const z of q.h.list) z.z -= 900; } });
   assert.ok(seen.has(ZKind.HOWLER) && seen.has(ZKind.TAILGATER), `${[...seen]}`); assert.equal(most, 1, 'never two');
