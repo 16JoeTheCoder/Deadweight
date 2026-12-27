@@ -6,6 +6,8 @@ import {
   newCargoJob, radiationAt, trackRegionAt, detourForChunk, placeForChunk,
   type CargoJob, type CargoKind, type RareFindKind, type TrackId,
 } from './gen/tracks.ts';
+import { cleanConditions, type FallenWreck, type RoadConditionId } from './conditions.ts';
+import { StoryDirector, type DirectorOutput } from './director.ts';
 import { Land } from './land.ts';
 import { DeadRoad } from './dead-road.ts';
 import { LongHaul } from './long-haul.ts';
@@ -45,6 +47,10 @@ export interface OpenSpec {
   startLeg?: number;
   /** Slice 12: weekly road disables saves. */
   weekly?: boolean;
+  /** Slice 14: up to 3 selectable Road Conditions (heatwave, night, thick-fog, melee-only, double-fusions, glass-truck, one-truck-six). */
+  conditions?: RoadConditionId[];
+  /** Slice 14: Weekly Road fallen crews' wrecks spawned along the road to strip. */
+  wrecks?: FallenWreck[];
 }
 /** Where the first truck stands, metres down the road; the next ones stand behind it. */
 export const START = 40, APART = 12;
@@ -60,6 +66,8 @@ export class Open {
   readonly land: Land;
   readonly stream: Stream;
   readonly track: TrackId;
+  readonly conditions: readonly RoadConditionId[];
+  readonly director: StoryDirector;
   readonly trip: OpenTrip | null;
   readonly dead: DeadRoad | null;
   readonly haul: LongHaul | null;
@@ -70,13 +78,21 @@ export class Open {
   readonly secretsFound = new Set<string>();
   readonly fragmentsFound = new Set<string>();
   readonly rareFinds: RareFindKind[] = [];
+  /** Slice 14: latest director output and spawned weekly wrecks. */
+  lastDirector: DirectorOutput | null = null;
+  private readonly weeklyWrecks: FallenWreck[];
+  private readonly spawnedWrecks = new Set<number>();
   private readonly prevSpeed = new Float32Array(8);
   private readonly w: World;
   constructor(w: World, land: Land, spec: OpenSpec) {
     this.w = w; this.land = land;
     this.track = spec.track ?? 'desert';
+    this.conditions = cleanConditions(spec.conditions);
+    this.weeklyWrecks = spec.wrecks ? [...spec.wrecks] : [];
     const length: TripLength = spec.haul ? 'haul' : spec.length ?? 'short';
+    this.director = new StoryDirector(spec.seed, length, !!spec.weekly);
     this.stream = new Stream(spec.seed, land, 2, 2, length, spec.haul, this.track);
+    if (this.conditions.includes('melee-only')) w.rules.shoot = false;
     const startLeg = !spec.checkpoint && spec.startLeg && spec.startLeg > 0 ? spec.startLeg : 0;
     const startZ = spec.checkpoint ? Math.max(START, spec.checkpoint.distance) : startLeg > 0 ? Math.max(START, legStartM(startLeg, length)) : START;
     if (spec.checkpoint || startLeg > 0) {
@@ -85,7 +101,7 @@ export class Open {
     }
     this.stream.step(startZ - w.originZ * CHUNK - 40, startZ - w.originZ * CHUNK + 40);
     w.edge = 1e9; w.depth = -400; w.freeGuns = false;
-    const count = Math.max(1, Math.min(2, spec.trucks || 1));
+    const count = this.conditions.includes('one-truck-six') ? 1 : Math.max(1, Math.min(2, spec.trucks || 1));
     const friendlyIds = this.friendly;
     for (let i = 0; i < count; i++) {
       const z = startZ - i * APART, x = this.stream.road.x(z);
@@ -208,9 +224,14 @@ export class Open {
       const wx = v.s[T.X] + w.originX * CHUNK;
       const sp = Math.abs(speedOf(v.s));
       const reg = trackRegionAt(this.track, this.stream.road.seed, wz);
-      // Desert heat rule: engines run noticeably hotter when pushing hard under desert sun (up to 0.78 on a healthy radiator).
-      if (purse && reg.rule === 'heat' && sp > 12 && v.s[T.TEMP] < 0.78) {
-        v.s[T.TEMP] = Math.min(0.78, v.s[T.TEMP] + 0.008 * DT);
+      // Desert heat rule & Heatwave condition: engines run hotter under sustained speed.
+      const heatwave = this.conditions.includes('heatwave');
+      if (purse && (reg.rule === 'heat' || heatwave) && sp > 12 && v.s[T.TEMP] < (heatwave ? 0.92 : 0.78)) {
+        v.s[T.TEMP] = Math.min(heatwave ? 0.92 : 0.78, v.s[T.TEMP] + (heatwave ? 0.012 : 0.008) * DT);
+      }
+      // Glass Truck condition amplifies sudden hard impact wear.
+      if (this.conditions.includes('glass-truck') && this.prevSpeed[id] - sp > 7) {
+        w.fleet.dent(v, 0, 0.3, 1.8, 0, 0, -1, 18_000);
       }
       // Cargo job load & crash detection
       if (this.cargo && this.cargo.active && !this.cargo.failed) {
@@ -253,6 +274,41 @@ export class Open {
             if (placed.fragment) this.fragmentsFound.add(placed.fragment);
             if (det.rare && !this.rareFinds.includes(det.rare)) this.rareFinds.push(det.rare);
           }
+        }
+      }
+    }
+    // Slice 14: Step five-act story director & spawn fallen Weekly Road crew wrecks along the shoulder.
+    const leadZ = this.leadWorldZ();
+    let minFuel = 1, hullSum = 0, hullN = 0, aliveN = 0, teamN = 0;
+    for (const id of this.friendly) {
+      const v = w.fleet.list[id];
+      if (!v?.live) continue;
+      minFuel = Math.min(minFuel, v.s[T.FUEL]);
+      hullSum += 1 - Math.min(1, v.s[T.WEAR]);
+      hullN++;
+    }
+    for (const p of w.players) if (p.team === 0) { teamN++; if (p.s.alive) aliveN++; }
+    const out = this.director.step(leadZ, {
+      fuel: minFuel,
+      health: teamN ? aliveN / teamN : 1,
+      hull: hullN ? hullSum / hullN : 1,
+      paceKpm: w.horde ? (w.horde.totalKilled / Math.max(1, w.horde.runSeconds / 60)) : 8,
+      quietSec: this.director.quietSec,
+    }, DT);
+    this.lastDirector = out;
+    if (w.horde) {
+      if (this.conditions.includes('double-fusions')) w.horde.runSeconds += DT;
+      if (out.wantBreather) w.horde.intensity = Math.min(w.horde.intensity, 0.25);
+    }
+    if (w.workshop && this.weeklyWrecks.length && w.tick % 30 === 0) {
+      for (let i = 0; i < this.weeklyWrecks.length; i++) {
+        if (this.spawnedWrecks.has(i)) continue;
+        const wr = this.weeklyWrecks[i];
+        if (Math.abs(wr.distanceM - leadZ) < 160) {
+          this.spawnedWrecks.add(i);
+          const lx = this.stream.road.x(wr.distanceM) + 9 - w.originX * CHUNK;
+          const lz = wr.distanceM - w.originZ * CHUNK;
+          w.workshop.drop(wr.part, lx, lz, 0);
         }
       }
     }

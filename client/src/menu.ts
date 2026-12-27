@@ -13,6 +13,10 @@ import { nameFriends } from './squad';
 import { ROOM, cleanCode, type FromRoom, type RoomMode, type RoomState, type Start } from '@shared/lobby';
 import type { TripLength } from '@shared/gen/network';
 import type { TrackId } from '@shared/gen/tracks';
+import {
+  MAX_CONDITIONS, ROAD_CONDITIONS, ROBOT_FRAMES,
+  conditionMultiplier, weeklyInfo, type RoadConditionId,
+} from '@shared/conditions';
 import { loadSaveText } from '@shared/saves';
 import { EndCard, PLACE, Truck } from './truck';
 import { choices, depart, finishLeg, newRun, setupFor } from '@shared/run';
@@ -206,26 +210,42 @@ export class Menu {
     this.chat.can = () => !!this.game.online; this.chat.onSend = (text) => o.say({ t: 'say', text });
     o.onSay = (seat, text) => { const who = o.room?.seats[seat]; if (settings.chat && who) this.game.squad.say(`${who.name}: ${text}`); };
     o.onOver = (m) => { this.ended = { m, image: this.game.postcard() }; };
-    o.onSave = (envelope, weekly) => {
+    o.onSave = (envelope, weekly, unverified) => {
       if (weekly || !envelope) return;
       const run = loadSaveText(JSON.stringify(envelope)).run;
       const cp = run?.open;
       const distKm = Math.round((cp?.distance ?? 0) / 100) / 10;
       const leg = cp?.leg ?? run?.stats.legs ?? 0;
-      const label = `${cp?.runLength ?? 'road'} · ${distKm} km`;
+      const label = `${cp?.runLength ?? 'road'} · ${distKm} km${unverified ? ' (Unverified)' : ''}`;
       const slots = listSlots();
       const target = slots.findIndex((s) => !s);
       const slot = target >= 0 ? target : 0;
       const savedAt = Date.now();
       const meta = { track: cp?.track ?? 'desert', runLength: cp?.runLength ?? 'short', leg, distance: cp?.distance ?? 0, scrap: run?.scrap ?? 0, kitsCount: cp?.trucks?.[0]?.kit?.filter(Boolean).length ?? 0 };
+      const verified = !unverified;
       void this.game.postcard().then((blob) => {
-        if (!blob) { saveSlot(slot, { label, savedAt, verified: true, envelope, meta }); return; }
+        if (!blob) { saveSlot(slot, { label, savedAt, verified, envelope, meta }); return; }
         const rd = new FileReader();
-        rd.onload = () => saveSlot(slot, { label, savedAt, verified: true, envelope, meta }, typeof rd.result === 'string' ? rd.result : undefined);
+        rd.onload = () => saveSlot(slot, { label, savedAt, verified, envelope, meta }, typeof rd.result === 'string' ? rd.result : undefined);
         rd.readAsDataURL(blob);
       });
-      this.game.say(`Checkpoint saved to Slot ${slot + 1}`);
+      this.game.say(`Checkpoint saved to Slot ${slot + 1}${unverified ? ' (unverified host save)' : ''}`);
     };
+    o.onHostControl = (m) => {
+      const link = this.game.link;
+      if (m.t === 'host-start') {
+        link.onHostEvent = (ev) => {
+          if (ev.t === 'seat-snap') o.sendHostBinary(ev.gen, ev.seat, new Uint8Array(ev.data, 0, ev.n));
+          else if (ev.t === 'seat-who') o.say({ t: 'host-who', gen: ev.gen, bodies: ev.bodies });
+          else if (ev.t === 'seat-checkpoint') o.say({ t: 'host-checkpoint', gen: ev.gen, cp: ev.cp });
+          else if (ev.t === 'seat-over') o.say({ t: 'host-over', gen: ev.gen, result: ev.result, won: ev.won, wave: ev.wave, progress: ev.progress });
+        };
+        link.hostStart(m.gen, m.options, m.seats);
+      } else if (m.t === 'host-join') link.hostJoin(m.gen, m.seat, m.fresh);
+      else if (m.t === 'host-gone') link.hostGone(m.gen, m.seat);
+      else if (m.t === 'host-stop') { link.onHostEvent = null; link.pause(true); }
+    };
+    o.onHostBinary = (gen, seat, payload) => this.game.link.hostCmd(gen, seat, payload);
     o.onSaveStatus = (verified) => { if (!verified) this.game.say('Unverified save loaded', 5); };
     o.onRoom = () => {
       const { room } = o;
@@ -312,6 +332,17 @@ export class Menu {
     if (room.phase === 'lobby' && o.first) {
       const curTrack: TrackId = room.track === 'europe' ? 'europe' : 'desert';
       modes.append(pick('open', 'road', `Track: ${curTrack === 'europe' ? 'Europe' : 'Desert'}`, 'Click to switch Desert / Europe', () => o.say({ t: 'track', track: curTrack === 'europe' ? 'desert' : 'europe' })));
+      const curConds = room.conditions ?? [];
+      modes.append(pick('open', 'settings', `Conditions (${curConds.length}/${MAX_CONDITIONS}) · ×${conditionMultiplier(curConds)}`, curConds.length ? curConds.join(', ') : 'Click to cycle road conditions', () => {
+        const nextIdx = curConds.length ? (ROAD_CONDITIONS.findIndex((c) => c.id === curConds[curConds.length - 1]) + 1) % ROAD_CONDITIONS.length : 0;
+        const next = curConds.length >= MAX_CONDITIONS ? [] : [...curConds, ROAD_CONDITIONS[nextIdx].id];
+        o.say({ t: 'conditions', conditions: next });
+      }));
+    }
+    if (room.hostMode) {
+      const note = el('div', 'note');
+      note.textContent = o.first ? 'Host Mode active: running simulation locally (extra delay for guests; saves unverified)' : 'Host Mode active: hosted by room leader (extra delay for guests; saves unverified)';
+      modes.append(note);
     }
     if (room.phase === 'truck') { modes.append(pick('main', 'road', 'To the truck', '', () => this.toTruck(room.news))); if (o.first) modes.append(pick('fresh', 'back', 'End the trip', '', () => o.say({ t: 'lobby' }))); return; }
     if (!o.first) { modes.append(pick(`main${me?.ready ? ' set' : ''}`, me?.ready ? 'ready' : 'play', me?.ready ? 'Ready' : 'Ready up', me?.ready ? `Waiting for ${safe(room.seats[room.host]?.name ?? '')}` : '', () => o.say({ t: 'ready', on: !me?.ready }))); return; }
@@ -347,14 +378,17 @@ export class Menu {
     this.game.start('road', s); this.play();
   }
   private track: TrackId = 'desert';
+  private conditions: RoadConditionId[] = [];
   /** Down the open road, with raiders or the dead. */
   private trip(length: TripLength, dead: boolean, weekly = false): void {
     this.scene(false); this.leg = -1; this.again = () => this.trip(length, dead, weekly);
-    const weekSeed = Math.floor(Date.now() / (7 * 86400 * 1000)) * 2654435761 >>> 0;
-    const seed = weekly ? (weekSeed || 7) : 1 + Math.floor(Math.random() * 1e6);
-    const maxLeg = loadProfile().furthestLeg[this.track] ?? 0;
+    const wk = weeklyInfo();
+    const seed = weekly ? wk.seed : 1 + Math.floor(Math.random() * 1e6);
+    const track = weekly ? wk.track : this.track;
+    const conditions = weekly ? wk.conditions : [...this.conditions];
+    const maxLeg = loadProfile().furthestLeg[track] ?? 0;
     const startLeg = !weekly && this.startLeg > 0 ? Math.min(this.startLeg, maxLeg) : 0;
-    this.game.start('open', { open: { seed, trucks: 1, length, track: this.track, trip: true, ...(dead ? { dead } : {}), ...(weekly ? { weekly: true } : {}), ...(startLeg ? { startLeg } : {}) } });
+    this.game.start('open', { open: { seed, trucks: 1, length, track, trip: true, ...(dead ? { dead } : {}), ...(weekly ? { weekly: true } : {}), ...(startLeg ? { startLeg } : {}), ...(conditions.length ? { conditions } : {}) } });
     this.play();
   }
   private startLeg = 0;
@@ -362,7 +396,7 @@ export class Menu {
   private cards(image: Blob | null): HTMLElement | null { const l = [...this.game.awards]; for (const a of l) recordAward(a.name); return l.length ? awardCards(l, image) : null; }
   private haul(): void {
     this.scene(false); this.leg = -1;
-    this.game.start('open', { open: { seed: 1 + Math.floor(Math.random() * 1e6), trucks: 1, length: 'long', track: this.track, trip: true, haul: true } });
+    this.game.start('open', { open: { seed: 1 + Math.floor(Math.random() * 1e6), trucks: 1, length: 'long', track: this.track, trip: true, haul: true, ...(this.conditions.length ? { conditions: [...this.conditions] } : {}) } });
     this.play();
   }
   /** Distance and best, from the last Long Haul to end. */
@@ -430,8 +464,20 @@ export class Menu {
       if (next) main.append(el('em', '', next));
       modes.append(main);
       if (r) { const b = pick('fresh', 'fresh', 'New run', '', () => { if (b.classList.contains('sure')) { runs.begin(); this.road(); } else { b.classList.add('sure'); b.querySelector('b')!.textContent = 'Drop this run?'; } }); modes.append(b); }
+      const mult = conditionMultiplier(this.conditions);
+      const prof = loadProfile();
+      const totalAwards = Object.values(prof.awards).reduce((a, b) => a + b, 0);
+      const unlockedFrames = ROBOT_FRAMES.filter((f) => totalAwards >= f.unlockRuns).length;
       modes.append(
         pick('open', 'road', `Track: ${this.track === 'europe' ? 'Europe' : 'Desert'}`, this.track === 'europe' ? '8 kits incl. Exclusion Zone — click to switch' : '6 desert kits (heat rule) — click to switch', () => { this.track = this.track === 'europe' ? 'desert' : 'europe'; this.startLeg = 0; this.render(); }),
+        pick('open', 'settings', `Conditions (${this.conditions.length}/${MAX_CONDITIONS}) · ×${mult}`, this.conditions.length ? this.conditions.join(', ') : `Crew Wall: ${totalAwards} awards · ${unlockedFrames}/${ROBOT_FRAMES.length} frames`, () => {
+          if (this.conditions.length >= MAX_CONDITIONS) { this.conditions = []; }
+          else {
+            const next = ROAD_CONDITIONS.find((c) => !this.conditions.includes(c.id));
+            if (next) this.conditions = [...this.conditions, next.id];
+          }
+          this.render();
+        }),
         pick('open', 'road', 'The Long Haul', '100 km arcade — 8 regions & Giant', () => this.haul()),
         pick('open', 'foe', 'The Road Home (Dead)', '12 legs — saves across sessions', () => this.trip('story', true)),
         pick('open', 'road', 'The Road Home', '12 legs — raiders, saves across sessions', () => this.trip('story', false)),
