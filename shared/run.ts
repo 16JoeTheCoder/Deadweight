@@ -243,7 +243,7 @@ function cleanTruck(t: unknown): SavedTruck | null {
   return { live: o.live, kind: o.kind, fuel: o.fuel, hull: o.hull, belt: o.belt, armOwner: o.armOwner, wear: [...o.wear], glass: [...o.glass], dents: o.dents.map((d) => [...d]), kit, looks, habits, trophies, radio, flares, lost, lamps, plough, ...(num(o.charge, 0, 1) ? { charge: o.charge } : {}) };
 }
 const isRunLength = (v: unknown): v is OpenCheckpoint['length'] => v === 'short' || v === 'long' || v === 'story' || v === 'haul';
-function cleanOpen(o: unknown): OpenCheckpoint | undefined {
+export function cleanOpen(o: unknown): OpenCheckpoint | undefined {
   if (!o || typeof o !== 'object') return undefined;
   const c = o as OpenCheckpoint;
   if (!isRunLength(c.length) || !num(c.distance, 0, 1e6) || !num(c.chunk, 0, 4000) || !num(c.stop, -1, 1000) || !num(c.scrap, 0, 1e6) || !num(c.heat, 0, 100) || !num(c.seconds, 0, 1e7)) return undefined;

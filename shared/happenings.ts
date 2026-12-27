@@ -420,7 +420,7 @@ export class Happenings implements Extra {
       const l = this.loud(h);
       t[i] = clamp(t[i] + (l > 14 ? l * 1.5 : -26) * DT + (this.held > 0 ? 14 * DT : 0), 0, 255);
       phase[i] = t[i] > 40 ? 1 : 0;
-      if (t[i] >= 255) { phase[i] = 2; this.w.event(Ev.CRASH, 255, 255, 0, 60, x, y, z, 0, 0); this.sleepers(h, 9, 5.4, 0, 4, true); }
+      if (t[i] > 250) { phase[i] = 2; this.w.event(Ev.CRASH, 255, 255, 0, 60, x, y, z, 0, 0); this.sleepers(h, 9, 5.4, 0, 4, true); }
     }
     if (this.held >= 4) this.pay(PAY.BUS, i);
   }
@@ -461,9 +461,11 @@ export class Happenings implements Extra {
     }
     return best;
   }
-  hit(): void {
+  hit(by = -1): void {
     const i = this.near, k = this.struckAt;
     if (i < 0 || k < 0) return;
+    // A machine's stray round never sets off the crew's own fuel, or an alarm: that is for a person to choose.
+    if ((this.plan[i].kind === K.TANKER || this.plan[i].kind === K.ALARM) && this.w.byId(by)?.brain) return;
     const h = this.plan[i], a = this.aims[k], { w, hp, phase, bits } = this;
     if (h.kind !== K.MINES) w.event(Ev.RIG, 255, 255, Rig.GUN, 0, a.x, a.y, a.z, 0, 0);
     switch (h.kind) {
