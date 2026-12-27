@@ -18,7 +18,7 @@ import type { Extra, Player, World } from './world.ts';
 /** How far on a place is. What 1 and 2 mean belongs to its kind; DONE is over, and stays so in a save. */
 export const DONE = 3;
 /** Hits to break: the turret, the nest, a drone, the winch, the tanker. */
-export const HITS = { TURRET: 14, NEST: 4, DRONE: 2, WINCH: 3, TANKER: 4 } as const;
+export const HITS = { TURRET: 14, NEST: 4, DRONE: 6, WINCH: 3, TANKER: 4 } as const;
 /** Scrap: what the toll costs and what each thing holds. */
 export const TOLL = 10;
 const PAY = { DROP: 5, SMOKE: 12, TURRET: 18, NEST: 12, SIREN: 18, MINES: 14, CONVOY: 7, BROKEN: 16, SNIPER: 18, ROOFS: 14, BUS: 16, HERD: 8, ALARM: 12, TANKER: 6 } as const;
@@ -340,7 +340,7 @@ export class Happenings implements Extra {
     for (let k = 0; k < 3; k++) {
       if (!(bits[i] & (1 << k))) continue;
       droneAt(k, this.held, x, y, z, lead.s[T.X], lead.s[T.Y], lead.s[T.Z], spot);
-      this.aim(k, spot.x, spot.y, spot.z, 0.75, true);
+      this.aim(k, spot.x, spot.y, spot.z, 0.75, this.held > 3.5);
       if (this.held > 4 && (w.tick + k * 60) % 180 === 0) this.sting(lead, 0.008);
     }
     if (this.held > DRONE_S || !(bits[i] & 7)) this.finish(i);
