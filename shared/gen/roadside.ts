@@ -8,6 +8,10 @@ import { regionAt } from './regions.ts';
 import { CHUNK } from '../frame.ts';
 import type { Highway } from './highway.ts';
 import { networkOf, type RoadFork, type RoadStop } from './network.ts';
+import {
+  PLACE_BY_KIND, detourForChunk, pickDistinctBuilding, placeForChunk, trackRegionAt,
+  type DetourSite, type PlaceKind, type TrackId,
+} from './tracks.ts';
 
 /** Metres from the middle of the road to the poles, and between them: three to a chunk, so the row never breaks. */
 const POLES = 11, GAP = CHUNK / 3;
@@ -23,18 +27,238 @@ function building(k: Kit, w: number, h: number, d: number, roofWall = true): voi
   }
 }
 
-function buildStop(stop: RoadStop, index: number, at: (off: number, z: number, size: number) => Kit, r: ReturnType<typeof makeRng>): void {
+/** Pitched European timber/plaster house or concrete panel block (distinct silhouette from flat desert blocks). */
+function euroBuilding(k: Kit, w: number, h: number, d: number, style: 'pitched' | 'panel' | 'bunker'): void {
+  if (style === 'panel') {
+    k.put('concrete', 0, 0, 0, w, h, d);
+    k.put('dark', 0, h, 0, w * 0.96, 0.35, d * 0.96);
+    // Stairwell core on roof
+    k.put('concrete', w * 0.2, h, 0, Math.min(3.4, w * 0.3), 2.1, Math.min(3.4, d * 0.3));
+    return;
+  }
+  if (style === 'bunker') {
+    k.put('concrete', 0, 0, 0, w, h, d);
+    k.put('concrete', 0, h, 0, w + 0.8, 0.7, d + 0.8);
+    k.put('dark', 0, h * 0.55, d * 0.5, w * 0.55, 0.65, 0.35);
+    return;
+  }
+  k.put('plaster', 0, 0, 0, w, h, d);
+  // Stepped pitched roof tiers (purely solid boxes, no spires or religious shapes).
+  for (let tier = 0; tier < 3; tier++) {
+    const frac = 1 - tier * 0.28;
+    k.put('wood', 0, h + tier * 0.75, 0, w * frac + 0.4, 0.75, d + 0.3);
+  }
+}
+
+/** Build a distinct building variant chosen by `pickDistinctBuilding()` so no identical building repeats within 150 m. */
+function distinctBuilding(k: Kit, track: TrackId, variant: number, w: number, h: number, d: number): void {
+  if (track === 'europe') {
+    const styles: readonly ('pitched' | 'panel' | 'bunker')[] = ['pitched', 'panel', 'bunker', 'pitched', 'panel', 'pitched', 'panel', 'bunker'];
+    const s = styles[variant % styles.length];
+    euroBuilding(k, w, h * (0.9 + (variant % 3) * 0.12), d, s);
+  } else {
+    building(k, w, h * (0.85 + (variant % 3) * 0.15), d, (variant & 1) === 0);
+    if (variant % 4 === 1) k.put('wood', 0, h * 0.6, d * 0.5 + 1.4, w * 0.8, 0.25, 2.8); // shade awning
+    if (variant % 4 === 2) k.put('metal', w * 0.22, h, -d * 0.2, 1.4, 1.3, 1.4); // rooftop AC/tank
+  }
+}
+
+/** Build one of the 18 track places or 13 Stage 4 beyond-town places (strictly obeying content rules). */
+function buildSpecialPlace(
+  kind: PlaceKind,
+  layout: number,
+  track: TrackId,
+  seed: number,
+  z0: number,
+  at: (off: number, z: number, size: number) => Kit,
+  r: ReturnType<typeof makeRng>,
+): void {
+  const s = (layout & 1) ? -1 : 1;
+  const spec = PLACE_BY_KIND[kind];
+  let slot = 0;
+  const putRow = (side: number, z: number, w: number, h: number, d: number): void => {
+    const x = side * (22 + w * 0.5);
+    const v = pickDistinctBuilding(seed, z0 + z, slot++, 8);
+    distinctBuilding(at(x, z, Math.max(w, d) * 0.35), track, v, w, h, d);
+  };
+  switch (kind) {
+    case 'salt-flats-stop':
+    case 'oil-field': {
+      // Industrial pumps & lattice flare stack / derrick off the highway
+      const base = at(s * 28, 60, 4);
+      base.put('concrete', 0, 0, 0, 14, 0.5, 18);
+      for (const px of [-2.4, 2.4]) for (const pz of [-2.4, 2.4]) base.put('metal', px, 0.5, pz, 0.55, 14, 0.55);
+      base.put('metal', 0, 14.5, 0, 3.6, 1.0, 3.6);
+      base.put('metal', 0, 6.0, 0, 4.6, 0.45, 4.6);
+      building(at(s * 42, 42 + layout * 6, 3.5), 9, 3.8, 11, true);
+      crates(at(s * 18, 72, 0.8), 0, 0, 3);
+      break;
+    }
+    case 'coast': {
+      const tw = at(s * 36, 66, 3.5);
+      tw.put('plaster', 0, 0, 0, 6.2, 16, 6.2);
+      tw.put('dark', 0, 16, 0, 4.8, 2.6, 4.8);
+      tw.put('metal', 0, 18.6, 0, 5.4, 0.8, 5.4);
+      putRow(s, 36, 10, 4.2, 12);
+      break;
+    }
+    case 'market-town':
+    case 'roadside-village':
+    case 'oasis-farm':
+    case 'eu-village':
+    case 'harbour':
+    case 'panel-town':
+    case 'ruined-city':
+    case 'campus':
+    case 'film-set': {
+      // Wide pocket town with open central tarmac (>= 13 m clear each side) and distinct buildings
+      const rows = spec.widePocket ? 3 : 2;
+      for (const side of [-1, 1]) {
+        for (let row = 0; row < rows; row++) {
+          const z = 22 + row * 38 + ((layout * 7 + row * 5) % 9) - 4;
+          const w = r.cm(9, 13.5), d = r.cm(10.5, 16), h = kind === 'panel-town' || kind === 'ruined-city' || kind === 'campus' ? r.cm(7, 11.5) : r.cm(3.8, 6.8);
+          putRow(side, z, w, h, d);
+          if (row === 1 && (kind === 'market-town' || kind === 'oasis-farm')) {
+            // Market arcade / shade canopy along sidewalk (no religious structures)
+            at(side * 15, z, 2).put('canvas', 0, 3.1, 0, 5.5, 0.28, 14);
+          }
+        }
+      }
+      // Gantry crane for harbour
+      if (kind === 'harbour') {
+        const g = at(s * 34, 64, 3);
+        g.put('metal', -6, 0, 0, 1.1, 14, 1.1);
+        g.put('metal', 6, 0, 0, 1.1, 14, 1.1);
+        g.put('metal', 0, 13.5, 0, 16, 1.4, 2.2);
+      }
+      break;
+    }
+    case 'exclusion-zone':
+    case 'industrial-belt': {
+      // Hyperbolic stepped cooling tower + concrete turbine hall (generic industrial)
+      const c = at(s * 42, 68, 5);
+      c.put('concrete', 0, 0, 0, 15, 7, 15);
+      c.put('concrete', 0, 7, 0, 12, 7, 12);
+      c.put('concrete', 0, 14, 0, 13, 4, 13);
+      euroBuilding(at(s * 24, 36, 4), 10, 5.4, 14, 'panel');
+      jersey(at(s * 12, 54, 0.4), 0, 0, 'z');
+      break;
+    }
+    case 'military-zone':
+    case 'prison': {
+      // Concrete bunkers & anti-tank dragon's teeth (strictly generic, zero markings)
+      euroBuilding(at(-24, 52 + layout * 4, 3.5), 11, 3.8, 9, 'bunker');
+      euroBuilding(at(24, 72 - layout * 4, 3.5), 11, 3.8, 9, 'bunker');
+      for (let i = 0; i < 4; i++) {
+        at(-14 - i * 2.4, 42 + i * 2.5, 0.5).put('concrete', 0, 0, 0, 1.3, 1.2, 1.3);
+        at(14 + i * 2.4, 82 - i * 2.5, 0.5).put('concrete', 0, 0, 0, 1.3, 1.2, 1.3);
+      }
+      crates(at(s * 16, 62, 0.8), 0, 0, 3);
+      break;
+    }
+    case 'toll-plaza': {
+      // Overhead concrete canopy & toll booths straddling highway (leaving a clean 12 m central drive lane)
+      const g = at(0, 64, 2);
+      g.put('concrete', -13.5, 0, 0, 2.4, 5.8, 6.2);
+      g.put('concrete', -7.2, 0, 0, 1.8, 5.8, 5.4);
+      g.put('concrete', 7.2, 0, 0, 1.8, 5.8, 5.4);
+      g.put('concrete', 13.5, 0, 0, 2.4, 5.8, 6.2);
+      g.put('concrete', 0, 5.5, 0, 31, 1.2, 7.6);
+      break;
+    }
+    case 'border-wall': {
+      // Tall concrete wall across the plain with a single 13 m driveable steel gate
+      const w = at(0, 64, 3);
+      w.put('concrete', -24, 0, 0, 34, 6.8, 2.4);
+      w.put('concrete', 24, 0, 0, 34, 6.8, 2.4);
+      w.put('metal', 0, 5.8, 0, 14.5, 1.2, 2.6);
+      euroBuilding(at(s * 18, 52, 3), 6.5, 4.4, 6.5, 'bunker');
+      break;
+    }
+    case 'drive-in': {
+      // Giant battered outdoor screen + projection hut
+      const sc = at(s * 34, 64, 3);
+      sc.put('metal', -7, 0, 0, 0.9, 13, 0.9);
+      sc.put('metal', 7, 0, 0, 0.9, 13, 0.9);
+      sc.put('plaster', 0, 4.2, 0, 16, 8.8, 0.8);
+      car(at(s * 16, 56, 1.2), 0, 0, 'x', true);
+      car(at(s * 20, 72, 1.2), 0, 0, 'x', true);
+      break;
+    }
+    case 'quarry':
+    case 'robot-factory': {
+      // Stepped industrial hall + conveyor bridge + yard crates
+      const h = at(s * 30, 62, 4.5);
+      h.put('metal', 0, 0, 0, 16, 7.2, 22);
+      h.put('concrete', -s * 9, 0, -4, 4, 10.5, 5);
+      h.put('metal', -s * 4, 6.4, 0, 10, 1.4, 2.4);
+      crates(at(s * 15, 52, 0.8), 0, 0, 3);
+      crates(at(s * 15, 72, 0.8), 0, 0, 3);
+      break;
+    }
+    case 'observatory': {
+      const ob = at(s * 38, 64, 4.5);
+      ob.put('concrete', 0, 0, 0, 13, 6.2, 13);
+      ob.put('plaster', 0, 6.2, 0, 11.4, 3.6, 11.4);
+      ob.put('plaster', 0, 9.8, 0, 8.2, 2.2, 8.2);
+      ob.put('dark', 0, 7.8, 4.6, 2.2, 4.4, 2.6);
+      break;
+    }
+    case 'ferry-crossing':
+    case 'swamp': {
+      const fb = at(s * 28, 64, 4);
+      fb.put('metal', 0, 0, 0, 12, 2.6, 28);
+      fb.put('plaster', 0, 2.6, -9, 9.5, 4.4, 6.5);
+      truck(at(s * 28, 72, 1.4), 0, 0, 'z', true);
+      break;
+    }
+    default: {
+      // truck-stop / seed-vault / forest / mountain-pass / eu-mountain-pass / desert-base / europe-base
+      putRow(s, 50 + layout * 3, 10.5, 4.6, 12.5);
+      if (kind === 'seed-vault' || kind === 'forest') {
+        const m = at(s * 32, 74, 2);
+        m.put('metal', 0, 0, 0, 1.4, 17, 1.4);
+        m.put('plaster', 0, 16, 0, 6.2, 1.1, 1.1);
+      } else {
+        crates(at(s * 14, 66, 0.8), 0, 0, 3);
+        truck(at(s * 16, 82, 1.4), 0, 0, 'z', true);
+      }
+      break;
+    }
+  }
+}
+
+/** Build a 200-380 m off-road detour site (driveable pocket with secret loot / story fragment landmark). */
+function buildDetour(detour: DetourSite, track: TrackId, at: (off: number, z: number, size: number) => Kit): void {
+  const zInChunk = 64;
+  const k = at(detour.offX, zInChunk, 4);
+  if (track === 'europe') euroBuilding(k, 9, 4.4, 11, detour.secret === 'cellar' ? 'bunker' : 'pitched');
+  else building(k, 9, 4.2, 11, true);
+  // Tall mast or beacon frame so attentive players spot it 300 m off the highway!
+  at(detour.offX + (detour.offX > 0 ? 7 : -7), zInChunk, 0.5).pole(0, 0, 12.5);
+  crates(at(detour.offX - (detour.offX > 0 ? 7 : -7), zInChunk + 4, 0.8), 0, 0, 3);
+}
+
+function buildStop(
+  stop: RoadStop,
+  index: number,
+  track: TrackId,
+  seed: number,
+  at: (off: number, z: number, size: number) => Kit,
+  r: ReturnType<typeof makeRng>,
+): void {
   const s = stop.side || 1;
+  const z0 = index * CHUNK;
   switch (stop.kind) {
     case 'fuel': fuelStation(at, s, 64); break;
     case 'trader': {
       // Walled scrapyard & trader post off the shoulder: stall canopy, supply stacks, mast, parked salvage truck.
       const yard = at(s * 25, 64, 8);
       yard.put('sand', 0, 0, 0, 26, 0.2, 36);
-      yard.put('plaster', s * 12, 0, 0, 0.7, 3.2, 36);
-      yard.put('plaster', 0, 0, -17.5, 24, 3.2, 0.7);
-      yard.put('plaster', 0, 0, 17.5, 24, 3.2, 0.7);
-      building(at(s * 32, 64, 5), 8, 3.8, 11, true);
+      yard.put(track === 'europe' ? 'concrete' : 'plaster', s * 12, 0, 0, 0.7, 3.2, 36);
+      yard.put(track === 'europe' ? 'concrete' : 'plaster', 0, 0, -17.5, 24, 3.2, 0.7);
+      yard.put(track === 'europe' ? 'concrete' : 'plaster', 0, 0, 17.5, 24, 3.2, 0.7);
+      distinctBuilding(at(s * 32, 64, 5), track, index & 7, 8, 3.8, 11);
       yard.put('wood', -s * 1.5, 3.0, 0, 7.0, 0.36, 16);
       at(s * 20, 48, 0.3).pole(0, 0, 10.5);
       crates(at(s * 21, 56, 1), 0, 0, 3);
@@ -43,16 +267,25 @@ function buildStop(stop: RoadStop, index: number, at: (off: number, z: number, s
       break;
     }
     case 'town': {
-      // Two-chunk desert town straddling the highway: open central tarmac (>= 13 m clear each side) so trucks drive right through!
+      // Two-chunk town straddling the highway: open central tarmac (>= 13 m clear each side) so trucks drive right through!
       const second = index > stop.chunk;
+      const placed = placeForChunk(track, seed, stop.chunk, false);
+      if (!second && placed.kind !== 'market-town' && placed.kind !== 'panel-town') {
+        buildSpecialPlace(placed.kind, placed.layout, track, seed, z0, at, r);
+      }
+      let slot = 0;
       for (const side of [-1, 1]) {
         for (let row = 0; row < 3; row++) {
           const z = 20 + row * 40 + r.cm(-4, 4);
           const w = r.cm(9, 14), d = r.cm(11, 17), h = r.cm(3.6, second ? 7.2 : 6.0);
-          building(at(side * (21 + w * 0.5), z, Math.max(w, d) * 0.35), w, h, d, true);
+          const x = side * (21 + w * 0.5);
+          const v = pickDistinctBuilding(seed, z0 + z, slot++, 8);
+          distinctBuilding(at(x, z, Math.max(w, d) * 0.35), track, v, w, h, d);
           if (r.chance(0.65)) {
             const w2 = r.cm(8, 12), d2 = r.cm(10, 15), h2 = r.cm(4.0, 8.2);
-            building(at(side * (42 + w2 * 0.5), z + r.cm(-5, 5), Math.max(w2, d2) * 0.35), w2, h2, d2, true);
+            const x2 = side * (42 + w2 * 0.5), z2 = z + r.cm(-5, 5);
+            const v2 = pickDistinctBuilding(seed, z0 + z2, slot++, 8);
+            distinctBuilding(at(x2, z2, Math.max(w2, d2) * 0.35), track, v2, w2, h2, d2);
           }
           if (r.chance(0.55)) crates(at(side * 13.5, z + 10, 0.8), 0, 0, r.int(1, 3));
           if (r.chance(0.45)) car(at(side * 10.2, z - 8, 1.2), 0, 0, 'z', true);
@@ -67,12 +300,16 @@ function buildStop(stop: RoadStop, index: number, at: (off: number, z: number, s
       break;
     }
     case 'checkpoint': {
+      const placed = placeForChunk(track, seed, index, false);
+      if (placed.kind === 'toll-plaza' || placed.kind === 'border-wall' || placed.kind === 'military-zone') {
+        buildSpecialPlace(placed.kind, placed.layout, track, seed, z0, at, r);
+      }
       // Staggered roadblock chokepoint: tight lanes flanked by concrete barriers, guardhouse & watchtower.
       jersey(at(-4.3, 52, 0.4), 0, 0, 'x');
       jersey(at(-7.5, 52, 0.4), 0, 0, 'x');
       jersey(at(4.3, 68, 0.4), 0, 0, 'x');
       jersey(at(7.5, 68, 0.4), 0, 0, 'x');
-      building(at(-16, 60, 3), 6, 3.4, 7, true);
+      distinctBuilding(at(-16, 60, 3), track, 2, 6, 3.4, 7);
       const tow = at(16, 60, 2.5);
       for (const px of [-1.8, 1.8]) for (const pz of [-1.8, 1.8]) tow.put('metal', px, 0, pz, 0.5, 6.0, 0.5);
       tow.put('wood', 0, 5.6, 0, 4.8, 0.4, 4.8);
@@ -90,7 +327,11 @@ function buildStop(stop: RoadStop, index: number, at: (off: number, z: number, s
       break;
     }
     case 'camp': {
-      for (let i = 0; i < 3; i++) building(at(s * (24 + (i % 2) * 11), 44 + i * 20, 3.5), 6.5, 3.1, 7.5, false);
+      for (let i = 0; i < 3; i++) {
+        const x = s * (24 + (i % 2) * 11), z = 44 + i * 20;
+        const v = pickDistinctBuilding(seed, z0 + z, i, 8);
+        distinctBuilding(at(x, z, 3.5), track, v, 6.5, 3.1, 7.5);
+      }
       for (let i = 0; i < 4; i++) jersey(at(s * 14, 42 + i * 14, 0.4), 0, 0, 'z');
       crates(at(s * 19, 64, 0.9), 0, 0, 3);
       truck(at(s * 17, 86, 1.4), 0, 0, 'z', false);
@@ -103,8 +344,8 @@ function buildStop(stop: RoadStop, index: number, at: (off: number, z: number, s
       g.put('concrete', 19, 0, 0, 22, 8.4, 3.2);
       g.put('metal', 0, 0, 0, 16.4, 6.8, 1.8);
       g.put('concrete', 0, 6.3, 0, 22, 2.2, 3.6);
-      building(at(-26, 62, 4), 8, 6.2, 8, true);
-      building(at(26, 62, 4), 8, 6.2, 8, true);
+      distinctBuilding(at(-26, 62, 4), track, 2, 8, 6.2, 8);
+      distinctBuilding(at(26, 62, 4), track, 5, 8, 6.2, 8);
       jersey(at(-8, 46, 0.4), 0, 0, 'x');
       jersey(at(8, 46, 0.4), 0, 0, 'x');
       crates(at(-14, 54, 0.9), 0, 0, 3);
@@ -140,11 +381,25 @@ export function furnish(road: Highway, index: number, cx: number): Tagged[] {
   // The first stretch stays clear: the crew starts there.
   if (index < 1) return out.brushes;
 
+  const track = road.track;
   const net = networkOf(road, road.length);
   const stop = net.stopAt(index);
-  if (stop) buildStop(stop, index, at, r);
+  if (stop) buildStop(stop, index, track, road.seed, at, r);
   const bfork = net.blockedForkAt(index);
   if (bfork) buildForkBlock(bfork, road, z0, at);
+
+  // Off-road detour site 200-380 m away from highway (Stage 4).
+  const detour = detourForChunk(track, road.seed, index);
+  if (detour) buildDetour(detour, track, at);
+
+  // Periodic roadside beyond-town / track special places on non-stop chunks.
+  let hasSpecial = false;
+  if (!stop && index >= 3 && index % 5 === 3) {
+    const placed = placeForChunk(track, road.seed, index, false);
+    buildSpecialPlace(placed.kind, placed.layout, track, road.seed, z0, at, r);
+    hasSpecial = true;
+  }
+
   // The Long Haul's own things. Where they stand, nothing else does.
   let planned = false, trees = 1, stones = 1;
   if (road.haul) {
@@ -152,16 +407,24 @@ export function furnish(road: Highway, index: number, cx: number): Tagged[] {
     planned = next.z - 90 < z0 + CHUNK;
     haulFurnish(road.haul.list, first, index, at);
     ({ trees, stones } = regionAt(road.seed, z0 + CHUNK / 2));
+  } else {
+    const reg = trackRegionAt(track, road.seed, z0 + CHUNK / 2);
+    trees = reg.trees;
+    stones = reg.stones;
   }
 
   const side = (): number => (r.chance(0.5) ? 1 : -1);
-  const busy = !!stop || planned;
+  const busy = !!stop || planned || hasSpecial;
   const minOff = busy ? 80 : 17;
   for (let n = Math.round(r.int(2, busy ? 3 : 5) * stones); n > 0; n--) {
     const off = side() * r.cm(minOff, 170), z = r.cm(6, CHUNK - 6), big = r.cm(1.2, 3.4);
     for (let i = r.int(1, 4), s = big, a = 0, b = 0; i > 0; i--, s *= r.cm(0.45, 0.7), a += side() * r.cm(1, 1.8) * big, b += side() * r.cm(0.4, 1.4) * big) if (s > 0.5 && z + b > 3 && z + b < CHUNK - 3 && Math.abs(off + a) > (busy ? 75 : 13)) boulder(at(off + a, z + b, s * 0.4), 0, 0, s);
   }
-  for (let n = Math.round(r.int(1, busy ? 3 : 5) * trees); n > 0; n--) { const t = at(side() * r.cm(busy ? 75 : 14, 130), r.cm(3, CHUNK - 3), 0.2); if (r.chance(road.haul ? 0.06 : 0.2)) palm(t, 0, 0); else bareTree(t, 0, 0); }
+  const palmChance = track === 'europe' ? 0 : road.haul ? 0.06 : 0.2;
+  for (let n = Math.round(r.int(1, busy ? 3 : 5) * trees); n > 0; n--) {
+    const t = at(side() * r.cm(busy ? 75 : 14, 130), r.cm(3, CHUNK - 3), 0.2);
+    if (palmChance > 0 && r.chance(palmChance)) palm(t, 0, 0); else bareTree(t, 0, 0);
+  }
   if (!busy) {
     if (r.chance(0.3)) { const s = side(); car(at(s * r.cm(6.4, 10), r.cm(12, CHUNK - 12), 1.2), 0, 0, r.chance(0.7) ? 'z' : 'x', true); }
     else if (r.chance(0.12)) truck(at(side() * r.cm(8, 14), r.cm(16, CHUNK - 16), 1.4), 0, 0, 'z', r.chance(0.5));

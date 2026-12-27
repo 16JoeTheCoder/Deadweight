@@ -19,7 +19,22 @@ const BODY_COST = 0.014;
 const ZMASK_FULL = 0x3f; // HEAD | TORSO | ARM_L | ARM_R | LEG_L | LEG_R
 const HN = 16, HF = 6; // 16 ticks of rewind history: x, y, z, yaw, state, animT
 
-export const ZKind = { RUNNER: 0, LEAPER: 1, YOKE: 2, TRAWLER: 3, LANDSLIDE: 4 } as const;
+export const ZKind = {
+  RUNNER: 0, LEAPER: 1, YOKE: 2, TRAWLER: 3, LANDSLIDE: 4,
+  /** Slice 13 Stage 5 enemies: slow heavy shambler, corrosive gasbag, frontal-armour riot, flying picker drone, pack hound. */
+  SHAMBLER: 5, GASBAG: 6, RIOT: 7, PICKER: 8, HOUND: 9,
+} as const;
+export const isAbom = (kind: number): boolean => kind >= ZKind.YOKE && kind <= ZKind.LANDSLIDE;
+export const slotCostOf = (kind: number): number => (isAbom(kind) ? 4 : kind === ZKind.GASBAG || kind === ZKind.RIOT || kind === ZKind.PICKER ? 2 : 1);
+
+export interface GasCloud {
+  live: boolean;
+  x: number;
+  y: number;
+  z: number;
+  radius: number;
+  ttl: number;
+}
 export const ZState = {
   RUN: 0, LEAP: 1, PIN: 2, CRAWL: 3, STAGGER: 4, CLIMB: 5, CLING: 6, FUSE: 7, CHARGE: 8, KNEEL: 9, DEAD: 10,
 } as const;
@@ -252,6 +267,7 @@ export class Horde {
   readonly w: World;
   readonly list: Zombie[] = [];
   readonly piles: Pile[] = [];
+  readonly clouds: GasCloud[] = [];
   walls: WallTag[] = [];
   readonly flow = new FlowField();
 
@@ -313,13 +329,13 @@ export class Horde {
 
   private rnd(): number { this.seed = nextSeed(this.seed); return rand(this.seed); }
 
-  /** Weighted count of live zombies (abominations count as 4 slots). */
+  /** Weighted count of live zombies (abominations count as 4 slots; specials 2; runners/shamblers/hounds 1). */
   get weight(): number {
     let n = 0;
     for (let i = 0; i < ZOMBIE_SLOTS; i++) {
       const z = this.list[i];
       if (!z.live) continue;
-      n += z.kind >= ZKind.YOKE ? 4 : 1;
+      n += slotCostOf(z.kind);
     }
     return n;
   }
@@ -332,7 +348,7 @@ export class Horde {
 
   /** Spawn a zombie or abomination into a free slot (returns null if at cap). */
   spawn(x: number, y: number, zPos: number, kind: number = ZKind.RUNNER, yaw = 0, ignoreCap = false): Zombie | null {
-    const cost = kind >= ZKind.YOKE ? 4 : 1;
+    const cost = slotCostOf(kind);
     if (!ignoreCap && this.weight + cost > this.cap) return null;
     const def = ABOM_DEFS[kind];
     if (def?.unique && this.list.some((o) => o.live && (o.kind === ZKind.TRAWLER || o.kind === ZKind.LANDSLIDE))) return null;
@@ -343,11 +359,18 @@ export class Horde {
     z.live = true;
     z.kind = kind;
     z.state = ZState.RUN;
-    z.x = x; z.y = y; z.z = zPos;
+    z.x = x; z.y = kind === ZKind.PICKER ? y + 2.6 : y; z.z = zPos;
     z.vx = z.vy = z.vz = 0;
     z.yaw = yaw;
     z.mask = ZMASK_FULL;
-    z.hp = def ? def.hp : kind === ZKind.LEAPER ? 70 : 85;
+    z.hp = def ? def.hp
+      : kind === ZKind.LEAPER ? 70
+      : kind === ZKind.SHAMBLER ? 165
+      : kind === ZKind.GASBAG ? 90
+      : kind === ZKind.RIOT ? 140
+      : kind === ZKind.PICKER ? 65
+      : kind === ZKind.HOUND ? 55
+      : 85;
     z.weakHp = def ? def.weakHp : 0;
     z.joints = kind === ZKind.TRAWLER ? 0xf : kind === ZKind.LANDSLIDE ? 0x3 : 0;
     z.target = -1; z.pinTarget = -1; z.clingTruck = -1; z.clingSlot = -1;
@@ -369,6 +392,7 @@ export class Horde {
       for (let k = 0; k < HN; k++) { z.hist[k * HF] += dx; z.hist[k * HF + 2] += dz; }
     }
     for (const p of this.piles) if (p.live) { p.x += dx; p.z += dz; }
+    for (const c of this.clouds) if (c.live) { c.x += dx; c.z += dz; }
     for (const w of this.walls) { w.x += dx; w.z += dz; }
     for (const m of this.killMarks) { m.x += dx; m.z += dz; }
     this.nestPos.x += dx; this.nestPos.z += dz;
@@ -379,6 +403,7 @@ export class Horde {
   clear(): void {
     for (const z of this.list) { z.live = false; z.state = ZState.DEAD; z.pinTarget = -1; z.clingTruck = -1; }
     for (const p of this.piles) { p.live = false; p.height = 0; p.feed = 0; }
+    this.clouds.length = 0;
     for (const pl of this.w.players) { pl.s.pinned = 0; pl.s.struggle = 0; }
     for (const v of this.w.fleet.list) v.s[T.CLING] = 0;
     this.killMarks.length = 0;
@@ -435,8 +460,9 @@ export class Horde {
       this.recordHist(z, histIdx);
     }
 
-    // 6. Step horde piles (top spawning + height history).
+    // 6. Step horde piles (top spawning + height history) and corrosive gas clouds.
     this.tickPiles(histIdx);
+    this.tickClouds();
 
     // 7. Spawn director (3–5 staggered streams, intensity cycles, recycling far zombies).
     if (this.directorOn && lead) this.tickDirector(lead.x, lead.z);
@@ -711,9 +737,10 @@ export class Horde {
       const part = w.parts[z.haulPart];
       if (!part || !part.live || part.mode !== PartMode.HAULED) { z.haulPart = -1; }
       else {
-        this.steerToward(z, this.nestPos.x, this.nestPos.z, 5.6);
+        this.steerToward(z, this.nestPos.x, this.nestPos.z, z.kind === ZKind.PICKER ? 9.5 : 5.6);
+        if (z.kind === ZKind.PICKER) z.y = this.groundY(z.x, z.z, z.y) + 2.6;
         part.x = z.x + Math.sin(z.yaw) * 0.4;
-        part.y = z.y + 1.1;
+        part.y = z.kind === ZKind.PICKER ? z.y - 0.7 : z.y + 1.1;
         part.z = z.z + Math.cos(z.yaw) * 0.4;
         part.changed = w.tick;
         return;
@@ -735,11 +762,13 @@ export class Horde {
     const dTruck = targetTruck ? Math.hypot(targetTruck.s[T.X] - z.x, targetTruck.s[T.Z] - z.z) : 1e9;
     const near = Math.min(dPlayer, dTruck) < 42;
 
-    if (think && (near || fullThink)) {
-      // Grab loose robot head or part if passing right by one (runners only).
-      if (z.kind === ZKind.RUNNER && (z.mask & (LimbBit.ARM_L | LimbBit.ARM_R))) {
+    if ((z.kind === ZKind.PICKER || (think && (near || fullThink))) && (z.mask & (LimbBit.ARM_L | LimbBit.ARM_R))) {
+      // Grab loose robot head or part if passing right by one (runners and flying pickers).
+      if (z.kind === ZKind.RUNNER || z.kind === ZKind.PICKER) {
         if (this.tryGrabLoose(z)) return;
       }
+    }
+    if (think && (near || fullThink)) {
       // Check fusion near a recent kill (runners only).
       if (z.kind === ZKind.RUNNER && this.tryStartFusion(z)) return;
     }
@@ -757,10 +786,10 @@ export class Horde {
         // Along and across the truck: only what its moving end runs into is hit; from the sides they jump on.
         const along = (ox * a[6] + oz * a[8]) * (speedOf(ts) < 0 ? -1 : 1), across = Math.abs(ox * a[0] + oz * a[2]);
         const struck = sp > 6.5 && across < 1.05 * TRUCK_SCALE && along > 1.2 * TRUCK_SCALE && along < 2.75 * TRUCK_SCALE + sp * DT;
-        if (z.kind <= ZKind.LEAPER) {
+        if (z.kind <= ZKind.LEAPER || z.kind >= ZKind.SHAMBLER) {
           // A leaper meets it in the air and may land on it, whatever its speed.
           if (z.kind === ZKind.LEAPER && sp < 30 && struck && targetTruck.s[T.CLING] < MAX_CLING && this.rnd() < 0.4 && this.tryCling(z, targetTruck)) { this.crack(targetTruck, 1); return; }
-          if (struck) {
+          if (struck && z.kind !== ZKind.PICKER) {
             // They never push the truck back; it throws them.
             this.blow(Math.atan2(ts[T.VX], ts[T.VZ]), Math.min(14, sp * 0.7));
             this.hurtZombie(z, 200, LimbBit.TORSO, -1, false);
@@ -772,7 +801,7 @@ export class Horde {
             }
             return;
           }
-          if (sp < 13 && across < 1.5 * TRUCK_SCALE && targetTruck.s[T.CLING] < MAX_CLING && this.tryCling(z, targetTruck)) return;
+          if (sp < 13 && z.kind <= ZKind.LEAPER && across < 1.5 * TRUCK_SCALE && targetTruck.s[T.CLING] < MAX_CLING && this.tryCling(z, targetTruck)) return;
         } else if (z.kind === ZKind.LANDSLIDE && z.timer > 2.0) {
           // Landslide overhead arm slam pushes the truck!
           z.timer = 0;
@@ -801,12 +830,13 @@ export class Horde {
         w.event(Ev.NOTE, z.id, targetPlayer.id, Note.WAVE, 0, z.x, z.y + 1.2, z.z, 0, 0);
         return;
       }
-      // Melee bite / slam (armless runners still bite!).
-      const reach = def ? 2.1 * def.scale : 1.45;
-      if (dPlayer < reach && z.timer >= (def ? 1.3 : 0.85)) {
+      // Melee bite / slam (armless runners still bite; hounds aim for legs!).
+      const reach = def ? 2.1 * def.scale : z.kind === ZKind.HOUND ? 1.65 : 1.45;
+      if (dPlayer < reach && z.kind !== ZKind.PICKER && z.timer >= (def ? 1.3 : z.kind === ZKind.SHAMBLER ? 1.2 : z.kind === ZKind.HOUND ? 0.65 : 0.85)) {
         z.timer = 0;
-        const dmg = z.kind === ZKind.LANDSLIDE ? 55 : z.kind === ZKind.TRAWLER ? 42 : z.kind === ZKind.YOKE ? 32 : 16;
-        w.damage(targetPlayer, z.id, LimbBit.TORSO, dmg, targetPlayer.s.x, targetPlayer.s.y + 1.0, targetPlayer.s.z, Math.sin(z.yaw), 0.2, Math.cos(z.yaw), def ? 4 : 0.8);
+        const dmg = z.kind === ZKind.LANDSLIDE ? 55 : z.kind === ZKind.TRAWLER ? 42 : z.kind === ZKind.YOKE ? 32 : z.kind === ZKind.SHAMBLER ? 26 : z.kind === ZKind.HOUND ? 14 : 16;
+        const limb = z.kind === ZKind.HOUND ? ((z.slot & 1) ? LimbBit.LEG_L : LimbBit.LEG_R) : LimbBit.TORSO;
+        w.damage(targetPlayer, z.id, limb, dmg, targetPlayer.s.x, targetPlayer.s.y + (z.kind === ZKind.HOUND ? 0.4 : 1.0), targetPlayer.s.z, Math.sin(z.yaw), 0.2, Math.cos(z.yaw), def ? 4 : 0.8);
       }
     }
 
@@ -814,9 +844,36 @@ export class Horde {
     // Check if runner ran into a tagged wall segment blocking its path -> join horde pile!
     if (z.kind === ZKind.RUNNER && this.hasLegs(z) && this.walls.length > 0 && this.tryJoinPile(z, gx, gz)) return;
 
+    // Picker seeks loose limbs / heads first; hovers at +2.6 m above ground.
+    if (z.kind === ZKind.PICKER) {
+      let lx = gx, lz = gz, best = 40;
+      for (let i = 0; i < w.parts.length; i++) {
+        const pt = w.parts[i];
+        if (!pt.live || pt.mode !== PartMode.LOOSE) continue;
+        const d = Math.hypot(pt.x - z.x, pt.z - z.z);
+        if (d < best) { best = d; lx = pt.x; lz = pt.z; }
+      }
+      this.steerToward(z, lx, lz, 9.5, 12, 4.6);
+      z.y = this.groundY(z.x, z.z, z.y) + 2.6 + Math.sin(z.animT * 3.5) * 0.2;
+      return;
+    }
+
+    // Hound circles slightly as a pack around target before biting legs.
+    if (z.kind === ZKind.HOUND && targetPlayer && dPlayer < 10 && dPlayer > 2.2) {
+      const ang = Math.atan2(gx - z.x, gz - z.z) + ((z.slot & 1) ? 0.55 : -0.55);
+      this.steerDir(z, Math.sin(ang), Math.cos(ang), 10.2, 13, 5.2);
+      return;
+    }
+
     // Steer with flow field when far, direct when close.
     const crippled = z.kind === ZKind.TRAWLER ? (1 - 0.14 * (4 - this.popcount4(z.joints))) : 1;
-    const maxSpeed = !this.hasLegs(z) ? 2.6 : def ? def.speed * crippled : 8.5;
+    const baseSpeed = def ? def.speed * crippled
+      : z.kind === ZKind.SHAMBLER ? 3.1
+      : z.kind === ZKind.GASBAG ? 4.2
+      : z.kind === ZKind.RIOT ? 5.2
+      : z.kind === ZKind.HOUND ? 10.2
+      : 8.5;
+    const maxSpeed = !this.hasLegs(z) ? 2.6 : baseSpeed;
     if (!near && this.flow.sample(z.x, z.z, this.flowDir)) {
       this.steerDir(z, this.flowDir.x, this.flowDir.z, maxSpeed, def ? def.accel : 9, def ? def.turnRate : 3.8);
     } else {
@@ -910,10 +967,11 @@ export class Horde {
       }
     }
     // Check loose robot limbs.
+    const grabR = z.kind === ZKind.PICKER ? 2.8 : 2.0;
     for (let i = 0; i < w.parts.length; i++) {
       const pt: Part = w.parts[i];
       if (!pt.live || pt.mode !== PartMode.LOOSE) continue;
-      if (Math.hypot(pt.x - z.x, pt.z - z.z) < 2.0) {
+      if (Math.hypot(pt.x - z.x, pt.z - z.z) < grabR) {
         pt.mode = PartMode.HAULED;
         pt.by = -1; // `by` stays internal (never sent over network)
         pt.changed = w.tick;
@@ -1081,7 +1139,14 @@ export class Horde {
     this.w.event(Ev.NOTE, 255, 0, Note.WAVE, 0, sx, sy + 1.5, sz, bearing, 0);
     const burst = this.phase === 'peak' ? 6 : 4;
     for (let i = 0; i < burst; i++) {
-      const kind = i === 0 && this.rnd() < 0.18 ? ZKind.LEAPER : ZKind.RUNNER;
+      const r = this.rnd();
+      const kind = i === 0 && r < 0.14 ? ZKind.LEAPER
+        : i === 0 && r < 0.24 ? ZKind.GASBAG
+        : i === 0 && r < 0.34 ? ZKind.RIOT
+        : i === 1 && r < 0.18 ? ZKind.SHAMBLER
+        : i === 1 && r < 0.30 ? ZKind.HOUND
+        : i === 2 && r < 0.12 ? ZKind.PICKER
+        : ZKind.RUNNER;
       this.spawn(sx + (this.rnd() - 0.5) * 8, sy, sz + (this.rnd() - 0.5) * 8, kind, bearing + Math.PI);
     }
   }
@@ -1218,7 +1283,7 @@ export class Horde {
     if (z.state === ZState.FUSE) { z.state = ZState.RUN; z.fuseT = 0; }
 
     // Abomination weak point mechanics.
-    if (weak && z.kind >= ZKind.YOKE) {
+    if (weak && isAbom(z.kind)) {
       if (z.kind === ZKind.YOKE) {
         z.weakHp -= damage * 1.5;
         if (z.weakHp <= 0) {
@@ -1243,12 +1308,23 @@ export class Horde {
       }
     }
 
-    // Runner/Leaper damage rules: headshot kills, 3–4 rifle torso hits kill, lost legs -> crawl.
-    if (z.kind <= ZKind.LEAPER) {
-      if (part === LimbBit.HEAD) { z.mask &= ~LimbBit.HEAD; this.killZombie(z, by); return; }
+    // Riot frontal armour: shooting the shield from the front cuts torso/limb damage by 80%; flank or headshot bypasses it!
+    if (z.kind === ZKind.RIOT && part !== LimbBit.HEAD) {
+      const shooter = by >= 0 ? this.w.byId(by) : null;
+      if (shooter) {
+        const dx = shooter.s.x - z.x, dz = shooter.s.z - z.z, d = Math.hypot(dx, dz) || 1;
+        const frontDot = (dx / d) * Math.sin(z.yaw) + (dz / d) * Math.cos(z.yaw);
+        if (frontDot > 0.35) damage *= 0.2;
+      }
+    }
+
+    // Standard & Slice 13 Stage 5 enemy damage rules.
+    if (!isAbom(z.kind)) {
+      if (part === LimbBit.HEAD && z.kind !== ZKind.SHAMBLER && z.kind !== ZKind.RIOT) { z.mask &= ~LimbBit.HEAD; this.killZombie(z, by); return; }
+      if (part === LimbBit.HEAD) damage *= 2.2;
       if (part >= LimbBit.ARM_L && part <= LimbBit.LEG_R && damage >= 22) {
         z.mask &= ~part;
-        if (!this.hasLegs(z) && z.state !== ZState.PIN && z.state !== ZState.CLING) z.state = ZState.CRAWL;
+        if (!this.hasLegs(z) && z.state !== ZState.PIN && z.state !== ZState.CLING && z.kind !== ZKind.PICKER) z.state = ZState.CRAWL;
         z.changed = this.w.tick;
       }
       z.hp -= damage;
@@ -1275,17 +1351,39 @@ export class Horde {
     z.changed = this.w.tick;
     this.totalKilled++;
     this.w.workshop?.fell(z.x, z.z);
-    if (z.kind >= ZKind.YOKE) {
+    if (isAbom(z.kind)) {
       if (this.w.pods) { const p = this.w.byId(by); if (p) this.w.pods.prize(p, z.kind); }
       if (this.w.workshop) {
         const trophy = Math.min(LOOK_MOST[Look.TROPHY], z.kind === ZKind.LANDSLIDE ? 3 : z.kind === ZKind.TRAWLER ? 2 : 1);
         for (const id of this.w.workshop.ids) { const v = this.w.fleet.list[id]; if (v?.live && trophy > v.looks[Look.TROPHY]) { v.looks[Look.TROPHY] = trophy; v.changed = this.w.tick; } }
       }
     }
+    // Gasbag bursts into a 6 s corrosive cloud on death that rusts robot parts within 5.5 m!
+    if (z.kind === ZKind.GASBAG) {
+      if (this.clouds.length < 12) this.clouds.push({ live: true, x: z.x, y: z.y, z: z.z, radius: 5.5, ttl: 6.0 });
+      else { const c = this.clouds[0]; c.live = true; c.x = z.x; c.y = z.y; c.z = z.z; c.radius = 5.5; c.ttl = 6.0; }
+    }
     if (this.killMarks.length < 24) this.killMarks.push({ x: z.x, z: z.z, t: this.runSeconds });
     const back = this.blowForce ? this.blowYaw : z.yaw + Math.PI;
     this.w.event(Ev.ZDIE, by < 0 ? 255 : by, z.id - ZOMBIE_MIN, this.lastPart | (z.kind << 4), this.blowForce, z.x, z.y, z.z, back, 0);
     this.blowForce = 0;
+  }
+
+  /** Corrosive gas clouds from dead Gasbags: rust robot limbs inside the cloud radius. */
+  private tickClouds(): void {
+    const { w } = this;
+    for (let i = this.clouds.length - 1; i >= 0; i--) {
+      const c = this.clouds[i];
+      c.ttl -= DT;
+      if (c.ttl <= 0) { this.clouds.splice(i, 1); continue; }
+      if (w.tick % 20 !== 0) continue;
+      for (const p of w.players) {
+        if (p.team !== 0 || !p.s.alive) continue;
+        if (Math.hypot(p.s.x - c.x, p.s.z - c.z) <= c.radius) {
+          w.damage(p, 255, LimbBit.TORSO, 7, p.s.x, p.s.y + 0.9, p.s.z, 0, 0, 0, 0);
+        }
+      }
+    }
   }
 
   /** Explosive blast against nearby zombies and horde piles. */

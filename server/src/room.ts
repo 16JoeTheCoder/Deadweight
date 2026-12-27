@@ -5,6 +5,7 @@ import type { MatchOptions } from '../../shared/match.ts';
 import { answer, choices, depart, enlist, finishLeg, load, newRun, save, setupFor, work } from '../../shared/run.ts';
 import { isWeeklySave, loadSaveText, reassignGroup, type SaveEnvelope } from '../../shared/saves.ts';
 import { trucksFor } from '../../shared/open.ts';
+import type { TrackId } from '../../shared/gen/tracks.ts';
 import type { LegResult, OpenCheckpoint, RunState } from '../../shared/road-types.ts';
 import type { VerifyResult } from './sign.ts';
 
@@ -37,6 +38,7 @@ export class Room {
   private host = 0;
   private readonly spoke: number[] = [];
   private mode: RoomMode = 'road';
+  private track: TrackId = 'desert';
   private phase: RoomState['phase'] = 'lobby';
   private run: RunState | null = null;
   private news = '';
@@ -138,6 +140,7 @@ export class Room {
       case 'say': { const text = cleanSay(m.text), now = Date.now(); if (text && now - (this.spoke[i] ?? 0) > 1000) { this.spoke[i] = now; this.all({ t: 'say', seat: i, text }); } return; }
       case 'ready': p.ready = m.on === true; break;
       case 'mode': if (!first || this.phase !== 'lobby' || !ROOM_MODES.includes(m.mode)) return; this.mode = m.mode; break;
+      case 'track': if (!first || this.phase !== 'lobby' || (m.track !== 'desert' && m.track !== 'europe')) return; this.track = m.track; break;
       case 'blueprints': if (typeof m.bits === 'number' && Number.isFinite(m.bits)) p.blueprints = m.bits >>> 0; return;
       case 'save-get': {
         const weekly = this.mode === 'weekly' || !!(run && isWeeklySave(run));
@@ -148,7 +151,13 @@ export class Room {
       case 'start':
         if (!first || this.phase !== 'lobby' || this.seats.some((q, k) => q?.here && k !== i && !q.ready)) return;
         if (!this.fitsIn()) break;
-        this.go(typeof m.save === 'string' && m.save.length < 40_000 ? m.save : '', typeof m.startLeg === 'number' && Number.isInteger(m.startLeg) ? Math.max(0, Math.min(11, m.startLeg)) : 0, m.runLength, Boolean(m.weekly));
+        this.go(
+          typeof m.save === 'string' && m.save.length < 40_000 ? m.save : '',
+          typeof m.startLeg === 'number' && Number.isInteger(m.startLeg) ? Math.max(0, Math.min(11, m.startLeg)) : 0,
+          m.runLength,
+          Boolean(m.weekly),
+          m.track === 'europe' || m.track === 'desert' ? m.track : this.track,
+        );
         break;
       case 'truck': if (this.phase !== 'truck' || !run || typeof m.op !== 'string' || !work(run, m.op, m.args)) return; break;
       case 'answer': { if (!first || this.phase !== 'truck' || !run || !this.may(m.node, true) || !Number.isInteger(m.choice)) return; const said = answer(run, m.node, m.choice); if (!said) return; this.news = said; break; }
@@ -164,7 +173,7 @@ export class Room {
   /** The highest seat taken, so that everybody has a machine of their own number. */
   private get many(): number { return this.seats.reduce((n, p, i) => (p ? i + 1 : n), 0); }
 
-  private go(saved: string, startLeg = 0, runLength?: 'short' | 'long' | 'story' | 'haul', wantWeekly = false): void {
+  private go(saved: string, startLeg = 0, runLength?: 'short' | 'long' | 'story' | 'haul', wantWeekly = false, track: TrackId = this.track): void {
     const seed = randomInt(1, 0xffffffff), many = Math.max(ROOM.fill, this.many);
     const blueprints = this.seats.filter((p): p is Person => !!p).map((p) => p.blueprints >>> 0);
     const weekly = wantWeekly || this.mode === 'weekly';
@@ -188,7 +197,7 @@ export class Room {
       const run = restored?.open ? restored : newRun(seed, [], many);
       this.run = run; this.before = save(run);
       const trucks = trucksFor(this.people || this.many);
-      this.launch({ mode: 'open', seed: run.seed, open: { seed: run.seed, trucks, length, trip: true, dead, haul, checkpoint: run.open, blueprints, startLeg: restored?.open ? 0 : startLeg, weekly } });
+      this.launch({ mode: 'open', seed: run.seed, open: { seed: run.seed, trucks, length, track, trip: true, dead, haul, checkpoint: run.open, blueprints, startLeg: restored?.open ? 0 : startLeg, weekly } });
       return;
     }
     if (this.mode === 'road') {
@@ -259,7 +268,7 @@ export class Room {
   private tell(): void {
     this.onChange();
     const seats = this.seats.map((p) => p && { name: p.name, ready: p.ready, here: p.here });
-    this.all({ t: 'room', room: { code: this.code, mode: this.mode, host: this.host, seats, phase: this.phase, run: this.run, news: this.news } });
+    this.all({ t: 'room', room: { code: this.code, mode: this.mode, track: this.track, host: this.host, seats, phase: this.phase, run: this.run, news: this.news } });
   }
 }
 

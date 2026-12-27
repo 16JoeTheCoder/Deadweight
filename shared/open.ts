@@ -2,6 +2,10 @@
 import type { Level } from './collide.ts';
 import { CHUNK, REBASE } from './frame.ts';
 import { legStartM, type TripLength } from './gen/network.ts';
+import {
+  newCargoJob, radiationAt, trackRegionAt, detourForChunk, placeForChunk,
+  type CargoJob, type CargoKind, type RareFindKind, type TrackId,
+} from './gen/tracks.ts';
 import { Land } from './land.ts';
 import { DeadRoad } from './dead-road.ts';
 import { LongHaul } from './long-haul.ts';
@@ -14,16 +18,19 @@ import { Stream } from './stream.ts';
 import { Ultimates } from './ultimates.ts';
 import { starter } from './upgrades.ts';
 import { Workshop } from './workshop.ts';
-import { Move } from './contracts.ts';
+import { LimbBit, Move } from './contracts.ts';
+import { DT } from './tuning.ts';
 import type { Player, World } from './world.ts';
 import type { Vehicle } from './fleet.ts';
-import { T } from './truck.ts';
+import { T, speedOf } from './truck.ts';
 
 /** One road, how many trucks start on it, trip length, and optional Dead Road / Long Haul / checkpoint flags. */
 export interface OpenSpec {
   seed: number;
   trucks: number;
   length?: TripLength;
+  /** Slice 13: two tracks (desert or europe). */
+  track?: TrackId;
   /** Spawn crew bots & road threats (defaults to true in matches; tests can set false for pure physics). */
   trip?: boolean;
   /** Slice 9: Dead Road mode (zombies, horde piles, set pieces & abominations instead of raiders). */
@@ -52,14 +59,24 @@ export function openLevel(spec: OpenSpec): Level {
 export class Open {
   readonly land: Land;
   readonly stream: Stream;
+  readonly track: TrackId;
   readonly trip: OpenTrip | null;
   readonly dead: DeadRoad | null;
   readonly haul: LongHaul | null;
+  /** Slice 13: active cargo job, detour secrets, story fragments, rare finds. */
+  cargo: (CargoJob & { targetZ: number }) | null = null;
+  cargoDelivered = 0;
+  cargoFailed = 0;
+  readonly secretsFound = new Set<string>();
+  readonly fragmentsFound = new Set<string>();
+  readonly rareFinds: RareFindKind[] = [];
+  private readonly prevSpeed = new Float32Array(8);
   private readonly w: World;
   constructor(w: World, land: Land, spec: OpenSpec) {
     this.w = w; this.land = land;
+    this.track = spec.track ?? 'desert';
     const length: TripLength = spec.haul ? 'haul' : spec.length ?? 'short';
-    this.stream = new Stream(spec.seed, land, 2, 2, length, spec.haul);
+    this.stream = new Stream(spec.seed, land, 2, 2, length, spec.haul, this.track);
     const startLeg = !spec.checkpoint && spec.startLeg && spec.startLeg > 0 ? spec.startLeg : 0;
     const startZ = spec.checkpoint ? Math.max(START, spec.checkpoint.distance) : startLeg > 0 ? Math.max(START, legStartM(startLeg, length)) : START;
     if (spec.checkpoint || startLeg > 0) {
@@ -155,11 +172,104 @@ export class Open {
       }
     }
     this.comeBack();
+    this.tickTrackRules();
     this.trip?.tick();
     this.dead?.tick();
     this.haul?.tick();
     const { tally } = w, view = (this.trip ?? this.dead ?? this.haul)?.view;
     if (tally && view && !this.told) { tally.tick(); if (view.phase >= RoadPhase.WON) { this.told = true; tally.tell(); } }
+  }
+
+  /** Accept a cargo job (fragile, bomb, battery) to deliver down the highway for bonus scrap. */
+  startCargo(kind: CargoKind, distM = 1200): CargoJob & { targetZ: number } {
+    const leadZ = this.leadWorldZ();
+    const job = { ...newCargoJob(kind), targetZ: leadZ + Math.max(400, distM) };
+    this.cargo = job;
+    return job;
+  }
+
+  private leadWorldZ(): number {
+    let best = START;
+    for (const id of this.friendly) {
+      const v = this.w.fleet.list[id];
+      if (v?.live && !v.s[T.DEAD]) best = Math.max(best, v.s[T.Z] + this.w.originZ * CHUNK);
+    }
+    return best;
+  }
+
+  /** Slice 13 track rules: Desert sun heat, Europe Exclusion Zone radiation, off-road detour discovery, and Cargo jobs. */
+  private tickTrackRules(): void {
+    const { w } = this;
+    const purse = this.trip ?? this.dead ?? this.haul;
+    for (const id of this.friendly) {
+      const v = w.fleet.list[id];
+      if (!v?.live || v.s[T.DEAD]) continue;
+      const wz = v.s[T.Z] + w.originZ * CHUNK;
+      const wx = v.s[T.X] + w.originX * CHUNK;
+      const sp = Math.abs(speedOf(v.s));
+      const reg = trackRegionAt(this.track, this.stream.road.seed, wz);
+      // Desert heat rule: engines run noticeably hotter when pushing hard under desert sun (up to 0.78 on a healthy radiator).
+      if (purse && reg.rule === 'heat' && sp > 12 && v.s[T.TEMP] < 0.78) {
+        v.s[T.TEMP] = Math.min(0.78, v.s[T.TEMP] + 0.008 * DT);
+      }
+      // Cargo job load & crash detection
+      if (this.cargo && this.cargo.active && !this.cargo.failed) {
+        if (this.cargo.kg > 0) v.s[T.LOAD] = Math.max(v.s[T.LOAD], this.cargo.kg);
+        const drop = this.prevSpeed[id] - sp;
+        if (drop > 6.5 && this.cargo.maxHits > 0) {
+          this.cargo.hits++;
+          if (this.cargo.hits >= this.cargo.maxHits) {
+            this.cargo.failed = true;
+            this.cargo.active = false;
+            this.cargoFailed++;
+            if (this.cargo.kind === 'bomb') {
+              // Bomb cargo detonation damages the truck and blasts nearby enemies!
+              w.fleet.dent(v, 0, 0.5, -1.5, 0, -1, 0, 38_000);
+              w.horde?.blast(v.s[T.X], v.s[T.Y] + 1, v.s[T.Z], 12, 160, -1);
+            }
+          }
+        }
+        if (!this.cargo.failed && wz >= this.cargo.targetZ) {
+          this.cargo.active = false;
+          this.cargoDelivered++;
+          if (purse) purse.scrap += this.cargo.reward;
+        }
+      }
+      this.prevSpeed[id] = sp;
+      // Off-road detour discovery check (every 15 ticks).
+      if (w.tick % 15 === 0) {
+        const ch = Math.floor(wz / CHUNK);
+        const det = detourForChunk(this.track, this.stream.road.seed, ch);
+        if (det) {
+          const detZ = ch * CHUNK + 64;
+          const detX = this.stream.road.x(detZ) + det.offX;
+          if (Math.hypot(wx - detX, wz - detZ) < 28) {
+            const key = `${ch}:${det.secret}`;
+            if (!this.secretsFound.has(key)) {
+              this.secretsFound.add(key);
+              if (purse) purse.scrap += 65;
+            }
+            const placed = placeForChunk(this.track, this.stream.road.seed, ch, false);
+            if (placed.fragment) this.fragmentsFound.add(placed.fragment);
+            if (det.rare && !this.rareFinds.includes(det.rare)) this.rareFinds.push(det.rare);
+          }
+        }
+      }
+    }
+    // Europe Exclusion Zone radiation rule: slow-moving or stopped robots in hotspots take gentle radiation damage!
+    if (this.track === 'europe' && w.tick % 30 === 0) {
+      for (const p of w.players) {
+        if (p.team !== 0 || !p.s.alive) continue;
+        const wx = p.s.x + w.originX * CHUNK, wz = p.s.z + w.originZ * CHUNK;
+        const rad = radiationAt(this.track, this.stream.road.seed, wx, wz);
+        if (rad <= 0.15) continue;
+        const spd = Math.hypot(p.s.vx, p.s.vz);
+        // Moving fast (> 8 m/s) keeps exposure brief; lingering damages chassis slowly.
+        if (spd < 8) {
+          w.damage(p, 255, LimbBit.TORSO, Math.round(rad * 6), p.s.x, p.s.y + 1, p.s.z, 0, 0, 0, 0);
+        }
+      }
+    }
   }
   /** Somebody joining becomes one of the crew (their own machine again if it is still about); whoever leaves is carried on by a machine. */
   take(own: Player | null = null): Player | undefined { return this.trip ? this.trip.take(own) : (this.dead ?? this.haul)?.crew.take(own); }

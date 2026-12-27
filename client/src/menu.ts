@@ -12,6 +12,7 @@ import { deleteSlot, exportSlotFile, importSlotFile, listSlots, loadProfile, rec
 import { nameFriends } from './squad';
 import { ROOM, cleanCode, type FromRoom, type RoomMode, type RoomState, type Start } from '@shared/lobby';
 import type { TripLength } from '@shared/gen/network';
+import type { TrackId } from '@shared/gen/tracks';
 import { loadSaveText } from '@shared/saves';
 import { EndCard, PLACE, Truck } from './truck';
 import { choices, depart, finishLeg, newRun, setupFor } from '@shared/run';
@@ -308,6 +309,10 @@ export class Menu {
       b.disabled = !o.first || room.phase !== 'lobby'; b.setAttribute('aria-pressed', String(room.mode === id)); four.append(b);
     }
     modes.append(four);
+    if (room.phase === 'lobby' && o.first) {
+      const curTrack: TrackId = room.track === 'europe' ? 'europe' : 'desert';
+      modes.append(pick('open', 'road', `Track: ${curTrack === 'europe' ? 'Europe' : 'Desert'}`, 'Click to switch Desert / Europe', () => o.say({ t: 'track', track: curTrack === 'europe' ? 'desert' : 'europe' })));
+    }
     if (room.phase === 'truck') { modes.append(pick('main', 'road', 'To the truck', '', () => this.toTruck(room.news))); if (o.first) modes.append(pick('fresh', 'back', 'End the trip', '', () => o.say({ t: 'lobby' }))); return; }
     if (!o.first) { modes.append(pick(`main${me?.ready ? ' set' : ''}`, me?.ready ? 'ready' : 'play', me?.ready ? 'Ready' : 'Ready up', me?.ready ? `Waiting for ${safe(room.seats[room.host]?.name ?? '')}` : '', () => o.say({ t: 'ready', on: !me?.ready }))); return; }
     const wait = room.seats.filter((p, i) => p?.here && i !== o.seat && !p.ready).map((p) => p!.name), old = room.mode === 'road' && runs.shared.text;
@@ -341,14 +346,15 @@ export class Menu {
     this.truck.hide();
     this.game.start('road', s); this.play();
   }
+  private track: TrackId = 'desert';
   /** Down the open road, with raiders or the dead. */
   private trip(length: TripLength, dead: boolean, weekly = false): void {
     this.scene(false); this.leg = -1; this.again = () => this.trip(length, dead, weekly);
     const weekSeed = Math.floor(Date.now() / (7 * 86400 * 1000)) * 2654435761 >>> 0;
     const seed = weekly ? (weekSeed || 7) : 1 + Math.floor(Math.random() * 1e6);
-    const maxLeg = loadProfile().furthestLeg.desert ?? 0;
+    const maxLeg = loadProfile().furthestLeg[this.track] ?? 0;
     const startLeg = !weekly && this.startLeg > 0 ? Math.min(this.startLeg, maxLeg) : 0;
-    this.game.start('open', { open: { seed, trucks: 1, length, trip: true, ...(dead ? { dead } : {}), ...(weekly ? { weekly: true } : {}), ...(startLeg ? { startLeg } : {}) } });
+    this.game.start('open', { open: { seed, trucks: 1, length, track: this.track, trip: true, ...(dead ? { dead } : {}), ...(weekly ? { weekly: true } : {}), ...(startLeg ? { startLeg } : {}) } });
     this.play();
   }
   private startLeg = 0;
@@ -356,7 +362,7 @@ export class Menu {
   private cards(image: Blob | null): HTMLElement | null { const l = [...this.game.awards]; for (const a of l) recordAward(a.name); return l.length ? awardCards(l, image) : null; }
   private haul(): void {
     this.scene(false); this.leg = -1;
-    this.game.start('open', { open: { seed: 1 + Math.floor(Math.random() * 1e6), trucks: 1, length: 'long', trip: true, haul: true } });
+    this.game.start('open', { open: { seed: 1 + Math.floor(Math.random() * 1e6), trucks: 1, length: 'long', track: this.track, trip: true, haul: true } });
     this.play();
   }
   /** Distance and best, from the last Long Haul to end. */
@@ -425,6 +431,7 @@ export class Menu {
       modes.append(main);
       if (r) { const b = pick('fresh', 'fresh', 'New run', '', () => { if (b.classList.contains('sure')) { runs.begin(); this.road(); } else { b.classList.add('sure'); b.querySelector('b')!.textContent = 'Drop this run?'; } }); modes.append(b); }
       modes.append(
+        pick('open', 'road', `Track: ${this.track === 'europe' ? 'Europe' : 'Desert'}`, this.track === 'europe' ? '8 kits incl. Exclusion Zone — click to switch' : '6 desert kits (heat rule) — click to switch', () => { this.track = this.track === 'europe' ? 'desert' : 'europe'; this.startLeg = 0; this.render(); }),
         pick('open', 'road', 'The Long Haul', '100 km arcade — 8 regions & Giant', () => this.haul()),
         pick('open', 'foe', 'The Road Home (Dead)', '12 legs — saves across sessions', () => this.trip('story', true)),
         pick('open', 'road', 'The Road Home', '12 legs — raiders, saves across sessions', () => this.trip('story', false)),
