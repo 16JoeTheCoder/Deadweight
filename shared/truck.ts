@@ -539,8 +539,11 @@ export const CRADLE = 7, CRADLES = 6, DOCK_SEAT = 13;
 const ROOF_PLACE = place(0, 2.58, -0.58 * S, 0, 9, 0.5, 0, -1.9 * S, true);
 const DOCK_PLACE = place(0, 2.2, 0.2 * S, 0, 9, 0.9, -1.35 * S, 0.2 * S, true);
 const cradle = (x: number): Place => ({ x: x * S, y: 1.42 + MODEL_Y, z: 0.42 * S + MODEL_Z, eye: 0.2, height: 0.3, arc: 0, half: 9, up: 1.2, down: 1.2, doorX: (x < 0 ? -1.35 : 1.35) * S, doorZ: 0.2 * S + MODEL_Z });
+/** Two who came up the tow rope hang on the tailgate (seats 14 and 15), feet on the bumper, until a seat in the bed is free. */
+export const LEDGE = 14, LEDGES = 2;
+const ledge = (x: number): Place => place(x * S, 1.85, -2.95 * S, 0, 9, 0.5, x * S, -3.5 * S);
 /** Every seat by its number, roof platform, cradles and docked mount spot. The one on the wheel's side is the last to fill. */
-export const SPOTS: readonly Place[] = [...PLACES, ROOF_PLACE, cradle(0.56), cradle(0.34), cradle(0.12), cradle(-0.1), cradle(-0.62), cradle(-0.38), DOCK_PLACE];
+export const SPOTS: readonly Place[] = [...PLACES, ROOF_PLACE, cradle(0.56), cradle(0.34), cradle(0.12), cradle(-0.1), cradle(-0.62), cradle(-0.38), DOCK_PLACE, ledge(-0.45), ledge(0.45)];
 export const Pane = { WIND: 0, LEFT: 1, RIGHT: 2, BACK: 3, LAMP_L: 4, LAMP_R: 5 } as const;
 /** What a box of the shell is: plain metal, a part (`Broke`), a tyre from 5 on, or a pane from 16 on. */
 export const METAL = 15, PANE = 16;

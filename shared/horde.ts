@@ -625,6 +625,20 @@ export class Horde {
     }
   }
 
+  /** Somebody comes through on a rope: the dead in the way are hurt and thrown aside. 0 nobody met, 1 some, 2 one too big to move. */
+  plough(x: number, y: number, z0: number, vx: number, vz: number, damage: number, by: number): number {
+    let met = 0;
+    for (const z of this.list) {
+      if (!z.live || z.state === ZState.DEAD || z.state === ZState.STAGGER || z.state === ZState.CLING || Math.abs(z.y - y) > 1.8) continue;
+      const big = z.kind >= ZKind.YOKE, d2 = (z.x - x) ** 2 + (z.z - z0) ** 2;
+      if (d2 > (big ? 2.6 : 1.4)) continue;
+      if (big) { this.hurtZombie(z, damage * 2, LimbBit.TORSO, by, false); return 2; }
+      z.asleep = false; z.state = ZState.STAGGER; z.staggerT = 1.6; z.vx = vx * 0.5; z.vz = vz * 0.5; z.vy = 2.2; z.changed = this.w.tick; met = 1;
+      this.hurtZombie(z, damage, LimbBit.TORSO, by, false);
+    }
+    return met;
+  }
+
   /** Something heavy tumbles through here at this speed: whoever it meets goes down. How many. */
   bowl(x: number, y: number, z0: number, vx: number, vz: number): number {
     let hit = 0;

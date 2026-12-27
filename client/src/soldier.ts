@@ -564,6 +564,7 @@ export class Soldier {
   private speed = 0;
   private warp = 0;
   private roll = 0;
+  private haul = 0;
   private landDip = 0;
   private tuck = 0;
   private kickT = 9;
@@ -723,11 +724,12 @@ export class Soldier {
     this.living = v.alive === 1 && onDuty(v.move);
     const sin = Math.sin(v.yaw), cos = Math.cos(v.yaw);
     const lx = v.vx * cos - v.vz * sin, lz = v.vz * cos + v.vx * sin;
-    const raw = Math.hypot(v.vx, v.vz);
+    // On skis the ground runs by under feet that stand still.
+    const raw = v.tow ? 0 : Math.hypot(v.vx, v.vz);
     this.speed += (raw - this.speed) * ease(16, dt);
     const legs = legCount(v.mask), climbing = v.move === Move.MANTLE;
     const wall = v.move === Move.WALLRUN, roped = v.rope === Rope.ATTACHED && !v.grounded;
-    const state = !v.alive ? S.dead : legs === 0 ? S.crawl : climbing ? S.climb : v.move === Move.SLIDE ? S.slide : roped ? S.hang
+    const state = !v.alive ? S.dead : legs === 0 ? S.crawl : v.tow ? (v.tow > 1 ? S.slide : S.crouch) : climbing ? S.climb : v.move === Move.SLIDE ? S.slide : roped ? S.hang
       : wall ? S.ground : !v.grounded ? S.air : v.crouched || (this.ride && placeOf(v.seat) > Seat.GUNNER) ? S.crouch : S.ground;
     if (state !== this.state) { this.state = state; if (this.w[state] < 0.2) this.time[state] = 0; }
     const rate = state === S.climb || state === S.slide ? 16 : state === S.dead ? 14 : 11;
@@ -819,12 +821,15 @@ export class Soldier {
     // Whole-body roll: lean off the wall, or swing under the rope.
     let roll = 0;
     if (wall) { const nx = Math.sin(v.wallYaw), nz = Math.cos(v.wallYaw); roll = -(nx * cos - nz * sin) * 0.34; }
+    // Leaning into the swing at the end of the line.
+    else if (v.tow === 1) { const x = v.rx - v.x, z = v.rz - v.z, l = Math.hypot(x, z) || 1; roll = clamp(-((x * cos - z * sin) / l) * 0.4, -0.4, 0.4); }
     else if (state === S.ground) roll = -clamp(lx * 0.012, -0.08, 0.08);
     this.roll += (roll - this.roll) * ease(9, dt);
     const root = this.skin.root;
     const step = v.lean * LEAN * 0.45;
     root.position.set(v.x - v.cnz * step, v.y, v.z + v.cnx * step);
-    qEuler(tmpQ, state === S.hang ? clamp(lz * 0.03, -0.35, 0.35) : 0, v.yaw, this.roll);
+    this.haul += ((v.tow === 1 ? 1 : 0) - this.haul) * ease(8, dt);
+    qEuler(tmpQ, this.haul > 0.01 ? -0.3 * this.haul : state === S.hang ? clamp(lz * 0.03, -0.35, 0.35) : 0, v.yaw, this.roll);
     root.rotationQuaternion!.set(tmpQ[0], tmpQ[1], tmpQ[2], tmpQ[3]);
     if (ride) this.seat(v, ride, place, sits);
 

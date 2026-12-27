@@ -18,6 +18,7 @@ import { Mechanics } from './mechanics.ts';
 import { Ultimates } from './ultimates.ts';
 import { Rig, type Workshop } from './workshop.ts';
 import type { Batteries } from './battery.ts';
+import type { Ring } from './tow.ts';
 import { PartBit, Seat, T, limitOf, rpmOf, type Ride } from './truck.ts';
 import { Up, power } from './upgrades.ts';
 import { Collider, newTrace, type Level } from './collide.ts';
@@ -390,6 +391,16 @@ export class World implements PlayerEnv {
   }
 
   ride(): Ride | null { return this.fleet.ride(this.actor, this.behind); }
+  tow(truck: number): Ring | null { return this.fleet.tow(truck, this.behind, this.actor); }
+  board(s: PlayerState, truck: number): void { if (this.actor.s === s) this.boarding = truck; }
+  private boarding = -1;
+  /** Skin off on the road: the legs take it, then the back. */
+  scrape(s: PlayerState, hard: number): void {
+    const p = this.actor.s === s ? this.actor : this.players.find((q) => q.s === s);
+    if (!p || !s.alive || hard <= 0) return;
+    const leg = s.mask & LimbBit.LEG_L && (this.tick & 32 || !(s.mask & LimbBit.LEG_R)) ? LimbBit.LEG_L : s.mask & LimbBit.LEG_R ? LimbBit.LEG_R : LimbBit.TORSO;
+    this.damage(p, p.id, leg, 9 * hard, s.x, s.y + 0.4, s.z, 0, 0, 0, 0);
+  }
   /** What one body sees right now, outside its own step. */
   lookFrom(p: Player): Targets { this.actor = p; this.seenFor = -1; this.rewind = this.behind = 0; return this.see(); }
   /** Height of the ground below a point. */
@@ -840,7 +851,9 @@ export class World implements PlayerEnv {
         }
       }
     }
+    this.boarding = -1;
     stepPlayer(p.s, cmd, this);
+    if (this.boarding >= 0) fleet.board(p, this.boarding); else if (p.s.rwho < -1) fleet.sweep(p);
     cmd.buttons = restoreButtons;
     this.col.skip = -1;
     if (this.rewind) fleet.pose(0);

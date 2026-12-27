@@ -12,7 +12,7 @@ import { TransformNode } from '@babylonjs/core/Meshes/transformNode';
 import { Move, placeOf, truckOf } from '@shared/contracts';
 import { clamp, lerp, wrapAngle } from '@shared/math';
 import { TRUCK_POSE as P, type ClientSession, type TruckView, type View } from '@shared/net';
-import { CRADLE, Gear, HANG, MODEL_Y, MODEL_Z, PLACES, Pane, PartBit, Seat, TRUCK, TRUCK_SCALE, newAxes, onTruck } from '@shared/truck';
+import { CRADLE, LEDGE, Gear, HANG, MODEL_Y, MODEL_Z, PLACES, Pane, PartBit, Seat, TRUCK, TRUCK_SCALE, newAxes, onTruck } from '@shared/truck';
 import type { Sound } from './audio';
 import { emitFaultWarningFx, emitShockCageBurstFx } from './bonnet-fx';
 import { CrumpleCage, DebrisPanels } from './crumple';
@@ -437,7 +437,7 @@ export class Trucks {
   riding(v: View): Riding | null {
     if (v.move !== Move.SEAT || !v.seat) return null;
     const t = this.shown.get(truckOf(v.seat)); if (!t) return null;
-    const p = placeOf(v.seat); if (p >= CRADLE) return null; t.riding.place = p;
+    const p = placeOf(v.seat); if (p >= CRADLE && p < LEDGE) return null; t.riding.place = p;
     return Object.assign(poses[v.id & 31], t.riding, { yaw: wrapAngle(t.riding.yaw + (p === Seat.PASSENGER || p === Seat.GUNNER ? 0 : PLACES[p]?.arc ?? 0)) });
   }
   /** Where the end of a truck's gun is. */

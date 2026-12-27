@@ -13,6 +13,7 @@ import { DENTS, TRUCKS, type Dent, type Vehicle } from './fleet.ts';
 import { MAX_PILES, ZKind, ZOMBIE_MIN, ZOMBIE_SLOTS, ZState, type Horde } from './horde.ts';
 import { POD, arc } from './pods.ts';
 import { REACH, SHELL, SPOTS, Seat, T, TRUCK, TRUCK_SIZE, TW, W0, WN, axesOf, driveOf, newAxes, newDrive, newRide, newTruck, onTruck, rideOf, rpmOf, shownAt, stepTruck, type Ride, type TruckEnv, type TruckState } from './truck.ts';
+import { RING_APART, newRing, ringOf, type Ring } from './tow.ts';
 import { HABITS, LOOKS, MOUNTS, habit } from './upgrades.ts';
 import { CRATES, MINES, type Workshop } from './workshop.ts';
 import { BATTERIES } from './battery.ts';
@@ -775,6 +776,8 @@ export interface View {
   heat: number; jam: number;
   wsgn: number; wallYaw: number; recalling: number;
   rope: number; rx: number; ry: number; rz: number;
+  /** In tow behind a truck (worked out where it is drawn): 1 on its feet, 2 on its back. */
+  tow: number;
   cover: number; peek: number; lean: number; cnx: number; cnz: number; cside: number;
   gear: number; weak: number; parts: number; disguise: number;
   /** Junk it wears (see junk.ts). */
@@ -791,7 +794,7 @@ export interface View {
 export const newView = (id: number): View => ({
   id, team: 0, x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, yaw: 0, pitch: 0, move: 0, alive: 1, grounded: 1, crouched: 0,
   weapon: 0, mask: 0xfff, mass: 90, ads: 0, sprintT: 0, act: 0, actU: 0, actT: 1, heat: 0, jam: 0, switchT: 0, height: 1.9, wsgn: 1, wallYaw: 0, recalling: 0,
-  rope: Rope.IDLE, rx: 0, ry: 0, rz: 0, cover: 0, peek: 0, lean: 0, cnx: 0, cnz: 0, cside: 1, gear: 0, weak: 0, parts: 0, disguise: 0, junk: 0, on: 0, seat: 0, foreign: 0, from0: 0, from1: 0, present: true,
+  rope: Rope.IDLE, rx: 0, ry: 0, rz: 0, tow: 0, cover: 0, peek: 0, lean: 0, cnx: 0, cnz: 0, cside: 1, gear: 0, weak: 0, parts: 0, disguise: 0, junk: 0, on: 0, seat: 0, foreign: 0, from0: 0, from1: 0, present: true,
 });
 const VIEW_KEYS = Object.keys(newView(0)) as (keyof View)[];
 const copyView = (a: View, b: View) => { for (const k of VIEW_KEYS) (a as unknown as Record<string, unknown>)[k] = b[k]; };
@@ -1075,6 +1078,14 @@ export class ClientSession implements PlayerEnv {
     if (!truckAt(v, this.seeAt, this.rough)) return null;
     rideOf(this.rough, axesOf(this.rough, axes), place, r, s.yaw); speedAt(this.rough, P.VX, r);
     return r;
+  }
+  private readonly ringNow = newRing();
+  private readonly ringWas = new Float64Array(POSE);
+  /** PlayerEnv: a tow ring, where the acting player sees it. */
+  tow(truck: number): Ring | null {
+    const v = this.trucks[truck];
+    if (!v || !v.present || v.dead || v.kind >= 4 || !truckAt(v, this.seeAt - RING_APART, this.ringWas) || !truckAt(v, this.seeAt, this.rough)) return null;
+    return ringOf(this.rough, this.ringWas, this.ringNow);
   }
   /** Somebody in a seat is wherever that seat was at the moment looked at. */
   private sitAt(v: View): void {

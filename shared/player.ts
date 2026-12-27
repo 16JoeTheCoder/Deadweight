@@ -1,12 +1,13 @@
 // The predicted half of the game: one player's movement, grapple, weapon handling and magnet charge.
 // Everything it needs to continue lives in PlayerState, so a client can copy it, rewind and replay.
 import { machine, Act, Btn, DARK, Ev, SENTRY_OUT, FULL_BODY_MASK, LimbBit, Move, Op, PARENT_LIMB, Rope, Upgrade, type Cmd } from './contracts.ts';
-import { newTrace, type Collider, type Level, type Trace } from './collide.ts';
+import { newTrace, type Collider, type Level, type Mat, type Trace } from './collide.ts';
 import { approach, clamp, lerp, nextSeed, rand, smooth, wrapAngle } from './math.ts';
 import { newAim, solveAim, type Target, type Targets } from './aim.ts';
 import { LEAN, eyeX, eyeZ, isLow, legCount, limbPoint, nearLimb } from './poses.ts';
 import { Arm, Chest, JUNK, Leg, gait, hands, hasArm, hasChest, hasLeg, kick as kick0 } from './junk.ts';
 import { CRADLE, SPOTS, Seat, fires, type Ride } from './truck.ts';
+import { TOW, isTowed, towId, towPull, towTruck, type Ring } from './tow.ts';
 import { CARRY, AIM, BODY, COMBAT, COVER, DT, GEAR, GRAPPLE, GUN, HEAD, MAGNET, MANTLE, MOVE, POWER, SLIDE, WALL, WEAPONS, type WeaponDef } from './tuning.ts';
 
 const makeState = () => ({
@@ -166,6 +167,12 @@ export interface PlayerEnv {
   see(): Targets;
   /** The seat this body sits in, where the acting player sees it; null when there is none any more. */
   ride(s: PlayerState): Ride | null;
+  /** The tow ring of that truck, where the acting player sees it; null when there is none to hook. */
+  tow?(truck: number): Ring | null;
+  /** In tow and up at the tailgate: into the truck. */
+  board?(s: PlayerState, truck: number): void;
+  /** Dragged over the road or thrown down on it, this hard (1 is a second's worth). */
+  scrape?(s: PlayerState, hard: number): void;
   /** This body's three guns, its team (0 is a machine), and the rules in force. */
   readonly guns: readonly WeaponDef[];
   readonly team: number;
@@ -655,6 +662,8 @@ function movement(s: PlayerState, c: Cmd, pressed: number, env: PlayerEnv): void
     if (s.move === Move.WALLRUN) leaveWall(s, false);
     if (s.move === Move.SLIDE) s.move = s.grounded ? Move.GROUND : Move.AIR;
   }
+
+  if (s.rope === Rope.ATTACHED && isTowed(s.rwho) && towed(s, c, pressed, env)) return;
 
   const wantLow = (c.buttons & Btn.SLIDE) !== 0 || (machine(env.team) && isDown(s)), able = legs === 2 && sound(s);
   const roped = s.rope === Rope.ATTACHED;
@@ -1156,12 +1165,25 @@ const REST_LIMBS = LimbBit.ARM_L | LimbBit.ARM_R | LimbBit.LEG_L | LimbBit.LEG_R
  * Best thing to hook: the limb under the crosshair, an enemy near it, an anchor near it, then the surface under it.
  * A plate counts as the limb it covers; head and torso as the nearest arm or leg.
  */
-export function findHook(s: PlayerState, col: Collider, level: Level, seen: Targets, out: Hook): boolean {
+export function findHook(s: PlayerState, col: Collider, level: Level, seen: Targets, out: Hook, tow?: (truck: number) => Ring | null): boolean {
   const ex = eyeX(s), ey = s.y + s.eye, ez = eyeZ(s), R = GRAPPLE.range;
   solveAim(s, s.yaw, s.pitch, col, seen, aimed);
   const cp = Math.cos(aimed.pitch), fx = Math.sin(aimed.yaw) * cp, fy = -Math.sin(aimed.pitch), fz = Math.cos(aimed.yaw) * cp;
   out.anchor = false;
   out.who = -1;
+  // The ring of a truck driving off, before anything else near it.
+  if (tow) {
+    let near = Math.cos(TOW.assist);
+    for (let i = 0; i < 8; i++) {
+      const r = tow(i);
+      if (!r) continue;
+      const dx = r.x - ex, dy = r.y - ey, dz = r.z - ez, d = Math.sqrt(dx * dx + dy * dy + dz * dz) || 1, dot = (dx * fx + dy * fy + dz * fz) / d;
+      // From behind it, with nothing but the truck itself in the way.
+      if (d > TOW.reach || dot <= near || dx * r.fx + dz * r.fz < 0 || !col.clear(ex, ey, ez, ex + dx * 0.93, ey + dy * 0.93, ez + dz * 0.93)) continue;
+      near = dot; out.x = r.x; out.y = r.y; out.z = r.z; out.who = towId(i);
+    }
+    if (out.who < -1) { out.bit = 0; return true; }
+  }
   const t = aimed.who >= 0 ? seen.find(aimed.who) : null;
   // Friends only when you point right at them.
   if (t && Math.hypot(aimed.x - ex, aimed.y - ey, aimed.z - ez) < R && grab(t, aimed.bit, aimed.x, aimed.y, aimed.z, ex, ey, ez, col, out)) return true;
@@ -1222,7 +1244,7 @@ function grapple(s: PlayerState, c: Cmd, pressed: number, env: PlayerEnv): boole
   const held = (c.buttons & Btn.GRAPPLE) !== 0;
   if (s.rope === Rope.IDLE) {
     if (!(pressed & Btn.GRAPPLE) || (s.rcd > 0 && s.scd > 0) || s.load > 50 || !(s.mask & LimbBit.ARM_L) || s.stun > 0 || s.move === Move.MANTLE) return false;
-    if (!findHook(s, env.col, env.level, env.see(), hook) || (hook.who < 0 ? s.rcd : Math.min(s.rcd, s.scd)) > 0) return false;
+    if (!findHook(s, env.col, env.level, env.see(), hook, env.tow ? (i) => env.tow!(i) : undefined) || (hook.who < 0 ? s.rcd : Math.min(s.rcd, s.scd)) > 0) return false;
     s.rope = Rope.FLYING;
     s.rx = s.x; s.ry = s.y + s.eye - 0.15; s.rz = s.z;
     s.rgx = hook.x; s.rgy = hook.y; s.rgz = hook.z;
@@ -1230,6 +1252,7 @@ function grapple(s: PlayerState, c: Cmd, pressed: number, env: PlayerEnv): boole
     s.rt = s.rticks = s.rtap = s.rtear = 0;
     env.emit(Ev.ROPE_FIRE, s, Math.hypot(hook.x - s.x, hook.y - s.ry, hook.z - s.z), hook.x, hook.y, hook.z);
   } else s.rticks++;
+  if (isTowed(s.rwho)) return hitched(s, pressed, env);
   // With the winch still resting the hook can only spear.
   if ((!held && s.rticks < GRAPPLE.tapTicks) || (s.rwho >= 0 && s.rcd > 0 && s.rope !== Rope.ATTACHED)) s.rtap = 1;
 
@@ -1327,6 +1350,69 @@ function grapple(s: PlayerState, c: Cmd, pressed: number, env: PlayerEnv): boole
   s.fall = 0;
   return false;
 }
+
+/** The hook on its way to a tow ring or on it. It holds by itself: pressing the key again lets go. */
+function hitched(s: PlayerState, pressed: number, env: PlayerEnv): boolean {
+  const r = env.tow?.(towTruck(s.rwho)), far = r ? Math.hypot(r.x - s.x, r.y - s.y - 1, r.z - s.z) : 99;
+  if (!r || far > TOW.tears || !(s.mask & LimbBit.ARM_L) || s.stun > 0 || s.move === Move.MANTLE || s.move === Move.CARRIED) { letGo(s, env); return false; }
+  s.rgx = r.x; s.rgy = r.y; s.rgz = r.z;
+  if (s.rope === Rope.FLYING) {
+    const dx = r.x - s.rx, dy = r.y - s.ry, dz = r.z - s.rz, d = Math.sqrt(dx * dx + dy * dy + dz * dz), step = (GRAPPLE.hookSpeed + Math.hypot(r.vx, r.vz)) * DT;
+    if (d > step) {
+      env.col.sweep(s.rx, s.ry, s.rz, (dx / d) * step, (dy / d) * step, (dz / d) * step, 0, 0, tr);
+      // Scenery in the way; the back of the truck itself is near enough.
+      if (tr.brush >= 0 && d > 2) { letGo(s, env); return false; }
+      s.rx += (dx / d) * step; s.ry += (dy / d) * step; s.rz += (dz / d) * step;
+      return false;
+    }
+    s.rope = Rope.ATTACHED; s.rlen = Math.max(TOW.start, far); s.rbit = s.rtap = s.rtear = s.rt = 0; s.rticks = 0;
+    if (s.move === Move.SLIDE || s.move === Move.WALLRUN) s.move = Move.AIR;
+    env.emit(Ev.ROPE_HIT, s, 0, r.x, r.y, r.z);
+  }
+  s.rx = r.x; s.ry = r.y; s.rz = r.z;
+  if (pressed & Btn.GRAPPLE && s.rticks > 8) { letGo(s, env); return false; }
+  if (far < TOW.climb && s.rticks > 20 && !s.haul) env.board?.(s, towTruck(s.rwho));
+  return false;
+}
+/** Off the line. Fast over the ground one goes head over heels. */
+function letGo(s: PlayerState, env: PlayerEnv): void {
+  const held = s.rope === Rope.ATTACHED, fast = Math.hypot(s.vx, s.vz);
+  s.rbit = s.rtap = s.rtear = 0; s.rwho = -1;
+  dropRope(s, env);
+  if (held && fast > TOW.from) { s.stun = Math.max(s.stun, Math.min(1.4, fast * 0.05)); s.vy = Math.max(s.vy, 2.5); s.grounded = 0; env.scrape?.(s, fast * 0.04); }
+}
+/** On the line behind a moving truck: on the feet over the road, hopping, tripping, dragged. */
+function towed(s: PlayerState, c: Cmd, pressed: number, env: PlayerEnv): boolean {
+  const r = env.tow?.(towTruck(s.rwho));
+  if (!r) return false;
+  const going = Math.hypot(r.vx, r.vz), far = Math.hypot(r.x - s.x, r.z - s.z), legs = legCount(s.mask);
+  if (going < TOW.walk && Math.hypot(s.vx, s.vz) < 5) {
+    // The truck stands: walk, and the line only holds one back at its end.
+    s.rbit = s.rtear = s.rtap = 0;
+    if (far > TOW.line) { const x = (r.x - s.x) / far, z = (r.z - s.z) / far, out = -(s.vx * x + s.vz * z); if (out > 0) { s.vx += x * out; s.vz += z * out; } }
+    s.rlen = Math.max(TOW.near, Math.min(Math.max(s.rlen, far), Math.max(TOW.line, s.rlen - TOW.gather * DT)) - Math.max(0, c.mz) * TOW.reel * DT);
+    return false;
+  }
+  const on = s.vy <= 0.5 && ground(s, env, 0.14), mat = on ? env.col.mat(tr.brush, s.x, s.z) : 'concrete';
+  if (legs < 2 && !s.rbit) s.rbit = 1;
+  s.move = Move.AIR; s.grounded = 0; s.crouched = s.rbit;
+  if (legs > 0) setHeight(s, s.rbit ? MOVE.crouchHeight : MOVE.standHeight, env); else setHeight(s, MOVE.proneHeight, env);
+  if (pressed & Btn.JUMP && on && !s.rbit) { s.vy = TOW.hop; s.sinceJump = 0; s.jumpBuf = 0; env.emit(Ev.JUMP, s, 0, s.x, s.y, s.z); }
+  towPull(s, c, r, on, mat);
+  if (s.rbit) {
+    s.rtap += DT;
+    if (on && s.rticks % TOW.scrape === 0) env.scrape?.(s, Math.min(1, going / 25) * 0.5);
+    if (legs === 2 && s.rtap > TOW.up && (far < TOW.upLine || going < TOW.upSpeed || (pressed & Btn.JUMP && !TRIPPY(mat)))) { s.rbit = s.rtap = s.rtear = 0; s.vy = Math.max(s.vy, 2.4); }
+  }
+  const was = Math.hypot(s.vx, s.vz);
+  s.rlen = Math.min(s.rlen, TOW.tears);
+  integrate(s, env, 1);
+  s.grounded = 0; s.fall = Math.min(s.fall, 4);
+  const lost = was - Math.hypot(s.vx, s.vz);
+  if (!s.rbit && (lost > TOW.bump || s.rtear >= 1)) { s.rbit = 1; s.rtap = 0; env.scrape?.(s, lost > TOW.bump ? lost * 0.07 : 0.3); env.emit(Ev.LAND, s, 9, s.x, s.y, s.z); }
+  return true;
+}
+const TRIPPY = (m: Mat): boolean => m === 'rubble' || m === 'mud';
 
 // ---------------------------------------------------------------- kick
 

@@ -6,7 +6,7 @@ import { LimbBit, Move, placeOf } from '@shared/contracts';
 import { Chest, SPEAKER, TOASTER, junkAt } from '@shared/junk';
 import type { ClientSession, View } from '@shared/net';
 import { POD, PODS } from '@shared/pods';
-import { CRADLE } from '@shared/truck';
+import { CRADLE, LEDGE } from '@shared/truck';
 import type { Sound } from './audio';
 import { Cell, type Effects } from './fx';
 import { breathe } from './scenery-material';
@@ -108,7 +108,7 @@ export class PodsView {
         if (dt > 0) for (let i = 0; i < 2; i++) this.fx.spawn(Cell.SMOKE, false, a.x - f.x * 0.4, a.y - f.y * 0.4, a.z - f.z * 0.4, (Math.random() - 0.5) * 0.8 - f.x * 2, (Math.random() - 0.5) * 0.8, (Math.random() - 0.5) * 0.8 - f.z * 2, 0.12, 0.9, 1.1, 0.8, 0.77, 0.72, 0.5, 1, 0.4);
         return;
       }
-      if (v.move === Move.SEAT && placeOf(v.seat) >= CRADLE) {
+      if (v.move === Move.SEAT && placeOf(v.seat) >= CRADLE && placeOf(v.seat) < LEDGE) {
         const m = mine && first ? null : axesOf(v);
         if (m) { a.x = v.x; a.y = v.y + 0.14; a.z = v.z; this.put('cradle', { x: m[0], y: m[1], z: m[2] }, { x: m[3], y: m[4], z: m[5] }, { x: m[6], y: m[7], z: m[8] }, a); }
         return;

@@ -25,6 +25,7 @@ import type { Award } from './awards';
 import { Chatter } from './chatter';
 import { CHUNK } from '@shared/frame';
 import { RoadPhase } from '@shared/road-types';
+import { isTowed, newRing, ringOf } from '@shared/tow';
 import { CRADLE, Gear, MODEL_Y, MODEL_Z, Pane, PartBit, SEATS, SPOTS, Seat, T, TRUCK, TRUCK_SCALE, TRUCK_SIZE, gearName, onTruck } from '@shared/truck';
 import { OVERCLOCK, REBUILD } from '@shared/fleet';
 import { Ground } from './ground';
@@ -699,6 +700,7 @@ export class Game {
     this.crowd.setBeam(beamBuf.x, beamBuf.z, beamBuf.dx, beamBuf.dz, beamBuf.cosCone, beamBuf.range, beamBuf.night);
     this.crowd.update(s, dt, settings.graphics === 'low');
     const ride = this.trucks.riding(v);
+    this.hitch(v, dt);
     this.turnWith(v, ride, real);
     this.moveCamera(v, alpha, real, ride);
     if (this.fly) { const c = this.cam, { camera } = this.stage; Object.assign(c, this.fly); c.roll = 0; camera.position.set(c.x, c.y, c.z); camera.rotation.set(c.pitch, c.yaw, 0); camera.computeWorldMatrix(); }
@@ -727,13 +729,14 @@ export class Game {
     const mine = s.loadoutOf(s.id);
     this.me.equip(mine); this.arms.equip(mine);
     this.arms.setVisible(first && !this.bare && !holds && onDuty(v.move) && !(v.ads > 0.86 && s.guns[v.weapon].zoom < 0.6));
-    if (first && onDuty(v.move) && !holds) this.arms.update(ride ? Object.assign(still, v, { vx: 0, vy: 0, vz: 0 }) : v, this.cam, dt, 1 - Math.min(1, s.s.rcd / GRAPPLE.cooldown), 1 - Math.min(1, s.s.scd / GRAPPLE.spearCooldown));
+    if (first && onDuty(v.move) && !holds) this.arms.update(ride || v.tow ? Object.assign(still, v, { vx: 0, vy: 0, vz: 0 }) : v, this.cam, dt, 1 - Math.min(1, s.s.rcd / GRAPPLE.cooldown), 1 - Math.min(1, s.s.scd / GRAPPLE.spearCooldown));
     for (const h of this.husks) if (h.t > 0) { if ((h.t -= dt) <= 0) h.body.skin.root.setEnabled(false); else if (h.t > HUSK - 4) h.body.update(h.view, dt); }
 
     for (const [id, r] of s.remotes) {
       let q = this.soldiers.get(id);
       if (!r.view.present) { if (q) { this.forget(q); q.dispose(); this.soldiers.delete(id); } continue; }
       if (!q) { q = new Soldier(this.models, id, machine(r.view.team) ? 0 : 1); this.soldiers.set(id, q); }
+      this.hitch(r.view, dt);
       q.setHostile(!allied(r.view.team, s.team));
       q.equip(s.loadoutOf(id)); if (r.view.team === 0) q.skin.wear(lookOfBody(id));
       q.veil = junkVeil(r.view.junk); q.grip = this.batteries.grip(id);
@@ -792,7 +795,7 @@ export class Game {
     }
     this.sound.listen(this.cam.x, this.cam.y, this.cam.z, this.cam.yaw); if (!this.held && this.mode) this.chatter.update(dt, this.session, this.cam);
     this.sound.loop('whoosh', clamp((sp - 10) / (ride ? 56 : 12), 0, 1) * (ride && !(place >= Seat.GUNNER) ? 0.24 : 0.35), 0.8 + sp * (ride ? 0.007 : 0.02));
-    this.sound.loop('slide', v.move === Move.SLIDE ? 0.4 : 0);
+    this.sound.loop('slide', v.move === Move.SLIDE ? 0.4 : v.tow ? clamp(sp / 40, 0.15, 0.5) : 0);
     this.sound.loop('rope', v.rope === Rope.ATTACHED ? 0.25 : 0, 0.8 + sp * 0.02);
   }
   private beep = 0;
@@ -1003,6 +1006,26 @@ export class Game {
   /** Whose body `me` shows; -1 before the first snapshot. */
   private bodyId = -1;
   private readonly tearing = { who: -1, by: -1 };
+  /** Whoever's hook sits on a tow ring: the line ends on the truck as it is drawn, and their soles throw sparks or dust. */
+  private hitch(v: View, dt: number): void {
+    v.tow = 0;
+    if (v.rope !== Rope.ATTACHED || !v.alive || v.move !== Move.AIR) return;
+    for (const t of this.session.trucks) {
+      if (!t.present || t.dead || t.kind >= 4) continue;
+      ringOf(t.now, t.now, ringAt);
+      if (Math.hypot(ringAt.x - v.rx, ringAt.y - v.ry, ringAt.z - v.rz) > 1.6) continue;
+      const fast = Math.hypot(v.vx, v.vz);
+      v.rx = ringAt.x; v.ry = ringAt.y; v.rz = ringAt.z;
+      if (fast < 3) return;
+      v.tow = v.crouched ? 2 : 1;
+      const floor = this.floorAt(v.x, v.y, v.z);
+      if (v.y - floor > 0.25 || Math.random() > dt * (v.tow > 1 ? 34 : 24)) return;
+      const hard = floorTrace.brush >= 0 && /concrete|metal/.test(this.col.mat(floorTrace.brush, v.x, v.z)), side = (Math.random() - 0.5) * 0.5;
+      if (hard) this.fx.spark(v.x + Math.cos(v.yaw) * side, floor + 0.05, v.z - Math.sin(v.yaw) * side, v.tow > 1 ? 4 : 2); else for (let i = 0; i < v.tow + 1; i++) this.fx.spawn(Cell.SMOKE + (i & 1), false, v.x + side, floor + 0.08, v.z, v.vx * 0.62 + (Math.random() - 0.5) * 2.4, 0.5 + Math.random() * 1.6, v.vz * 0.62 + (Math.random() - 0.5) * 2.4, 0.3, 1.8 + fast * 0.05, 0.6 + Math.random() * 0.5, 1, 0.9, 0.74, 0.7, 0.3, 2);
+      return;
+    }
+  }
+  private readonly towAt = (truck: number) => this.session.tow(truck);
   private drawRope(q: Soldier, v: View, first: boolean, dt: number): void {
     const was = this.ropeWas.get(v.id) ?? 0;
     let tail = this.tails.get(v.id);
@@ -1461,6 +1484,7 @@ export class Game {
   }
   /** What interact would do, in words. */
   private offer(): string {
+    if (this.session.s.rope === Rope.ATTACHED && isTowed(this.session.s.rwho)) return `<span><kbd>${safe(keyName(settings.binds.grapple))}</kbd>${icon('exit')}<b>Let go</b></span><span><kbd>${safe(keyName(settings.binds.forward))}</kbd>${icon('road')}<b>Reel in</b></span><span><kbd>${safe(keyName(settings.binds.left))} ${safe(keyName(settings.binds.right))}</kbd>${icon('swing')}<b>Swing</b></span>`;
     const s = this.session.s, kind0 = s.offer & 15, truckish = s.offer >>> 16 || kind0 === Use.SEAT || kind0 === Use.MEND; if (truckish) return this.truckOffer();
     const kind = kind0, id = (s.offer >> 4) & 63, key = `<kbd>${safe(keyName(settings.binds.interact))}</kbd>`, v = this.viewOf(id), who = id === this.session.id ? '' : nameOf(id, v?.team ?? 0);
     const line = (i: Icon, text: string, hold = false): string => `<span>${key}${icon(i)}<b>${safe(text)}</b>${hold ? `<i class="hold" style="--v:${s.useT.toFixed(2)}"></i>` : ''}</span>`;
@@ -1471,7 +1495,7 @@ export class Game {
       case Use.PLUG: return line('chassis', `Rebuild ${who}`.trim(), true);
       case Use.LEND: return line(1 << (s.offer >> 10) & (LimbBit.ARM_L | LimbBit.ARM_R) ? 'arm' : 'leg', `Lend ${who}`);
       case Use.CAMERA: return line('camera', 'Look');
-      case Use.LEAVE: return line('camera', 'Leave');
+      case Use.LEAVE: return s.seat ? line('exit', 'Get out') : line('camera', 'Leave');
       case Use.DROP: return line('drop', this.level.open ? 'Throw' : 'Put down');
       case Use.TAKE: {
         if (id === 2) return line('repair', 'Take crate', true);
@@ -1536,17 +1560,17 @@ export class Game {
     const w = c.guns[v.weapon], spread = lerp(w.hip, w.ads, smooth(v.ads)) + (v.grounded ? 0 : 0.02) + (v.move === Move.SEAT ? 0 : 0.012 * clamp(Math.hypot(v.vx, v.vz) / 8, 0, 1)) + s.recP * 0.4 + v.heat * v.heat * GUN.heatSpread;
     const px = innerHeight / 2 / Math.tan(cam.fov / 2), first = this.boom < 0.35 && !this.orbit;
     // Show where the grapple would bite, but only if it would.
-    let hook = v.alive === 1 && v.move !== Move.SEAT && v.rope === Rope.IDLE && v.ads < 0.1 && (v.mask & LimbBit.ARM_L) !== 0 && findHook(s, this.col, this.level, c.see(), this.hookAt), x = 0, y = 0;
+    let hook = v.alive === 1 && v.move !== Move.SEAT && v.rope === Rope.IDLE && v.ads < 0.1 && (v.mask & LimbBit.ARM_L) !== 0 && findHook(s, this.col, this.level, c.see(), this.hookAt, this.towAt), x = 0, y = 0;
     this.hud.reach(hook);
     if (this.mode === 'yard') {
       const far = v.rope !== Rope.IDLE ? Math.hypot(v.rx - v.x, v.ry - v.y - 1.3, v.rz - v.z) : 0, to = hook ? Math.hypot(this.hookAt.x - v.x, this.hookAt.y - v.y - 1.7, this.hookAt.z - v.z) : 0;
       this.hud.yard(`${Math.hypot(v.vx, v.vy, v.vz).toFixed(1)} m/s`, far ? `${far.toFixed(1)} m` : 'none', `${to ? to.toFixed(1) : 'nothing'}${to ? ' of ' : ' within '}${GRAPPLE.range.toFixed(0)} m`);
     } else this.hud.yard('', '', '');
     if (hook) {
-      hook = (this.hookAt.anchor || this.hookAt.who >= 0) && this.project(this.hookAt);
+      hook = (this.hookAt.anchor || this.hookAt.who !== -1) && this.project(this.hookAt);
       x = this.onScreen.x; y = this.onScreen.y;
     }
-    this.hud.hook(x, y, hook, this.hookAt.who >= 0);
+    this.hud.hook(x, y, hook, this.hookAt.who !== -1);
     // In third person the gun may be behind cover the camera sees past: mark where the round really stops.
     let stop = false;
     if (v.alive && s.cam > 0.5 && !(s.cover && s.peek < COVER.fire)) {
@@ -1686,6 +1710,7 @@ export class Game {
 }
 const lookQ = new Quaternion(), lookE = new Vector3(), still = newView(0);
 const EMPTY_FLARES: readonly FlareLike[] = [];
+const ringAt = newRing();
 const homeAt = { x: 0, y: 0, z: 0 };
 const EMPTY_LOOSE: readonly never[] = [];
 const beamBuf = { x: 0, z: 0, dx: 0, dz: 1, cosCone: 1, range: 0, night: 0 };
