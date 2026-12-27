@@ -245,7 +245,7 @@ const FARM_PAIR: Record<TrackId, readonly (readonly [PropKind, number, number, n
 };
 /** The `n`-th house in turn, its front `front` metres from the middle of the road: for the main street of a town. */
 export function townHouse(road: Highway, index: number, n: number, side: number, front: number, z: number, at: (off: number, z: number, size: number) => Kit, room: (off: number, z: number, halfX: number, halfZ: number) => boolean): void {
-  const [a, b] = housesOf(trackRegionAt(road.track, road.seed, index * CHUNK).id), kind = n & 1 ? b[(n >> 1) % 3] : a[(n >> 1) % 3], [hx, hz] = ROOM[kind];
+  const [a, b] = housesOf(trackRegionAt(road.track, road.seed, index * CHUNK).id), kind = n & 1 ? b[(n >>> 1) % 3] : a[(n >>> 1) % 3], [hx, hz] = ROOM[kind];
   if (!room(side * (front + hx), z, hx - 1, hz - 1)) return;
   standArt(at(side * (front + ROOM[kind][0]), z, 4.4), kind, side < 0);
 }

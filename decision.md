@@ -353,6 +353,12 @@ Items 4 (reloads, jams, heat) and 5 (recoil, high-ready run) landed in one commi
 - **A driver's lateness is counted below zero as well as above.** Catching up after having long been behind is a leap too, and is eased the same way.
 - **The machine driver's patience depends on the engine:** 1.5 s, 2 s more on an empty tank, up to 1.5 s more with a hurt engine, and only while a gear is in.
 
+## A fuller road
+- Landscapes and places are planned from the seed and the trip's length, so client and server must name the same length ('short' is the default on both sides).
+- A place on the road is met by driving, not by a menu: one icon, at most two words, a bar when something fills.
+- A machine never waits longer than 30 s at a place, whatever the reason.
+- Only a crew of machines shoves a wedged truck. It is a rescue, not a way to go faster, and it never passes through anything solid.
+
 # Decisions: Slice 18 (27 Dec 2026)
 
 ## The tow rope
