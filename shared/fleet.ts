@@ -470,6 +470,7 @@ export class Fleet implements TruckEnv {
     if (v.armOwner >= 0) { v.armOwner = -1; }
     s[T.DEAD] = 1; s[T.STALL] = 1; s[T.ENGINE] = 1; v.hull = 0; v.fire = 0;
     v.changed = v.touched = v.moved = w.tick;
+    if (w.workshop && !w.workshop.ids.includes(v.id)) w.workshop.loot.burst(s[T.X], s[T.Z], 3);
     for (let i = 0; i < 6; i++) this.breakPane(v, i, 3);
     w.event(Ev.BROKE, 255, v.id, Broke.WRECK, 1, s[T.X], s[T.Y], s[T.Z], 0, 0);
     w.noise(s[T.X], s[T.Y], s[T.Z], 120, -1);
@@ -480,6 +481,8 @@ export class Fleet implements TruckEnv {
   }
 
   /** A stretch of a bullet's path against every truck but the shooter's own, `back` ticks ago: how far along something stops it, or 9. */
+  /** What `struck` found last. */
+  get struckBy(): Readonly<{ v: Vehicle | null; lx: number; lz: number }> { return this.hit; }
   private readonly hit = { v: null as Vehicle | null, what: 0, t: 9, lx: 0, lz: 0 };
   private readonly panes: number[] = [];
   struck(owner: Player | undefined, x: number, y: number, z: number, dx: number, dy: number, dz: number, back: number): number {
@@ -587,6 +590,12 @@ export class Fleet implements TruckEnv {
     if (!h || fast < 7 || !isTowed(s.rwho) || s.rope !== Rope.ATTACHED) return;
     const r = h.plough(s.x, s.y, s.z, s.vx, s.vz, 26 + fast * 2.2, p.id);
     if (r === 2 && !s.rbit) { s.rbit = 1; s.rtap = 0; s.vx *= 0.3; s.vz *= 0.3; this.w.scrape(s, fast * 0.05); }
+  }
+  /** Rounds for the belt of the bed gun, whether somebody has it in hand or not. */
+  feed(v: Vehicle, n: number): void {
+    const p = v.seats[Seat.GUNNER] >= 0 ? this.w.byId(v.seats[Seat.GUNNER]) : undefined, most = MOUNT.guns[0].mag;
+    if (p && v.put) p.s.ammo0 = Math.max(p.s.ammo0, Math.min(most, p.s.ammo0 + n)); else v.belt = Math.max(v.belt, Math.min(most, v.belt + n));
+    v.changed = this.w.tick;
   }
   /** Dock a player (whole or head) onto a truck mount (crane arm, second gun, or bumper hood ornament). */
   dock(p: Player, v: Vehicle, mount = -1): boolean {

@@ -16,6 +16,7 @@ import { NO_EXHAUST_MULT, NoiseField, NoiseKind } from './noise.ts';
 import { POD, PODS, type Pods } from './pods.ts';
 import { Mechanics } from './mechanics.ts';
 import { Ultimates } from './ultimates.ts';
+import { spearInHand, spears } from './harpoon.ts';
 import { Rig, type Workshop } from './workshop.ts';
 import type { Batteries } from './battery.ts';
 import type { Ring } from './tow.ts';
@@ -199,7 +200,7 @@ export class World implements PlayerEnv {
   workshop: Workshop | null = null;
   batteries: Batteries | null = null;
   private actor!: Player;
-  private rewind = 0;
+  rewind = 0;
   /** The same without a limit: only for the seat a player sits in, which is nobody else's business. */
   private behind = 0;
   private catchUp = 0;
@@ -845,6 +846,12 @@ export class World implements PlayerEnv {
           v.s[T.SPITCH] = Math.fround(clamp(cmd.pitch, -0.7, 0.7));
           cmd.buttons &= ~Btn.FIRE;
         }
+        // Weapon 2 at the bed gun is the harpoon, where one is fitted.
+        if (seat === Seat.GUNNER && this.workshop && spears(v.kit)) {
+          const spear = spearInHand(v.kit, seat, cmd.slot);
+          this.workshop.harpoons.trigger(p, v, spear && (cmd.buttons & Btn.FIRE) !== 0, cmd.yaw, cmd.pitch);
+          if (spear) cmd.buttons &= ~Btn.FIRE;
+        }
         if (seat <= Seat.PASSENGER && (cmd.buttons & Btn.MAGNET) && !(p.s.prev & Btn.MAGNET)) {
           this.fireShockCage(p, v);
           cmd.buttons &= ~Btn.MAGNET;
@@ -911,6 +918,7 @@ export class World implements PlayerEnv {
     this.foes.step();
     this.extra?.step();
     if (this.level.resupply) for (const p of this.players) if (p.s.alive && this.atLocker(p)) this.resupply(p);
+    this.workshop?.harpoons.tick();
     this.horde?.tick();
     this.pods?.tick();
     this.ultimates?.tick();

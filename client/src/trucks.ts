@@ -10,6 +10,7 @@ import { Frustum } from '@babylonjs/core/Maths/math.frustum';
 import { Matrix, Quaternion, TmpVectors as Tmp, Vector3 } from '@babylonjs/core/Maths/math.vector';
 import { TransformNode } from '@babylonjs/core/Meshes/transformNode';
 import { Move, placeOf, truckOf } from '@shared/contracts';
+import { Spear } from '@shared/harpoon';
 import { clamp, lerp, wrapAngle } from '@shared/math';
 import { TRUCK_POSE as P, type ClientSession, type TruckView, type View } from '@shared/net';
 import { CRADLE, LEDGE, Gear, HANG, MODEL_Y, MODEL_Z, PLACES, Pane, PartBit, Seat, TRUCK, TRUCK_SCALE, newAxes, onTruck } from '@shared/truck';
@@ -86,7 +87,9 @@ class Shown {
   /** Metres driven, for the counter on the screen. */
   km = 0; private hood = 0; private tyreAt = 0; private dustAt = 0; private smokeAt = 0; private leakAt = 0;
   private warnFxAt = 0; private knockAt = 0; private prevPlough = -1; private prevShockCd = 0;
-  shockArcT = 0; feet = false;
+  shockArcT = 0;
+  /** How far the harpoon's drum has turned. */
+  drum = 0; feet = false;
   private farMode = false;
   kind: number;
   constructor(stage: Stage, kind: number, low: boolean) {
@@ -331,6 +334,10 @@ export class Trucks {
       mp.searchPitch = clamp(aims ? me.pitch : v.spitch, -0.7, 0.7) + Math.asin(clamp(v.axes[7], -1, 1));
       mp.shockCharge = v.charge;
       mp.shockArc = t.shockArcT;
+      // Slice 18: the spear is gone from its rail while it works; the drum turns as the line runs.
+      const reel = s.reels[v.id * 2]; mp.spearOut = !!reel && reel.phase !== Spear.READY;
+      if (mp.spearOut && !held) t.drum = (t.drum + dt * (reel.phase === Spear.FLYING ? 40 : reel.phase === Spear.WINDING ? -22 : reel.pull > 0.02 ? -3 : 0)) % 6.2832;
+      mp.drum = t.drum;
       t.update(v, held ? 0 : dt, d, v.own && hand, this.glassMats, this.debris, allow, carryingUp, mp);
       if (t.cage.active) crumpling++;
       let gunner: View | null = null;

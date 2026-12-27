@@ -147,6 +147,12 @@ export class LongHaul implements Boss {
     return best;
   }
   hurt(damage: number): void { this.hitGiantLeg(this.legHit as 0 | 1, damage); }
+  at(out: { x: number; y: number; z: number }): boolean {
+    const g = this.giant, leg = this.legHit;
+    if (!g.active || (leg ? g.legRHp : g.legLHp) <= 0) return false;
+    out.x = g.x - this.ox + (leg ? GIANT.hip : -GIANT.hip); out.y = this.road.height(g.x, g.z) + 1.6; out.z = g.z - this.oz;
+    return true;
+  }
 
   /**
    * For tests and pictures: the trucks and crew to `z` metres down the road, standing, with the crowd cleared. `near`

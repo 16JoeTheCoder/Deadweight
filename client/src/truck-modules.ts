@@ -21,7 +21,7 @@ import type { Stage } from './stage';
 export { ModuleSolver, solveLink, type LinkSpec };
 
 export type TruckModuleId = 'searchlight' | 'shockcage' | 'plow' | 'harpoon' | 'thumper' | 'armsocket' | 'sling';
-export type Stage4ModuleId = 'searchlight' | 'shockcage' | 'plow';
+export type Stage4ModuleId = 'searchlight' | 'shockcage' | 'plow' | 'harpoon';
 
 export interface ModuleMountDef {
   id: TruckModuleId;
@@ -51,7 +51,7 @@ export const MODULE_MOUNTS: Readonly<Record<TruckModuleId, ModuleMountDef>> = {
   sling:       { id: 'sling',       up: -1,         mount: Mount.TAIL,   at: MOUNT_AT[Mount.TAIL],   offset: [0, 0, 0] },
 };
 
-export const STAGE4_MODULES: readonly Stage4ModuleId[] = ['searchlight', 'shockcage', 'plow'];
+export const STAGE4_MODULES: readonly Stage4ModuleId[] = ['searchlight', 'shockcage', 'plow', 'harpoon'];
 
 /** Optional garage preview override: allows previewing any Stage 4 module at T1, T2, and damaged. */
 export interface ModulePreview {
@@ -75,6 +75,9 @@ export interface ModuleSyncParams {
   shockCharge?: number;
   /** Ram plough blade elevation: `0` = low, `0.5` = middle, `1` = high. */
   plowPos?: number;
+  /** Slice 18: the harpoon's spear is out of its rail, and how far the drum has turned (radians). */
+  spearOut?: boolean;
+  drum?: number;
   dt?: number;
   preview?: ModulePreview | null;
 }
@@ -333,6 +336,7 @@ class ModuleSlot {
   private headIdx = -1;
   private bladeIdx = -1;
   private chargeIdx = -1;
+  private drumIdx = -1; private spearIdx = -1; private cableIdx = -1; private barbIdx = -1;
   private prevTier = -1;
   private prevDmg = -1;
   private prevFx = -1;
@@ -371,6 +375,7 @@ class ModuleSlot {
       this.headIdx = solver.indexByName.get('head') ?? -1;
       this.bladeIdx = solver.indexByName.get('blade') ?? -1;
       this.chargeIdx = solver.indexByName.get('charge') ?? -1;
+      this.drumIdx = solver.indexByName.get('drum') ?? -1; this.spearIdx = solver.indexByName.get('spear') ?? -1; this.cableIdx = solver.indexByName.get('cable') ?? -1; this.barbIdx = solver.indexByName.get('t2_barbs') ?? -1;
 
       const skel = new Skeleton(`tmod-skel-${this.def.id}`, `tmod-skel-${this.def.id}`, this.stage.scene);
       for (let i = 0; i < nearNodes.length; i++) new Bone(nearNodes[i].name, skel, null, Matrix.Identity());
@@ -477,7 +482,7 @@ class ModuleSlot {
       this.plowCur += (target - this.plowCur) * k;
       if (Math.abs(target - this.plowCur) < 1e-4) this.plowCur = target;
       aVal = this.plowCur;
-    }
+    } else if (this.def.id === 'harpoon') { aVal = params?.drum ?? 0; bVal = params?.spearOut ? 1 : 0; }
 
     if (this.fxMesh) {
       const wantFx = fxOn === 1;
@@ -520,6 +525,9 @@ class ModuleSlot {
       }
     } else if (this.def.id === 'shockcage' && this.chargeIdx >= 0) {
       solver.visible[this.chargeIdx] = aVal > 0.05 ? 1 : 0;
+    } else if (this.def.id === 'harpoon') {
+      if (this.drumIdx >= 0) solver.deltaRot[this.drumIdx * 3] = aVal;
+      if (bVal) for (const i of [this.spearIdx, this.cableIdx, this.barbIdx]) if (i >= 0) solver.visible[i] = 0;
     }
 
     solver.updateLinks();
@@ -586,6 +594,7 @@ function moduleForMount(up: number, mount: number): Stage4ModuleId | null {
   if (up === Up.LIGHTS && mount === Mount.ROOF_F) return 'searchlight';
   if (up === Up.CAGES && mount === Mount.CAB) return 'shockcage';
   if (up === Up.PLOUGH && mount === Mount.BUMPER) return 'plow';
+  if (up === Up.HARPOON && mount === Mount.BUMPER) return 'harpoon';
   return null;
 }
 
@@ -643,14 +652,14 @@ export class TruckModules {
     // Resolve desired tier (0 = absent, 1..3 = fitted) for each Stage 4 module.
     this.activeTier[0] = 0;
     this.activeTier[1] = 0;
-    this.activeTier[2] = 0;
+    this.activeTier[2] = this.activeTier[3] = 0;
 
     for (let m = 0; m < MOUNTS; m++) {
       const up = upAt(kit, m);
       if (!up) continue;
       const id = moduleForMount(up, m);
       if (!id) continue;
-      const idx = id === 'searchlight' ? 0 : id === 'shockcage' ? 1 : 2;
+      const idx = id === 'searchlight' ? 0 : id === 'shockcage' ? 1 : id === 'plow' ? 2 : 3;
       const t = tierAt(kit, m);
       if (t > this.activeTier[idx]) this.activeTier[idx] = t;
     }

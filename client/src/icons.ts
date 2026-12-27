@@ -71,6 +71,10 @@ export const ICONS = {
   searchlight: 'M2 7h7l5-4v18l-5-4H2zM16 5l7-3v4l-7 2zM16 11h7v2h-7zM16 16l7 2v4l-7-3z',
   shock: 'M2 4h20v16H2zM5 7v10h14V7zM13 6L8 13h4l-1 5 5-7h-4z',
   plough: 'M2 16l5-9h10l5 9v4H2zM6 12h12v3H6z',
+  // Slice 18: the harpoon, and its line cut; a magnet with its two poles
+  magnet: 'M2 2h6v10a4 4 0 0 0 8 0V2h6v10a10 10 0 0 1-20 0zM3.500 6.500v1.500h3V6.500zM17.500 6.500v1.500h3V6.500z',
+  harpoon: 'M22 2l-3 9-2.200-2.200L6.500 19 8 20.500 6.500 22 2 17.500 3.500 16 5 17.500 15.200 7.200 13 5z',
+  cut: 'M2 3l3-1 6 8 6-8 3 1-7 9.500 2 2.500a4 4 0 1 1-2.300 1.800L11 14.500 9.300 16.800A4 4 0 1 1 7 15l2-2.500zM5.500 17a1.700 1.700 0 1 0 .100 0zM16.500 17a1.700 1.700 0 1 0 .100 0z',
   lamp: 'M3 8a6 6 0 0 1 6-6h4v20H9a6 6 0 0 1-6-6zM15 5h6v2h-6zM15 11h7v2h-7zM15 17h6v2h-6z',
 } as const;
 export type Icon = keyof typeof ICONS;

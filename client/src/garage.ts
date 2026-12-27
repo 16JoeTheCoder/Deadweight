@@ -64,6 +64,7 @@ const PREVIEW_MODULES: readonly { id: Stage4ModuleId; label: string }[] = [
   { id: 'searchlight', label: 'Searchlight' },
   { id: 'shockcage', label: 'Shock cage' },
   { id: 'plow', label: 'Ram plough' },
+  { id: 'harpoon', label: 'Harpoon' },
 ];
 
 const ROMAN = ['', 'I', 'II', 'III'] as const;

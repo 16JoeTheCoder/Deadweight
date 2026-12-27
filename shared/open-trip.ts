@@ -689,6 +689,8 @@ export class OpenTrip {
         this.w.fleet.list[id].s[T.TUNE] = 0;
         continue;
       }
+      // One on somebody's harpoon line stays as long as it hangs there.
+      if (this.w.workshop?.harpoons.holds(id)) continue;
       if (v.s[T.DEAD] || Math.abs(wz - refZ) > 320 || (empty && Math.abs(wz - refZ) > 120)) {
         if (v.s[T.DEAD]) { this.heat = Math.max(0, this.heat - 10); this.scrap += 8; }
         this.w.fleet.remove(v);

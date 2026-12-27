@@ -12,7 +12,8 @@ import type { TrackId } from '@shared/gen/tracks';
 import { WildMachines } from './wild-machines';
 import { Land } from '@shared/land';
 import { wrapAngle } from '@shared/math';
-import type { ClientSession, PileView, ZombieView } from '@shared/net';
+import { Catch, Spear } from '@shared/harpoon';
+import { TRUCK_POSE, type ClientSession, type PileView, type ZombieView } from '@shared/net';
 import { axesOf, newAxes, onTruck } from '@shared/truck';
 import type { Sound } from './audio';
 import { FALLS, Fallen, LIFE, SPARE, type Body, type Plane } from './dead-fall';
@@ -392,6 +393,11 @@ export class Crowd {
     // One hanging on a truck is part of it: it goes where its hold goes on the truck as drawn, not where the server last saw it.
     if (z.state !== ZState.CLING) w.truck = -1; else if (w.truck < 0 || !session.trucks[w.truck]?.present) this.gripped(z, w, session);
     const held = w.truck >= 0 ? session.trucks[w.truck] : null;
+    // Dragged along by a truck it keeps the truck's pace between two words of the server, instead of falling behind.
+    if (z.state === ZState.ROPED && !fresh) for (const r of session.reels) if (r.phase === Spear.HELD && r.what === Catch.ZED && r.who === z.slot) {
+      const q = session.trucks[r.truck];
+      if (q.present && r.pull > 0) { const mx = q.now[TRUCK_POSE.VX] * dt, mz = q.now[TRUCK_POSE.VX + 2] * dt; z.x += mx; z.z += mz; z.tx += mx; z.tz += mz; }
+    }
     let ty = z.ty;
     if (held) {
       const h = CLING_SLOTS[w.hold], in4 = 1 - Math.exp(-14 * (w.since + dt));
@@ -457,6 +463,7 @@ export class Crowd {
     else if (s === ZState.PIN) { range = c.leap; phase = 0.6 + 0.07 * Math.sin(t * 11 + w.tint); up = -0.3; pitch += 0.08 * Math.sin(t * 7); }
     else if (s === ZState.CLING) { range = c.pin_bite; phase = (w.phase += dt / c.pin_bite.duration); up = 0.15; pitch -= 0.55; }
     else if (s === ZState.CLIMB) { range = c.crawl; phase = (w.phase += dt * 1.8); up = 0.9; pitch -= 1.3; }
+    else if (s === ZState.ROPED) { range = c.crawl; phase = (w.phase += dt * 1.3); roll += 0.22 * Math.sin(this.time * 8 + w.tint); }
     else if (s === ZState.CRAWL || legless) { range = c.crawl; phase = (w.phase += w.moving ? went / (1.26 * size) : dt * 0.12); }
     else if (s === ZState.FUSE) { range = c.lope; phase = (w.phase += dt * 3.4); roll += 0.28 * Math.sin(this.time * 23 + w.tint); pitch += 0.18 * Math.sin(this.time * 17); }
     else if (s === ZState.STAGGER) { range = c.idle; phase = (w.phase += dt * 0.8); pitch -= 0.45 * Math.max(0, 1 - t / 0.7); }
@@ -481,6 +488,14 @@ export class Crowd {
         if (r.view.present && r.view.team === 0 && (r.view.x - w.x) ** 2 + (r.view.z - w.z) ** 2 < reach2) { close = true; break; }
       }
       if (close) w.attack = 1e-3;
+    }
+    if (s === ZState.ROPED) {
+      // Down on its front behind the truck, kicking.
+      range = c.walk; phase = (w.phase += dt * 0.7); w.attack = 0;
+      const down = Math.min(1, t / 0.35);
+      this.show(w, range, phase, dt);
+      place(w.m, 0, w.x, w.y + 0.36 * def.scale * down, w.z, w.yaw, 1.42 * down + 0.05 * Math.sin(this.time * 9), 0.14 * Math.sin(this.time * 5 + w.tint), a.def.scale);
+      return;
     }
     if (s === ZState.KNEEL && c.kneel) { range = c.kneel; phase = t / c.kneel.duration; w.attack = 0; }
     else if (s === ZState.CHARGE && t < 0.9) { range = c.attack; phase = (t / 0.9) * 0.45; }

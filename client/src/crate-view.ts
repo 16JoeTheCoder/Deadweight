@@ -61,7 +61,7 @@ const tmpScreen = new Vector3();
 const tmpViewport = new Viewport(0, 0, 1, 1);
 const tmpId = Matrix.Identity();
 
-function forgeToMesh(stage: Stage, name: string, f: Forge): Mesh {
+export function forgeToMesh(stage: Stage, name: string, f: Forge): Mesh {
   const m = new Mesh(name, stage.scene);
   const vd = new VertexData();
   const idx = new Uint16Array(f.p.length / 3);
@@ -125,6 +125,9 @@ export class CrateView {
     this.mines = new Swarm(buildMineMesh(stage), MAX_MINES * 2);
   }
 
+  /** How far crate `i` on the ground is turned round now. */
+  readonly turn = (i: number): number => this.clock * 0.4 + i * 0.9;
+
   /**
    * Update all ground/carried crates and dropped mines / falling mortar shells.
    * Zero per-frame heap allocations.
@@ -143,7 +146,7 @@ export class CrateView {
       const tier = Math.max(1, Math.min(3, c.up >> 6));
       const carried = c.by >= 0;
       const bob = carried ? 0 : 0.03 * Math.sin(t * 2.8 + i * 1.3);
-      const yaw = carried ? 0 : t * 0.4 + i * 0.9;
+      const yaw = carried ? 0 : this.turn(i);
       const cy = Math.cos(yaw), sy = Math.sin(yaw);
       const s = carried ? 0.78 : 1.0;
       const gc = GROUP_COLORS[def.group];

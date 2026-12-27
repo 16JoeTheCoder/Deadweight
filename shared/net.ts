@@ -2,7 +2,7 @@
 // (prediction, reconciliation, interpolation) and an in-process link with fake latency and loss.
 import { newRoadView, type RoadView } from './road-types.ts';
 import { GIANT, type GiantState } from './long-haul.ts';
-import { allied, onFoot, placeOf, truckOf, Ev, FULL_BODY_MASK, LimbBit, Move, PREDICTED, PartMode, Rope, originOf, setOrigin, type Cmd, type GameEvent } from './contracts.ts';
+import { Btn, allied, onFoot, placeOf, truckOf, Ev, FULL_BODY_MASK, LimbBit, Move, PREDICTED, PartMode, Rope, originOf, setOrigin, type Cmd, type GameEvent } from './contracts.ts';
 import { Targets } from './aim.ts';
 import { Collider, type Level, type Mover } from './collide.ts';
 import { CHUNK, pack, shiftSpot, shiftState, unpack } from './frame.ts';
@@ -15,6 +15,8 @@ import { POD, arc } from './pods.ts';
 import { REACH, SHELL, SPOTS, Seat, T, TRUCK, TRUCK_SIZE, TW, W0, WN, axesOf, driveOf, newAxes, newDrive, newRide, newTruck, onTruck, rideOf, rpmOf, shownAt, stepTruck, type Ride, type TruckEnv, type TruckState } from './truck.ts';
 import { RING_APART, newRing, ringOf, type Ring } from './tow.ts';
 import { HABITS, LOOKS, MOUNTS, habit } from './upgrades.ts';
+import { Catch, SPEARS, Spear, spearInHand } from './harpoon.ts';
+import { LOOT, newLoot, type Loot } from './magnet-loot.ts';
 import { CRATES, MINES, type Workshop } from './workshop.ts';
 import { BATTERIES } from './battery.ts';
 import { MAX_FLARES } from './flares.ts';
@@ -474,6 +476,35 @@ export class ServerHost {
       b.u8(Math.min(255, Math.round(m.falls * 50)));
     }
     b.bytes[mMaskAt] = mMask;
+    // The harpoons at work, 5 bytes for a catch and 8 for a spear in the air, nothing while they rest.
+    const hAt = b.at, hs = ws.harpoons;
+    b.u8(0);
+    for (const id of hs.ids) for (let i = 0; i < SPEARS; i++) {
+      const r = hs.of(id)[i];
+      if (r.phase === Spear.READY || b.at > MAX_SNAPSHOT - 14) continue;
+      b.bytes[hAt]++;
+      b.u8(id | (i << 3) | (r.phase << 4) | (r.what << 6));
+      if (r.phase === Spear.FLYING) b.spot(r.x, r.y, r.z);
+      else if (r.phase === Spear.HELD) {
+        b.u8(r.who < 0 ? 255 : r.who); b.u8(clamp((r.line.pull / r.line.spec.breaks) * 255, 0, 255)); b.u8(Math.min(255, r.line.slack * 10));
+        if (r.what === Catch.TRUCK) { b.i8(r.lx * 100); b.i8(r.lz * 30); } else if (r.what === Catch.GIANT) b.spot(r.x, r.y, r.z);
+      }
+    }
+    // What the magnet can pull: two bytes for which there are; a place only when it is new and now and then again, since it lies still. 2 bytes for one on its way.
+    const lAt = b.at, { list } = ws.loot, { tick } = this.world;
+    b.u16(0); b.u8(0);
+    let lMask = 0;
+    for (let i = 0; i < LOOT; i++) {
+      const q = list[i];
+      if (!q.live) continue;
+      lMask |= 1 << i;
+      const fresh = tick - q.changed < 24;
+      if ((q.by < 0 && !fresh && (Math.floor(tick / NET.snapshotEvery) + i * 5) % 20) || b.at > MAX_SNAPSHOT - 12) continue;
+      b.bytes[lAt + 2]++;
+      b.u8(i | (q.kind << 4) | (q.by >= 0 ? 128 : 0));
+      if (q.by >= 0) b.u8(q.by); else b.spot(q.x, q.y, q.z);
+    }
+    b.view.setUint16(lAt, lMask);
   }
 
   /** Compact zombie & pile section (~6 B per zombie, ~10 B per pile; near at 15 Hz on alternating beats, far at 5 Hz). */
@@ -576,6 +607,8 @@ export interface ZombieView {
   tx: number; ty: number; tz: number; tyaw: number;
   high: boolean; animT: number;
 }
+/** A harpoon as drawn: what it is doing (`Spear`), what hangs on it (`Catch`) and which, how near the line is to snapping (0 to 1), metres of it lying loose. */
+export interface ReelView { truck: number; phase: number; what: number; who: number; pull: number; slack: number; lx: number; lz: number; x: number; y: number; z: number }
 /** A repair (or an overclock) as its mechanic sees it. `left`: how much of the part is still broken, or of the charge still missing. */
 export interface JobView { part: number; repair: boolean; truck: number; qIndex: number; choiceSeed: number; issued: number; step: number; streak: number; lockout: number; left: number }
 export interface PileView { id: number; live: boolean; x: number; y: number; z: number; nx: number; nz: number; height: number; feed: number }
@@ -1033,6 +1066,10 @@ export class ClientSession implements PlayerEnv {
   readonly mines: MineView[] = Array.from({ length: MINES }, () => ({ live: false, x: 0, y: 0, z: 0, falls: 0 }));
   found = 0;
   get garageOpen(): boolean { return this.trucks.some((t) => t.present && t.garageOpen); }
+  /** Harpoons by truck, two for each. */
+  /** Loose scrap and ammunition (magnet-loot.ts); `t` is -1 for one just pulled, whose way nobody has drawn yet. */
+  readonly loot: Loot[] = Array.from({ length: LOOT }, newLoot);
+  readonly reels: ReelView[] = Array.from({ length: TRUCKS * SPEARS }, (_, i) => ({ truck: Math.floor(i / SPEARS), phase: 0, what: 0, who: 255, pull: 0, slack: 0, lx: 0, lz: 0, x: 0, y: 0, z: 0 }));
   readonly zombies: ZombieView[] = Array.from({ length: ZOMBIE_SLOTS }, (_, i) => newZombieView(i));
   readonly piles: PileView[] = Array.from({ length: MAX_PILES }, (_, i) => newPileView(i));
   /** The machine this player drives, as predicted: now, a tick ago, and after each of the last commands. */
@@ -1113,7 +1150,11 @@ export class ClientSession implements PlayerEnv {
         past.set(this.own);
       } else this.own.set(past);
     }
+    // With the harpoon in hand the gun on the bed stays quiet, here as on the server.
+    const at = s.seat ? this.trucks[truckOf(s.seat)] : undefined, was = c.buttons;
+    if (at?.kit && spearInHand(at.kit, placeOf(s.seat), c.slot)) c.buttons &= ~Btn.FIRE;
     stepPlayer(s, c, this);
+    c.buttons = was;
     col.skip = -1;
   }
   /** Our own team, sent by the server. */
@@ -1378,6 +1419,26 @@ export class ClientSession implements PlayerEnv {
       b.rspot(m);
       m.falls = b.ru8() / 50;
     }
+    for (let i = 0; i < this.reels.length; i++) this.reels[i].phase = Spear.READY;
+    for (let n = b.ru8(); n > 0; n--) {
+      const h = b.ru8(), r = this.reels[(h & 7) * SPEARS + ((h >> 3) & 1)];
+      r.phase = (h >> 4) & 3; r.what = h >> 6;
+      if (r.phase === Spear.FLYING) b.rspot(r);
+      else if (r.phase === Spear.HELD) {
+        r.who = b.ru8(); r.pull = b.ru8() / 255; r.slack = b.ru8() / 10;
+        if (r.what === Catch.TRUCK) { r.lx = b.ri8() / 100; r.lz = b.ri8() / 30; } else if (r.what === Catch.GIANT) b.rspot(r);
+      }
+    }
+    const lMask = b.ru16();
+    for (let i = 0; i < LOOT; i++) if (!(lMask & (1 << i))) this.loot[i].live = false;
+    for (let n = b.ru8(); n > 0; n--) {
+      const h = b.ru8(), q = this.loot[h & 15];
+      q.kind = (h >> 4) & 7; q.live = true;
+      if (!(h & 128)) { b.rspot(q); q.by = -1; q.t = 0; continue; }
+      // On its way: this machine flies it by itself from where it saw it lie.
+      const by = b.ru8();
+      if (q.by !== by) { q.by = by; q.t = -1; }
+    }
   }
   private readJob(b: Buf): JobView {
     const what = b.ru8();
@@ -1433,6 +1494,8 @@ export class ClientSession implements PlayerEnv {
     for (const q of this.looseParts) if (q.live) shiftSpot(q, dx, dz);
     for (const fl of this.flares) if (fl.live) shiftSpot(fl, dx, dz);
     for (const m of this.mines) if (m.live) shiftSpot(m, dx, dz);
+    for (const r of this.reels) shiftSpot(r, dx, dz);
+    for (const q of this.loot) shiftSpot(q, dx, dz);
     shiftState(this.s, dx, dz); shiftState(this.prev, dx, dz);
     for (const p of this.seen) { p[0] += dx; p[2] += dz; }
     for (const r of this.remotes.values()) for (const v of [r.view, ...r.snaps]) { shiftSpot(v, dx, dz); v.rx += dx; v.rz += dz; }
