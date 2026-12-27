@@ -460,3 +460,10 @@ Branch `slice-14` stacked on `quality-13`.
 - **Stage 3 (`s14-stage3`)**: Per-player `MomentRecorder` (12 KB 10 Hz ring buffer, top 8 deduplicated moments) and `recordMomentClip` / `renderFallbackCard` (`client/src/clips.ts`) supporting 720p30 WebM `MediaRecorder` with automatic 1280×720 dashcam PNG card fallback.
 - **Stage 4 (`s14-stage4`)**: Host Mode (`server/src/remote-fight.ts`, `HostLoop` multi-seat routing in `shared/match.ts`, `server/src/room.ts`, `client/src/online.ts`, `client/src/link.ts`) when server admission refuses a fight at lobby/truck/checkpoint, checkpoint recovery on host drop, unverified save marking, and guest delay notice. Discord Activity requirements documented in `decision.md`.
 - **Verification**: `npm run typecheck` clean; `slice14.test.ts` (5/5) & `npm run test:server` (9/9) pass; `npm run build` 40 MB. Ready for PR on `quality-13`.
+
+## Quality pass 14 progress
+Branch `quality-14`, cut from `slice-14`. No new features.
+- **Defects fixed**:
+  - `client/src/game.ts`: wired per-frame zero-alloc `MomentRecorder.record()` sampling during open-road play and automatic moment tagging (`down`, `rescue`, `crash` on > 9 m/s sudden deceleration) so end-of-run clips always have live telemetry frames rather than an empty buffer.
+  - `server/src/room.ts` & `server/src/main.ts`: wired `Room.onWeeklyOver` -> `WeeklyBoard.record()` when a Weekly Road room finishes so completed/fallen weekly runs automatically record leaderboard distances and spawnable fallen-crew wrecks.
+- **Verification**: `npm run typecheck` clean; `slice14.test.ts` (5/5) + `slice13.test.ts` (4/4) + `slice12.test.ts` (7/7) pass; `npm run build` 40 MB. Ready for PR on `slice-14`.

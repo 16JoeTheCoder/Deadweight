@@ -47,6 +47,7 @@ const stateDir = resolve(env.STATE_DIRECTORY ?? join(dataDir, '..', 'state'));
 const keyring = loadOrCreateKeyring(stateDir);
 const weekly = new WeeklyBoard(stateDir);
 const rooms = new Rooms(begin, Number(env.ROOMS ?? 4), () => env.HEADROOM === '0' || head.enough, { sign: (run) => signSave(run, keyring), verify: (input) => verifySave(input, keyring) }, () => weekly.snapshot().wrecks);
+rooms.onWeeklyOver = (crew, distM, score, wreck) => weekly.record(crew, distM, score, wreck);
 let store: Store | null = null;
 try {
   store = new Store(dataDir);

@@ -65,6 +65,7 @@ export class Room {
   private readonly fits: () => boolean;
   private readonly signer: SaveSigner | null;
   private readonly weeklyWrecks: () => readonly FallenWreck[];
+  onWeeklyOver?: (crew: string, distanceM: number, score: number, wreck?: { paint: number; part: number }) => void;
   constructor(code: string, begin: StartFight, clock: () => number = Date.now, fits: () => boolean = () => true, signer: SaveSigner | null = null, weeklyWrecks: () => readonly FallenWreck[] = () => []) {
     this.code = code; this.begin = begin; this.clock = clock; this.fits = fits; this.signer = signer; this.weeklyWrecks = weeklyWrecks; this.emptyAt = clock();
   }
@@ -306,6 +307,14 @@ export class Room {
   private over(result: LegResult | null, won: boolean, wave: number, progress: number): void {
     this.stop();
     const { run } = this;
+    if (this.mode === 'weekly' && this.onWeeklyOver) {
+      const crew = this.seats[this.host]?.name ?? 'Crew';
+      const distM = Math.round(run?.open?.distance ?? progress * 1000);
+      const t0 = run?.open?.trucks?.[0];
+      const part = t0?.kit?.find((b) => b > 0) ?? 0;
+      const paint = t0?.looks?.[0] ?? 0;
+      this.onWeeklyOver(crew, distM, distM, !won && part > 0 ? { paint, part } : undefined);
+    }
     if (run && result) { const n = run.route[this.node], t = result.seconds; finishLeg(run, this.node, result); this.news = `${n.name}, ${Math.floor(t / 60)}:${String(t % 60).padStart(2, '0')}`; }
     // The game broke rather than ended: back to the truck, nothing lost.
     else if (run) run.phase = 'truck';
@@ -330,13 +339,14 @@ export class Rooms {
   /** Told of every room that changed, and of every one that is gone. */
   onChange: (r: Room) => void = () => {};
   onGone: (r: Room) => void = () => {};
+  onWeeklyOver?: (crew: string, distanceM: number, score: number, wreck?: { paint: number; part: number }) => void;
   private readonly fits: () => boolean;
   private readonly signer: SaveSigner | null;
   private readonly weeklyWrecks: () => readonly FallenWreck[];
   constructor(begin: StartFight, most: number, fits: () => boolean = () => true, signer: SaveSigner | null = null, weeklyWrecks: () => readonly FallenWreck[] = () => []) {
     this.begin = begin; this.most = most; this.fits = fits; this.signer = signer; this.weeklyWrecks = weeklyWrecks;
   }
-  private add(code: string): Room { const r = new Room(code, this.begin, Date.now, this.fits, this.signer, this.weeklyWrecks); r.onChange = () => { if (this.list.get(code) === r) this.onChange(r); }; this.list.set(code, r); return r; }
+  private add(code: string): Room { const r = new Room(code, this.begin, Date.now, this.fits, this.signer, this.weeklyWrecks); r.onChange = () => { if (this.list.get(code) === r) this.onChange(r); }; r.onWeeklyOver = (c, d, s, w) => this.onWeeklyOver?.(c, d, s, w); this.list.set(code, r); return r; }
   private drop(r: Room): void { r.close(); this.list.delete(r.code); this.onGone(r); }
   restore(code: string, s: Saved): boolean {
     if (this.list.size >= this.most || this.list.has(code)) return false;
