@@ -18,6 +18,8 @@ test('four trips end to end, nobody at the keys', async (t) => {
     assert.ok(r.fuel > 0 && r.power > 0, line);
     assert.ok(r.idle < 180, line);
     // The two parts that need hands get them, from machines too.
+    assert.ok(r.blocks > 0 && (!ROADS[i][0] || r.flung > 0), `${line}, roadblocks ${r.blocks} (${r.searched} searched), thrown off ${r.flung}`);
+    t.diagnostic(`roadblocks ${r.blocks} (${r.searched} searched), thrown off ${r.flung}`);
     assert.ok(r.beats >= 3 && r.shots > 0 && r.lent > 0 && r.back > 0, line);
   });
   // Riders often mend the truck while it halts for the box, and then drive on without it: not every road needs one.

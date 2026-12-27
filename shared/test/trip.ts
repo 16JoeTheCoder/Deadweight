@@ -11,7 +11,7 @@ import { Mount, Up, packUp } from '../upgrades.ts';
 import { Rig } from '../workshop.ts';
 import { World } from '../world.ts';
 
-export interface Trip { won: boolean; why: string; km: number; minutes: number; wall: number; fuel: number; power: number; parts: number; /** Beats of the Thumper's loader and its shots; arms lent to the socket and taken back. */ beats: number; shots: number; lent: number; back: number; gaveUp: number; resumes: number; idle: number; tick: number; log: string[] }
+export interface Trip { won: boolean; why: string; km: number; minutes: number; wall: number; fuel: number; power: number; parts: number; /** Beats of the Thumper's loader and its shots; arms lent to the socket and taken back. */ beats: number; shots: number; lent: number; back: number; /** Roadblocks got past, and searched; the dead thrown off the truck. */ blocks: number; searched: number; flung: number; gaveUp: number; resumes: number; idle: number; tick: number; log: string[] }
 /** `limit`: minutes of game time; `idle` is the longest it stood still, in seconds, `tick` the mean cost of one in ms. */
 /** At Medium, as the game starts; on Hard raiders alone stop about one machine crew in four on the Open Road. */
 export function playTrip(dead: boolean, track: TrackId, seed: number, limit = 40, say: (s: string) => void = () => {}): Trip {
@@ -25,7 +25,9 @@ export function playTrip(dead: boolean, track: TrackId, seed: number, limit = 40
     return best;
   };
   const t0 = performance.now(), end = limit * 3600;
-  const crew = { beats: 0, shots: 0, lent: 0, back: 0 };
+  const crew = { beats: 0, shots: 0, lent: 0, back: 0, blocks: 0, searched: 0, flung: 0 };
+  // Closed by day too, so that every trip meets one.
+  trip.roadblocks.always = true; let hung = 0; const past = new Set<number>();
   let heard = 0;
   /** The truck carries the two parts that need hands; one of the bed lends an arm for a stretch of the road. */
   const hands = (): void => {
@@ -38,10 +40,14 @@ export function playTrip(dead: boolean, track: TrackId, seed: number, limit = 40
         if (p && w.socket.pick(p, q)) break;
       }
     }
+    // Every roadblock met is got past, one way or the other; and now and then one of the dead drops onto the bonnet, for the driver to throw off.
+    const rb = trip.roadblocks;
+    if (rb.up >= 0 && !past.has(rb.up) && z() > rb.plan[rb.up].z + 15) { past.add(rb.up); if (rb.paid) crew.searched++; crew.blocks++; note(`past roadblock ${rb.up}${rb.paid ? ', searched' : ''}`); }
+    if (w.horde && z() > 1500 + hung * 1500 && hung < 4 && truckSpeed(q.s) > 10 && q.seats[Seat.DRIVER] >= 0) { hung++; w.horde.hang(q, 8 + (hung & 1)); }
     for (heard = Math.max(heard, w.eventCount - w.events.length); heard < w.eventCount; heard++) {
       const e = w.events[heard % w.events.length];
       if (e.type !== Ev.RIG) continue;
-      if (e.bits === Rig.LOADED) crew.beats++; else if (e.bits === Rig.SHOT) crew.shots++; else if (e.bits === Rig.PLUGGED) { if (e.value === 1) crew.lent++; else crew.back++; }
+      if (e.bits === Rig.SHAKEN) crew.flung += e.value; else if (e.bits === Rig.LOADED) crew.beats++; else if (e.bits === Rig.SHOT) crew.shots++; else if (e.bits === Rig.PLUGGED) { if (e.value === 1) crew.lent++; else crew.back++; }
     }
   };
   let idle = 0, still = 0, far = 0, most = 0, resumed = 0, car = v().id, worn = false, why = 'time', was = '', since = 0;
