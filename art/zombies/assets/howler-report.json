@@ -1,17 +1,17 @@
 {
  "near": {
-  "tris": 49990,
-  "verts": 25224
+  "tris": 50000,
+  "verts": 25233
  },
  "mid": {
-  "tris": 14502,
-  "verts": 7401
+  "tris": 14498,
+  "verts": 7402
  },
  "far": {
   "tris": 3074,
-  "verts": 1535
+  "verts": 1537
  },
- "height": 2.23,
+ "height": 2.35,
  "radius": 0.74,
  "bones": 65,
  "bodies": 7,

@@ -38,7 +38,7 @@ export const HOWL = { near: 18, far: 35, hears: 75, every: 9, first: 3, swell: 0
  * (the knot on its back counts `knot` times) or until a turn of more than `lat` g has lasted `ticks`; then it leaves the truck alone for `rest` seconds.
  * On foot, without a truck to chase, it only runs `afoot`.
  */
-export const TAILGATE = { under: 18, grip: 190, knot: 2.5, lat: 0.62, ticks: 14, rest: 6, afoot: 10, ram: 240 } as const;
+export const TAILGATE = { under: 18, grip: 420, knot: 2, lat: 0.62, ticks: 36, rest: 6, afoot: 10, ram: 240 } as const;
 /** Seconds between two big ones the director sends itself, and how far ahead (seconds of driving, then metres on top). */
 const BIG_EVERY = 80, BIG_AHEAD = 3.2, BIG_LEAST = 45;
 /** What throws one off the bonnet: braking this hard (g) for this many ticks. How long one takes from blow to blow, and how far its grab turns the wheels (rad) and the truck (rad/s). */
@@ -109,11 +109,11 @@ export const ABOM_DEFS: Record<number, AbomDef> = {
     weakHp: 340, weakY: 2.15, weakZ: 0.25, weakR: 0.46, unlockShortS: 1500, unlockLongS: 3000, pushesTruck: true, unique: true,
   },
   [ZKind.HOWLER]: {
-    kind: ZKind.HOWLER, name: 'Howler', bodies: 5, slotCost: 4, scale: 1.12, hp: 360, speed: 6.7, accel: 9, turnRate: 3.4,
-    weakHp: 0, weakY: 1.7, weakZ: 0.5, weakR: 0.32, unlockShortS: 780, unlockLongS: 1400, pushesTruck: false, unique: false,
+    kind: ZKind.HOWLER, name: 'Howler', bodies: 5, slotCost: 4, scale: 1.2, hp: 420, speed: 6.7, accel: 9, turnRate: 3.4,
+    weakHp: 0, weakY: 1.8, weakZ: 0.54, weakR: 0.32, unlockShortS: 780, unlockLongS: 1400, pushesTruck: false, unique: false,
   },
   [ZKind.TAILGATER]: {
-    kind: ZKind.TAILGATER, name: 'Tailgater', bodies: 3, slotCost: 4, scale: 1.1, hp: 520, speed: 19, accel: 17, turnRate: 3.6,
+    kind: ZKind.TAILGATER, name: 'Tailgater', bodies: 3, slotCost: 4, scale: 1.1, hp: 640, speed: 19, accel: 17, turnRate: 3.6,
     weakHp: 0, weakY: 1.0, weakZ: -0.33, weakR: 0.24, unlockShortS: 960, unlockLongS: 1780, pushesTruck: false, unique: false,
   },
 };
@@ -1346,6 +1346,11 @@ export class Horde {
       const to = along > hold + 0.4 ? hold - 1.2 : hold, lead = Math.min(1, d / def.speed), pace = Math.min(def.speed, Math.max(7, Math.abs(sp) + 4 + Math.abs(along - to) * 1.5));
       this.steerToward(z, s[T.X] + fx * to + fz * lane + s[T.VX] * lead, s[T.Z] + fz * to - fx * lane + s[T.VZ] * lead, free ? pace : Math.min(pace, Math.max(4, Math.abs(sp) - 1)), def.accel, def.turnRate * 1.4);
     }
+  }
+  /** Seconds one has hung on this truck; 0 when none does. */
+  tailed(v: Vehicle): number {
+    if (v.s[T.TAIL]) for (const z of this.list) if (z.live && z.state === ZState.CLING && z.clingTruck === v.id && z.clingSlot === TAIL) return z.timer;
+    return 0;
   }
   /** It has the tailgate: whoever else was there, dead or not, is off it. */
   private grab(z: Zombie, v: Vehicle): void {

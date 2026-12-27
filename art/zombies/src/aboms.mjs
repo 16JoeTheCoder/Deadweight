@@ -211,8 +211,9 @@ export function howler() {
     ['h1', [0.03, 0.4, -0.02], [0, 0.95, -0.35], [0.05, 0.42, 1], 1.32, 35, 0.2], ['h2', [0.3, 0.3, 0.0], [0.5, 0.9, -0.2], [0.6, 0.25, 0.85], 1.16, 36, -0.3], ['h3', [-0.29, 0.33, -0.02], [-0.45, 0.95, -0.25], [-0.62, 0.36, 0.8], 1.22, 37, 0.25],
     ['h4', [0.4, 0.05, 0.05], [0.95, 0.5, 0], [0.62, -0.05, 0.85], 1.05, 38, 0.3], ['h5', [-0.4, 0.08, 0.02], [-0.95, 0.6, 0], [-0.75, 0.05, 0.75], 1.08, 39, -0.35],
   ];
-  for (const [tag, d, up, front, s, seed, roll] of faces) {
-    const p = V.add(T, d), n = V.norm(d), root = V.add(T, V.mul(n, 0.2));
+  // Bigger heads than a runner's: they have to be told apart at 30 m.
+  for (const [tag, where, up, front, size, seed, roll] of faces) {
+    const d = V.mul(where, 1.14), s = size * 1.24, p = V.add(T, d), n = V.norm(d), root = V.add(T, V.mul(n, 0.2));
     skull(c, tag, p, up, front, s, seed, 'ruff', { headRoll: roll });
     c.tube(root, V.sub(p, V.mul(n, 0.02)), 0.085, 0.058 * s, `${tag}.neck_01`, { k: 0.06, lump: 0.01 });
     for (const k of [1, -1]) c.sinew(V.add(root, [0.07 * k, -0.02, 0.05]), V.add(p, [0.05 * k, 0.02, 0.04]), 0.015, 0.012, `${tag}.neck_01`);

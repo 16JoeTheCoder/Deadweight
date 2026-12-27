@@ -212,7 +212,7 @@ const landslide: { walk: Pose; attack: Pose } = {
 const HOWL_HEADS = ['h1', 'h2', 'h3', 'h4', 'h5'];
 /** Its heads, by how far they are drawn back (above 0) or thrown forward, and how wide the jaws are. */
 const mouths = (r: Posing, t: number, back: number, wide: number, shake: number): void => HOWL_HEADS.forEach((n, i) => {
-  r.e(`${n}.neck_01`, -0.3 * back, 0, 0); r.e(`${n}.Head`, -0.35 * back + shake * 0.2 * twitch(t, 6, i), shake * 0.4 * twitch(t, 7, i + 9), shake * 0.25 * twitch(t, 5, i + 20)); r.e(`${n}.jaw`, wide, 0, 0);
+  r.e(`${n}.neck_01`, -0.14 * back, 0, 0); r.e(`${n}.Head`, -0.3 * back + shake * 0.2 * twitch(t, 6, i), shake * 0.4 * twitch(t, 7, i + 9), shake * 0.25 * twitch(t, 5, i + 20)); r.e(`${n}.jaw`, wide, 0, 0);
 });
 const howler: { walk: Pose; attack: Pose; stand: Pose; swell: Pose } = {
   walk(t, r) {

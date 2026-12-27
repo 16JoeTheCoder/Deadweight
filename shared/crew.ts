@@ -13,8 +13,8 @@ import { Pane, Seat, T, truckSpeed } from './truck.ts';
 import { DT, TICK_HZ, dayCycle } from './tuning.ts';
 import type { Player, World } from './world.ts';
 
-/** Throwing a Tailgater off: ticks hard over to each side, and how far from the middle of the road (m) and across it (radians) it goes at most. */
-const SWERVE = { beat: 50, edge: 3.6, turn: 0.42 } as const;
+/** Throwing a Tailgater off: seconds until the driver has noticed it, ticks hard over to each side, and how far from the middle of the road (m) and across it (radians) it goes at most. */
+const SWERVE = { wait: 1.2, beat: 50, edge: 3.6, turn: 0.42 } as const;
 /** How near somebody on foot must be for a machine at the wheel to wait for them, metres. */
 const WAIT = 45;
 /** People of ours. */
@@ -155,8 +155,8 @@ export class Crew {
       b.pilot.step(p, v, w, cmd);
       // Somebody kneels on the bonnet: tread on the brake.
       if (w.horde && w.horde.onBonnet(v) > 1.1 && truckSpeed(v.s) > 7) { cmd.mz = -1; cmd.buttons &= ~Btn.SPRINT; }
-      // One hangs on the tailgate: throw the back about, hard over one way and then the other, but only where the road is.
-      else if (v.s[T.TAIL] && truckSpeed(v.s) > 7 && !v.s[T.STALL]) this.swerve(v, cmd);
+      // One has hung on the tailgate for a moment: throw the back about, hard over one way and then the other, but only where the road is.
+      else if (truckSpeed(v.s) > 7 && !v.s[T.STALL] && w.horde && w.horde.tailed(v) > SWERVE.wait) this.swerve(v, cmd);
       return;
     }
     if (v && this.tryNightFlare(v, b, cmd)) return;

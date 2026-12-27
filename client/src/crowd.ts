@@ -47,7 +47,7 @@ const SACS: Record<string, ([number, number, number, number] | null)[]> = {
   yoke: [[0, ABOM_DEFS[ZKind.YOKE].weakY, ABOM_DEFS[ZKind.YOKE].weakZ, 0.19]],
   trawler: [[0, ABOM_DEFS[ZKind.TRAWLER].weakY, ABOM_DEFS[ZKind.TRAWLER].weakZ, 0.2], null, null, null, null],
   landslide: [[-0.57, 0.92, 0.16, 0.18], [0.57, 0.92, 0.16, 0.18], [0, ABOM_DEFS[ZKind.LANDSLIDE].weakY, ABOM_DEFS[ZKind.LANDSLIDE].weakZ, 0.23]],
-  howler: [[0, ABOM_DEFS[ZKind.HOWLER].weakY, ABOM_DEFS[ZKind.HOWLER].weakZ, 0.27]],
+  howler: [[0, ABOM_DEFS[ZKind.HOWLER].weakY, ABOM_DEFS[ZKind.HOWLER].weakZ, 0.25]],
   tailgater: [[0, ABOM_DEFS[ZKind.TAILGATER].weakY, ABOM_DEFS[ZKind.TAILGATER].weakZ, 0.16]],
 };
 const MID_NEAR = 13.5, LIVE_MID = 6, DEAD_MID = 4, GROUND_BUDGET = 32, PILE_HIGH = 48, PILE_LOW = 16, FELLS = 8;

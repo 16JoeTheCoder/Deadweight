@@ -21,12 +21,12 @@ export const LATE: Record<string, { file: string; bytes: number }> = {
   "bytes": 313948
  },
  "dead/howler-mid.glb": {
-  "file": "dead/howler-mid-0089d71f.glb",
-  "bytes": 636400
+  "file": "dead/howler-mid-4fa9af5e.glb",
+  "bytes": 636412
  },
  "dead/howler-far.glb": {
-  "file": "dead/howler-far-5e7ec469.glb",
-  "bytes": 147292
+  "file": "dead/howler-far-ec5a9271.glb",
+  "bytes": 147412
  },
  "dead/tailgater-mid.glb": {
   "file": "dead/tailgater-mid-72a0db40.glb",

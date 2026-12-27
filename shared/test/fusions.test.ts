@@ -9,6 +9,7 @@ import { Land } from '../land.ts';
 import { Match, levelOf } from '../match.ts';
 import { ClientSession, type Transport } from '../net.ts';
 import { newNoiseOut } from '../noise.ts';
+import { Open } from '../open.ts';
 import { Stream } from '../stream.ts';
 import { isTowed } from '../tow.ts';
 import { Gear, LEDGE, Seat, T, TAILED, truckSpeed } from '../truck.ts';
@@ -112,10 +113,10 @@ test('it drags with a set force: slower to gather speed and slower at the top, b
 test('a hard turn shakes it off, a gentle one does not; so do enough bullets; then it rests before it tries again', () => {
   for (const [g, off] of [[0.35, false], [0.9, true]] as const) {
     const q = yard(15), z = q.hang(); q.step(20); const pull = (n: number): void => { for (let i = 0; i < n; i++) { q.v.s[T.VX] = g * 9.81 * DT * (i + 1); q.v.s[T.VZ] = 15; q.w.step(); } };
-    pull(40); assert.equal(z.state !== ZState.CLING, off, `${g} g`); assert.equal(q.v.s[T.TAIL], off ? 0 : 1);
+    pull(50); assert.equal(z.state !== ZState.CLING, off, `${g} g`); assert.equal(q.v.s[T.TAIL], off ? 0 : 1);
   }
   const q = yard(15), z = q.hang(); q.step(5); let n = 0; while (z.state === ZState.CLING && n < 30) { q.h.hurtZombie(z, 34, LimbBit.TORSO, 0, false); n++; }
-  assert.ok(n >= 4 && n <= 8 && z.live, `${n} hits, ${z.hp} left`); q.step(1); assert.equal(q.v.s[T.TAIL], 0); q.step(60 * 2); assert.ok(z.blindCd > 4, 'it rests');
+  assert.ok(n >= 10 && n <= 15 && z.live, `${n} hits, ${z.hp} left`); q.step(1); assert.equal(q.v.s[T.TAIL], 0); q.step(60 * 2); assert.ok(z.blindCd > 4, 'it rests');
   const k = yard(15), y = k.hang(); let m = 0; while (y.state === ZState.CLING && m < 30) { k.h.hurtZombie(y, 34, LimbBit.TORSO, 0, true); m++; } assert.ok(m < n, 'the knot on its back is quicker');
 });
 
@@ -132,7 +133,18 @@ test('it has the tailgate to itself: the dead there, whoever is on the ring and 
 });
 
 test('a truck runs one over: it is badly hurt and thrown down, not dead', () => {
-  for (const kind of [ZKind.HOWLER, ZKind.TAILGATER]) { const q = yard(16); q.sit(Seat.DRIVER); q.step(1); const z = q.h.spawn(0, 0, q.v.s[T.Z] + 5, kind, 0, true)!; const was = z.hp; let down = false; q.step(180, undefined, () => { down ||= z.state === ZState.STAGGER; }); assert.ok(z.live && down && z.hp === was - 240, `${kind}: ${z.hp} of ${was}`); }
+  for (const kind of [ZKind.HOWLER, ZKind.TAILGATER]) { const q = yard(24); q.sit(Seat.DRIVER); q.step(60); const z = q.h.spawn(0, 0, q.v.s[T.Z] + 8, kind, 0, true)!; const was = z.hp; let down = false; q.step(180, undefined, () => { down ||= z.state === ZState.STAGGER; }); assert.ok(z.live && down && z.hp === was - 240, `${kind}: ${z.hp} of ${was}`); }
+});
+
+test('a crew of machines shoots the Howler first and gets rid of a Tailgater without leaving the road', () => {
+  const spec = { seed: 9, trucks: 1, length: 'short' as const, trip: true, dead: true, track: 'desert' as const }, land = new Land(), w = new World(levelOf('open', undefined, spec), land), open = new Open(w, land, spec), h = w.horde!, v = w.fleet.list[0]; h.directorOn = false;
+  const run = (n: number, each?: (i: number) => boolean): number => { for (let i = 0; i < n; i++) { open.tick(); w.step(); if (each?.(i)) return i / 60; } return n / 60; };
+  run(60 * 30); assert.ok(truckSpeed(v.s) > 10, `under way: ${truckSpeed(v.s)}`);
+  h.clear(); h.hang(v, TAIL); let off = 0; const road = open.stream.road;
+  const free = run(60 * 15, () => { off = Math.max(off, Math.abs(v.s[T.X] + w.originX * CHUNK - road.x(v.s[T.Z] + w.originZ * CHUNK))); return v.s[T.TAIL] === 0; }); assert.ok(free > 0.4 && free < 8, `free after ${free.toFixed(1)} s`); assert.ok(off < 7, `${off.toFixed(1)} m off the middle`);
+  h.clear(); const a = v.axes, x = v.s[T.X] + a[6] * 40, z = v.s[T.Z] + a[8] * 40, big = h.spawn(x + a[0] * 14, v.s[T.Y], z + a[2] * 14, ZKind.HOWLER, 0, true)!, was = big.hp, pack: Zombie[] = [];
+  for (let k = 0; k < 8; k++) pack.push(h.spawn(x + a[0] * (k * 2 - 8), v.s[T.Y], z + a[2] * (k * 2 - 8), ZKind.RUNNER)!);
+  run(60 * 3); assert.ok(!big.live || big.kind !== ZKind.HOWLER || big.hp < was * 0.5, `${big.hp} of ${was} left`);
 });
 
 test('the same seed gives the same fight', () => {
