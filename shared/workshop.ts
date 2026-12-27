@@ -37,7 +37,9 @@ export const Rig = { FITTED: 0, TAKEN: 1, GUN: 2, FLAME: 3, HARPOON: 4, MINE: 5,
   /** Clingers thrown off by a hard turn, and the dead knocked over by a part of ours that came off (`value` how many). */
   SHAKEN: 24, BOWLED: 25,
   /** The Thumper: a beat of the loader (`value` 1 to 3, plus 4 off time), the shot (towards the place told), a shell that hit too near. */
-  LOADED: 40, SHOT: 41, DUD: 42 } as const;
+  LOADED: 40, SHOT: 41, DUD: 42,
+  /** A bullet of the arm socket ends here, 1 in somebody; an arm goes in (1), comes out (0) or out in pieces (2). */
+  SOCKET: 43, PLUGGED: 44 } as const;
 
 /** A part in a crate: on the ground, or in somebody's arms (`by`, else -1). `price`: what a garage wants for it. */
 export interface Crate { id: number; live: boolean; up: number; x: number; y: number; z: number; by: number; price: number; changed: number }
@@ -190,11 +192,13 @@ export class Workshop {
   /** Whatever stands in the way of a part comes off and lies there in its crate. */
   private clear(v: Vehicle, up: number, m: number, x: number, z: number): void {
     const off = clashes(v.kit, up, m);
-    for (let o = 0, n = 0; o < MOUNTS; o++) if (off & (1 << o)) { this.drop(v.kit[o], x + n++ * 1.2, z); v.kit[o] = 0; }
+    for (let o = 0, n = 0; o < MOUNTS; o++) if (off & (1 << o)) { if (upAt(v.kit, o) === Up.ARMSOCKET) this.w.socket.back(v); this.drop(v.kit[o], x + n++ * 1.2, z); v.kit[o] = 0; }
   }
   set(v: Vehicle, m: number, up: number, by = 255): void {
     if ((up & 63) !== upAt(v.kit, m) && ((up & 63) === Up.THUMPER || upAt(v.kit, m) === Up.THUMPER)) this.w.thumper.fitted(v);
+    const sock = (up & 63) === Up.ARMSOCKET || upAt(v.kit, m) === Up.ARMSOCKET;
     v.kit[m] = soundUp(up, m);
+    if (sock) this.w.socket.fitted(v);
     this.fit(v);
     onTruck(v.s, v.axes, MOUNT_AT[m][0] * TRUCK_SCALE, 0.4, MOUNT_AT[m][2] * TRUCK_SCALE, at);
     this.w.event(Ev.RIG, by, v.id, Rig.FITTED, m, at.x, at.y, at.z, 0, 0);

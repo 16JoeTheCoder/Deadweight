@@ -8,6 +8,7 @@ import type { Highway } from './gen/highway.ts';
 import { ZKind, ZState, type Horde } from './horde.ts';
 import type { Land } from './land.ts';
 import { clamp, wrapAngle } from './math.ts';
+import { freeSeat } from './socket.ts';
 import { Seat, T, truckSpeed } from './truck.ts';
 import { DT, TICK_HZ, dayCycle } from './tuning.ts';
 import type { Player, World } from './world.ts';
@@ -37,7 +38,7 @@ export function catchUp(w: World, v: Vehicle | null, bots: readonly { p: Player 
   if (!v || w.tick % 60) return;
   for (const { p } of bots) {
     if (!p.s.alive || p.s.seat || p.s.pinned > 0 || (w.pods && isHead(p)) || Math.hypot(p.s.x - v.s[T.X], p.s.z - v.s[T.Z]) < LEFT) continue;
-    const k = v.seats.findIndex((q) => q < 0);
+    const k = freeSeat(v);
     if (k < 0) return;
     if (isHead(p)) w.restore(p);
     w.fleet.enter(p, v, k);
@@ -153,7 +154,7 @@ export class Crew {
       return;
     }
     if (v && this.tryNightFlare(v, b, cmd)) return;
-    if (!v) { const t = this.lead(); if (t && t.seats.some((s) => s < 0) && boardTruck(p, t, w, cmd)) return; }
+    if (!v) { const t = this.lead(); if (t && freeSeat(t) >= 0 && boardTruck(p, t, w, cmd)) return; }
     if ((p.s.jam || p.s.ammo0 === 0) && p.s.reloadT === 0 && w.tick % 20 === 0) cmd.buttons |= Btn.RELOAD;
     const z = this.target(p.s.x, p.s.z, v ? 95 : 75);
     if (!z) return;

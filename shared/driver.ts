@@ -1,4 +1,5 @@
 // AI drivers and seated gunners: acts strictly through Cmd, zero allocations per tick.
+import { seatBlocked } from './socket.ts';
 import { Btn, Move, allied, placeOf, type Cmd } from './contracts.ts';
 import { MOVER, newTrace } from './collide.ts';
 import { gearFor } from './driving.ts';
@@ -327,7 +328,7 @@ export function boardTruck(p: Player, v: Vehicle, w: World, c: Cmd): boolean {
   if (Math.hypot(v.s[T.VX], v.s[T.VZ]) > 4.2) return false;
   let seat = -1, best = Infinity, gx = 0, gz = 0;
   for (let k = 0; k < PLACES.length; k++) {
-    if (v.seats[k] >= 0) continue;
+    if (v.seats[k] >= 0 || seatBlocked(v.kit, k)) continue;
     onTruck(v.s, v.axes, PLACES[k].doorX, 0, PLACES[k].doorZ, SPOT);
     const d = Math.hypot(SPOT.x - s.x, SPOT.z - s.z);
     if (d < best) { best = d; seat = k; gx = SPOT.x; gz = SPOT.z; }

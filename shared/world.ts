@@ -16,6 +16,7 @@ import { NO_EXHAUST_MULT, NoiseField, NoiseKind } from './noise.ts';
 import { POD, PODS, type Pods } from './pods.ts';
 import { Mechanics } from './mechanics.ts';
 import { Ultimates } from './ultimates.ts';
+import { ArmSocket } from './socket.ts';
 import { Thumper } from './thumper.ts';
 import { Rig, type Workshop } from './workshop.ts';
 import type { Batteries } from './battery.ts';
@@ -199,6 +200,7 @@ export class World implements PlayerEnv {
   workshop: Workshop | null = null;
   /** Slice 18: the cannon for two. */
   readonly thumper = new Thumper(this);
+  readonly socket = new ArmSocket(this);
   batteries: Batteries | null = null;
   private actor!: Player;
   private rewind = 0;
@@ -269,7 +271,7 @@ export class World implements PlayerEnv {
 
   remove(id: number): void {
     const gone = this.byId(id);
-    if (gone) this.fleet.leave(gone);
+    if (gone) { this.socket.gone(id); this.fleet.leave(gone); }
     const i = this.players.findIndex((p) => p.id === id);
     if (i >= 0) this.players.splice(i, 1);
     for (const q of this.parts) if (q.live && (q.owner === id || q.origin === id)) { q.live = false; q.changed = this.tick; }
@@ -906,7 +908,7 @@ export class World implements PlayerEnv {
     this.pods?.tick();
     this.ultimates?.tick();
     this.mechanics?.tick();
-    this.thumper.tick();
+    this.thumper.tick(); this.socket.tick();
     this.workshop?.tick();
     this.batteries?.tick();
     this.looseParts.tick();
