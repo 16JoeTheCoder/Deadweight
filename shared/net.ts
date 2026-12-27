@@ -1554,6 +1554,7 @@ export class ClientSession implements PlayerEnv {
       const t = this.trucks[truckOf(v.seat)], k = placeOf(v.seat);
       if (!t?.present || !SPOTS[k]) return;
       const r = rideOf(t.now, t.axes, k, sitting, v.yaw);
+      if (k === DOCK_SEAT && t.dockMount === Mount.TAIL) layRide(t.now, t.axes, r);
       v.x = r.x; v.y = r.y - SPOTS[k].eye; v.z = r.z; v.vx = t.now[P.VX]; v.vy = t.now[P.VX + 1]; v.vz = t.now[P.VX + 2];
       return;
     }

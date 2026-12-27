@@ -25,7 +25,7 @@ import type { Award } from './awards';
 import { Chatter } from './chatter';
 import { CHUNK } from '@shared/frame';
 import { RoadPhase } from '@shared/road-types';
-import { CRADLE, Gear, MODEL_Y, MODEL_Z, Pane, PartBit, SEATS, SPOTS, Seat, T, TRUCK, TRUCK_SCALE, TRUCK_SIZE, gearName, onTruck } from '@shared/truck';
+import { CRADLE, DOCK_SEAT, Gear, MODEL_Y, MODEL_Z, Pane, PartBit, SEATS, SPOTS, Seat, T, TRUCK, TRUCK_SCALE, TRUCK_SIZE, gearName, onTruck } from '@shared/truck';
 import { OVERCLOCK, REBUILD } from '@shared/fleet';
 import { Ground } from './ground';
 import { HaulView } from './haul-view';
@@ -77,6 +77,8 @@ import { FlareView, type FlareLike } from './flare-view';
 import { GarageUI } from './garage';
 import { LoosePartView } from './loose-view';
 import { SocketView } from './socket-view';
+import { LATCH, hasSling } from '@shared/sling';
+import { Mount } from '@shared/upgrades';
 import { SOCK_IN, SOCK_OUT, SOCK_PICK, seatBlocked, socketAt } from '@shared/socket';
 import { LightPriority, movingLights } from './moving-lights';
 import { air } from './scenery-material';
@@ -368,6 +370,7 @@ export class Game {
       slices.push({ icon: 'arm', text: out ? 'Take arm back' : 'Lend arm to gun', off });
       this.seatTargets.push({ op: Op.SEAT_PICK, arg: SOCK_PICK, off });
     }
+    if (cur >= Seat.GUNNER && cur <= Seat.REAR && hasSling(truck.kit)) { slices.push({ icon: 'sling', text: 'Lie in sling', off: truck.docked >= 0 }); this.seatTargets.push({ op: Op.SEAT_PICK, arg: DOCK_SEAT, off: truck.docked >= 0 }); }
     // Stage 4: Road flare from any seat.
     slices.push({ icon: 'flare', text: `Flare (${truck.flares})`, off: truck.flares <= 0 });
     this.seatTargets.push({ op: Op.FLARE, arg: 0, off: truck.flares <= 0 });
@@ -742,7 +745,7 @@ export class Game {
     const place = ride ? placeOf(v.seat) : -1, own = first && (place === Seat.DRIVER || place === Seat.GUNNER || place === Seat.PASSENGER), holds = place === Seat.DRIVER || place === Seat.GUNNER;
     this.me.ride = ride; this.me.veil = !own ? junkVeil(v.junk) : LimbBit.HEAD | (holds ? 0 : LimbBit.ARM_L | LimbBit.ARM_R | LimbBit.PLATE_ARM_L | LimbBit.PLATE_ARM_R | LimbBit.PLATE_SH_L | LimbBit.PLATE_SH_R);
     this.me.update(v, dt);
-    this.me.skin.root.scaling.setAll(ultFx.size(s.id));
+    this.me.skin.root.scaling.setAll(ultFx.size(s.id)); this.trucks.lay(v, this.me.skin.root);
     for (const m of this.me.meshes) if (first && !own) this.hidden.add(m); else this.hidden.delete(m);
     if (own) {
       for (const m of this.me.gun.all) this.hidden.add(m);
@@ -761,7 +764,7 @@ export class Game {
       q.setHostile(!allied(r.view.team, s.team));
       q.equip(s.loadoutOf(id)); if (r.view.team === 0) q.skin.wear(lookOfBody(id));
       q.veil = junkVeil(r.view.junk); q.grip = this.batteries.grip(id);
-      const every = this.paceOf(r.view); q.ride = this.trucks.riding(r.view); q.glide(r.view, dt, every); q.skin.root.scaling.setAll(ultFx.size(id));
+      const every = this.paceOf(r.view); q.ride = this.trucks.riding(r.view); q.glide(r.view, dt, every); q.skin.root.scaling.setAll(ultFx.size(id)); this.trucks.lay(r.view, q.skin.root);
       this.offstage(q, r.view, every);
       this.drawRope(q, r.view, false, dt);
     }
@@ -1483,6 +1486,11 @@ export class Game {
           this.fx.spark(e.x, e.y, e.z, e.value === 2 ? 20 : 8);
           if (body && e.who !== 255) body.shownMask |= LimbBit.ARM_R;
         }
+        else if (e.bits === Rig.SLUNG) {
+          if (e.value === 0) { snd.play('bolt', 0.9, 0.5, e, 30); snd.play('impact_metal', 0.6, 0.8, e, 30); }
+          else if (e.value === 1) { this.trucks.fling(e.other); snd.play('whoosh', 1, 0.7, e, 50); snd.play('kick', 0.9, 0.5, e, 50); if (mine) this.shake += 0.6; }
+          else { snd.play('kick', 1, 0.45, e, 60); snd.play('impact_plate', 0.8, 0.5, e, 50); this.fx.puff(e.x, e.y, e.z, 1.1, 8, 1.4); this.fx.spark(e.x, e.y, e.z, 10); if (mine) this.shake += 0.8; }
+        }
         else if (e.bits === Rig.DUD) { snd.play('impact_metal', 0.9, 0.5, e, 40); this.fx.puff(e.x, e.y, e.z, 0.4, 4, 0.8); }
         else if (e.bits === Rig.FLAME) { rig?.flameJet(this.fx, e.value); snd.play('whoosh', 0.5, 0.65, e, 35); }
         else if (e.bits === Rig.SMOKE) { rig?.smokeBurst(this.fx, 14); snd.play('whoosh', 0.7, 0.5, e, 40); }
@@ -1584,7 +1592,8 @@ export class Game {
     const line = (i: Icon, text: string, u = -1): string => `<span>${key}${icon(i)}<b>${safe(text)}</b>${u >= 0 ? `<i class="hold" style="--v:${u.toFixed(2)}"></i>` : ''}</span>`;
     const out: string[] = [];
     if (tap && (tap & 15) === Use.MEND) {
-      if (tapId === BOLT_PART) {
+      if (tapId === LATCH) out.push(line('sling', 'Tap: throw'));
+      else if (tapId === BOLT_PART) {
         const lp = this.session.looseParts.find((q) => q.live && q.by === this.session.id);
         out.push(line('repair', `Bolt ${partBitName(lp?.partBit ?? 0)} on`));
       } else {
@@ -1592,7 +1601,8 @@ export class Game {
         const jobLabel = FISTS[fault] ?? 'Hit it';
         out.push(line('hand', s.seat ? `Tap: ${jobLabel}` : jobLabel));
       }
-    } else if (tap && (tap & 15) === Use.SEAT) out.push(s.seat ? line('exit', 'Tap: Get out') : line('road', SEAT_NAMES[seat] ?? 'Get in'));
+    } else if (tap && (tap & 15) === Use.SEAT) out.push(s.seat ? line('exit', 'Tap: Get out') : seat === DOCK_SEAT ? line('sling', 'Lie in sling') : line('road', SEAT_NAMES[seat] ?? 'Get in'));
+    if (s.seat && placeOf(s.seat) === DOCK_SEAT && this.session.truck?.dockMount === Mount.TAIL) out.push(`<span><kbd>${safe(keyName(settings.binds.fire))}</kbd>${icon('sling')}<b>Go</b></span>`);
     if (this.loadBeat()) out.length = 0;
     if (s.seat && placeOf(s.seat) < CRADLE && !this.session.job) out.push(this.loadBeat() ? line('shell', 'Hold: load') : line('move', 'Hold: choose seat'), `<span><kbd>${safe(keyName(settings.binds.camera))}</kbd>${icon('camera')}<b>${this.outside ? 'Inside' : 'Outside'}</b></span>`);
     else if (hold) out.push(what === Use.MEND ? (id === 10 ? line('arm', 'Hold: plug arm in engine', s.useT) : id === 11 || id === SOCK_OUT ? line('arm', 'Hold: take arm back', s.useT) : id === SOCK_IN ? line('arm', 'Hold: plug in arm', s.useT) : id === OVERCLOCK ? line('power', 'Hold: overclock') : id === REBUILD ? line('head', hold >> 15 ? 'Hold: junk body' : `Hold: rebuild, ${(hold >> 10) * 5} scrap`, s.useT) : id === FIT ? line('repair', (hold >> 10) === PARTS_MOUNT ? 'Hold: install spare parts' : 'Hold: bolt part onto truck', s.useT) : line('repair', `Hold: repair ${(PARTS[id] ?? 'part').toLowerCase()}`)) : what === Use.SWAP ? line('move', `Hold: ${(SEAT_NAMES[id] ?? 'move over').toLowerCase()}`, s.useT) : line('road', 'Hold: heave it over'));

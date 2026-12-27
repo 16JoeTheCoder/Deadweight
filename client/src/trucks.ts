@@ -12,7 +12,7 @@ import { TransformNode } from '@babylonjs/core/Meshes/transformNode';
 import { Move, placeOf, truckOf } from '@shared/contracts';
 import { clamp, lerp, wrapAngle } from '@shared/math';
 import { TRUCK_POSE as P, type ClientSession, type TruckView, type View } from '@shared/net';
-import { CRADLE, Gear, HANG, MODEL_Y, MODEL_Z, PLACES, Pane, PartBit, Seat, TRUCK, TRUCK_SCALE, newAxes, onTruck } from '@shared/truck';
+import { CRADLE, DOCK_SEAT, Gear, HANG, MODEL_Y, MODEL_Z, PLACES, Pane, PartBit, Seat, TRUCK, TRUCK_SCALE, newAxes, onTruck } from '@shared/truck';
 import type { Sound } from './audio';
 import { emitFaultWarningFx, emitShockCageBurstFx } from './bonnet-fx';
 import { CrumpleCage, DebrisPanels } from './crumple';
@@ -269,6 +269,9 @@ class Shown {
   dispose(): void { this.rig.dispose(); this.dash.dispose(); this.look.dispose(); for (const h of this.hubs) h.dispose(); }
 }
 const turn = { yaw: 0, pitch: 0 };
+/** Feet a little behind the hinge, the back on the cradle; the head goes along the arm, the face up. */
+const LAY_AT = new Vector3(0, 0.16, -0.12), LAY_TURN = Quaternion.RotationAxis(Vector3.Right(), Math.PI / 2).multiply(Quaternion.RotationAxis(Vector3.Up(), Math.PI));
+const layM = new Matrix(), layW = new Matrix(), layQ = new Quaternion(), layP = new Vector3(), laySize = new Vector3();
 /** A look in the world as the truck itself sees it: turned from ahead, and down. */
 function turnedTo(a: ArrayLike<number>, yaw: number, pitch: number, out: { yaw: number; pitch: number }): void {
   const c = Math.cos(pitch), x = Math.sin(yaw) * c, y = -Math.sin(pitch), z = Math.cos(yaw) * c;
@@ -503,6 +506,18 @@ export class Trucks {
     return true;
   }
   node(id: number, module: 'thumper' | 'armsocket' | 'sling', name: string) { return this.shown.get(id)?.rig.modules.node(module, name) ?? null; }
+  /** Somebody lies in the cradle of the man-sling: on the back along its arm, feet to the tail. False: not (yet) there to lie in. */
+  lay(v: View, root: TransformNode): boolean {
+    if (v.move !== Move.SEAT || placeOf(v.seat) !== DOCK_SEAT) return false;
+    const n = this.node(truckOf(v.seat), 'sling', 'arm'); if (!n) return false;
+    Matrix.FromArrayToRef(n.mats, n.at, layM); layM.multiplyToRef(n.root.computeWorldMatrix(true), layW);
+    layW.decompose(laySize, layQ, layP);
+    Vector3.TransformCoordinatesToRef(LAY_AT, layW, root.position);
+    layQ.multiplyToRef(LAY_TURN, root.rotationQuaternion!);
+    return true;
+  }
+  /** The latch has let go. */
+  fling(id: number): void { const t = this.shown.get(id); if (t) t.crew.flung = 0; }
   ownArm(id: number, on: boolean): void { const t = this.shown.get(id); if (t) t.crew.sockOwn = on; }
   /** The arm socket's gun has shot at `e`: it points there. Tells where the muzzle is and which way it points. */
   socketShot(v: TruckView, e: { x: number; y: number; z: number }, to: { x: number; y: number; z: number; dx: number; dy: number; dz: number }): boolean {

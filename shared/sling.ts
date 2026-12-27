@@ -21,7 +21,7 @@ export const THROW = {
   reach: 1.5, big: 900, small: 260, giant: 1500,
 } as const;
 /** The cradle, from the tail mount in the model's own metres: how high it is, and how far in. */
-const HIGH = 0.72, IN = 0.72;
+const HIGH = 0.95, IN = 1.1;
 
 export const hasSling = (kit: ArrayLike<number>): boolean => upAt(kit, Mount.TAIL) === Up.SLING;
 /** Where the eyes of somebody in the cradle are: `rideOf` for that one place. */
@@ -34,7 +34,7 @@ export function throwOff(s: PlayerState, r: Ride, tier: number): void {
   const f = Math.fround, sin = Math.sin(r.yaw), cos = Math.cos(r.yaw), v = THROW.back + THROW.better * (tier - 1);
   s.seat = 0; s.move = Move.AIR; s.grounded = 0; s.height = 1.9; s.eye = 1.68; s.fall = 0; s.sinceJump = 0; s.coyote = 0; s.jumpBuf = 0;
   // The arm lets go upright over the tail.
-  s.x = f(r.x - sin * 1.9); s.y = f(r.y + 0.9); s.z = f(r.z - cos * 1.9);
+  s.x = f(r.x - sin * 2.35); s.y = f(r.y + 0.65); s.z = f(r.z - cos * 2.35);
   s.vx = f(r.vx - sin * v); s.vy = f(THROW.up + THROW.better * 0.4 * (tier - 1)); s.vz = f(r.vz - cos * v);
 }
 /** Is it time, for somebody who sees the truck as it was at tick `seen`. */
