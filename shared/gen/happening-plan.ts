@@ -5,7 +5,7 @@ import { CHUNK } from '../frame.ts';
 import { mast } from './haul-props.ts';
 import type { Highway } from './highway.ts';
 import { cm, makeRng, type Kit } from './kit.ts';
-import { networkOf } from './network.ts';
+import { networkOf, powerSpot } from './network.ts';
 import { apc, bags, boulder, car, container, crates, jersey, tent, tower, truck } from './props.ts';
 import { planSetPieces } from './setpieces.ts';
 import { heroesOf } from './stream-art.ts';
@@ -14,6 +14,8 @@ export const HapKind = { PLANE: 0, SMOKE: 1, TANKER: 2, TURRET: 3, NEST: 4, SIRE
 const BOTH = [0, 1, 2, 3, 4, 5, 6, 7], RAIDERS = [...BOTH, 8, 9, 10, 11], DEAD = [...BOTH, 12, 13, 14];
 /** Metres: before the first, from one to the next, before the same kind comes again, and clear of stops, set pieces, landmarks and forks. */
 export const FIRST = 830, GAP = 750, REPEAT = 6000, STOP_CLEAR = 130, PIECE_CLEAR = 150, HERO_CLEAR = 100, FORK_CLEAR = 30;
+/** And from where a battery stands: a crew halts there for a while, out of a sniper's sight. */
+export const POWER_CLEAR = 190;
 /** `z` is its middle in metres down the road; `side` 1 is right. */
 export interface Happening { i: number; kind: number; z: number; side: -1 | 1 }
 
@@ -23,11 +25,11 @@ export function happeningsOf(road: Highway): readonly Happening[] {
   if (list) return list;
   const out: Happening[] = [], pool = road.dead ? DEAD : RAIDERS, r = makeRng((road.seed ^ 0x3a99e1 ^ (road.dead ? 0x5e4d : 0)) >>> 0);
   if (!road.haul) {
-    const net = networkOf(road, road.length), heroes = heroesOf(road), pieces = road.dead ? planSetPieces(road, road.length) : [], last = net.totalM - 9 * CHUNK, was = new Map<number, number>();
+    const net = networkOf(road, road.length), heroes = heroesOf(road), pieces = road.dead ? planSetPieces(road, road.length) : [], cells = net.stops.filter((s) => s.power).map((s) => powerSpot(s, road).z), last = net.totalM - 9 * CHUNK, was = new Map<number, number>();
     const free = (z: number): boolean => {
       const c = Math.floor(z / CHUNK), l = z - c * CHUNK;
       return l >= 36 && l <= 92 && c % 5 !== 3 && !net.stopAt(c) && net.stops.every((s) => z < s.z - STOP_CLEAR || z > s.z + STOP_CLEAR + (s.kind === 'town' ? CHUNK : 0))
-        && net.forks.every((f) => z < f.fromZ - FORK_CLEAR || z > f.toZ + FORK_CLEAR) && pieces.every((p) => Math.abs(z - p.z) > PIECE_CLEAR) && heroes.every((h) => Math.abs(z - (h.chunk + 0.5) * CHUNK) > HERO_CLEAR);
+        && cells.every((c) => Math.abs(z - c) > POWER_CLEAR) && net.forks.every((f) => z < f.fromZ - FORK_CLEAR || z > f.toZ + FORK_CLEAR) && pieces.every((p) => Math.abs(z - p.z) > PIECE_CLEAR) && heroes.every((h) => Math.abs(z - (h.chunk + 0.5) * CHUNK) > HERO_CLEAR);
     };
     for (let z = FIRST + r.int(0, 40) * 4; z < last;) {
       if (!free(z)) { z += 4; continue; }

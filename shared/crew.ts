@@ -61,8 +61,9 @@ export function patchUp(w: World, v: Vehicle | null, bots: readonly { p: Player 
   }
   if (v.armOwner >= 0) return;
   // Whatever leaks comes first: an engine mended over a dry radiator is dead again within a minute.
+  // Under fire each part only until it runs again; the rest when it is quiet.
   let part = -1;
-  for (const k of MEND_FIRST) if (w.fleet.state(v, k) > (v.fixing === k ? 0 : 0.3)) { part = k; break; }
+  for (const k of MEND_FIRST) if (w.fleet.state(v, k) > (v.fixing === k && !near ? 0 : 0.3)) { part = k; break; }
   v.fixing = part;
   if (part < 0 || w.mechanics?.workersOn(v.id) || !bots.some(({ p }) => p.s.alive && p.s.seat && truckOf(p.s.seat) === v.id && (p.s.mask & LimbBit.ARM_R))) return;
   const step = 0.1 / CREW_MEND / (near ? 3 : 1), to = Math.max(0, w.fleet.state(v, part) - step);

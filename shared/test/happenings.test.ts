@@ -2,8 +2,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { CHUNK } from '../frame.ts';
-import { networkOf } from '../gen/network.ts';
-import { FIRST, FORK_CLEAR, GAP, HERO_CLEAR, HapKind as K, PATH, PIECE_CLEAR, REPEAT, STOP_CLEAR, happeningsOf } from '../gen/happening-plan.ts';
+import { networkOf, powerSpot } from '../gen/network.ts';
+import { FIRST, FORK_CLEAR, GAP, HERO_CLEAR, HapKind as K, PATH, PIECE_CLEAR, POWER_CLEAR, REPEAT, STOP_CLEAR, happeningsOf } from '../gen/happening-plan.ts';
 import { Highway } from '../gen/highway.ts';
 import { furnish } from '../gen/roadside.ts';
 import { planSetPieces } from '../gen/setpieces.ts';
@@ -31,6 +31,7 @@ test('the plan: 10 to 14 on a Short road, apart, off everything else, no kind tw
       assert.ok(h.z >= FIRST && (!i || h.z - list[i - 1].z >= GAP), 'too soon');
       assert.ok(!list.some((q) => q !== h && q.kind === h.kind && Math.abs(q.z - h.z) < REPEAT), 'the same again');
       assert.ok(net.stops.every((s) => Math.abs(h.z - s.z) >= STOP_CLEAR) && net.forks.every((f) => h.z < f.fromZ - FORK_CLEAR || h.z > f.toZ + FORK_CLEAR), 'at a stop or a fork');
+      assert.ok(net.stops.every((s) => !s.power || Math.abs(h.z - powerSpot(s, road).z) > POWER_CLEAR), 'where a battery is fetched');
       assert.ok(pieces.every((p) => Math.abs(h.z - p.z) > PIECE_CLEAR) && heroesOf(road).every((q) => Math.abs(h.z - (q.chunk + 0.5) * CHUNK) > HERO_CLEAR), 'at a set piece or a landmark');
       assert.equal(dead ? h.kind >= 8 && h.kind <= 11 : h.kind >= 12, false, 'the wrong mode');
     });
@@ -52,10 +53,10 @@ test('a way past each: the middle of the road is free of anything solid, and so 
 });
 
 /** A crew put down `far` metres before the first happening of that kind; machines do nothing unless asked. */
-function at(kind: number, far: number, dead: boolean) {
+function at(kind: number, far: number, dead: boolean, slant = 0) {
   for (let seed = 1; ; seed++) {
     const spec = { seed, trucks: 1, length: 'short' as const, trip: true, dead, track: TRACKS[seed & 1] }, road = new Highway(seed, 'short', false, spec.track, dead), h = happeningsOf(road).find((q) => q.kind === kind);
-    if (!h) continue;
+    if (!h || Math.abs(road.slope(h.z)) < slant) continue;
     const land = new Land(), w = new World(levelOf('open', undefined, spec), land), open = (w.difficulty = 'medium', new Open(w, land, spec)), trip = (open.trip ?? open.dead)!, hap: Happenings = trip.happenings;
     trip.applyCheckpoint({ ...trip.checkpoint, distance: h.z - far });
     const v = w.fleet.list[trip.friendlyIds[0]];
@@ -85,7 +86,14 @@ test('goods by the road pay whoever stops, or runs over them', () => {
 
 test('the tanker serves a truck in the far lane, and no place keeps a crew for good', () => {
   const f = at(K.TANKER, 100, true); f.run(1); f.v.s[T.FUEL] = 0.3; f.stay(-2.5, -1); f.run(12, () => f.state().phase === DONE); assert.equal(f.state().phase, DONE); assert.ok(f.v.s[T.FUEL] > 0.6);
-  const g = at(K.TANKER, 100, true); g.run(1); g.v.s[T.FUEL] = 0.3; g.stay(-9, -1); g.run(2); assert.equal(g.hap.limit, 0); g.run(21); assert.equal(g.hap.limit, Infinity);
+  const g = at(K.TANKER, 100, true); g.run(1); g.v.s[T.FUEL] = 0.3; g.stay(-9, -1); g.run(2); assert.equal(g.hap.limit, 0); g.run(31); assert.equal(g.hap.limit, Infinity);
+});
+
+test('where the road runs aslant a halt level with it still counts, and no machine waits for ever', () => {
+  const f = at(K.TANKER, 100, true, 0.6); f.run(1); f.v.s[T.FUEL] = 0.3; f.stay(0, 0); f.run(20, () => f.v.s[T.FUEL] > 0.6); assert.ok(f.v.s[T.FUEL] > 0.6, `fuel ${f.v.s[T.FUEL]}`);
+  // Nothing to be had, for whatever reason: it goes on all the same.
+  const g = at(K.TANKER, 100, true); g.run(1); (g.hap as unknown as { halted: () => boolean }).halted = () => false; g.v.s[T.FUEL] = 0.3;
+  assert.ok(g.run(90, () => { g.v.s[T.FUEL] = 0.3; return g.v.s[T.Z] + g.w.originZ * CHUNK > g.h.z + 40; }), 'still there');
 });
 
 test('the toll: paid it drops and they stay calm; the winch drops it too, and they do not', () => {
