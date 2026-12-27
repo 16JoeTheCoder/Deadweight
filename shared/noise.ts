@@ -129,12 +129,8 @@ export class NoiseField {
         pick = i;
         break;
       }
-      if (!s.live) {
-        if (pick < 0) pick = i;
-      } else if (pick < 0 || (this.slots[pick].live && s.loudness < lowest)) {
-        lowest = s.loudness;
-        if (pick < 0 || this.slots[pick].live) pick = i;
-      }
+      // A free slot first; only when there is none does the quietest sound give way.
+      if (!s.live) { if (pick < 0 || this.slots[pick].live) pick = i; } else if ((pick < 0 || this.slots[pick].live) && s.loudness < lowest) { lowest = s.loudness; pick = i; }
     }
     if (pick < 0) pick = 0;
     const s = this.slots[pick];

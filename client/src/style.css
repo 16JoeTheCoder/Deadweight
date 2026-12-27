@@ -319,3 +319,6 @@ body:has(.job:not([hidden])) .power { opacity: .35; } body:has(.job:not([hidden]
 .soon { animation: soon .5s steps(2, jump-none) infinite; } @keyframes soon { from { opacity: 1; } to { opacity: .25; } }
 /* An open wheel has the middle of the screen to itself. */
 #hud:has(.wheel:not([hidden])) :is(.ask, .msg) { opacity: 0; transition: none; }
+/* The way back to the truck. */
+.wayback { left: 50%; top: 50%; display: flex; align-items: center; gap: 5px; font-size: 14px; color: var(--paper, #f4ead6); text-shadow: 0 1px 3px #000a; } .wayback[hidden] { display: none; }
+.wayback > i { width: 14px; height: 20px; margin-right: 3px; background: currentColor; clip-path: polygon(50% 0, 100% 100%, 50% 74%, 0 100%); transform: rotate(var(--turn)); }
