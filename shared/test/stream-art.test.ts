@@ -6,13 +6,22 @@ import { CHUNK } from '../frame.ts';
 import { Highway } from '../gen/highway.ts';
 import { furnish } from '../gen/roadside.ts';
 import { networkOf } from '../gen/network.ts';
-import { ART, HERO_Z, heroesOf } from '../gen/stream-art.ts';
+import { ART, HERO_Z, heroKinds, heroesOf } from '../gen/stream-art.ts';
+import { kitsForTrack } from '../gen/tracks.ts';
 import { STREAM } from '../../client/src/stream-list.ts';
 
 test('every model has its file, of the size the list says, in its own pack', () => {
   for (const [name, def] of Object.entries(ART)) {
     const f = STREAM[name], path = new URL(`../../client/public/assets/stream/${f?.file}`, import.meta.url);
     assert.ok(f && existsSync(path) && statSync(path).size === f.bytes && f.file.startsWith(`${def.pack}/${name}.`), name);
+  }
+});
+
+test('a whole country is under 6 MB', () => {
+  for (const track of ['desert', 'europe'] as const) {
+    const heroes = new Set<string>(kitsForTrack(track).flatMap((r) => heroKinds(r.id)));
+    const sum = Object.entries(ART).filter(([n, d]) => d.pack === 'common' || d.pack === track || heroes.has(n)).reduce((a, [n]) => a + STREAM[n].bytes, 0);
+    assert.ok(sum < 6e6, `${track}: ${sum}`);
   }
 });
 

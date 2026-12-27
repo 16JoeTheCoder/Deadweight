@@ -7,12 +7,15 @@ import path from 'node:path';
 import { packSmall, preview, solids } from './kit.mjs';
 import { ART } from '../../shared/gen/stream-art.ts';
 import { MODELS, code } from './stream/models.mjs';
+import { DESERT } from './stream/desert.mjs';
+import { EUROPE } from './stream/europe.mjs';
+import { FAR } from './stream/far.mjs';
 import { MATS } from '../../client/src/stream-mats.ts';
 
 const args = process.argv.slice(2), dir = args.includes('--preview') ? args[args.indexOf('--preview') + 1] : '', only = args[0] && !args[0].startsWith('--') ? args[0].split(',') : null;
 const OUT = 'client/public/assets/stream', LIST = 'client/src/stream-list.ts', names = Object.keys(MATS);
 const was = fs.existsSync(LIST) ? JSON.parse(/= (\{[\s\S]*\}) as/.exec(fs.readFileSync(LIST, 'utf8'))[1]) : {};
-for (const [name, make] of Object.entries(MODELS)) {
+for (const [name, make] of Object.entries({ ...MODELS, ...DESERT, ...EUROPE, ...FAR })) {
   if (only && !only.includes(name)) continue;
   const groups = make(), out = {};
   for (const [part, shapes] of Object.entries(groups)) {

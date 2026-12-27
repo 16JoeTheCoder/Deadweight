@@ -244,6 +244,7 @@ function buildDetour(detour: DetourSite, track: TrackId, at: (off: number, z: nu
 }
 
 function buildStop(
+  road: Highway,
   stop: RoadStop,
   index: number,
   track: TrackId,
@@ -284,7 +285,7 @@ function buildStop(
         for (let row = 0; row < 3; row++) {
           const z = 20 + row * 40 + r.cm(-4, 4);
           // The main street: all six kinds in each half, in another order across the road.
-          townHouse(track, seed + stop.chunk + (second ? 3 : 0) + row + (side > 0 ? 3 : 0), side, 19.5, z, at, room);
+          townHouse(road, stop.chunk, seed + stop.chunk + (second ? 3 : 0) + row + (side > 0 ? 3 : 0), side, 19.5, z, at, room);
           slot++;
           if (r.chance(0.65)) {
             const w2 = r.cm(8, 12), d2 = r.cm(10, 15), h2 = r.cm(4.0, 8.2);
@@ -391,7 +392,7 @@ export function furnish(road: Highway, index: number, cx: number): Tagged[] {
   const track = road.track;
   const net = networkOf(road, road.length);
   const stop = net.stopAt(index);
-  if (stop) buildStop(stop, index, track, road.seed, at, r, (off, z, hx, hz) => {
+  if (stop) buildStop(road, stop, index, track, road.seed, at, r, (off, z, hx, hz) => {
     const s = road.slope(z0 + z), x = road.x(z0 + z) + off * Math.sqrt(1 + s * s) - x0;
     return !out.brushes.some((b) => { const wx = Math.max(b.hx, b.hz), flat = b.hy < 0.4; return !flat && Math.abs(b.x - x) < hx + wx && Math.abs(b.z - z) < hz + wx; });
   });

@@ -155,5 +155,117 @@ export const STREAM = {
  "mill": {
   "file": "europe/mill.2905bf51.glb",
   "bytes": 132624
+ },
+ "road-inn": {
+  "file": "desert/road-inn.566e2d1f.glb",
+  "bytes": 169184
+ },
+ "compound": {
+  "file": "desert/compound.d17bc0e7.glb",
+  "bytes": 137528
+ },
+ "tank-house": {
+  "file": "desert/tank-house.d8a49cc1.glb",
+  "bytes": 111292
+ },
+ "frame-house": {
+  "file": "desert/frame-house.ea6c3ff2.glb",
+  "bytes": 162440
+ },
+ "truck-wash": {
+  "file": "desert/truck-wash.f3460438.glb",
+  "bytes": 122016
+ },
+ "arcade": {
+  "file": "desert/arcade.4f35153f.glb",
+  "bytes": 140984
+ },
+ "wind-house": {
+  "file": "desert/wind-house.7e051ea9.glb",
+  "bytes": 83380
+ },
+ "bank-hall": {
+  "file": "desert/bank-hall.1938a594.glb",
+  "bytes": 137916
+ },
+ "fire-station": {
+  "file": "europe/fire-station.b3a3cf34.glb",
+  "bytes": 128244
+ },
+ "rail-station": {
+  "file": "europe/rail-station.fc671dbe.glb",
+  "bytes": 163620
+ },
+ "school": {
+  "file": "europe/school.b3b0c110.glb",
+  "bytes": 121156
+ },
+ "brick-tower": {
+  "file": "europe/brick-tower.bf3c8aa7.glb",
+  "bytes": 91884
+ },
+ "greenhouses": {
+  "file": "europe/greenhouses.322d224f.glb",
+  "bytes": 155096
+ },
+ "saw-mill": {
+  "file": "europe/saw-mill.c0dcc8ba.glb",
+  "bytes": 170564
+ },
+ "log-house": {
+  "file": "europe/log-house.be5bf55c.glb",
+  "bytes": 215340
+ },
+ "tavern": {
+  "file": "europe/tavern.6ff96a73.glb",
+  "bytes": 182900
+ },
+ "dam-wall": {
+  "file": "heroes/dam-wall.3b6c067f.glb",
+  "bytes": 127212
+ },
+ "viaduct": {
+  "file": "heroes/viaduct.260a083e.glb",
+  "bytes": 206448
+ },
+ "plane-tail": {
+  "file": "desert/plane-tail.3bbe98c7.glb",
+  "bytes": 35900
+ },
+ "sprinkler": {
+  "file": "desert/sprinkler.09ead188.glb",
+  "bytes": 85724
+ },
+ "field-pump": {
+  "file": "desert/field-pump.f7cc4320.glb",
+  "bytes": 43668
+ },
+ "hay-cart": {
+  "file": "europe/hay-cart.38f002ac.glb",
+  "bytes": 55344
+ },
+ "bee-hives": {
+  "file": "europe/bee-hives.59f3bb18.glb",
+  "bytes": 45780
+ },
+ "boat-trailer": {
+  "file": "europe/boat-trailer.43be3d9f.glb",
+  "bytes": 24340
+ },
+ "phone-box": {
+  "file": "europe/phone-box.4835d8be.glb",
+  "bytes": 45032
+ },
+ "airship": {
+  "file": "heroes/airship.4e562e01.glb",
+  "bytes": 208860
+ },
+ "radio-dish": {
+  "file": "heroes/radio-dish.de9f8da6.glb",
+  "bytes": 179424
+ },
+ "bus-wreck": {
+  "file": "desert/bus-wreck.c67c939d.glb",
+  "bytes": 73164
  }
 } as Record<string, { file: string; bytes: number }>;
