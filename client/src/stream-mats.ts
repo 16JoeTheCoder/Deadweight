@@ -11,4 +11,5 @@ export const MATS: Record<string, Mat> = {
   poster: { c: [0.72, 0.66, 0.54], on: 'paint', under: 'planks', blend: 0.5 }, ceramic: { c: [0.42, 0.25, 0.17], on: 'concrete', kind: 'gloss' }, cloth: { c: [0.5, 0.46, 0.38], on: 'cloth', kind: 'plain' },
   render: { c: [0.74, 0.64, 0.5], on: 'plaster', under: 'bricky', blend: 0.3 }, ochre: { c: [0.69, 0.49, 0.32], on: 'plaster', under: 'mud', blend: 0.35 }, chalk: { c: [0.78, 0.76, 0.7], on: 'plaster', under: 'brick', blend: 0.25 },
   tile: { c: [0.52, 0.28, 0.2], on: 'brick', kind: 'plain' }, slate: { c: [0.27, 0.28, 0.3], on: 'stained', kind: 'plain' }, timber: { c: [0.29, 0.22, 0.17], on: 'planks' }, teal: { c: [0.26, 0.43, 0.42], on: 'paint', under: 'planks', blend: 0.4 },
+  straw: { c: [0.66, 0.55, 0.31], on: 'cloth', kind: 'plain' }, mint: { c: [0.56, 0.66, 0.58], on: 'plaster', under: 'bricky', blend: 0.3 }, clay: { c: [0.63, 0.47, 0.33], on: 'mud' }, honey: { c: [0.5, 0.35, 0.21], on: 'planks' },
 };

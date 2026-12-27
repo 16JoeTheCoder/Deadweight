@@ -243,7 +243,7 @@ function cleanTruck(t: unknown): SavedTruck | null {
   return { live: o.live, kind: o.kind, fuel: o.fuel, hull: o.hull, belt: o.belt, armOwner: o.armOwner, wear: [...o.wear], glass: [...o.glass], dents: o.dents.map((d) => [...d]), kit, looks, habits, trophies, radio, flares, lost, lamps, plough, ...(num(o.charge, 0, 1) ? { charge: o.charge } : {}) };
 }
 const isRunLength = (v: unknown): v is OpenCheckpoint['length'] => v === 'short' || v === 'long' || v === 'story' || v === 'haul';
-function cleanOpen(o: unknown): OpenCheckpoint | undefined {
+export function cleanOpen(o: unknown): OpenCheckpoint | undefined {
   if (!o || typeof o !== 'object') return undefined;
   const c = o as OpenCheckpoint;
   if (!isRunLength(c.length) || !num(c.distance, 0, 1e6) || !num(c.chunk, 0, 4000) || !num(c.stop, -1, 1000) || !num(c.scrap, 0, 1e6) || !num(c.heat, 0, 100) || !num(c.seconds, 0, 1e7)) return undefined;
@@ -253,6 +253,7 @@ function cleanOpen(o: unknown): OpenCheckpoint | undefined {
   const out: OpenCheckpoint = { length: c.length, distance: c.distance, chunk: Math.floor(c.chunk), stop: Math.floor(c.stop), scrap: c.scrap, heat: c.heat, seconds: c.seconds, trucks: trucks as SavedTruck[] };
   if (c.mode === 'open' || c.mode === 'dead' || c.mode === 'haul') out.mode = c.mode;
   if (Array.isArray(c.setPiecesUsed) && c.setPiecesUsed.length <= 16 && c.setPiecesUsed.every((n) => num(n, 0, 64) && Number.isInteger(n))) out.setPiecesUsed = [...c.setPiecesUsed];
+  if (Array.isArray(c.happened) && c.happened.length <= 128 && c.happened.every((n) => num(n, 0, 255) && Number.isInteger(n))) out.happened = [...c.happened];
   if (num(c.truckUpgrades, 0, 0xffff) && Number.isInteger(c.truckUpgrades)) out.truckUpgrades = c.truckUpgrades;
   if (num(c.nestsBurned, 0, 200) && Number.isInteger(c.nestsBurned)) out.nestsBurned = c.nestsBurned;
   if (typeof c.region === 'string' && c.region.length <= 24) out.region = c.region;
