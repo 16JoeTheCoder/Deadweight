@@ -39,7 +39,9 @@ export const Rig = { FITTED: 0, TAKEN: 1, GUN: 2, FLAME: 3, HARPOON: 4, MINE: 5,
   /** The Thumper: a beat of the loader (`value` 1 to 3, plus 4 off time), the shot (towards the place told), a shell that hit too near. */
   LOADED: 40, SHOT: 41, DUD: 42,
   /** A bullet of the arm socket ends here, 1 in somebody; an arm goes in (1), comes out (0) or out in pieces (2). */
-  SOCKET: 43, PLUGGED: 44 } as const;
+  SOCKET: 43, PLUGGED: 44,
+  /** The man-sling: the latch is pulled (0), somebody flies (1), and comes down on one of them (2). */
+  SLUNG: 45 } as const;
 
 /** A part in a crate: on the ground, or in somebody's arms (`by`, else -1). `price`: what a garage wants for it. */
 export interface Crate { id: number; live: boolean; up: number; x: number; y: number; z: number; by: number; price: number; changed: number }

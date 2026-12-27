@@ -11,6 +11,7 @@ import {
   rideOf, rpmOf, shownAt, speedOf, stepTruck, wheelX, wheelZ, type Drive, type Ride, type TruckEnv, type TruckState,
 } from './truck.ts';
 import { DT, HEAD, TICK_HZ } from './tuning.ts';
+import { LATCH, hasSling, layRide } from './sling.ts';
 import { SOCK_IN, SOCK_OUT, SOCK_PICK, seatBlocked } from './socket.ts';
 import { hasThumper } from './thumper.ts';
 import { HABITS, Habit, LOOKS, MOUNTS, MOUNT_AT, Mount, Up, power, tune, upAt } from './upgrades.ts';
@@ -89,6 +90,8 @@ export interface Vehicle {
   radio: number;
   docked: number;
   dockMount: number;
+  /** The man-sling lets go at this tick; 0: nobody has pulled the latch. */
+  fling: number;
   hurtAt: number; hurt: number;
 }
 
@@ -113,12 +116,12 @@ export class Fleet implements TruckEnv {
     let v = this.list.find((o) => !o.live);
     if (!v) {
       if (this.list.length >= TRUCKS) throw new Error('Too many trucks');
-      v = { id: this.list.length, live: true, kind, s: newTruck(), axes: newAxes(), seats: new Int16Array(SEATS).fill(-1), drive: newDrive(), driven: -99, moved: 0, owes: 0, shoved: -999, honked: -999, steered: -999, glass: new Uint8Array(6), paneHurt: new Float64Array(6), dents: [], hull: 1, fire: 0, belt: MOUNT.guns[0].mag, heat: 0, put: null, changed: 0, touched: 0, hist: Array.from({ length: HN }, () => new Float64Array(HF)), armOwner: -1, socketOwner: -1, fixing: -1, kit: new Uint8Array(MOUNTS), looks: new Uint8Array(LOOKS), habits: new Float32Array(HABITS), radio: 0, docked: -1, dockMount: -1, hurtAt: -99, hurt: 0 };
+      v = { id: this.list.length, live: true, kind, s: newTruck(), axes: newAxes(), seats: new Int16Array(SEATS).fill(-1), drive: newDrive(), driven: -99, moved: 0, owes: 0, shoved: -999, honked: -999, steered: -999, glass: new Uint8Array(6), paneHurt: new Float64Array(6), dents: [], hull: 1, fire: 0, belt: MOUNT.guns[0].mag, heat: 0, put: null, changed: 0, touched: 0, hist: Array.from({ length: HN }, () => new Float64Array(HF)), armOwner: -1, socketOwner: -1, fixing: -1, kit: new Uint8Array(MOUNTS), looks: new Uint8Array(LOOKS), habits: new Float32Array(HABITS), radio: 0, fling: 0, docked: -1, dockMount: -1, hurtAt: -99, hurt: 0 };
       this.list.push(v);
       this.movers.push({ on: true, x: 0, y: 0, z: 0, axes: newAxes(), col: SHELL, reach: REACH });
     }
     v.live = true; v.kind = kind; v.s.set(newTruck(x, y, z, yaw)); v.seats.fill(-1); v.glass.fill(0); v.paneHurt.fill(0); v.dents.length = 0; v.hull = 1; v.fire = 0; v.belt = MOUNT.guns[0].mag; v.heat = 0; v.put = null; v.armOwner = -1; v.socketOwner = -1;
-    v.kit.fill(0); v.looks.fill(0); v.habits.fill(0); v.radio = 0; v.docked = -1; v.dockMount = -1;
+    v.kit.fill(0); v.looks.fill(0); v.habits.fill(0); v.radio = 0; v.docked = -1; v.dockMount = -1; v.fling = 0;
     tune(v.s, v.kit, v.habits);
     v.changed = v.touched = v.moved = this.w.tick;
     axesOf(v.s, v.axes);
@@ -157,7 +160,7 @@ export class Fleet implements TruckEnv {
     const v = this.of(p);
     if (!v) return null;
     const seat = placeOf(p.s.seat), q = this.at(v, seat === Seat.DRIVER ? 0 : back), r = this.seen;
-    rideOf(q, axesOf(q, ax), seat, r, p.s.yaw); r.heavy = seat === Seat.GUNNER && hasThumper(v.kit);
+    rideOf(q, axesOf(q, ax), seat, r, p.s.yaw); if (seat === DOCK_SEAT && v.dockMount === Mount.TAIL) layRide(q, ax, r); r.heavy = seat === Seat.GUNNER && hasThumper(v.kit);
     this.pull(v, r);
     return r;
   }
@@ -288,6 +291,12 @@ export class Fleet implements TruckEnv {
     }
   }
   private sitDocked(p: Player, v: Vehicle): void {
+    if (v.dockMount === Mount.TAIL) {
+      const r = this.seen, f = Math.fround;
+      layRide(v.s, v.axes, r); this.pull(v, r);
+      p.s.x = f(r.x); p.s.y = f(r.y - SPOTS[DOCK_SEAT].eye); p.s.z = f(r.z); p.s.vx = f(r.vx); p.s.vy = f(r.vy); p.s.vz = f(r.vz);
+      return;
+    }
     const m = v.dockMount >= 0 && v.dockMount < MOUNTS ? MOUNT_AT[v.dockMount] : MOUNT_AT[Mount.BUMPER];
     onTruck(v.s, v.axes, m[0] * TRUCK_SCALE, m[1] * TRUCK_SCALE - TRUCK.stand, m[2] * TRUCK_SCALE, spot);
     const f = Math.fround, r = this.seen;
@@ -537,6 +546,7 @@ export class Fleet implements TruckEnv {
 
   /** Put somebody in a seat, whatever they were doing. */
   enter(p: Player, v: Vehicle, seat: number): boolean {
+    if (seat === DOCK_SEAT) return hasSling(v.kit) && this.dock(p, v, Mount.TAIL);
     if (!v.live || v.s[T.DEAD] || seat < 0 || seat >= SEATS || v.seats[seat] >= 0) return false;
     if ((seat === Seat.ROOF && power(v.kit, Up.PLATFORM) <= 0) || seatBlocked(v.kit, seat)) return false;
     const { s } = p, { w } = this;
@@ -566,10 +576,10 @@ export class Fleet implements TruckEnv {
       else if (upAt(v.kit, Mount.BED_RR) === Up.CRANE) mount = Mount.BED_RR;
       else mount = Mount.BUMPER;
     }
-    const ok = mount === Mount.BUMPER || upAt(v.kit, mount) === Up.CRANE || upAt(v.kit, mount) === Up.GUN;
+    const ok = mount === Mount.BUMPER || upAt(v.kit, mount) === Up.CRANE || upAt(v.kit, mount) === Up.GUN || (mount === Mount.TAIL && hasSling(v.kit));
     if (!ok || mount >= MOUNTS) return false;
     if (p.s.seat) this.leave(p, false, true);
-    v.docked = p.id; v.dockMount = mount;
+    v.docked = p.id; v.dockMount = mount; v.fling = 0;
     const { s } = p, { w } = this;
     s.seat = seatOf(v.id, DOCK_SEAT); s.move = Move.SEAT; s.rope = 0; s.reloadT = s.act = s.ads = s.sprintT = s.cover = s.peek = s.lean = 0; s.recalling = 0;
     v.changed = v.touched = v.moved = w.tick;
@@ -648,8 +658,8 @@ export class Fleet implements TruckEnv {
       if (!hold && seat !== Seat.DRIVER && seat !== DOCK_SEAT && fast >= STILL && this.w.mechanics && own.s[T.OC] < 0.9 && !own.s[T.DEAD]) hold = useOf(Use.MEND, OVERCLOCK);
       if (!hold && seat !== DOCK_SEAT && fast < STILL) { const to = this.next(own, seat, p); if (to >= 0) hold = useOf(Use.SWAP, to); }
       // Seated X tap priority order (Stage 2 item 7b): active fault -> module job -> exit.
-      const modTap = this.moduleOffer ? this.moduleOffer(own, p, seat) : 0;
-      const tap = canThump(own, p, seat) ? useOf(Use.MEND, THUMP) : modTap ? modTap : fast < SLOW ? useOf(Use.SEAT, 0) : 0;
+      const modTap = this.moduleOffer ? this.moduleOffer(own, p, seat) : this.w.manSling.offer(own, seat);
+      const tap = canThump(own, p, seat) ? useOf(Use.MEND, THUMP) : modTap ? modTap : fast < SLOW || (seat === DOCK_SEAT && own.dockMount === Mount.TAIL) ? useOf(Use.SEAT, 0) : 0;
       return (tap | (hold << 16)) >>> 0;
     }
     if (!onFoot(s.move) || (machine(p.team) && (isDown(s) || !(s.mask & LimbBit.HEAD)))) return 0;
@@ -668,6 +678,7 @@ export class Fleet implements TruckEnv {
         const q = SPOTS[k], d = Math.hypot(q.doorX - lx, q.doorZ - lz) + (k === Seat.REAR ? 0.2 : k === Seat.ROOF ? 0.35 : 0);
         if (v.seats[k] < 0 && d < best) { best = d; seat = k; }
       }
+      if (this.w.manSling.free(v, lx, lz)) seat = DOCK_SEAT;
       if (fast < SLOW && lz > -1.2 * TRUCK_SCALE && Math.abs(lx) < 2.4 && this.w.pods?.waiting(v)) part = REBUILD;
       else if (fast < STILL && (fit = this.w.workshop?.choice(p, v, lx, lz) ?? 0)) {
         const tap = seat < 0 ? 0 : useOf(Use.SEAT, seatOf(v.id, seat) - 1) | 1 << 15;
@@ -764,6 +775,7 @@ export class Fleet implements TruckEnv {
         else if (v) {
           const seat = s.seat ? placeOf(s.seat) : -1;
           if ((tap & 15) === Use.MEND && ((tap >> 4) & 63) === THUMP) { if (canThump(v, p, seat)) thump(w, v, p.id); }
+          else if ((tap & 15) === Use.MEND && ((tap >> 4) & 63) === LATCH) w.manSling.pull(v, p.id);
           else if (s.seat && (tap & 15) !== Use.SEAT && this.moduleTap?.(v, p, seat, tap)) { /* handled module tap */ }
           else if (s.seat) this.leave(p);
           else this.enter(p, v, (tap >> 4) & 15);
@@ -847,6 +859,7 @@ export class Fleet implements TruckEnv {
       return true;
     }
     if (arg === SOCK_PICK) return this.w.socket.pick(p, v);
+    if (arg === DOCK_SEAT) return hasSling(v.kit) && v.docked < 0 && this.dock(p, v, Mount.TAIL);
     if (arg < 0 || arg >= SEATS || arg === from || seatBlocked(v.kit, arg)) return false;
     if (arg === Seat.ROOF && power(v.kit, Up.PLATFORM) <= 0) return false;
     const o = v.seats[arg] >= 0 ? this.w.byId(v.seats[arg]) : undefined;

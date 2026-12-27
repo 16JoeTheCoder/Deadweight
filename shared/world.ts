@@ -16,6 +16,7 @@ import { NO_EXHAUST_MULT, NoiseField, NoiseKind } from './noise.ts';
 import { POD, PODS, type Pods } from './pods.ts';
 import { Mechanics } from './mechanics.ts';
 import { Ultimates } from './ultimates.ts';
+import { ManSling } from './sling.ts';
 import { ArmSocket, leakWith } from './socket.ts';
 import { Thumper } from './thumper.ts';
 import { Rig, type Workshop } from './workshop.ts';
@@ -201,6 +202,7 @@ export class World implements PlayerEnv {
   /** Slice 18: the cannon for two. */
   readonly thumper = new Thumper(this);
   readonly socket = new ArmSocket(this);
+  readonly manSling = new ManSling(this);
   batteries: Batteries | null = null;
   private actor!: Player;
   private rewind = 0;
@@ -239,7 +241,7 @@ export class World implements PlayerEnv {
     this.flares.shift(dx, dz);
     this.horde?.shift(dx, dz);
     this.ultimates?.shift(dx, dz);
-    this.thumper.shift(dx, dz); this.workshop?.shift(dx, dz); this.batteries?.shift(dx, dz);
+    this.thumper.shift(dx, dz); this.manSling.shift(dx, dz); this.workshop?.shift(dx, dz); this.batteries?.shift(dx, dz);
     this.seenFor = -1;
     for (const f of this.onShift) f(dx, dz);
   }
@@ -840,6 +842,7 @@ export class World implements PlayerEnv {
           cmd.buttons &= ~Btn.FIRE;
         }
         cmd.buttons = this.thumper.before(p, v, cmd.buttons);
+        if (v.dockMount >= 0) this.manSling.before(p, v, cmd.buttons, this.tick + 1 - this.behind);
         if (seat <= Seat.PASSENGER && (cmd.buttons & Btn.MAGNET) && !(p.s.prev & Btn.MAGNET)) {
           this.fireShockCage(p, v);
           cmd.buttons &= ~Btn.MAGNET;
@@ -908,7 +911,7 @@ export class World implements PlayerEnv {
     this.pods?.tick();
     this.ultimates?.tick();
     this.mechanics?.tick();
-    this.thumper.tick(); this.socket.tick();
+    this.thumper.tick(); this.socket.tick(); this.manSling.tick();
     this.workshop?.tick();
     this.batteries?.tick();
     this.looseParts.tick();

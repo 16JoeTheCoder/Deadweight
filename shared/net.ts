@@ -12,10 +12,11 @@ import { PARTS, newCmd, type Player, type World } from './world.ts';
 import { DENTS, TRUCKS, type Dent, type Vehicle } from './fleet.ts';
 import { MAX_PILES, ZKind, ZOMBIE_MIN, ZOMBIE_SLOTS, ZState, type Horde } from './horde.ts';
 import { POD, arc } from './pods.ts';
+import { flung, layRide, throwOff } from './sling.ts';
 import { leakWith } from './socket.ts';
 import { hasThumper } from './thumper.ts';
-import { REACH, SHELL, SPOTS, Seat, T, TRUCK, TRUCK_SIZE, TW, W0, WN, axesOf, driveOf, newAxes, newDrive, newRide, newTruck, onTruck, rideOf, rpmOf, shownAt, stepTruck, type Ride, type TruckEnv, type TruckState } from './truck.ts';
-import { HABITS, LOOKS, MOUNTS, habit } from './upgrades.ts';
+import { DOCK_SEAT, REACH, SHELL, SPOTS, Seat, T, TRUCK, TRUCK_SIZE, TW, W0, WN, axesOf, driveOf, newAxes, newDrive, newRide, newTruck, onTruck, rideOf, rpmOf, shownAt, stepTruck, type Ride, type TruckEnv, type TruckState } from './truck.ts';
+import { HABITS, LOOKS, MOUNTS, Mount, habit, tierAt } from './upgrades.ts';
 import { CRATES, MINES, type Workshop } from './workshop.ts';
 import { BATTERIES } from './battery.ts';
 import { MAX_FLARES } from './flares.ts';
@@ -629,8 +630,9 @@ function writeTruck(b: Buf, v: Vehicle, news: boolean, garageOpen = false, late 
     b.i8(s[T.SPITCH] * 80);
   }
   // Slice 18: shells, the breech, a shot on its way, and whose arm is on the socket.
-  b.u8((s[T.SHELLS] & 7) | ((s[T.BREECH] & 3) << 3) | (s[T.KICK] > 0 ? 32 : 0) | (v.socketOwner >= 0 ? 64 : 0));
+  b.u8((s[T.SHELLS] & 7) | ((s[T.BREECH] & 3) << 3) | (s[T.KICK] > 0 ? 32 : 0) | (v.socketOwner >= 0 ? 64 : 0) | (v.fling ? 128 : 0));
   if (v.socketOwner >= 0) b.u8(v.socketOwner);
+  if (v.fling) b.u32(v.fling);
 }
 const SHARES = [T.OIL, T.FUEL, T.WEAR, T.ENGINE, T.RADIATOR, T.SUMP, T.TANK, T.CHARGE] as const;
 function writeDent(b: Buf, d: Dent): void { b.i8(d.x * 40); b.i8(d.y * 40); b.i8(d.z * 40); b.i8(d.nx * 127); b.i8(d.ny * 127); b.i8(d.nz * 127); b.u16(d.e * 60); }
@@ -850,7 +852,7 @@ export interface TruckView {
   flat: Float64Array; bent: Float64Array; sprung: Float64Array; glass: Uint8Array;
   dents: Dent[]; /** Goes up with every new or changed dent. */ marks: number;
   /** Slice 12: fitted upgrade bytes, show-off looks, habit levels (0..3), radio level (0..3), docked player, garage open. */
-  kit: Uint8Array; looks: Uint8Array; habits: Uint8Array; radio: number; docked: number; dockMount: number; garageOpen: boolean;
+  kit: Uint8Array; looks: Uint8Array; habits: Uint8Array; radio: number; docked: number; dockMount: number; garageOpen: boolean; /** The man-sling lets go at this tick (0: not). */ fling: number;
   /** Slice 17: lost body-part mask, bonnet state (0/1/2), headlight health (0..1), plough height (0/1/2), searchlight & aim, shock cd, flares, noise (0..100). */
   lost: number; bonnet: number; lampL: number; lampR: number; plough: number; search: boolean; syaw: number; spitch: number; shockCd: number; flares: number; noise: number;
   /** Slice 18: the Thumper's rack, how far its loader is, a shot on its way; whose arm is on the socket (-1 nobody's). */
@@ -869,7 +871,7 @@ export const TRUCK_POSE = P;
 const newTruckView = (id: number): TruckView => ({
   id, kind: 0, present: false, now: new Float64Array(POSE), axes: newAxes(), gear: 1, dead: false, fire: false, stall: false, braking: false, cranking: false,
   temp: 70, hull: 1, belt: 0, oil: 1, fuel: 1, wear: 0, engine: 0, radiator: 0, sump: 0, tank: 0, charge: 1, fault: 0, warn: false, drift: 0, flat: new Float64Array(4), bent: new Float64Array(4), sprung: new Float64Array(4), glass: new Uint8Array(6), dents: [], marks: 0,
-  kit: new Uint8Array(MOUNTS), looks: new Uint8Array(LOOKS), habits: new Uint8Array(HABITS), radio: 0, docked: -1, dockMount: -1, garageOpen: false,
+  kit: new Uint8Array(MOUNTS), looks: new Uint8Array(LOOKS), habits: new Uint8Array(HABITS), radio: 0, docked: -1, dockMount: -1, garageOpen: false, fling: 0,
   lost: 0, bonnet: 0, lampL: 1, lampR: 1, plough: 0, search: false, syaw: 0, spitch: 0, shockCd: 0, flares: 4, noise: 0, shells: 4, breech: 0, kick: false, socketOwner: -1,
   own: false,
   snaps: Array.from({ length: RING }, () => new Float64Array(POSE)), ticks: new Float64Array(RING).fill(-1), head: -1,
@@ -1080,7 +1082,7 @@ export class ClientSession implements PlayerEnv {
     if (!v) return null;
     if (place === Seat.DRIVER && this.own) { rideOf(this.own, axesOf(this.own, axes), place, r); speedAt(this.own, T.VX, r); return r; }
     if (!truckAt(v, this.seeAt, this.rough)) return null;
-    rideOf(this.rough, axesOf(this.rough, axes), place, r, s.yaw); speedAt(this.rough, P.VX, r); r.heavy = place === Seat.GUNNER && hasThumper(v.kit);
+    rideOf(this.rough, axesOf(this.rough, axes), place, r, s.yaw); if (place === DOCK_SEAT && v.dockMount === Mount.TAIL) layRide(this.rough, axes, r); speedAt(this.rough, P.VX, r); r.heavy = place === Seat.GUNNER && hasThumper(v.kit);
     return r;
   }
   /** Somebody in a seat is wherever that seat was at the moment looked at. */
@@ -1090,6 +1092,7 @@ export class ClientSession implements PlayerEnv {
     const k = placeOf(v.seat);
     if (!SPOTS[k]) return;
     const r = rideOf(this.rough, axesOf(this.rough, axes), k, sitting, v.yaw);
+    if (k === DOCK_SEAT && t.dockMount === Mount.TAIL) layRide(this.rough, axes, r);
     v.x = r.x; v.y = r.y - SPOTS[k].eye; v.z = r.z;
   }
   private run(c: Cmd): void {
@@ -1109,6 +1112,9 @@ export class ClientSession implements PlayerEnv {
         past.set(this.own);
       } else this.own.set(past);
     }
+    // The man-sling lets go at the moment one sees it do so: here as on the server.
+    const on = s.seat && s.alive ? this.trucks[truckOf(s.seat)] : null;
+    if (on && on.dockMount === Mount.TAIL && flung(s.seat, on.fling, c.viewTick)) { const r = this.ride(s); if (r) throwOff(s, r, tierAt(on.kit, Mount.TAIL)); }
     stepPlayer(s, c, this);
     col.skip = -1;
   }
@@ -1481,7 +1487,7 @@ export class ClientSession implements PlayerEnv {
       v.shockCd = b.ru8() / 25; v.flares = b.ru8(); v.noise = b.ru8();
       if (v.search) { v.syaw = (b.ri8() / 127) * Math.PI; v.spitch = b.ri8() / 80; }
       const s18 = b.ru8();
-      v.shells = s18 & 7; v.breech = (s18 >> 3) & 3; v.kick = (s18 & 32) !== 0; v.socketOwner = s18 & 64 ? b.ru8() : -1;
+      v.shells = s18 & 7; v.breech = (s18 >> 3) & 3; v.kick = (s18 & 32) !== 0; v.socketOwner = s18 & 64 ? b.ru8() : -1; v.fling = s18 & 128 ? b.ru32() : 0;
     }
     for (const v of this.trucks) if (!((here >> v.id) & 1)) { v.present = false; v.dents.length = 0; }
     for (let n = b.ru8(); n > 0; n--) { const k = b.ru8(), v = this.trucks[k >> 5]; v.dents[k & 31] = readDent(b); v.marks++; }
