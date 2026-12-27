@@ -5,6 +5,7 @@ import { Pilot, boardTruck } from './driver.ts';
 import type { Errands } from './errands.ts';
 import type { Vehicle } from './fleet.ts';
 import type { Highway } from './gen/highway.ts';
+import type { Happenings } from './happenings.ts';
 import { ZKind, ZState, type Horde } from './horde.ts';
 import type { Land } from './land.ts';
 import { clamp, wrapAngle } from './math.ts';
@@ -91,6 +92,7 @@ export class Crew {
   /** Set to stop where they are (a gate to hold). */
   hold = false;
   errands: Errands | null = null;
+  happenings: Happenings | null = null;
   private lastFlareTick = -9999;
   private readonly w: World; private readonly land: Land; private readonly road: Highway; private readonly horde: Horde; private readonly ids: number[];
   constructor(w: World, land: Land, road: Highway, horde: Horde, ids: number[]) { this.w = w; this.land = land; this.road = road; this.horde = horde; this.ids = ids; }
@@ -149,6 +151,7 @@ export class Crew {
       // Into a pack with a worn radiator: slow enough that bodies cost it nothing.
       const worn = w.fleet.state(v, Broke.RADIATOR) > 0.5 && this.packAhead(v);
       b.pilot.speed = behind ? 27 : Math.min(worn ? 11.5 : 24, this.errands?.limit ?? 24);
+      b.pilot.lane = behind ? 0 : this.happenings?.lane ?? 0;
       b.pilot.step(p, v, w, cmd);
       return;
     }
@@ -156,7 +159,7 @@ export class Crew {
     if (!v) { const t = this.lead(); if (t && t.seats.some((s) => s < 0) && boardTruck(p, t, w, cmd)) return; }
     if ((p.s.jam || p.s.ammo0 === 0) && p.s.reloadT === 0 && w.tick % 20 === 0) cmd.buttons |= Btn.RELOAD;
     const z = this.target(p.s.x, p.s.z, v ? 95 : 75);
-    if (!z) return;
+    if (!z) { this.happenings?.shoot(p, cmd); return; }
     const dx = z.x - p.s.x, dy = z.y - p.s.y - 0.2, dz = z.z - p.s.z, d = Math.hypot(dx, dz) || 1;
     cmd.yaw = b.yaw = wrapAngle(Math.atan2(dx, dz)); cmd.pitch = b.pitch = clamp(-Math.atan2(dy, d), -0.9, 0.8);
     if (v && d < 2.8 && z.state === ZState.CLING && w.tick % 18 === 0) cmd.buttons |= Btn.KICK;
@@ -199,7 +202,8 @@ export class Crew {
   private target(x: number, z: number, range: number): Horde['list'][number] | null {
     let best: Horde['list'][number] | null = null, top = -1e9;
     for (const q of this.horde.list) {
-      if (!q.live || q.state === ZState.ROPED) continue;
+      // Those asleep, or on their way past, are best left alone; whoever hangs on the harpoon is dealt with.
+      if (!q.live || q.asleep || q.state === ZState.ROPED) continue;
       const d = Math.hypot(q.x - x, q.z - z), score = (q.state === ZState.PIN ? 500 : q.state === ZState.CLING ? 220 : q.kind >= ZKind.YOKE ? 120 : 0) - d;
       if (d <= range && score > top) { top = score; best = q; }
     }

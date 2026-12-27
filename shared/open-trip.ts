@@ -11,6 +11,7 @@ import { CHUNK } from './frame.ts';
 import { PRESETS, STOCK, encode, loadout, type Loadout } from './gunsmith.ts';
 import { networkOf, type RoadNetwork, type RoadStop, type TripLength } from './gen/network.ts';
 import type { Highway } from './gen/highway.ts';
+import { Happenings, type Guard, type HapHost } from './happenings.ts';
 import type { Land } from './land.ts';
 import { clamp, nextSeed, rand } from './math.ts';
 import { newRoadView, RoadPhase, type OpenCheckpoint, type RoadView, type SavedTruck } from './road-types.ts';
@@ -21,6 +22,9 @@ import type { Vehicle } from './fleet.ts';
 import type { Player, World } from './world.ts';
 
 const RAIDER_KIT: Loadout = loadout([encode(PRESETS[3].build), encode(PRESETS[6].build), encode(STOCK[2])])!;
+/** What a tower's watch carries, and how long it takes over each shot, in ticks: the glint is seen for the last of it. */
+const RAIDER_SCOPE: Loadout = loadout([encode(PRESETS[7].build), encode(PRESETS[6].build), encode(STOCK[2])])!;
+const SCOPE = 230, GLINT = 90;
 const RAIDER_HEAVY: Loadout = loadout([encode(PRESETS[4].build), encode(PRESETS[6].build), encode(STOCK[2])])!;
 
 /** Number of starting trucks for `players` humans: 1–4 -> 1 truck, 5–6 -> 2 trucks; `force` overrides for tests. */
@@ -100,14 +104,16 @@ const MAX_ENEMY_VEHICLES = 4, MAX_ENEMY_BODIES = 24;
 /** Scrap cost per full repair cycle via Fleet.pay. */
 const MEND_SCRAP = 4;
 
-interface EnemyUnit {
-  p: Player;
+interface EnemyUnit extends Guard {
+  /** Belongs to a happening: no concern of those who hunt. */
+  place?: boolean; set?: boolean;
   pilot: Pilot | null;
   gun: { yaw: number; pitch: number; burst: number; rest: number };
   homeZ: number;
   pursuer: boolean;
   fireCd: number;
 }
+const PLAIN = { calm: false, post: false, scope: false, glint: 0 };
 
 interface CrewBot {
   p: Player;
@@ -116,7 +122,7 @@ interface CrewBot {
   preferTruck: number;
 }
 
-export class OpenTrip {
+export class OpenTrip implements HapHost {
   readonly w: World;
   readonly land: Land;
   readonly road: Highway;
@@ -160,6 +166,8 @@ export class OpenTrip {
   readonly weekly: boolean;
   private readonly crateStops = new Set<number>();
   readonly errands: Errands;
+  /** What lies between the stops. */
+  readonly happenings: Happenings;
 
   constructor(
     w: World,
@@ -176,6 +184,7 @@ export class OpenTrip {
     this.network = networkOf(road, length);
     this.errands = new Errands(w, land, road, this.network);
     this.friendlyIds = [...friendlyIds];
+    this.happenings = new Happenings(w, land, road, this);
     this.startTrucks = friendlyIds.length;
     this.botsOn = opts.bots ?? true;
     this.threatsOn = opts.threats ?? true;
@@ -272,6 +281,7 @@ export class OpenTrip {
           // Stop if holding at Home Gate; otherwise cruise highway
           bot.pilot.role = this.view.phase === RoadPhase.HOLD || awaits(w, v) || this.errands.limit <= 0 ? 'stop' : 'road';
           bot.pilot.speed = Math.min(24, this.errands.limit);
+          bot.pilot.lane = this.happenings.lane;
         }
         bot.pilot.step(p, v, w, cmd);
       } else {
@@ -285,7 +295,7 @@ export class OpenTrip {
           this.known[foe.id].visible = true;
           this.known[foe.id].since = 20;
           rideShoot(p, v, w, cmd, bot.gun, 0.85, foe.id, this.known);
-        }
+        } else this.happenings.shoot(p, cmd);
       }
       return;
     }
@@ -327,7 +337,7 @@ export class OpenTrip {
     let best: Player | null = null, bestD = maxRange * maxRange;
     for (let i = 0; i < this.enemies.length; i++) {
       const e = this.enemies[i].p;
-      if (!e.s.alive) continue;
+      if (!e.s.alive || this.enemies[i].calm) continue;
       const dx = e.s.x - x, dz = e.s.z - z, d2 = dx * dx + dz * dz;
       if (d2 < bestD) { bestD = d2; best = e; }
     }
@@ -355,6 +365,7 @@ export class OpenTrip {
       trucks,
       mode: 'open',
       seats,
+      happened: this.happenings.saved(),
     };
     if (this.weekly) cp.weekly = true;
     return cp;
@@ -415,6 +426,7 @@ export class OpenTrip {
     this.resumeTimer = -1;
     this.view.phase = RoadPhase.SNEAK;
     this.view.progress = clamp(cp.distance / this.network.totalM, 0, 1);
+    this.happenings.restore(cp.happened);
     w.pods?.reset(); this.errands.reset(); w.flares.reset(); w.noiseField.reset(); w.looseParts.reset();
   }
 
@@ -469,6 +481,7 @@ export class OpenTrip {
     catchUp(w, lead, this.crewBots); takeWheel(w, lead, this.crewBots); patchUp(w, lead, this.crewBots, !!lead && w.tick % 6 === 0 && !!this.nearestEnemy(lead.s[T.X], lead.s[T.Z], 40));
 
     if (this.view.phase < RoadPhase.HOLD) this.errands.tick(lead, this.crewBots, refZ, !!lead && w.tick % 15 === 0 && !!this.nearestEnemy(lead.s[T.X], lead.s[T.Z], 90)); else this.errands.limit = Infinity;
+    if (this.view.phase < RoadPhase.HOLD) { this.happenings.tick(lead, refZ); this.errands.limit = Math.min(this.errands.limit, this.happenings.limit); }
 
     // 3. Stops & checkpoints along the highway.
     if (this.view.phase < RoadPhase.WON) {
@@ -673,7 +686,7 @@ export class OpenTrip {
         this.enemies.splice(i, 1);
         continue;
       }
-      if (Math.abs(wz - refZ) < 160) activeNear++;
+      if (!u.place && Math.abs(wz - refZ) < 160) activeNear++;
     }
 
     for (const id of [...this.enemyTrucks]) {
@@ -701,7 +714,8 @@ export class OpenTrip {
     // Heat dynamics: rises when shooting or fighting near enemies; cools when outrunning pursuers.
     const shooting = this.w.players.some((p) => p.team === 0 && p.s.alive && (p.cmd.buttons & 8) !== 0);
     const fast = lead ? Math.abs(speedOf(lead.s)) : 0;
-    if (shooting) { this.heat = Math.min(100, this.heat + dt * 5.5); this.quietS = 0; }
+    // Shots at what stands alone by the road tell nobody anything: only those with a hunter near do.
+    if (shooting && (activeNear > 0 || !this.happenings.busy)) { this.heat = Math.min(100, this.heat + dt * 5.5); this.quietS = 0; }
     else if (activeNear > 0) { this.heat = Math.min(100, this.heat + dt * 1.2); this.quietS = 0; }
     else {
       this.quietS += dt;
@@ -711,7 +725,8 @@ export class OpenTrip {
     }
 
     // Pursuit spawns by heat level.
-    this.pursuitCd -= dt;
+    // One thing at a time: nobody new joins the hunt while the crew has a happening on its hands.
+    this.pursuitCd = this.happenings.busy ? Math.max(this.pursuitCd, 5) : this.pursuitCd - dt;
     const wantVeh = this.heat >= 75 ? 3 : this.heat >= 50 ? 2 : this.heat >= 25 ? 1 : 0;
     if (this.pursuitCd <= 0 && this.enemyTrucks.size < Math.min(MAX_ENEMY_VEHICLES, wantVeh) && refZ > 220 && refZ < this.network.totalM - 300) {
       this.pursuitCd = this.heat >= 65 ? 16 : 26;
@@ -731,11 +746,22 @@ export class OpenTrip {
     return n;
   }
 
-  private spawnFootRaider(worldX: number, worldZ: number, heavy: boolean): Player | null {
+  /** For what lies between the stops: one of theirs, and trouble on the road. */
+  guard(x: number, z: number, up: number, heavy: boolean): Guard | null {
+    if (!this.threatsOn || !this.spawnFootRaider(x, z, heavy, up)) return null;
+    const u = this.enemies[this.enemies.length - 1];
+    u.place = true;
+    return u;
+  }
+  /** Whoever hunts them has lost them in the smoke: pulls up, and the road forgets a little. */
+  lose(): void { this.heat = Math.max(0, this.heat - 35); for (const u of this.enemies) if (u.pursuer && u.pilot) u.pilot.role = 'stop'; }
+  hunt(z: number, off: number): void { if (this.threatsOn && z > 60 && z < this.network.totalM - 200) this.spawnEnemyVehicle(z, off, off < 0 ? 6 : 4, off < 0 ? 'chase' : 'flank', true); }
+
+  private spawnFootRaider(worldX: number, worldZ: number, heavy: boolean, up = 0): Player | null {
     if (this.aliveEnemies() >= MAX_ENEMY_BODIES) return null;
     const lx = worldX - this.land.originX * CHUNK, lz = worldZ - this.land.originZ * CHUNK;
-    const ly = this.road.height(worldX, worldZ) + 0.1;
-    const unit: EnemyUnit = { p: null as unknown as Player, pilot: null, gun: { yaw: Math.PI, pitch: 0, burst: 0, rest: 0 }, homeZ: worldZ, pursuer: false, fireCd: 0 };
+    const ly = this.road.height(worldX, worldZ) + 0.1 + up;
+    const unit: EnemyUnit = { ...PLAIN, p: null as unknown as Player, pilot: null, gun: { yaw: Math.PI, pitch: 0, burst: 0, rest: 0 }, homeZ: worldZ, pursuer: false, fireCd: 0 };
     const p = this.w.add(1, { x: lx, y: ly, z: lz, yaw: Math.PI }, (pl, world) => this.stepEnemy(unit, pl, world), true);
     this.w.equip(p, heavy ? RAIDER_HEAVY : RAIDER_KIT);
     unit.p = p;
@@ -770,7 +796,7 @@ export class OpenTrip {
         pilot.speed = isBike ? 33 : 29;
         pilot.lane = offX >= 0 ? 4.5 : -4.5;
       }
-      const unit: EnemyUnit = { p: null as unknown as Player, pilot, gun: { yaw, pitch: 0, burst: 0, rest: 0 }, homeZ: worldZ, pursuer, fireCd: 0 };
+      const unit: EnemyUnit = { ...PLAIN, p: null as unknown as Player, pilot, gun: { yaw, pitch: 0, burst: 0, rest: 0 }, homeZ: worldZ, pursuer, fireCd: 0 };
       const p = this.w.add(1, { x: lx, y: ly + 0.4, z: lz, yaw }, (pl, world) => this.stepEnemy(unit, pl, world), true);
       this.w.equip(p, seat === Seat.PASSENGER ? RAIDER_KIT : RAIDER_HEAVY);
       unit.p = p;
@@ -808,13 +834,23 @@ export class OpenTrip {
       return;
     }
 
-    // Foot raider: track and fire at nearest friendly within 115 m.
-    if (!target) return;
+    // One of a place that has noticed nothing yet, or a watch on a tower: a glint first, then one round.
+    if (u.scope && !u.calm && !u.set) { u.set = true; w.equip(p, RAIDER_SCOPE); }
+    if (u.calm || !target) { u.glint = 0; return; }
     const dx = target.s.x - p.s.x, dy = (target.s.y + 1.0) - (p.s.y + 1.5), dz = target.s.z - p.s.z;
     const d = Math.hypot(dx, dz) || 1;
     cmd.yaw = Math.atan2(dx, dz);
     cmd.pitch = clamp(-Math.atan2(dy, d), -0.9, 0.9);
-    if (d > 28 && d < 120) cmd.mz = 0.7;
+    if (u.scope) {
+      const fly = d / 700;
+      cmd.yaw = Math.atan2(dx + target.s.vx * fly, dz + target.s.vz * fly);
+      u.fireCd = d < 170 ? (u.fireCd + 1) % SCOPE : 0;
+      u.glint = Math.max(0, u.fireCd - SCOPE + GLINT) * 2;
+      if (u.fireCd === SCOPE - 1 && w.col.clear(p.s.x, p.s.y + 1.5, p.s.z, target.s.x, target.s.y + 1.0, target.s.z)) cmd.buttons = 8;
+      else if (p.s.jam || p.s.ammo0 === 0) cmd.buttons = w.tick % 20 === 0 ? 32 : 0;
+      return;
+    }
+    if (d > 28 && d < 120 && !u.post) cmd.mz = 0.7;
     if (d < 105 && w.col.clear(p.s.x, p.s.y + 1.5, p.s.z, target.s.x, target.s.y + 1.0, target.s.z)) {
       if ((w.tick + p.id * 7) % 28 < 7) cmd.buttons = 8; // Btn.FIRE in controlled bursts
     }

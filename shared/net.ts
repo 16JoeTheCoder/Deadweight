@@ -2,6 +2,7 @@
 // (prediction, reconciliation, interpolation) and an in-process link with fake latency and loss.
 import { newRoadView, type RoadView } from './road-types.ts';
 import { GIANT, type GiantState } from './long-haul.ts';
+import type { HapState, Happenings } from './happenings.ts';
 import { Btn, allied, onFoot, placeOf, truckOf, Ev, FULL_BODY_MASK, LimbBit, Move, PREDICTED, PartMode, Rope, originOf, setOrigin, type Cmd, type GameEvent } from './contracts.ts';
 import { Targets } from './aim.ts';
 import { Collider, type Level, type Mover } from './collide.ts';
@@ -195,6 +196,8 @@ export class ServerHost {
   road: RoadView | null = null;
   /** Set by the Long Haul: sent while it stands or falls. */
   giant: GiantState | null = null;
+  /** What lies between the stops of a trip. */
+  happenings: Happenings | null = null;
   readonly world: World;
   readonly clients: Client[] = [];
   /** Packets nobody could read. */
@@ -448,6 +451,9 @@ export class ServerHost {
         b.u16(f.seq & 0xffff);
       }
     }
+    // The happening nearby, 4 bytes: which, how far on, its level and its bits.
+    const hap = this.happenings, i = hap ? hap.near : -1;
+    if (hap && i >= 0 && b.at < MAX_SNAPSHOT - 5) { b.bytes[flags] |= 128; b.u8(i); b.u8(hap.phase[i]); b.u8(hap.t[i]); b.u8(hap.bits[i]); }
   }
 
   private writeWorkshop(b: Buf, ws: Workshop): void {
@@ -1057,6 +1063,8 @@ export class ClientSession implements PlayerEnv {
   readonly cores: { id: number; ultId: number; x: number; y: number; z: number }[] = [];
   job: JobView | null = null;
   /** The Giant as last heard of, or null when there is none about. */
+  /** The happening nearby; `i` -1: none. */
+  readonly happening: HapState = { i: -1, phase: 0, t: 0, bits: 0 };
   giant: { z: number; x: number; legL: number; legR: number; fall: number } | null = null;
   /** Slice 12: upgrade crates, dropped mines / falling mortar shells, and newly found blueprint bitmask. */
   readonly batteries: BatteryView[] = Array.from({ length: BATTERIES }, (_, id) => ({ id, live: false, x: 0, y: 0, z: 0, yaw: 0, a: -1, b: -1 }));
@@ -1397,6 +1405,7 @@ export class ClientSession implements PlayerEnv {
         fl.seq = b.ru16();
       }
     }
+    if (f & 128) { const h = this.happening; h.i = b.ru8(); h.phase = b.ru8(); h.t = b.ru8(); h.bits = b.ru8(); } else this.happening.i = -1;
   }
   private readWorkshop(b: Buf): void {
     this.found = b.ru32();
