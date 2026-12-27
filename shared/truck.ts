@@ -608,7 +608,7 @@ export function fires(seat: number, turn: number, pitch: number): boolean {
 /** Where a truck is shown to everybody but its driver: its own speed carries it on for the ticks its driver's line is late. X, Y, Z and the turn go into `out`. The snapshot and the server's look into the past must both use this, or shots leave from somewhere else than the screen showed. */
 export function shownAt(s: ArrayLike<number>, late: number, out: Float64Array | number[]): void {
   for (let i = 0; i < 7; i++) out[i] = s[i];
-  if (late <= 0) return;
+  if (!late) return;
   const on = late * DT, h = on / 2, wx = s[T.WX] * h, wy = s[T.WY] * h, wz = s[T.WZ] * h, x = s[T.QX], y = s[T.QY], z = s[T.QZ], w = s[T.QW];
   out[0] += s[T.VX] * on; out[1] += s[T.VY] * on; out[2] += s[T.VZ] * on;
   const qx = x + wx * w + wy * z - wz * y, qy = y + wy * w + wz * x - wx * z, qz = z + wz * w + wx * y - wy * x, qw = w - wx * x - wy * y - wz * z, k = 1 / Math.sqrt(qx * qx + qy * qy + qz * qz + qw * qw);
