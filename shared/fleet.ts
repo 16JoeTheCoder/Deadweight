@@ -487,12 +487,14 @@ export class Fleet implements TruckEnv {
     hit.v = null; hit.t = 9; this.panes.length = 0;
     const own = owner?.s.seat ? truckOf(owner.s.seat) : -1;
     for (const v of this.list) {
-      if (!v.live || v.id === own) continue;
-      const q = this.at(v, back), px = x - q[0], py = y - q[1], pz = z - q[2], l = dx * dx + dy * dy + dz * dz, u = l > 0 ? clamp(-(px * dx + py * dy + pz * dz) / l, 0, 1) : 0;
+      if (!v.live || (v.id === own && placeOf(owner!.s.seat) !== Seat.PASSENGER)) continue;
+      const mine = v.id === own, q = mine ? v.s : this.at(v, back), px = x - q[0], py = y - q[1], pz = z - q[2], l = dx * dx + dy * dy + dz * dz, u = l > 0 ? clamp(-(px * dx + py * dy + pz * dz) / l, 0, 1) : 0;
       if ((px + dx * u) ** 2 + (py + dy * u) ** 2 + (pz + dz * u) ** 2 > REACH * REACH) continue;
       const a = axesOf(q, ax);
       const lx = px * a[0] + py * a[1] + pz * a[2], ly = px * a[3] + py * a[4] + pz * a[5], lz = px * a[6] + py * a[7] + pz * a[8], ex = dx * a[0] + dy * a[1] + dz * a[2], ey = dx * a[3] + dy * a[4] + dz * a[5], ez = dx * a[6] + dy * a[7] + dz * a[8];
       for (const b of BOXES) {
+        // Of the passenger's own truck only the windscreen is in the way.
+        if (mine && b.what !== PANE + Pane.WIND) continue;
         const t = enters(b, lx, ly, lz, ex, ey, ez);
         if (t > 1) continue;
         // Glass only marks where it went through.
@@ -500,6 +502,7 @@ export class Fleet implements TruckEnv {
         else if (t < hit.t) { hit.t = t; hit.v = v; hit.what = b.what; hit.lx = lx + ex * t; hit.lz = lz + ez * t; }
       }
       // Raised bonnet during bonnet-up repair (`T.BONNET === 2`) acts as front steel cover against incoming shots!
+      if (mine) continue;
       if (v.s[T.BONNET] === 2) {
         const bt = enters(BONNET_BOX, lx, ly, lz, ex, ey, ez);
         if (bt <= 1 && bt < hit.t) { hit.t = bt; hit.v = v; hit.what = METAL; hit.lx = lx + ex * bt; hit.lz = lz + ez * bt; }

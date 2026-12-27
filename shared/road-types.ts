@@ -45,7 +45,7 @@ export interface SavedTruck {
   /** Slice 17 (Save v7): cab flares count, lost body-part bitmask, [left, right] headlight health (0..1), plough blade position (0 mid, 1 low, 2 high). */
   flares?: number;
   lost?: number;
-  lamps?: [number, number];
+  lamps?: [number, number]; /** The dead at these places on it (`CLING_SLOTS`). */ climb?: number[];
   plough?: number;
 }
 /** Persisted Open Road / Dead Road / Long Haul trip checkpoint (Save version 6). */

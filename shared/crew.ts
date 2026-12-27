@@ -5,10 +5,10 @@ import { Pilot, boardTruck } from './driver.ts';
 import type { Errands } from './errands.ts';
 import type { Vehicle } from './fleet.ts';
 import type { Highway } from './gen/highway.ts';
-import { ZKind, ZState, type Horde } from './horde.ts';
+import { BONNET_L, ZKind, ZState, type Horde } from './horde.ts';
 import type { Land } from './land.ts';
 import { clamp, wrapAngle } from './math.ts';
-import { Seat, T, truckSpeed } from './truck.ts';
+import { Pane, Seat, T, truckSpeed } from './truck.ts';
 import { DT, TICK_HZ, dayCycle } from './tuning.ts';
 import type { Player, World } from './world.ts';
 
@@ -150,12 +150,14 @@ export class Crew {
       const worn = w.fleet.state(v, Broke.RADIATOR) > 0.5 && this.packAhead(v);
       b.pilot.speed = behind ? 27 : Math.min(worn ? 11.5 : 24, this.errands?.limit ?? 24);
       b.pilot.step(p, v, w, cmd);
+      // Somebody kneels on the bonnet: tread on the brake.
+      if (w.horde && w.horde.onBonnet(v) > 1.1 && truckSpeed(v.s) > 7) { cmd.mz = -1; cmd.buttons &= ~Btn.SPRINT; }
       return;
     }
     if (v && this.tryNightFlare(v, b, cmd)) return;
     if (!v) { const t = this.lead(); if (t && t.seats.some((s) => s < 0) && boardTruck(p, t, w, cmd)) return; }
     if ((p.s.jam || p.s.ammo0 === 0) && p.s.reloadT === 0 && w.tick % 20 === 0) cmd.buttons |= Btn.RELOAD;
-    const z = this.target(p.s.x, p.s.z, v ? 95 : 75);
+    const z = this.target(p.s.x, p.s.z, v ? 95 : 75, v, v ? placeOf(p.s.seat) : 0);
     if (!z) return;
     const dx = z.x - p.s.x, dy = z.y - p.s.y - 0.2, dz = z.z - p.s.z, d = Math.hypot(dx, dz) || 1;
     cmd.yaw = b.yaw = wrapAngle(Math.atan2(dx, dz)); cmd.pitch = b.pitch = clamp(-Math.atan2(dy, d), -0.9, 0.8);
@@ -196,10 +198,12 @@ export class Crew {
     return n > 1;
   }
   /** Those holding a friend down first, then those on the truck, then the big ones, then the nearest. */
-  private target(x: number, z: number, range: number): Horde['list'][number] | null {
+  private target(x: number, z: number, range: number, on: Vehicle | null = null, seat = 0): Horde['list'][number] | null {
     let best: Horde['list'][number] | null = null, top = -1e9;
     for (const q of this.horde.list) {
       if (!q.live) continue;
+      // The cab hides the bonnet from the bed, and the others leave it to the driver until the glass is nearly out.
+      if (on && q.state === ZState.CLING && q.clingTruck === on.id && q.clingSlot >= BONNET_L && (on.glass[Pane.WIND] < 2 || (seat !== Seat.PASSENGER && seat !== Seat.ROOF && seat !== Seat.GUNNER))) continue;
       const d = Math.hypot(q.x - x, q.z - z), score = (q.state === ZState.PIN ? 500 : q.state === ZState.CLING ? 220 : q.kind >= ZKind.YOKE ? 120 : 0) - d;
       if (d <= range && score > top) { top = score; best = q; }
     }

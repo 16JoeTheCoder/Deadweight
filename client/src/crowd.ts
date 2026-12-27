@@ -7,13 +7,13 @@ import { Mesh } from '@babylonjs/core/Meshes/mesh';
 import { VertexData } from '@babylonjs/core/Meshes/mesh.vertexData';
 import { Collider, box, newTrace } from '@shared/collide';
 import { Ev, LimbBit, type GameEvent } from '@shared/contracts';
-import { ABOM_DEFS, CLING_SLOTS, MAX_PILES, ZKind, ZOMBIE_SLOTS, ZState, isAbom } from '@shared/horde';
+import { ABOM_DEFS, BONNET_L, CLING_SLOTS, ROOF_EDGE, MAX_PILES, ZKind, ZOMBIE_SLOTS, ZState, isAbom } from '@shared/horde';
 import type { TrackId } from '@shared/gen/tracks';
 import { WildMachines } from './wild-machines';
 import { Land } from '@shared/land';
 import { wrapAngle } from '@shared/math';
 import type { ClientSession, PileView, ZombieView } from '@shared/net';
-import { axesOf, newAxes, onTruck } from '@shared/truck';
+import { T, axesOf, newAxes, onTruck } from '@shared/truck';
 import type { Sound } from './audio';
 import { FALLS, Fallen, LIFE, SPARE, type Body, type Plane } from './dead-fall';
 import { Batch, Poses, deadMaterial, fetched, loadModel, place, type Model, type Skinned } from './dead-mesh';
@@ -72,8 +72,10 @@ const gripAxes = newAxes(), grip = { x: 0, y: 0, z: 0 };
 interface Death {
   on: boolean; x: number; y: number; z: number; toward: number; value: number; headless: boolean; hadHead: boolean;
   m: Float32Array; rows: Float32Array; mask: number; tint: number; scale: number; vx: number; vz: number; yaw: number; mid: boolean; away: number;
+  /** It hung on a truck: which way it is thrown clear of it. */
+  off: boolean; ox: number; oz: number;
 }
-const death = (): Death => ({ on: false, x: 0, y: 0, z: 0, toward: 0, value: 0, headless: false, hadHead: true, m: new Float32Array(16), rows: new Float32Array(3), mask: 63, tint: 0, scale: 1, vx: 0, vz: 0, yaw: 0, mid: false, away: 0 });
+const death = (): Death => ({ on: false, x: 0, y: 0, z: 0, toward: 0, value: 0, headless: false, hadHead: true, m: new Float32Array(16), rows: new Float32Array(3), mask: 63, tint: 0, scale: 1, vx: 0, vz: 0, yaw: 0, mid: false, away: 0, off: false, ox: 0, oz: 0 });
 interface Fell { on: boolean; kind: number; x: number; y: number; z: number; yaw: number; pitch: number; roll: number; t: number; scale: number; tint: number }
 interface Abom { high: Batch; low: Batch; baked: Baked; poses: Poses; def: AbomDef }
 /** Sizes of the near fused one that stands in for the big ones until their own models have come. */
@@ -153,6 +155,7 @@ export class Crowd {
   private readonly near: Walker[] = [];
   private readonly nearDead: Body[] = [];
   private readonly scratch = new Float32Array(3);
+  private trucks: ClientSession['trucks'] = [];
   private readonly deaths = Array.from({ length: DEATHS }, death);
   private waiting = 0;
   /** A death has been told since the last frame. */
@@ -372,6 +375,7 @@ export class Crowd {
 
   /** Find the hold it has: the nearest of eight on the truck as the server last sent it, and not one already taken. */
   private gripped(z: ZombieView, w: Walker, session: ClientSession): void {
+    this.trucks = session.trucks;
     let best = 1.6;
     for (const v of session.trucks) {
       const q = v.snaps[v.head];
@@ -455,6 +459,12 @@ export class Crowd {
     w.moving = w.speed > (w.moving ? 0.5 : 0.9);
     if (s === ZState.LEAP) { range = c.leap; phase = Math.min(0.8, 0.34 + t * 0.6); }
     else if (s === ZState.PIN) { range = c.leap; phase = 0.6 + 0.07 * Math.sin(t * 11 + w.tint); up = -0.3; pitch += 0.08 * Math.sin(t * 7); }
+    else if (s === ZState.CLING && w.truck >= 0 && w.hold >= BONNET_L) {
+      // It crawls up the bonnet at the glass; on the roof it lies flat and holds on.
+      range = c.crawl;
+      if (w.hold === ROOF_EDGE) phase = (w.phase += dt * 0.35);
+      else { phase = (w.phase += dt * 0.9); up = 0.05; pitch -= 0.2 + 0.08 * Math.max(0, Math.sin(t * 5 + w.tint)); }
+    }
     else if (s === ZState.CLING) { range = c.pin_bite; phase = (w.phase += dt / c.pin_bite.duration); up = 0.15; pitch -= 0.55; }
     else if (s === ZState.CLIMB) { range = c.crawl; phase = (w.phase += dt * 1.8); up = 0.9; pitch -= 1.3; }
     else if (s === ZState.CRAWL || legless) { range = c.crawl; phase = (w.phase += w.moving ? went / (1.26 * size) : dt * 0.12); }
@@ -567,14 +577,17 @@ export class Crowd {
     let mask = d.mask;
     if (d.headless) mask &= ~LimbBit.HEAD;
     const spray = this.sprays < SPRAYS;
-    if (spray) { this.sprays++; this.gore.death(true, d.x, d.y, d.z); }
+    if (spray) { this.sprays++; if (!d.off) this.gore.death(true, d.x, d.y, d.z); }
     if (d.headless && d.hadHead && spray) {
       this.fallen.sever(d.m, d.rows, 0, this.gore.on ? 0 : 128, d.tint, d.scale, dx * Math.min(speed, 8) * 1.1 + d.vx * 0.5, 2.5 + Math.random() * 2, dz * Math.min(speed, 8) * 1.1 + d.vz * 0.5);
       if (this.gore.on) this.gore.hit(true, d.x, d.y + 1.6, d.z, dx / 2, 0.3, dz / 2, true);
     } else if (spray && this.gore.on) this.gore.hit(true, d.x, d.y + 1.1, d.z, dx, 0.1, dz, true);
     if (this.cries < SOUNDS) { this.cries++; this.sound.play('impact_body', 0.9, 0.7, d, 32); if (this.waiting < 3) this.sound.play('land', 0.3, 0.8, d, 24); }
     let body: Body;
-    if (tumble) {
+    if (d.off) {
+      body = this.fallen.drop(cap, d.m, d.rows, mask, d.tint, d.scale, 0, 4, 0, d.vx * 0.7 + d.ox, d.vz * 0.7 + d.oz);
+      body.real = true;
+    } else if (tumble) {
       body = this.fallen.drop(cap, d.m, d.rows, mask, d.tint, d.scale, dx * speed, 0.7 + speed * 0.24, dz * speed, d.vx * 0.55, d.vz * 0.55);
       body.real = true;
     } else {
@@ -720,6 +733,13 @@ export class Crowd {
     d.x = w.x; d.y = w.y; d.z = w.z; d.yaw = w.yaw; d.toward = e.yaw; d.value = e.value;
     d.headless = limb === 0; d.hadHead = (w.mask & LimbBit.HEAD) !== 0;
     d.m.set(w.m); d.rows.set(w.rows); d.mask = w.mask; d.tint = w.tint; d.scale = w.scale; d.vx = w.vx; d.vz = w.vz; d.mid = w.mid;
+    const held = known && w.truck >= 0 ? this.trucks[w.truck] : null;
+    d.off = !!held;
+    if (held) {
+      // Off to its own side, or backwards from the middle of the tailgate.
+      const a = held.axes, x = CLING_SLOTS[w.hold][0], side = Math.sign(x) * 4.5, back = w.hold < 3 ? -3 : 0;
+      d.ox = a[0] * side + a[6] * back; d.oz = a[2] * side + a[8] * back; d.vx = held.now[T.VX]; d.vz = held.now[T.VZ];
+    }
   }
 
   private fell(w: Walker, kind: number): void {

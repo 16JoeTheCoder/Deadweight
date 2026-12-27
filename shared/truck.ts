@@ -528,7 +528,7 @@ const place = (x: number, y: number, z: number, arc: number, half: number, down:
   ({ x, y: y + MODEL_Y, z: z + MODEL_Z, eye: stands ? 1.66 : 1.1, height: stands ? 1.9 : 1.35, arc, half, up: 1.1, down, doorX, doorZ: doorZ + MODEL_Z });
 export const PLACES: readonly Place[] = [
   place(-0.38 * S, 1.68, -0.15 * S, 0, 0, 0, -1.35 * S, -0.1 * S),
-  place(0.38 * S, 1.68, -0.15 * S, 1.3, 1.25, 0.5, 1.35 * S, -0.1 * S),
+  place(0.38 * S, 1.68, -0.15 * S, 1, 1.6, 0.5, 1.35 * S, -0.1 * S),
   place(0, 2.54, -1.55 * S, 0, 9, 0.34, 0, -3.1 * S, true),
   place(-0.46 * S, 1.97, -2.28 * S, -Math.PI / 2, 1.4, 0.7, -1.35 * S, -2.2 * S),
   place(0.52 * S, 1.97, -1.2 * S, Math.PI / 2, 1.4, 0.7, 1.35 * S, -1.2 * S),

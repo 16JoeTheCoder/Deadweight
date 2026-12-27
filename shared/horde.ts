@@ -6,17 +6,23 @@ import { isHead } from './arsenal.ts';
 import type { Brush, Collider } from './collide.ts';
 import { newTrace } from './collide.ts';
 import { Rig } from './workshop.ts';
-import { Broke, Btn, Ev, LimbBit, Move, Note, PartMode, bitIndex, onFoot } from './contracts.ts';
+import { Broke, Ev, LimbBit, Move, Note, PartMode, bitIndex, onFoot } from './contracts.ts';
 import { newFlareLureOut } from './flares.ts';
 import { newNoiseOut } from './noise.ts';
 import { LOOK_MOST, Look } from './upgrades.ts';
 import { clamp, nextSeed, rand, segSeg, wrapAngle } from './math.ts';
 import { DT } from './tuning.ts';
-import { Pane, PartBit, Seat, T, TRUCK, TRUCK_SCALE, onTruck, push, speedOf } from './truck.ts';
+import { Pane, PartBit, Seat, T, TRUCK, MODEL_Y, MODEL_Z, TRUCK_SCALE, onTruck, push, speedOf } from './truck.ts';
 import type { Vehicle } from './fleet.ts';
 import type { Part, Player, World } from './world.ts';
 
-export const ZOMBIE_MIN = 64, ZOMBIE_SLOTS = 80, ZOMBIE_CAP = 60, MAX_PILES = 3, MAX_PILE_HEIGHT = 6, MAX_CLING = 8;
+export const ZOMBIE_MIN = 64, ZOMBIE_SLOTS = 80, ZOMBIE_CAP = 60, MAX_PILES = 3, MAX_PILE_HEIGHT = 6, MAX_CLING = 11;
+/** Ticks between two shoves from a seat. */
+const SHOVE_EVERY = 45;
+/** Places on the front of a truck: the bonnet, left and right, and the edge of the roof. Only what comes through the air lands there. */
+export const BONNET_L = 8, BONNET_R = 9, ROOF_EDGE = 10;
+/** What throws one off the bonnet: braking this hard (g) for this many ticks. How long one takes from blow to blow, and how far its grab turns the wheels (rad) and the truck (rad/s). */
+export const CLIMBER = { brake: 0.5, ticks: 8, crash: 4, beat: 2.2, wheel: 0.22, swing: 0.16, hurt: 14 };
 /** Share of a radiator that one body costs when hit at the truck's top speed (27 m/s); less when slower, by the energy of the blow. */
 const BODY_COST = 0.024, BODY_AT = 27;
 const ZMASK_FULL = 0x3f; // HEAD | TORSO | ARM_L | ARM_R | LEG_L | LEG_R
@@ -87,6 +93,9 @@ export const CLING_SLOTS: readonly (readonly [number, number, number, number])[]
   [-1.08 * TRUCK_SCALE, 0.25, -1.2 * TRUCK_SCALE, 1],
   [1.08 * TRUCK_SCALE, 0.25, -1.2 * TRUCK_SCALE, -1],
   [-1.08 * TRUCK_SCALE, 0.45, -0.05 * TRUCK_SCALE, 1], // driver side window reach
+  [-0.42 * TRUCK_SCALE, 1.1 * TRUCK_SCALE + MODEL_Y, 1.56 * TRUCK_SCALE + MODEL_Z, 2],
+  [0.42 * TRUCK_SCALE, 1.1 * TRUCK_SCALE + MODEL_Y, 1.56 * TRUCK_SCALE + MODEL_Z, 2],
+  [0.42 * TRUCK_SCALE, 1.78 * TRUCK_SCALE + MODEL_Y, 0.1 * TRUCK_SCALE + MODEL_Z, 0],
 ];
 
 /** Tagged vertical wall segment where a horde pile may form (built identically on client & server). */
@@ -307,7 +316,9 @@ export class Horde {
   private readonly bucketLen = new Uint8Array(GRID_BUCKETS);
   private readonly lastLeapAt = new Float64Array(64).fill(-99);
   private readonly truckLatG = new Float32Array(8);
+  private readonly shovedAt = new Int32Array(64).fill(-9999);
   private readonly truckLatTicks = new Uint8Array(8);
+  private readonly truckBrakeTicks = new Uint8Array(8);
   private readonly truckPrevVx = new Float32Array(8);
   private readonly truckPrevVz = new Float32Array(8);
   private readonly killMarks: { x: number; z: number; t: number }[] = [];
@@ -555,6 +566,10 @@ export class Horde {
       const dvz = (v.s[T.VZ] - this.truckPrevVz[id]) / DT;
       this.truckPrevVx[id] = v.s[T.VX];
       this.truckPrevVz[id] = v.s[T.VZ];
+      // Braking hard, or running into something, throws off whatever kneels on the bonnet.
+      const brakeG = -(dvx * v.axes[6] + dvz * v.axes[8]) * Math.sign(speedOf(v.s)) / 9.81;
+      this.truckBrakeTicks[id] = brakeG > CLIMBER.crash ? CLIMBER.ticks : brakeG > CLIMBER.brake ? this.truckBrakeTicks[id] + 1 : 0;
+      const pitched = this.truckBrakeTicks[id] >= CLIMBER.ticks;
       const latA = Math.abs(dvx * v.axes[0] + dvz * v.axes[2]) + Math.abs(v.s[T.WY]) * Math.abs(speedOf(v.s)) * 0.45;
       this.truckLatG[id] = latA / 9.81;
       if (this.truckLatG[id] > 0.5) this.truckLatTicks[id] = Math.min(30, this.truckLatTicks[id] + 1);
@@ -573,30 +588,16 @@ export class Horde {
           z.vx = v.s[T.VX] * 0.5 + v.axes[0] * side * 6;
           z.vz = v.s[T.VZ] * 0.5 + v.axes[2] * side * 6;
           z.changed = w.tick; off++;
+        } else if (pitched && z.clingSlot >= BONNET_L) {
+          z.clingTruck = -1; z.clingSlot = -1; z.state = ZState.STAGGER; z.staggerT = 1.8;
+          z.vx = v.s[T.VX] + v.axes[6] * 7; z.vz = v.s[T.VZ] + v.axes[8] * 7; z.vy = 2.5;
+          z.changed = w.tick; off++;
         } else cling++;
       }
       if (shakeOff) this.truckLatTicks[id] = 0;
-      if (shakeOff && off && v.kind < 4 && !v.s[T.DEAD]) w.event(Ev.RIG, 255, v.id, Rig.SHAKEN, off, v.s[T.X], v.s[T.Y] + 1, v.s[T.Z], 0, 0);
+      if (off && v.kind < 4 && !v.s[T.DEAD]) w.event(Ev.RIG, 255, v.id, Rig.SHAKEN, off, v.s[T.X], v.s[T.Y] + 1, v.s[T.Z], 0, 0);
       // Server sets clingLoad on this tick; shared stepTruck applies drag purely from s[T.CLING]!
       if (v.s[T.CLING] !== cling) { v.s[T.CLING] = cling; v.touched = w.tick; }
-
-      // Seated player shove (Btn.KICK while seated) knocks off clinging zombies near their seat!
-      for (let k = 0; k < v.seats.length; k++) {
-        const pid = v.seats[k];
-        if (pid < 0) continue;
-        const p = w.byId(pid);
-        if (!p || !p.s.alive || !(p.cmd.buttons & Btn.KICK) || (p.s.prev & Btn.KICK)) continue;
-        for (let i = 0; i < ZOMBIE_SLOTS; i++) {
-          const z = this.list[i];
-          if (!z.live || z.state !== ZState.CLING || z.clingTruck !== id) continue;
-          if (Math.hypot(z.x - p.s.x, z.z - p.s.z) < 3.0) {
-            z.clingTruck = -1; z.clingSlot = -1; z.state = ZState.STAGGER; z.staggerT = 1.5;
-            z.vx = v.s[T.VX] * 0.3 + Math.sin(p.s.yaw) * 6;
-            z.vz = v.s[T.VZ] * 0.3 + Math.cos(p.s.yaw) * 6;
-            z.changed = w.tick;
-          }
-        }
-      }
 
       // Stage 4 item 12: Passenger roof searchlight (70 m cone) blinds Runners for 1.2 s (6 s immunity per runner).
       if (v.s[T.SEARCH] > 0 && !v.s[T.DEAD]) {
@@ -647,6 +648,24 @@ export class Horde {
       z.state = ZState.STAGGER; z.staggerT = 1.8; z.asleep = false; z.vx = vx * 0.55; z.vz = vz * 0.55; z.vy = 2; z.changed = this.w.tick; hit++;
     }
     return hit;
+  }
+
+  /** Somebody in a seat kicks: the nearest one hanging on within reach lets go. Nobody in the cab can kick through the windscreen. */
+  shove(p: Player, v: Vehicle, seat: number): boolean {
+    const { w } = this;
+    if (w.tick - this.shovedAt[p.id] < SHOVE_EVERY) return false;
+    let best = 9, who: Zombie | null = null;
+    for (const z of this.list) {
+      if (!z.live || z.state !== ZState.CLING || z.clingTruck !== v.id || (seat <= Seat.PASSENGER && z.clingSlot >= BONNET_L)) continue;
+      const d = (z.x - p.s.x) ** 2 + (z.z - p.s.z) ** 2;
+      if (d < best) { best = d; who = z; }
+    }
+    if (!who) return false;
+    this.shovedAt[p.id] = w.tick;
+    who.clingTruck = who.clingSlot = -1; who.state = ZState.STAGGER; who.staggerT = 1.5; who.changed = w.tick;
+    who.vx = v.s[T.VX] * 0.3 + Math.sin(p.s.yaw) * 6; who.vz = v.s[T.VZ] * 0.3 + Math.cos(p.s.yaw) * 6;
+    w.event(Ev.RIG, p.id, v.id, Rig.SHAKEN, 1, who.x, who.y + 1, who.z, 0, 0);
+    return true;
   }
 
   /** Stage 4 item 13: Shock cage discharge — throws every zombie clinging to `v` (or pressed against its cab) 3–5 m outward and staggers them. */
@@ -731,8 +750,9 @@ export class Horde {
       onTruck(v.s, v.axes, slot[0], slot[1], slot[2], tmpSpot);
       z.x = tmpSpot.x; z.y = tmpSpot.y; z.z = tmpSpot.z;
       z.vx = v.s[T.VX]; z.vy = v.s[T.VY]; z.vz = v.s[T.VZ];
-      z.yaw = Math.atan2(v.axes[6], v.axes[8]);
+      z.yaw = Math.atan2(v.axes[6], v.axes[8]) + (z.clingSlot >= BONNET_L ? slot[3] * Math.PI / 2 : 0);
       z.timer += DT;
+      if (z.clingSlot === BONNET_L || z.clingSlot === BONNET_R) { this.atScreen(z, v); return; }
       // Over 4 clinging zombies, reaching through a broken side window, OR reaching through a missing cab door hurts riders!
       const windowReach = z.clingSlot === 7 && (v.glass[Pane.LEFT] === 3 || v.glass[Pane.RIGHT] === 3);
       const lost = v.s[T.LOST];
@@ -918,7 +938,7 @@ export class Horde {
         const struck = sp > 6.5 && across < 1.05 * TRUCK_SCALE && along > 1.2 * TRUCK_SCALE && along < 2.75 * TRUCK_SCALE + sp * DT;
         if (z.kind <= ZKind.LEAPER || z.kind >= ZKind.SHAMBLER) {
           // A leaper meets it in the air and may land on it, whatever its speed.
-          if (z.kind === ZKind.LEAPER && sp < 30 && struck && targetTruck.s[T.CLING] < MAX_CLING && this.rnd() < 0.4 && this.tryCling(z, targetTruck)) { this.crack(targetTruck, 1); return; }
+          if (z.kind === ZKind.LEAPER && sp < 30 && struck && targetTruck.s[T.CLING] < MAX_CLING && this.rnd() < 0.4 && this.tryCling(z, targetTruck, true)) { this.crack(targetTruck, 1); return; }
           if (struck && z.kind !== ZKind.PICKER) {
             // Ram plough Low (`T.PLOUGH === 1`) scoops bodies up & over the bonnet and halves radiator damage!
             const ploughLow = ts[T.PLOUGH] === 1;
@@ -999,6 +1019,11 @@ export class Horde {
         if (d < best) { best = d; lx = pt.x; lz = pt.z; }
       }
       this.steerToward(z, lx, lz, 9.5, 12, 4.6);
+      // It drops onto the front of a truck that comes past under it.
+      if (targetTruck && z.haulPart < 0 && z.haulHead < 0 && dTruck < 3.4 * TRUCK_SCALE && think) {
+        const ts = targetTruck.s, a = targetTruck.axes;
+        if (speedOf(ts) > 3 && (z.x - ts[T.X]) * a[6] + (z.z - ts[T.Z]) * a[8] > 0 && this.rnd() < 0.35 && this.tryCling(z, targetTruck, true)) return;
+      }
       z.y = this.groundY(z.x, z.z, z.y) + 2.6 + Math.sin(z.animT * 3.5) * 0.2;
       return;
     }
@@ -1137,8 +1162,36 @@ export class Horde {
     if (s[slot] <= 0) this.w.fleet.breakPane(v, pane, 3);
   }
 
+  /** Put one at this place on a truck. For tests. */
+  hang(v: Vehicle, slot: number, kind: number = ZKind.LEAPER): void {
+    const z = this.spawn(v.s[T.X], v.s[T.Y], v.s[T.Z], kind);
+    if (z) { z.asleep = false; z.state = ZState.CLING; z.clingTruck = v.id; z.clingSlot = slot; z.timer = 0; z.hp = 20000; }
+  }
+
+  /** How long the oldest one has knelt on this truck's bonnet or beaten on its glass, in seconds; 0 for nobody. */
+  onBonnet(v: Vehicle): number {
+    let most = 0;
+    for (const z of this.list) if (z.live && z.state === ZState.CLING && z.clingTruck === v.id && (z.clingSlot === BONNET_L || z.clingSlot === BONNET_R)) most = Math.max(most, z.timer);
+    return most;
+  }
+
+  /** One on the bonnet beats on the windscreen until it is out, then reaches in: it hurts whoever sits behind it, and jerks the wheel. */
+  private atScreen(z: Zombie, v: Vehicle): void {
+    if (z.timer < CLIMBER.beat) return;
+    const { w } = this, whole = v.glass[Pane.WIND] < 3;
+    z.timer = 0;
+    w.event(Ev.RIG, 255, v.id, Rig.CLIMBER, whole ? 2 : 3, z.x, z.y + 0.6, z.z, 0, 0);
+    if (whole) { this.crack(v, 3); return; }
+    const s = v.s, seat = z.clingSlot === BONNET_L || v.seats[Seat.PASSENGER] < 0 ? Seat.DRIVER : Seat.PASSENGER, rider = v.seats[seat] < 0 ? undefined : w.byId(v.seats[seat]);
+    if (rider?.s.alive) w.damage(rider, z.id, z.clingSlot === BONNET_L ? LimbBit.ARM_L : LimbBit.ARM_R, CLIMBER.hurt, rider.s.x, rider.s.y + 1, rider.s.z, 0, 0.2, 0, 0);
+    if (seat !== Seat.DRIVER || Math.abs(speedOf(s)) < 3) return;
+    const way = this.rnd() < 0.5 ? -1 : 1;
+    s[T.STEER] += way * CLIMBER.wheel; s[T.WY] += way * CLIMBER.swing; v.touched = w.tick;
+  }
+
   private crack(v: Vehicle, most: number): void { const g = v.glass[Pane.WIND]; if (g < most) this.w.fleet.breakPane(v, Pane.WIND, g + 1); }
-  private tryCling(z: Zombie, v: Vehicle): boolean {
+  private tryCling(z: Zombie, v: Vehicle, front = false): boolean {
+    if (front && v.kind >= 4) return false;
     // Pick first free cling slot 0..7 on this truck (prefer exposed cab side when DOOR_L or DOOR_R is missing).
     let used = 0;
     for (let i = 0; i < ZOMBIE_SLOTS; i++) {
@@ -1147,15 +1200,19 @@ export class Horde {
     }
     const lost = v.s[T.LOST];
     let pick = -1;
-    if ((lost & PartBit.DOOR_L) && !(used & (1 << 7))) pick = 7;
+    if (front) {
+      const first = this.rnd() < 0.5 ? BONNET_L : BONNET_R, other = BONNET_L + BONNET_R - first;
+      pick = !(used & (1 << first)) ? first : !(used & (1 << other)) ? other : !(used & (1 << ROOF_EDGE)) ? ROOF_EDGE : -1;
+    } else if ((lost & PartBit.DOOR_L) && !(used & (1 << 7))) pick = 7;
     else if ((lost & PartBit.DOOR_R) && !(used & (1 << 6))) pick = 6;
-    else for (let s = 0; s < MAX_CLING; s++) if (!(used & (1 << s))) { pick = s; break; }
+    else for (let s = 0; s < BONNET_L; s++) if (!(used & (1 << s))) { pick = s; break; }
     if (pick >= 0) {
       z.state = ZState.CLING;
       z.clingTruck = v.id;
       z.clingSlot = pick;
       z.timer = 0;
       z.changed = this.w.tick;
+      if (front) this.w.event(Ev.RIG, 255, v.id, Rig.CLIMBER, pick === ROOF_EDGE ? 1 : 0, z.x, z.y + 0.5, z.z, 0, 0);
       return true;
     }
     return false;
@@ -1415,7 +1472,7 @@ export class Horde {
       if (bx * bx + by * by + bz * bz > rad * rad) return;
 
       const sy = Math.sin(zyaw), cyaw = Math.cos(zyaw), rx = cyaw, rz = -sy;
-      const crawl = zst === ZState.CRAWL;
+      const crawl = zst === ZState.CRAWL || (zst === ZState.CLING && z.clingSlot >= BONNET_L);
 
       // Abomination weak point check first!
       const def = ABOM_DEFS[z.kind];

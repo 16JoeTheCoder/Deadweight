@@ -845,6 +845,7 @@ export class World implements PlayerEnv {
           v.s[T.SPITCH] = Math.fround(clamp(cmd.pitch, -0.7, 0.7));
           cmd.buttons &= ~Btn.FIRE;
         }
+        if ((cmd.buttons & Btn.KICK) && !(p.s.prev & Btn.KICK)) this.horde?.shove(p, v, seat);
         if (seat <= Seat.PASSENGER && (cmd.buttons & Btn.MAGNET) && !(p.s.prev & Btn.MAGNET)) {
           this.fireShockCage(p, v);
           cmd.buttons &= ~Btn.MAGNET;

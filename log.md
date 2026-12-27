@@ -635,3 +635,10 @@ Three builders at once: the lead does the tow rope, one the harpoon with the rop
 - [x] **The dead:** at more than 7 m/s a towed robot knocks Runners aside and hurts them; a fused one throws it down.
 - [x] **Checks:** `shared/test/tow.test.ts` (7 tests). 40 s in tow behind a driven truck at 100 ms and 5% loss: worst correction 0.03 m (limit 0.5). `tools/gates/two-windows.mjs --tow`: two real windows pass on desert at 100 ms/5% and Europe at 150 ms/3%, up to 98 km/h, no jumps of the picture.
 - [ ] Item 10: whether it is fun at 40, 70 and 100 km/h has not been judged by a person.
+
+## Slice 19 progress (`slice-19`, cut from `slice-18` while its builders were still at work)
+- [x] **Stage 2, climbers on the front** (`BONNET_L`, `BONNET_R`, `ROOF_EDGE`, `CLIMBER`, `atScreen` in `shared/horde.ts`): Leapers in the way of a fast truck and Pickers over it land on the bonnet (two at most) or the edge of the roof (one); 11 places in all, 75 kg each. One on the bonnet cracks the windscreen every 2.2 s, and once it is out hurts whoever sits behind it and jerks the wheel.
+- [x] **Answers:** brake at half a g or more for 8 ticks, swerve, the passenger's gun through the windscreen (which breaks), the roof seat's kick, the shock cage. A machine at the wheel brakes after a second; the crew shoots only once the glass is nearly out, so a person gets the first go.
+- [x] **Fault found:** the shove from a seat (`V`) never worked, for people or machines: the key counted as already held by the time the dead were looked at. It is read with the other seat keys now and throws off the nearest one, once every 0.75 s.
+- [x] Bodies shot off a truck fall to their own side with its speed. Before, they could lie down in mid-air in a pool of blood.
+- [x] `shared/test/climbers.test.ts` (5 tests), pictures from the cab and outside.
