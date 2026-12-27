@@ -8,7 +8,7 @@ import { clamp } from './math.ts';
 import { isDown } from './player.ts';
 import {
   BONNET_BOX, BOXES, CRADLE, DOCK_SEAT, Gear, METAL, PANE, Pane, PLOUGH_HIGH_BOX, PartBit, REACH, SEATS, SHELL, SPOTS, Seat, T, TRUCK, TRUCK_SCALE, TRUCK_SIZE, TW, W0, WN, axesOf, driveOf, enters, newAxes, newDrive, newRide, newTruck, onTruck, push,
-  rideOf, rpmOf, speedOf, stepTruck, wheelX, wheelZ, type Drive, type Ride, type TruckEnv, type TruckState,
+  rideOf, rpmOf, shownAt, speedOf, stepTruck, wheelX, wheelZ, type Drive, type Ride, type TruckEnv, type TruckState,
 } from './truck.ts';
 import { DT, HEAD, TICK_HZ } from './tuning.ts';
 import { HABITS, Habit, LOOKS, MOUNTS, MOUNT_AT, Mount, Up, power, tune, upAt } from './upgrades.ts';
@@ -128,7 +128,7 @@ export class Fleet implements TruckEnv {
 
   // ---------------------------------------------------------------- where they are, or were
 
-  private record(v: Vehicle, k: number): void { const { s } = v, h = v.hist[k]; for (let i = 0; i < HF; i++) h[i] = s[i]; }
+  private record(v: Vehicle, k: number): void { shownAt(v.s, v.owes, v.hist[k]); }
   private at(v: Vehicle, back: number): ArrayLike<number> {
     return back <= 0 ? v.s : v.hist[(((this.w.tick - Math.min(HN - 1, back)) % HN) + HN) % HN];
   }

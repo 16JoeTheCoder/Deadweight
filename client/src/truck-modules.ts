@@ -157,6 +157,8 @@ function glowMaterials(scene: Scene): GlowMats {
     return m;
   };
   g = { beam: make('tmod-beam-glow', 0.2, true), arc: make('tmod-arc-glow', 0.95, false) };
+  // Added to a blue sky, orange turns white: arcs cover what is behind them.
+  g.arc.alphaMode = Constants.ALPHA_COMBINE;
   sceneGlows.set(scene, g);
   return g;
 }
@@ -206,7 +208,7 @@ function buildSkinnedMesh(
     for (let v = 0; v < vc; v++) {
       const o = (vOff + v) * 4;
       if (glow && far > 0) { const k = Math.max(0, 1 - m.positions[v * 3 + 2] / far) ** 1.5; col[o] *= k; col[o + 1] *= k; col[o + 2] *= k; }
-      else if (glow) { col[o] = 1; col[o + 1] = 0.66; col[o + 2] = 0.34; }
+      else if (glow) { col[o] = 1; col[o + 1] = 0.82; col[o + 2] = 0.52; }
       mIdx[o] = i; mIdx[o + 1] = 0; mIdx[o + 2] = 0; mIdx[o + 3] = 0;
       mWgt[o] = 1; mWgt[o + 1] = 0; mWgt[o + 2] = 0; mWgt[o + 3] = 0;
     }

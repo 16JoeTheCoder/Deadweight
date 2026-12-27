@@ -601,3 +601,19 @@ Tags: `s16-stage2b`, `s16-stage3`, `s16-stage4`, `s16-car`.
   - Stage 5 bot jobs: `LooseParts.assist()` (refit fallen part) and `Crew.tryNightFlare()` (throw flare at night when lamps out or mending under pressure).
   - Verified: `npm run typecheck` 0 errors, `npm run build` clean, `npm run size` **30.55 MiB of 30.6** (desert 5.09 MB, europe 5.11 MB), `node tools/test-module-loader.mjs` PASS, 55/55 Slice 17 & core shared tests PASS (`shared/test/slice17.test.ts` worst-case fight **13.33 KB/s**, 550 B max packet), `npm run test:server` **9/9 PASS**, 4/4 `playTrip` checks (`desert 9` & `europe 3` Open+Dead) WON.
   - **Remaining before opening PR on `slice-17`:** run `stage4-night-shots.mjs` (inspect night screenshots + High/Low FPS & draws), run two-window 100 ms / 5% loss correction test (`two-window-verify.mjs` through a fault/stall/bonnet/shock burst), run `npm run stress` (2 rooms), run full `shared/test/*.test.ts` one-by-one, update `SETUP.md` if needed, push `slice-17`, and open a ready PR into `main` (do NOT merge or deploy), then continue with Quality Pass 17 -> Slice 18 -> Quality Pass 18 -> Slice 19 -> Quality Pass 19.
+
+### Slice 17 gates (27 Dec 2026)
+The two old gate scripts passed without testing anything (one faked modules the garage had refused, the other never opened a second window). New ones live in `tools/gates/`: `two-windows.mjs`, `night.mjs`, and `inject.mjs`, which gives a **test** server a door for test controls that the real one does not have.
+
+- **Night, High and Low, both tracks:** four flares, searchlight, shock cage, one lamp out. High 142 to 154 draws on average, 60 fps; Low 93 to 97, 60 fps. The worst single picture, everything lit at once on High, is 179.
+- **Two windows at 100 ms and 5%, both tracks:** stall, gearbox jam, bonnet slam, shock cage, searchlight. No jump on the driver's screen, 0.24 to 0.56 m at worst on the rider's at 90 km/h, 0 console errors. Ramming 24 of the dead at once corrects the driver by up to 0.31 m, eased in: each body takes 1.5% off the speed and the window learns that a round trip later.
+- **Stress:** one room p50 2.10, p99 5.25, worst 11.5 ms, 15.1 KB/s, 839 B; two rooms 1.96, 5.08, 15.3 ms, 15.6 KB/s, 876 B; no room broke. That is four times the figures in the entries above, and so is Slice 16 when measured on the same day (p99 4.3 to 4.7): the laptop was saving power. Run flat out (`server/test/stress/bench.ts`, new, not fooled by the clock): Slice 16 p50 0.39, p99 1.01; now 0.41, 1.06.
+- **All 47 shared test files**, 9 server tests, typecheck, build, module loader: pass. First download 30.55 MiB of 30.6.
+- Ten trips by bots alone (both modes and tracks, nine seeds): ten won.
+
+**Faults found and fixed**
+- A crew wedged for good between a pole and an empty raider car (Open europe seed 9): drivers now see empty cars, and those roll aside when leaned on.
+- The truck leapt up to 2.9 m on a rider's screen whenever the driver's line was late: riders now see it carried on by its own speed. The server looks back at the same place (`shownAt`), or a passenger's shots would leave from up to 0.4 m away.
+- Zombies past the end of the loaded road got an endless height, which broke the sound.
+- The searchlight pointed by the compass instead of from the truck. The shock cage's arcs were white. The outside view's speed lay over its bars.
+- The cab mirror drew everything a second time; robots behind the camera and unseen pedals were drawn too.

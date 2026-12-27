@@ -3,7 +3,7 @@
 **Resume here (27 Dec 2026 — Lean Handoff for Opus 5.6 in Claude Code).** Paste this into a new session:
 
 ```text
-Read DONT-TOUCH.md, then continuation.md (top section only). Branch `slice-17` already has ALL Slice 17 Stages 0–5 code, assets, and unit/server tests built, verified, committed, tagged (`s17-stage1`..`s17-stage5`), and pushed. Do NOT rebuild Slice 17 — finish ONLY the 4 remaining Slice 17 gate checks listed in continuation.md (night Chromium screenshots/FPS, 2-window 100ms/5% lag check, 2-room `npm run stress`, full one-by-one `shared/test/*.test.ts`), fix any defect found, update log.md/SETUP.md, push `slice-17`, open a ready PR into `main` (do NOT merge or deploy), and then continue straight through the remaining plan: Quality Pass 17 (`quality-17`, cut from `slice-17`) -> Slice 18 (`slice-18`) -> Quality Pass 18 -> Slice 19 (`slice-19`) -> Quality Pass 19. Commit after each step, push often, inspect 3D models in pictures, log ideas in BACKLOG.md without building them unasked.
+Read DONT-TOUCH.md, then the top section of continuation.md. Slice 17 is finished and waits as a pull request; do not merge or deploy. Go on with the first unfinished step of "Full Remaining Plan". Josef also wants (27 Dec): the best BACKLOG.md ideas built, and way more buildings, environments and things to encounter on the road.
 ```
 
 ---
@@ -26,17 +26,9 @@ Read DONT-TOUCH.md, then continuation.md (top section only). Branch `slice-17` a
 
 ---
 
-## Remaining Slice 17 Gate Checks (Do These First — Fast!)
+## Slice 17 gates: all done (27 Dec 2026)
 
-All helper scripts are already written under `/home/main/.gemini/antigravity/brain/88f368bf-18be-4b31-8a5d-519a20564a80/scratch/` (or recreate in `/tmp` if cleaned):
-1. **Stage 4 Night Showcase + Worst-Fight High/Low FPS & Draws:**
-   - Run `stage4-night-shots.mjs` (already written in scratch; tests 1 broken headlight + cockpit/chase icons, 4 lit flares via `Op.FLARE` asserting `mlFlares <= 4` & `mlCount <= 8`, passenger `Op.SEARCHLIGHT` + far-crowd `EyeShine`, `Op.SHOCK_CAGE` orange-white arcs, High worst-fight draws/FPS, Low reload `draws <= 95` & `mlCount <= 4`). Visually inspect all 5 PNGs.
-2. **Two-Window Netcode Gate (100 ms / 5% loss):**
-   - Run `two-window-verify.mjs` (with its own `DATA` dir, `tools/lag.mjs` + `tools/play.mjs` + `vite preview`) through a stall, gearbox jam, bonnet slam, and shock-cage burst on driver & passenger windows: confirm **0 correction spikes** and **0 console errors**.
-3. **Server Stress Gate (2 rooms):**
-   - Run `npm run stress -- 1 2` (or `2 2`) and record table in `log.md` & `SETUP.md` (must be no worse than Slice 16; keep `ROOMS=2` on Lighthouse box).
-4. **Full Shared Suite (one file at a time) + PR:**
-   - Run every `shared/test/*.test.ts` one by one (`for f in shared/test/*.test.ts; do node --test "$f" || echo "FAIL: $f"; done`), confirm headless 4-bot Short trips pass on both tracks (`trip-open.test.ts` / `trip-dead.test.ts` or `trips-bench.mjs`), update `log.md` + `SETUP.md`, push `slice-17`, and open a ready PR into `main` (`gh pr create --base main --head slice-17 ...`, do NOT merge or deploy).
+Results and the faults fixed are at the end of `log.md`. The checks are `tools/gates/*.mjs` and `server/test/stress/bench.ts`.
 
 ---
 

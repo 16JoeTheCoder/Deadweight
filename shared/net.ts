@@ -12,7 +12,7 @@ import { PARTS, newCmd, type Player, type World } from './world.ts';
 import { DENTS, TRUCKS, type Dent, type Vehicle } from './fleet.ts';
 import { MAX_PILES, ZKind, ZOMBIE_MIN, ZOMBIE_SLOTS, ZState, type Horde } from './horde.ts';
 import { POD, arc } from './pods.ts';
-import { REACH, SHELL, SPOTS, Seat, T, TRUCK, TRUCK_SIZE, TW, W0, WN, axesOf, driveOf, newAxes, newDrive, newRide, newTruck, onTruck, rideOf, rpmOf, stepTruck, type Ride, type TruckEnv, type TruckState } from './truck.ts';
+import { REACH, SHELL, SPOTS, Seat, T, TRUCK, TRUCK_SIZE, TW, W0, WN, axesOf, driveOf, newAxes, newDrive, newRide, newTruck, onTruck, rideOf, rpmOf, shownAt, stepTruck, type Ride, type TruckEnv, type TruckState } from './truck.ts';
 import { HABITS, LOOKS, MOUNTS, habit } from './upgrades.ts';
 import { CRATES, MINES, type Workshop } from './workshop.ts';
 import { BATTERIES } from './battery.ts';
@@ -586,19 +586,15 @@ const HANDOVER = 12;
 /** One truck as others draw it: place, turn, speed, wheel angle, revs, pedal, four springs, how far each tyre's speed is off the road's. */
 const POSE = 21;
 const P = { X: 0, QX: 3, VX: 7, STEER: 10, REV: 11, GAS: 12, SPRING: 13, SLIP: 17 } as const;
-const axes = newAxes();
+const axes = newAxes(), shown = new Float64Array(7);
 /** `late`: riders see it where its own speed has carried it by now, not halting and leaping with its driver's line. */
 function writeTruck(b: Buf, v: Vehicle, news: boolean, garageOpen = false, late = 0): void {
   const { s } = v;
   b.u8(v.id | (v.kind << 3) | (news ? 128 : 0));
   b.u8(s[T.GEAR] | (s[T.DEAD] ? 8 : 0) | (v.fire > 0 ? 16 : 0) | (s[T.STALL] ? 32 : 0) | (v.drive.brake > 0.1 || v.drive.hand ? 64 : 0) | (s[T.CRANK] > 0 ? 128 : 0));
-  const on = late * DT;
-  b.spot(s[T.X] + s[T.VX] * on, s[T.Y] + s[T.VY] * on, s[T.Z] + s[T.VZ] * on);
-  if (on > 0) {
-    const h = on / 2, wx = s[T.WX] * h, wy = s[T.WY] * h, wz = s[T.WZ] * h, x = s[T.QX], y = s[T.QY], z = s[T.QZ], w = s[T.QW];
-    const qx = x + wx * w + wy * z - wz * y, qy = y + wy * w + wz * x - wx * z, qz = z + wz * w + wx * y - wy * x, qw = w - wx * x - wy * y - wz * z, k = 32767 / Math.sqrt(qx * qx + qy * qy + qz * qz + qw * qw);
-    b.i16(qx * k); b.i16(qy * k); b.i16(qz * k); b.i16(qw * k);
-  } else for (let i = 0; i < 4; i++) b.i16(s[T.QX + i] * 32767);
+  shownAt(s, late, shown);
+  b.spot(shown[0], shown[1], shown[2]);
+  for (let i = 3; i < 7; i++) b.i16(shown[i] * 32767);
   for (let i = 0; i < 3; i++) b.i16(s[T.VX + i] * VEL);
   b.i8((s[T.STEER] / TRUCK.lock) * 127); b.u8(Math.min(255, rpmOf(s) / 25)); b.u8(s[T.GAS] * 255);
   axesOf(s, axes);

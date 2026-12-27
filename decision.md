@@ -342,3 +342,9 @@ Items 4 (reloads, jams, heat) and 5 (recoil, high-ready run) landed in one commi
   - **Cab `F` (`Btn.MAGNET`):** Fires Shock Cage (`Op.SHOCK_CAGE`) from Driver/Passenger seats (did nothing in cab previously; stays magnet in bed, roof, and on foot).
   - **On-foot `X`:** Pick up / drop / bolt loose parts (`PartBit`, no Spare engine parts needed) and scavenge replacement headlights from roadside metal wrecks (`LAMP_SCAVENGE`).
 - **Save v7 (`shared/road-types.ts`, `shared/run.ts`, `shared/open-trip.ts`):** Persists `flares`, `lost`, `lamps`, and `plough` on `SavedTruck` with tested migration from v1–v6. Active faults, lit flares and the noise field stay run-scoped.
+
+## Slice 17 gates
+- **Riders see the truck where its speed has carried it, not where the driver's last word left it.** The driver's own window is untouched. Snapshot and lag compensation share one function (`shownAt` in `shared/truck.ts`); changing one without the other makes shots miss.
+- **An empty raider car lets go of its brake when a truck leans on it.** Anything else could close a narrow road for good.
+- **The shock cage's arcs cover what is behind them** instead of being added to it: orange added to a blue sky is white.
+- **Ramming is not predicted by the driver's window.** It would need the dead in the present, and they are shown 100 ms late. The correction is eased and does not show.
