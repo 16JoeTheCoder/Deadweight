@@ -319,6 +319,8 @@ export class Game {
   private askAt = 0;
   /** Car mode hold-X seat picker state. */
   private seatAt = 0;
+  /** How often each trouble has come up this run. */
+  private readonly known = new Uint8Array(16);
   /** Ticks left of a tap on the use key that is being passed on. */
   private tapped = 0;
   private seatMode = false;
@@ -466,7 +468,7 @@ export class Game {
     for (const h of this.husks) { h.t = 0; h.body.skin.root.setEnabled(false); }
     this.tails.clear();
     this.acc = 0;
-    this.message = '';
+    this.message = ''; this.known.fill(0);
     const { net } = this, leg = mode === 'road' ? trip?.leg ?? net.leg ?? { seed: 1, node: 0, kind: 'town' as const, act: 1 as const } : undefined, open = mode === 'open' ? trip?.open ?? net.open ?? { seed: 1 + Math.floor(Math.random() * 1e6), trucks: 1, length: 'short', trip: true } : undefined, level = levelOf(mode, leg, open);
     this.awards.length = 0; this.ended = 0; this.chatter.clear(); this.garage.close(); this.lastFound = 0; this.lastFlareSeq = 0; this.bayCam = 0;
     this.looseParts.update(EMPTY_LOOSE); this.flareView.update(EMPTY_FLARES, 0);
@@ -1417,7 +1419,7 @@ export class Game {
           if (mine) this.say(`Bolted ${partBitName(e.value)} back on`);
         }
         else if (e.bits === Rig.THUMP) { snd.play((e.value & 15) === Fault.BONNET ? 'kick' : 'impact_plate', 0.8, (e.value & 15) === Fault.BONNET ? 0.6 : 0.9, e, 30); if (e.value & 16) snd.play('reload_in', 0.6, 0.8, e, 20); if (this.session.truck?.id === e.other) this.shake += 0.25; }
-        else if (e.bits === Rig.FAULT) { if (e.value === Fault.BONNET) snd.play('kick', 0.9, 0.5, e, 40); else if (e.value === Fault.GEARBOX || e.value === Fault.WOBBLE) snd.play('impact_metal', 0.9, 0.5, e, 40); else if (e.value === Fault.ELECTRICS) snd.play('ult_zap', 0.35, 1.5, e, 25); }
+        else if (e.bits === Rig.FAULT) { if (this.session.truck?.id === e.other && ++this.known[e.value] === 3 && HABITS[e.value]) this.say(`${HABITS[e.value]}, this truck`, 3); if (e.value === Fault.BONNET) snd.play('kick', 0.9, 0.5, e, 40); else if (e.value === Fault.GEARBOX || e.value === Fault.WOBBLE) snd.play('impact_metal', 0.9, 0.5, e, 40); else if (e.value === Fault.ELECTRICS) snd.play('ult_zap', 0.35, 1.5, e, 25); }
         else if (e.bits === Rig.LIFTED) { snd.play(e.value ? 'reload_in' : 'impact_metal', 0.7, e.value ? 0.55 : 0.5, e, 24); }
         else if (e.bits === Rig.POWERED) { snd.play('reload_in', 1, 0.5, e, 40); snd.play('ult_ice', 0.5, 0.7, e, 40); this.fx.spark(e.x, e.y + 0.6, e.z, 22); this.say(`Battery in  +${e.value}`); }
         else if (e.bits === Rig.BOOM) { this.fx.puff(e.x, e.y + 0.5, e.z, Math.max(1.2, e.value * 0.35), 14, 2.5); this.fx.spark(e.x, e.y + 0.5, e.z, 18); snd.play('shotgun_mid', 1, 0.38, e, 90); snd.play('kick', 0.9, 0.4, e, 90); }
@@ -1700,6 +1702,8 @@ const PART_BIT_NAMES: Record<number, string> = {
 };
 const partBitName = (bit: number): string => PART_BIT_NAMES[bit] ?? 'part';
 /** What a fist does about each trouble, and its sign on the dash. */
+/** Said when the same trouble comes a third time in a run: by then one knows the truck. */
+const HABITS: readonly string[] = ['', 'Always backfiring', 'Always stalling', 'Always the bonnet', 'Always the horn', 'Always the gearbox', 'Always the electrics', 'Always the throttle', 'Always the wheels'];
 const FISTS: Record<number, string> = { [Fault.BONNET]: 'Slam bonnet', [Fault.HORN]: 'Thump horn', [Fault.GEARBOX]: 'Clear gearbox', [Fault.ELECTRICS]: 'Fix under dash', [Fault.THROTTLE]: 'Free pedal', [Fault.WOBBLE]: 'Tighten nuts' };
 const SIGNS: readonly Icon[] = ['fault', 'bang', 'power', 'bonnet', 'horn', 'gearbox', 'light', 'pedal', 'nut', 'engine', 'heat', 'oil', 'clutch', 'tyre'];
 const PARTS = ['Engine', 'Radiator', 'Oil sump', 'Clutch', 'Fuel tank', 'Front left wheel', 'Front right wheel', 'Rear left wheel', 'Rear right wheel', 'Truck'], SEAT_NAMES = ['Drive', 'Ride in front', 'Man the gun', 'Ride left', 'Ride right', 'Ride at the back', 'Roof platform'];
