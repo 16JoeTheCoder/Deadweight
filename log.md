@@ -624,5 +624,5 @@ The two old gate scripts passed without testing anything (one faked modules the 
 - **By hand, with real keys, both tracks** (`tools/gates/hands.mjs`, new): a door falls off, is picked up, carried, bolted on; settings survive a reload. With the crew alive a machine fetches it before you can.
 - **Looks:** an open wheel no longer has the prompt and the message showing through it.
 - **Speed:** flat out p50 0.40, p99 1.07 to 1.16 ms (Slice 16: 0.39, 1.01). Two rooms: 15.2 KB/s, 837 B, none broke. Night fight 60 fps on High and Low, both tracks. First download 30.55 MiB of 30.6.
-- **Tests:** all 47 shared files and 9 server tests pass. `nav` misses its 420 ms limit now and then while the laptop saves power (430 to 437).
+- **Tests:** all 47 shared files and 9 server tests pass. `trip` was changed: it wanted a box of spare parts fetched on each of its four roads and now wants it on two, because on Open europe 9 the riders mend the truck each time before the box is reached. The trips are all still won. `nav` misses its 420 ms limit now and then while the laptop saves power (430 to 437).
 - **Not checked:** nobody has played it by hand; the Lighthouse box.
