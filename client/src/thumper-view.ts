@@ -37,19 +37,22 @@ export class Loader {
 
 export class ThumperHud {
   private readonly el = Object.assign(document.createElement('div'), { className: 'thump', hidden: true });
-  private was = '';
+  private was = ''; private away = '';
   constructor(root: HTMLElement) { root.append(this.el); }
   /** `beat` 1 to 3 is next, 0 for none; `loads`: the ring is one's own. */
   update(t: TruckView | null, seat: number, l: Loader, beat: number, key: string): void {
     const loads = seat === Seat.RIGHT, on = !!t && !t.dead && (loads || seat === Seat.GUNNER) && hasThumper(t.kit);
     if (this.el.hidden === on) this.el.hidden = !on;
+    // The gunner's own gun is out of reach: the rack tells what there is to fire.
+    const away = on && !loads ? 'hidden' : '';
+    if (away !== this.away) { this.away = away; (this.el.parentElement!.querySelector('.ammo') as HTMLElement).style.visibility = away; }
     if (!on) return;
-    const now = beat || beatOf(t.shells, t.breech, Number(t.kick)), u = loads ? Math.min(1, l.held / THUMPER.off) : 0, good = l.held >= THUMPER.from && l.held <= THUMPER.to, busy = l.wait > 0.1, hot = t.kick;
+    const now = beat || (loads ? 0 : beatOf(t.shells, t.breech, Number(t.kick))), u = loads ? Math.min(1, l.held / THUMPER.off) : 0, good = l.held >= THUMPER.from && l.held <= THUMPER.to, busy = l.wait > 0.1, hot = t.kick;
     const state = `${t.shells}${now}${loads}${u.toFixed(2)}${good}${busy}${hot}${key}`;
     if (state === this.was) return;
     this.was = state;
     const rack = Array.from({ length: THUMPER.rack }, (_, i) => `<i class="${i < t.shells ? 'full' : ''}">${icon('shell')}</i>`).join('');
-    const beats = BEATS.map((b, i) => `<b class="${hot || now > i + 1 || (!now && !loads && t.breech > i) ? 'done' : now === i + 1 ? `next${good ? ' good' : ''}${busy ? ' busy' : ''}` : ''}">${now === i + 1 && loads ? `<svg viewBox="0 0 40 40"><circle class="zone" cx="20" cy="20" r="17.5" pathLength="100" stroke-dasharray="0 ${THUMPER.from * 100} ${(THUMPER.to - THUMPER.from) * 100} 100"/><circle class="run" cx="20" cy="20" r="17.5" pathLength="100" stroke-dasharray="${(u * 100).toFixed(0)} 100"/></svg>` : ''}${icon(b)}</b>`).join('');
+    const beats = BEATS.map((b, i) => `<b class="${hot || now > i + 1 || (!now && t.breech > i) ? 'done' : now === i + 1 ? `next${good ? ' good' : ''}${busy ? ' busy' : ''}` : ''}">${now === i + 1 && loads ? `<svg viewBox="0 0 40 40"><circle class="zone" cx="20" cy="20" r="17.5" pathLength="100" stroke-dasharray="0 ${THUMPER.from * 100} ${(THUMPER.to - THUMPER.from) * 100} 100"/><circle class="run" cx="20" cy="20" r="17.5" pathLength="100" stroke-dasharray="${(u * 100).toFixed(0)} 100"/></svg>` : ''}${icon(b)}</b>`).join('');
     this.el.innerHTML = `<div class="beats${hot ? ' hot' : ''}">${loads && now ? `<kbd>${key}</kbd>` : ''}${beats}</div><div class="rack">${rack}</div>`;
   }
 }

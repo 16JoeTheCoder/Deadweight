@@ -60,6 +60,7 @@ import { Gore } from './gore';
 import { CORE_PINS, type Hud } from './hud';
 import { cues } from './takes';
 import type { Input } from './input';
+import { hasThumper } from '@shared/thumper';
 import { LOADER_WHEEL_MS, Loader, ThumperHud } from './thumper-view';
 import { keyName, ropeFor, settings, SLING } from './settings';
 import { Arms, GunRig, Models, Soldier, looksFrom } from './soldier';
@@ -902,6 +903,11 @@ export class Game {
       c.x += a[0] * side + a[6] * down; c.y += a[1] * side + a[7] * down; c.z += a[2] * side + a[8] * down;
       Quaternion.RotationYawPitchRollToRef(rel, v.pitch, 0, lookQ); r.q.multiplyToRef(lookQ, lookQ); lookQ.toEulerAnglesToRef(lookE);
       c.pitch = lookE.x; c.yaw = lookE.y; c.roll = lookE.z;
+    } else if (r.place === Seat.GUNNER && this.session.truck && hasThumper(this.session.truck.kit)) {
+      // Over the breech and past its lever, where one sees between the shields.
+      const cr = Math.cos(rel), sr = Math.sin(rel), x = cr * 0.13, z = -sr * 0.13;
+      c.x += a[0] * x + a[3] * 0.27 + a[6] * z; c.y += a[1] * x + a[4] * 0.27 + a[7] * z; c.z += a[2] * x + a[5] * 0.27 + a[8] * z;
+      c.roll = Math.atan2(a[1] * cr - a[7] * sr, 1) * 0.55;
     } else c.roll = Math.atan2(a[1] * Math.cos(rel) - a[7] * Math.sin(rel), 1) * 0.55;
   }
   private moveCamera(v: View, alpha: number, dt: number, ride: Riding | null): void {
@@ -1448,7 +1454,7 @@ export class Game {
         else if (e.bits === Rig.SHOT) {
           const car = this.session.trucks.find((o) => o.id === e.other && o.present), m = w3way;
           if (car && this.trucks.thump(car, true, m)) {
-            this.shot(m, e);
+            this.shot(m, e, car.now);
             const near = Math.hypot(m.x - this.cam.x, m.z - this.cam.z);
             this.shake += this.session.truck?.id === e.other ? 1.1 : clamp(0.6 - near / 60, 0, 0.5);
           }
@@ -1467,12 +1473,13 @@ export class Game {
     }
   }
   /** The Thumper goes off: a flash as wide as the cab, smoke along the barrel, dust off the ground, and the shell a streak on its way to `to`. */
-  private shot(m: { x: number; y: number; z: number; dx: number; dy: number; dz: number }, to: { x: number; y: number; z: number }): void {
-    const { fx, sound: snd } = this, r = (k: number): number => (Math.random() - 0.5) * k;
-    fx.spawn(Cell.MUZZLE, true, m.x + m.dx * 0.5, m.y + m.dy * 0.5, m.z + m.dz * 0.5, 0, 0, 0, 0.75, 4, 0.09, 1, 0.8, 0.5, 1);
-    fx.spawn(Cell.GLOW, true, m.x + m.dx * 0.4, m.y, m.z + m.dz * 0.4, 0, 0, 0, 1.5, 3, 0.11, 1, 0.55, 0.2, 0.55);
-    for (let i = 0; i < 16; i++) { const v = 3 + Math.random() * 11; fx.spawn(Cell.SMOKE + (i & 1), false, m.x, m.y, m.z, m.dx * v + r(2.4), m.dy * v + r(2) + 0.3, m.dz * v + r(2.4), 0.22, 1.8, 0.7 + Math.random() * 0.8, 0.7, 0.66, 0.6, 0.4, -0.3, 2.6); }
-    for (let i = 0; i < 10; i++) fx.spawn(Cell.STREAK, true, m.x, m.y, m.z, m.dx * 22 + r(12), m.dy * 22 + r(9), m.dz * 22 + r(12), 0.02, 0, 0.16 + Math.random() * 0.2, 1, 0.72, 0.35, 1, -9, 1, 0.03);
+  private shot(m: { x: number; y: number; z: number; dx: number; dy: number; dz: number }, to: { x: number; y: number; z: number }, truck: ArrayLike<number>): void {
+    // The flash and the smoke go along with the truck, or a fast one would leave them behind.
+    const { fx, sound: snd } = this, r = (k: number): number => (Math.random() - 0.5) * k, ux = truck[TRUCK_POSE.VX], uz = truck[TRUCK_POSE.VX + 2];
+    fx.spawn(Cell.MUZZLE, true, m.x + m.dx * 0.5, m.y + m.dy * 0.5, m.z + m.dz * 0.5, ux, 0, uz, 0.75, 4, 0.09, 1, 0.8, 0.5, 1);
+    fx.spawn(Cell.GLOW, true, m.x + m.dx * 0.4, m.y, m.z + m.dz * 0.4, ux, 0, uz, 1.5, 3, 0.11, 1, 0.55, 0.2, 0.55);
+    for (let i = 0; i < 16; i++) { const v = 3 + Math.random() * 11; fx.spawn(Cell.SMOKE + (i & 1), false, m.x, m.y, m.z, ux + m.dx * v + r(2.4), m.dy * v + r(2) + 0.3, uz + m.dz * v + r(2.4), 0.22, 1.8, 0.7 + Math.random() * 0.8, 0.7, 0.66, 0.6, 0.4, -0.3, 2.6); }
+    for (let i = 0; i < 10; i++) fx.spawn(Cell.STREAK, true, m.x, m.y, m.z, ux + m.dx * 22 + r(12), m.dy * 22 + r(9), uz + m.dz * 22 + r(12), 0.02, 0, 0.16 + Math.random() * 0.2, 1, 0.72, 0.35, 1, -9, 1, 0.03);
     const ground = this.land ? this.land.height(m.x, m.z) : 0;
     if (m.y - ground < 4) fx.puff(m.x + m.dx * 2, ground + 0.1, m.z + m.dz * 2, 1.4, 9, 0.9);
     const d = Math.hypot(to.x - m.x, to.y - m.y, to.z - m.z) || 1, k = 140 / d;
