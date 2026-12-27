@@ -452,7 +452,7 @@ export class Game {
     this.gen++;
     for (const q of [...this.soldiers.values(), ...(this.me ? [this.me] : [])]) { this.stopCasting(q); q.dispose(); }
     this.soldiers.clear();
-    this.hidden.clear();
+    this.hidden.clear(); this.behind.clear();
     for (const l of [...this.loose.values()]) this.dropLoose(l);
     this.shots = new Bullets();
     this.fx.clear();
@@ -702,7 +702,7 @@ export class Game {
     if (s.id !== this.bodyId) {
       // Another body is ours now: it stops being somebody else.
       const q = this.soldiers.get(s.id);
-      if (q) { this.stopCasting(q); q.dispose(); this.soldiers.delete(s.id); }
+      if (q) { this.forget(q); q.dispose(); this.soldiers.delete(s.id); }
       if (this.bodyId >= 0) { this.stopCasting(this.me); this.me.dispose(); this.me = new Soldier(this.models, s.id, machine(s.team) ? 0 : 1, true); this.input.yaw = s.s.yaw; this.input.pitch = 0; this.message = ''; }
       this.bodyId = s.id;
     }
@@ -725,7 +725,7 @@ export class Game {
 
     for (const [id, r] of s.remotes) {
       let q = this.soldiers.get(id);
-      if (!r.view.present) { if (q) { this.stopCasting(q); q.dispose(); this.soldiers.delete(id); } continue; }
+      if (!r.view.present) { if (q) { this.forget(q); q.dispose(); this.soldiers.delete(id); } continue; }
       if (!q) { q = new Soldier(this.models, id, machine(r.view.team) ? 0 : 1); this.soldiers.set(id, q); }
       q.setHostile(!allied(r.view.team, s.team));
       q.equip(s.loadoutOf(id)); if (r.view.team === 0) q.skin.wear(lookOfBody(id));
@@ -820,14 +820,20 @@ export class Game {
   }
   private readonly shadeless = new Set<Soldier>();
   /** Not drawn at all when well out of the picture, and no shadow from where nobody could make it out. */
+  private readonly behind = new Set<Soldier>();
   private offstage(q: Soldier, v: View, every: number): void {
     const c = this.cam, dx = v.x - c.x, dz = v.z - c.z, d2 = dx * dx + dz * dz;
     const show = every > 0 || (d2 < 24 * 24 && this.stage.scene.shadowsEnabled);
     const dark = d2 > 55 * 55 || (!v.alive && !!q.rag?.asleep && d2 > 22 * 22);
     if (q.skin.root.isEnabled() !== show) q.skin.root.setEnabled(show);
+    // Wholly behind the camera, such as the crew on the bed seen from the cab: not drawn, though its shadow may still fall ahead.
+    const cp = Math.cos(c.pitch), back = (dx * Math.sin(c.yaw) + dz * Math.cos(c.yaw)) * cp - (v.y + 0.9 - c.y) * Math.sin(c.pitch) < -1.5;
+    if (back !== this.behind.has(q)) { if (back) { this.behind.add(q); for (const m of q.meshes) this.hidden.add(m); } else { this.behind.delete(q); for (const m of q.meshes) this.hidden.delete(m); } }
     if (dark === this.shadeless.has(q)) return;
     if (dark) { this.shadeless.add(q); this.stopCasting(q); } else { this.shadeless.delete(q); for (const m of q.meshes) this.stage.shadows.addShadowCaster(m); }
   }
+  /** Out of the lists, before it is thrown away. */
+  private forget(q: Soldier): void { this.stopCasting(q); this.shadeless.delete(q); if (this.behind.delete(q)) for (const m of q.meshes) this.hidden.delete(m); }
   stopCasting(q: Soldier): void { for (const m of q.meshes) this.stage.shadows.removeShadowCaster(m); }
 
   /** How far the shoulder camera is out: the simulation's own value, or fully out when dead. */

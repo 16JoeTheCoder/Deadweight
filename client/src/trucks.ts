@@ -76,6 +76,7 @@ function makeGlassMat(stage: Stage, holed: boolean): StandardMaterial {
   return m;
 }
 
+const PEDALS = ['gas', 'brake', 'clutch'] as const;
 class Shown {
   readonly look: Pickup; readonly dash: Dash; readonly cage: CrumpleCage; readonly rig: TruckRig;
   private readonly hubs: TransformNode[] = [];
@@ -85,7 +86,7 @@ class Shown {
   /** Metres driven, for the counter on the screen. */
   km = 0; private hood = 0; private tyreAt = 0; private dustAt = 0; private smokeAt = 0; private leakAt = 0;
   private warnFxAt = 0; private knockAt = 0; private prevPlough = -1; private prevShockCd = 0;
-  shockArcT = 0;
+  shockArcT = 0; feet = false;
   private farMode = false;
   kind: number;
   constructor(stage: Stage, kind: number, low: boolean) {
@@ -146,6 +147,8 @@ class Shown {
       const rattle = bonnetState === 1 ? Math.sin(performance.now() * 0.021) * 0.025 * clamp(sp / 20, 0, 1) : 0;
       this.look.setBonnet(this.hood + rattle);
     }
+    // The pedals only for whoever has their feet on them, and not at Low.
+    if (!isFar) for (const k of PEDALS) if (parts[k].isEnabled(false) !== this.feet) parts[k].setEnabled(this.feet);
     if (near > 18) { this.dash.visible = false; return; }
     this.dash.visible = true;
     Quaternion.RotationYawPitchRollToRef(0, 0.38, -r.wheel, parts.steering.rotationQuaternion!);
@@ -252,7 +255,7 @@ const reading: Reading = { rpm: 0, kmh: 0, fuel: 1, temp: 70, oil: 1, gear: 1, w
 const aim = new Quaternion(), back = new Quaternion(), at = { x: 0, y: 0, z: 0 }, rearQ = Quaternion.RotationYawPitchRoll(Math.PI, 0.08, 0), slPos = new Vector3(), slDir = new Vector3();
 
 /** Too small to matter in a mirror a hand wide. */
-const MIRROR_SKIPS = /^(scrub|roadside-small|decals|gore|launcher|far-beacons|dials|screen|deadShade|dust|far-landmarks|frame$|load$|rig-|gun\d|body$|tailgate)/;
+const MIRROR_SKIPS = /^(scrub|roadside-small|decals|gore|launcher|far-beacons|dials|screen|deadShade|dust|far-landmarks|frame$|load$|rig-|gun\d|body$|tailgate|tmod-|stars$|gun$)/;
 
 export class Trucks {
   private readonly stage: Stage; private readonly fx: Effects; private readonly sound: Sound;
@@ -287,14 +290,14 @@ export class Trucks {
       const cam = new FreeCamera('mirrorCam', Vector3.Zero(), scene);
       cam.inputs.clear(); cam.fov = 0.4; cam.minZ = 0.1; cam.maxZ = 420; cam.layerMask = 0x1; cam.rotationQuaternion = Quaternion.Identity();
       const tex = new RenderTargetTexture('mirrorRTT', { width: 640, height: 160 }, scene, false, true);
-      tex.activeCamera = cam; tex.refreshRate = 2; tex.renderParticles = false;
+      tex.activeCamera = cam; tex.refreshRate = 3; tex.renderParticles = false;
       // Only what lies behind, seen from the mirror: left to itself it draws the main camera's list, everything ahead of the truck too.
       const planes = Frustum.GetPlanes(Matrix.Identity()); let at = -1;
       tex.renderListPredicate = (m) => {
         if (!(m.layerMask & 1) || !m.isVisible || !m.isEnabled() || MIRROR_SKIPS.test(m.name)) return false;
         const f = scene.getFrameId(); if (f !== at) { at = f; Frustum.GetPlanesToRef(cam.getViewMatrix().multiplyToRef(cam.getProjectionMatrix(), Tmp.Matrix[0]), planes); }
         // The crew on the bed sits under the camera, not before it.
-        return m.alwaysSelectAsActiveMesh || (m.isInFrustum(planes) && !(m.name.startsWith('soldier') && Vector3.DistanceSquared(m.getBoundingInfo().boundingSphere.centerWorld, cam.position) < 12));
+        return m.alwaysSelectAsActiveMesh || (m.isInFrustum(planes) && !(m.name.startsWith('soldier') && Vector3.DistanceSquared(m.getBoundingInfo().boundingSphere.centerWorld, cam.position) < 30));
       };
       this.mirrorCam = cam; this.mirrorTex = tex;
     }
@@ -315,14 +318,17 @@ export class Trucks {
       if (t && t.kind !== v.kind) { if (this.mirrorOn === t) this.setMirror(null, null); t.dispose(); t = undefined; }
       if (!t) this.shown.set(v.id, (t = new Shown(this.stage, v.kind, low)));
       const d = Math.hypot(v.now[0] - cam.x, v.now[1] - cam.y, v.now[2] - cam.z), mine = me.move === Move.SEAT && truckOf(me.seat) === v.id;
+      t.feet = mine && !low && placeOf(me.seat) === Seat.DRIVER;
       const allow = !low || crumpling < 1;
       if (!held && t.shockArcT > 0) t.shockArcT = Math.max(0, t.shockArcT - dt);
       mp.preview = v.garageOpen ? preview : null;
       // T.PLOUGH encoding: 0 = mid, 1 = low (scoop), 2 = high (shield).
       mp.plowPos = v.plough === 1 ? 0 : v.plough === 2 ? 1 : 0.5;
       mp.searchOn = v.search;
-      mp.searchYaw = v.syaw;
-      mp.searchPitch = v.spitch;
+      // Aimed in the world's directions, turned in the truck's; whoever holds it sees it follow their own eyes at once.
+      const aims = mine && placeOf(me.seat) === Seat.PASSENGER;
+      mp.searchYaw = wrapAngle((aims ? me.yaw : v.syaw) - Math.atan2(v.axes[6], v.axes[8]));
+      mp.searchPitch = clamp(aims ? me.pitch : v.spitch, -0.7, 0.7) + Math.asin(clamp(v.axes[7], -1, 1));
       mp.shockCharge = v.charge;
       mp.shockArc = t.shockArcT;
       t.update(v, held ? 0 : dt, d, v.own && hand, this.glassMats, this.debris, allow, carryingUp, mp);
