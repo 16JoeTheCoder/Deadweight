@@ -51,6 +51,10 @@ export function saveTruck(v: Vehicle): SavedTruck {
     habits: Array.from(v.habits, (h) => +h.toFixed(2)),
     trophies: v.looks[Look.TROPHY],
     radio: v.radio & 3,
+    flares: Math.max(0, Math.min(20, Math.round(s[T.FLARES]))),
+    lost: s[T.LOST] & 255,
+    lamps: [+s[T.LAMP_L].toFixed(2), +s[T.LAMP_R].toFixed(2)],
+    plough: Math.max(0, Math.min(2, Math.round(s[T.PLOUGH]))),
   };
 }
 
@@ -80,6 +84,11 @@ export function restoreTruck(v: Vehicle, saved: SavedTruck, x: number, y: number
   if (saved.trophies !== undefined) v.looks[Look.TROPHY] = saved.trophies;
   for (let h = 0; h < HABITS; h++) v.habits[h] = saved.habits ? (saved.habits[h] ?? 0) : 0;
   v.radio = (saved.radio ?? 0) & 3;
+  v.s[T.FLARES] = saved.flares ?? 4;
+  v.s[T.LOST] = (saved.lost ?? 0) & 255;
+  v.s[T.LAMP_L] = saved.lamps?.[0] ?? 1;
+  v.s[T.LAMP_R] = saved.lamps?.[1] ?? 1;
+  v.s[T.PLOUGH] = saved.plough ?? 0;
   v.docked = -1; v.dockMount = -1;
   tune(v.s, v.kit, v.habits);
   v.changed = v.touched = v.moved = tick;
@@ -247,7 +256,7 @@ export class OpenTrip {
       if (v && w.pods?.steers(p)) { bot.pilot.role = 'road'; bot.pilot.speed = 9; bot.pilot.step(p, v, w, cmd); }
       return;
     }
-    if (p.s.pinned <= 0 && (w.batteries?.assist(p) || this.errands.assist(p))) return;
+    if (p.s.pinned <= 0 && (w.batteries?.assist(p) || this.errands.assist(p) || w.looseParts.assist(p, this.leadFriendlyTruck(), this.crewBots))) return;
     if (p.s.seat) {
       const v = w.fleet.of(p);
       if (!v) return;
@@ -406,7 +415,7 @@ export class OpenTrip {
     this.resumeTimer = -1;
     this.view.phase = RoadPhase.SNEAK;
     this.view.progress = clamp(cp.distance / this.network.totalM, 0, 1);
-    w.pods?.reset(); this.errands.reset();
+    w.pods?.reset(); this.errands.reset(); w.flares.reset(); w.noiseField.reset(); w.looseParts.reset();
   }
 
   private clearEnemies(): void {
@@ -531,6 +540,7 @@ export class OpenTrip {
           if (v && v.live && !v.s[T.DEAD]) { v.s[T.FUEL] = Math.min(1, v.s[T.FUEL] + (DT * 2) / FUEL_PUMP_S); if (v.s[T.FUEL] < 1) full = false; if (this.w.tick % 30 === 0) v.changed = this.w.tick; }
         }
         if (!full) continue;
+        this.refillFlares(2);
         this.visited.add(stop.id);
         this.stopsCleared++;
         this.saveHere(stop.z, stop.chunk, stop.id);
@@ -553,11 +563,13 @@ export class OpenTrip {
             v.changed = this.w.tick;
           }
         }
+        this.refillFlares(2);
         this.visited.add(stop.id);
         this.stopsCleared++;
         this.saveHere(stop.z, stop.chunk, stop.id);
       } else if (stop.kind === 'wreck' && Math.abs(dz) < 42 && (speed < 14 || Math.abs(refX - stop.x) < 28)) {
         this.scrap += 16 + stop.tier * 6;
+        this.refillFlares(2);
         this.visited.add(stop.id);
         this.stopsCleared++;
         this.note(Note.GO, this.scrap);
@@ -566,6 +578,7 @@ export class OpenTrip {
         this.visited.add(stop.id);
         this.stopsCleared++;
         this.scrap += 10 + stop.tier * 4;
+        this.refillFlares(2);
         this.saveHere(stop.z + CHUNK * 0.95, stop.chunk + 1, stop.id);
       } else if ((stop.kind === 'checkpoint' || stop.kind === 'camp') && refZ >= stop.z + 55) {
         this.visited.add(stop.id);
@@ -573,6 +586,13 @@ export class OpenTrip {
         this.heat = Math.min(100, this.heat + 12);
         this.scrap += 8;
       }
+    }
+  }
+
+  private refillFlares(add: number): void {
+    for (const id of this.friendlyIds) {
+      const v = this.w.fleet.list[id];
+      if (v?.live && !v.s[T.DEAD]) { v.s[T.FLARES] = Math.min(8, Math.round(v.s[T.FLARES]) + add); v.changed = this.w.tick; }
     }
   }
 

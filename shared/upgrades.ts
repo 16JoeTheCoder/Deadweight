@@ -80,6 +80,7 @@ export function tune(s: TruckState, kit: ArrayLike<number>, habits: ArrayLike<nu
   s[T.SPARE] = f(0.35 * power(kit, Up.BLADDER));
   // The bent frame pulls to the left, a little.
   s[T.PULLS] = f(bent ? -0.006 - 0.005 * bent : 0);
+  if (power(kit, Up.PLOUGH) <= 0) s[T.PLOUGH] = 0;
 }
 
 /** The three dials, 0 to 1. Heat: the engine, what it pulls, overclock. Hull: the shell, parts and clutch in one. */

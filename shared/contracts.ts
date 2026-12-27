@@ -117,6 +117,8 @@ export const Op = {
   RADIO: 39, FIT_MOVE: 40, LOOK: 41, DOCK: 42,
   /** Slice 16: car-mode seat selection menu (0..6 = seat, 255 = exit). */
   SEAT_PICK: 43,
+  /** Slice 17: throw road flare, toggle passenger searchlight, set ram plough blade (0=mid,1=low,2=high), fire cab shock cage. */
+  FLARE: 44, SEARCHLIGHT: 45, PLOUGH_POS: 46, SHOCK_CAGE: 47,
 } as const;
 
 /** Battery floor below which ultimates, feeding, and overclock drain refuse to go (robot shuts down at 0). */

@@ -25,7 +25,23 @@ const names = [
   'CHARGE',
   // How far it is let go into a drift (0 to 1). What is going wrong (fault-kinds.ts), the seconds until it does, and the seconds it has left.
   'DRIFT', 'FAULT', 'WARN', 'LEFT',
+  // Slice 17: missing body-part bitmask (`PartBit`), bonnet state (0 closed, 1 popped, 2 propped for repair), headlight health (0..1),
+  // ram plough blade height (0 mid, 1 low, 2 high), searchlight on + aim, shock cage cooldown, cab flares, and live noise (0..100).
+  'LOST', 'BONNET', 'LAMP_L', 'LAMP_R', 'PLOUGH', 'SEARCH', 'SYAW', 'SPITCH', 'SHOCK_CD', 'FLARES', 'NOISE',
 ] as const;
+
+/** Body parts that can fall off as physical loose parts and be bolted back on (bitmask stored in `T.LOST`). */
+export const PartBit = {
+  BUMPER: 1,
+  MIRROR_L: 2,
+  MIRROR_R: 4,
+  DOOR_L: 8,
+  DOOR_R: 16,
+  EXHAUST: 32,
+  HUBCAP: 64,
+  TAILGATE: 128,
+} as const;
+export const PART_BITS = [1, 2, 4, 8, 16, 32, 64, 128] as const;
 const WHEEL = [
   // How far up the spring is pressed and how fast, spin, how far the tyre is wrung lengthways and sideways.
   'S', 'SV', 'SPIN', 'U', 'W',
@@ -119,6 +135,7 @@ export function newTruck(x = 0, y = 0, z = 0, yaw = 0): TruckState {
   const s = new Float32Array(TRUCK_SIZE);
   s[T.X] = x; s[T.Y] = y + TRUCK.stand; s[T.Z] = z; s[T.QY] = Math.sin(yaw / 2); s[T.QW] = Math.cos(yaw / 2);
   s[T.GEAR] = Gear.N; s[T.REV] = TRUCK.idle / RPM; s[T.TEMP] = 70; s[T.OIL] = 1; s[T.FUEL] = 1; s[T.CLUTCH] = 1; s[T.CHARGE] = 1;
+  s[T.LAMP_L] = 1; s[T.LAMP_R] = 1; s[T.FLARES] = 4;
   for (let i = 0; i < 4; i++) s[W0 + i * WN] = 0.13 * S;
   return s;
 }
@@ -171,6 +188,11 @@ export function stepTruck(s: TruckState, d: Drive, env: TruckEnv): void {
     if (s[T.WARN] === 0) { s[T.LEFT] = FAULT_SECS[wrong]; if (wrong === Fault.STALL) { s[T.STALL] = 1; s[T.CRANK] = 0; } }
   } else if (wrong) { s[T.LEFT] = Math.max(0, s[T.LEFT] - DT * (wrong === Fault.THROTTLE && brake > 0.1 ? 5 : 1)); if (s[T.LEFT] === 0) s[T.FAULT] = 0; }
   const live = s[T.WARN] > 0 ? 0 : s[T.FAULT], cut = wrong > 0 && (s[T.WARN] > 0 ? FAULT_ROUGH[wrong] > 0 && s[T.WARN] % 1.4 < 0.14 : live === Fault.BACKFIRE && s[T.LEFT] % 1.6 < 0.4);
+  // Sync bonnet state: Fault.BONNET pops it open (1) unless propped up for repair (2); moving closes a propped bonnet.
+  if (live === Fault.BONNET) { if (s[T.BONNET] !== 2) s[T.BONNET] = 1; }
+  else if (s[T.BONNET] === 1) s[T.BONNET] = 0;
+  if (s[T.BONNET] === 2 && fast > 1.5) s[T.BONNET] = 0;
+  if (s[T.SHOCK_CD] > 0) s[T.SHOCK_CD] = Math.max(0, s[T.SHOCK_CD] - DT);
   // The pedal sticks: a foot on the brake frees it sooner.
   if (live === Fault.THROTTLE && !dead && brake <= 0.1 && s[T.GEAR] >= Gear.FIRST && s[T.GEAR] <= Gear.TOP) gas = Math.max(gas, 0.8);
   s[T.GAS] += clamp(gas - s[T.GAS], -9 * DT, 6 * DT);
@@ -455,7 +477,10 @@ function wearAndTear(s: TruckState, dead: boolean, ocOn = false): void {
   // Past its limit (a burst, or a gear too low) it strains: heat, fuel and wear.
   const strain = on ? clamp((r / (TRUCK.limit * (1 + s[T.TUNE])) - 1.02) / 0.18, 0, 1.5) : 0;
   // It wants to run at 88; the fan does the rest when slow. A holed radiator loses almost all of that.
-  const cool = (0.35 + 0.65 * wind) * (1 - 0.93 * s[T.RADIATOR]) * (1 + s[T.COOL]), open = clamp((s[T.TEMP] - 78) / 14, 0.08, 1);
+  let cool = (0.35 + 0.65 * wind) * (1 - 0.93 * s[T.RADIATOR]) * (1 + s[T.COOL]);
+  // Ram plough held high (shield) while driving blocks radiator airflow so the engine runs hotter.
+  if (s[T.PLOUGH] === 2 && sp > 5) cool *= 0.55;
+  const open = clamp((s[T.TEMP] - 78) / 14, 0.08, 1);
   s[T.TEMP] += ((on ? 0.55 + 3.1 * work * (1 + s[T.LOAD] / 4200) + strain * 1.3 + (ocOn ? 3.4 : 0) : 0) - cool * open * (s[T.TEMP] - 28) * 0.055 - (s[T.TEMP] - 28) * 0.0022) * DT;
   if (on) {
     s[T.FUEL] = Math.max(0, s[T.FUEL] - ((0.0003 + 0.0021 * work + strain * 0.0012) * (ocOn ? 2 : 1) * DT) / (1 + s[T.SPARE]));
@@ -467,6 +492,27 @@ function wearAndTear(s: TruckState, dead: boolean, ocOn = false): void {
     s[T.CHARGE] = Math.max(0, s[T.CHARGE] - DT / CHARGE_S);
     if (s[T.ENGINE] >= 1) { s[T.STALL] = 1; s[T.CRANK] = 0; }
   }
+  // Searchlight drains battery faster (competes with overclock); shuts off at empty battery or wreck.
+  if (s[T.SEARCH] > 0) {
+    if (dead || s[T.CHARGE] <= 0) { s[T.SEARCH] = 0; }
+    else {
+      s[T.CHARGE] = Math.max(0, s[T.CHARGE] - DT / 90);
+      if (s[T.CHARGE] <= 0) s[T.SEARCH] = 0;
+    }
+  }
+  // Live truck noise level 0..100 for HUD bar and horde awareness (missing exhaust multiplies engine/crank/backfire noise x1.5).
+  const live = s[T.WARN] > 0 ? 0 : s[T.FAULT];
+  const noExhaust = (s[T.LOST] & PartBit.EXHAUST) !== 0 ? 1.5 : 1;
+  const revFrac = r / TRUCK.limit;
+  let engineNoise = on ? 10 + clamp(revFrac, 0, 1.2) * 38 + (revFrac > 0.8 ? (revFrac - 0.8) * 55 : 0) : 0;
+  if (s[T.CRANK] > 0) engineNoise += 34;
+  if (live === Fault.BACKFIRE) engineNoise += 42;
+  let noise = engineNoise * noExhaust;
+  if (live === Fault.HORN) noise += 45;
+  if (live === Fault.WOBBLE && sp > 5) noise += 12;
+  if (s[T.SEARCH] > 0) noise += 20;
+  noise = clamp(noise, 0, 100);
+  s[T.NOISE] += clamp(noise - s[T.NOISE], -35 * DT, 80 * DT);
   s[T.FUEL] = Math.max(0, s[T.FUEL] - (s[T.TANK] * 0.004 * DT) / (1 + s[T.SPARE]));
 }
 
@@ -510,6 +556,10 @@ export const BOXES: readonly Box[] = [
   b(PANE, -0.72, 0.72, 1.12, 1.72, 0.4, 0.75), b(PANE + 1, -0.9, -0.78, 1.13, 1.72, -0.7, 0.55), b(PANE + 2, 0.78, 0.9, 1.13, 1.72, -0.7, 0.55), b(PANE + 3, -0.66, 0.66, 1.16, 1.68, -0.9, -0.84),
   b(PANE + 4, -0.86, -0.6, 0.72, 0.95, 2.4, 2.5), b(PANE + 5, 0.6, 0.86, 0.72, 0.95, 2.4, 2.5),
 ];
+/** Raised steel bonnet hit-box while propped open (`T.BONNET === 2`): blocks frontal shots aimed at the engine bay. */
+export const BONNET_BOX: Box = b(METAL, -0.88, 0.88, 1.05, 2.08, 1.05, 2.55);
+/** Tall front ram-plough shield hit-box while held high (`T.PLOUGH === 2`) on a stopped/slow truck. */
+export const PLOUGH_HIGH_BOX: Box = b(METAL, -1.06, 1.06, 0.35, 1.98, 2.35, 2.82);
 /** The same as something to walk against and hide behind. */
 export const SHELL = new Collider([
   [-0.92, 0.92, 0.43, 1.11, 0.95, 2.48], [-0.92, 0.92, 0.43, 1.13, -0.9, 0.95], [-0.75, 0.75, 1.72, 1.78, -0.86, 0.35],

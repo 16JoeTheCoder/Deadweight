@@ -3,6 +3,7 @@ import { FULL_BODY_MASK, LIMB_NAMES, LimbBit, MOVE_NAMES, isPlate, type Cmd, typ
 import { TUNING } from '@shared/tuning';
 import type { Control } from '@shared/match';
 import type { Game } from './game';
+import { movingLights } from './moving-lights';
 
 export function installDebug(game: Game): void {
   // The session changes with the level, so always read it from the game. The world itself lives in the worker.
@@ -54,6 +55,7 @@ others: truth.bodies.filter((p) => p.id !== session.id), self: truth.bodies.find
     },
     perf: () => ({
       fps: Math.round(game.stage.engine.getFps()), cpuFrameMs: round(game.frameMs), gpuMs: round(game.stage.gpuMs()), predictMs: round(game.simMs), simMs: round(link.tickMs), simWorstMs: round(link.tickWorst), draws: game.draws(),
+      mlCount: movingLights.count, mlFlares: movingLights.flareCount,
       renderer: game.stage.engine.getGlInfo().renderer, downBytes: link.down, upBytes: link.up, simSeconds: round(game.now),
     }),
   };

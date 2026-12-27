@@ -312,7 +312,7 @@ body:has(.job:not([hidden])) .power { opacity: .35; } body:has(.job:not([hidden]
 .chase .gear { position: absolute; left: 0; right: 0; top: auto; bottom: 50px; font-size: 44px; line-height: 1; font-weight: 800; } .chase .gear.bad { color: var(--rust); }
 .chase .spd { position: absolute; left: 0; right: 0; bottom: 30px; font-size: 17px; line-height: 1; font-weight: 700; opacity: .9; }
 .chase .cells { position: absolute; left: 24px; right: 24px; bottom: 0; display: grid; grid-template-columns: 12px 1fr; gap: 2px 6px; align-items: center; font-size: 11px; }
-.chase .cells .bar { width: 100%; height: 4px; margin: 0; } .chase .cells .low div { background: var(--rust); }
+.chase .cells .bar { width: 100%; height: 4px; margin: 0; } .chase .cells .bar.n div { background: var(--amber); } .chase .cells .low div { background: var(--rust); }
 .chase .lamps { display: flex; justify-content: center; gap: 8px; font-size: 22px; min-height: 26px; } .chase .lamps .warn { color: var(--amber); } .chase .lamps .bad { color: var(--rust); }
 .chase .skew { position: absolute; right: 136px; bottom: 34px; width: 48px; display: flex; flex-direction: column; align-items: center; gap: 8px; color: var(--amber); } .chase .skew[hidden] { display: none; }
 .chase .skew i { width: 9px; height: 34px; border-radius: 3px; background: currentColor; } .chase .skew b { font-size: 18px; line-height: 1; }

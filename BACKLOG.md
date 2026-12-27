@@ -4,6 +4,14 @@ Ideas, not plans. Nothing here is agreed or scheduled; Josef picks. Builders add
 
 Size: **S** an hour or two, **M** part of a slice, **L** a slice stage of its own.
 
+## From Slice 17 (27 Dec 2026)
+
+### Truck, noise & night
+- **Road flare chain-lure (S):** throwing two flares staggered along a ditch pulls a trailing pack off the tarmac in sequence while the truck crawls past on fumes.
+- **Stuck horn as a decoy (S):** leaving a stuck horn blaring on a parked truck instead of thumping it pulls the dead away from a power-station battery run.
+- **One-headlight dark turns (S):** when one headlamp breaks, the surviving cone aims slightly off-axis so turns into the dark side feel tense until repaired or scavenged from a wreck.
+- **Loose-part bowling (S):** a bumper or tailgate tumbling off at speed knocks down chasing Runners behind the truck.
+
 ## From Slice 16 and quality pass 16 (26 Dec 2026)
 
 ### Truck and driving

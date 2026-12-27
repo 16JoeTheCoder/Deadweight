@@ -16,6 +16,8 @@ import { REACH, SHELL, SPOTS, Seat, T, TRUCK, TRUCK_SIZE, TW, W0, WN, axesOf, dr
 import { HABITS, LOOKS, MOUNTS, habit } from './upgrades.ts';
 import { CRATES, MINES, type Workshop } from './workshop.ts';
 import { BATTERIES } from './battery.ts';
+import { MAX_FLARES } from './flares.ts';
+import { LOOSE_PARTS } from './loose-parts.ts';
 import { newSocket, socket } from './poses.ts';
 import { CODE_MAX, STOCK_LOADOUT, loadout, type Loadout } from './gunsmith.ts';
 import { BODY, COMBAT, DT, MOVE, NET, TICK_HZ, type WeaponDef } from './tuning.ts';
@@ -408,6 +410,41 @@ export class ServerHost {
         b.spot(q.x, q.y, q.z); b.i8((wrap(q.yaw) / Math.PI) * 127); b.u8(q.a & 255); b.u8(q.b & 255);
       }
     }
+    // Slice 17 loose truck parts (max 8 active, 0 bytes when none active and quiet).
+    const lp = this.world.looseParts;
+    let anyLoose = tick - lp.lastChange <= 24;
+    if (!anyLoose) for (let i = 0; i < LOOSE_PARTS; i++) if (lp.list[i].live) { anyLoose = true; break; }
+    if (anyLoose && b.at < MAX_SNAPSHOT - 20) {
+      b.bytes[flags] |= 32;
+      const at = b.at; b.u8(0);
+      for (let i = 0; i < LOOSE_PARTS && b.at < MAX_SNAPSHOT - 12; i++) {
+        const q = lp.list[i];
+        if (!q.live) continue;
+        b.bytes[at] |= 1 << i;
+        b.u8(q.partBit & 255); b.u8(q.truckId & 7);
+        b.spot(q.x, q.y, q.z); b.i8((wrap(q.yaw) / Math.PI) * 127);
+        b.u8(q.by < 0 ? 255 : q.by & 255);
+      }
+    }
+    // Slice 17 road flares (max 8 active, 0 bytes when no flares live or recently expired).
+    const fl = this.world.flares;
+    let anyFlare = false;
+    for (let i = 0; i < MAX_FLARES; i++) {
+      const f = fl.list[i];
+      if (f.live || (f.changed > 0 && tick - f.changed <= 24)) { anyFlare = true; break; }
+    }
+    if (anyFlare && b.at < MAX_SNAPSHOT - 18) {
+      b.bytes[flags] |= 64;
+      const at = b.at; b.u8(0);
+      for (let i = 0; i < MAX_FLARES && b.at < MAX_SNAPSHOT - 10; i++) {
+        const f = fl.list[i];
+        if (!f.live) continue;
+        b.bytes[at] |= 1 << i;
+        b.spot(f.x, f.y, f.z);
+        b.u8(clamp(Math.round(f.ttl * 5), 0, 255));
+        b.u16(f.seq & 0xffff);
+      }
+    }
   }
 
   private writeWorkshop(b: Buf, ws: Workshop): void {
@@ -506,8 +543,9 @@ export class ServerHost {
       if (!v.live) continue;
       const vx = v.s[T.X] - me.x, vz = v.s[T.Z] - me.z;
       if (vx * vx + vz * vz > 250000) continue; // 500²
-      // News of its parts goes out for a while after each change, and now and then in any case.
-      writeTruck(b, v, w.tick - v.changed < 8 || (w.tick / NET.snapshotEvery + v.id * 2) % 12 === 0, !!w.workshop?.open.has(v.id));
+      // News of its parts goes out for a while after each change, smoothly while searchlight sweeps, and periodically in any case.
+      const wantNews = w.tick - v.changed < 8 || (v.s[T.SEARCH] > 0 && ((w.tick / NET.snapshotEvery) & 1) === 0) || (w.tick / NET.snapshotEvery + v.id * 2) % 12 === 0;
+      writeTruck(b, v, wantNews, !!w.workshop?.open.has(v.id));
       b.bytes[count]++;
     }
     const dents = b.at;
@@ -574,6 +612,18 @@ function writeTruck(b: Buf, v: Vehicle, news: boolean, garageOpen = false): void
   b.u8(s[T.FAULT] | (s[T.WARN] > 0 ? 16 : 0));
   b.u8((v.radio & 3) | (garageOpen ? 4 : 0) | (v.docked >= 0 ? 8 : 0));
   if (v.docked >= 0) { b.u8(v.docked); b.u8(v.dockMount >= 0 ? v.dockMount : 0); }
+  // Slice 17 compact truck state: lost parts, bonnet/plough/search flags, lamps, shock cd, flares, noise (+2 B aim when searchlight on).
+  b.u8(s[T.LOST] & 255);
+  b.u8((s[T.BONNET] & 3) | ((s[T.PLOUGH] & 3) << 2) | (s[T.SEARCH] > 0 ? 16 : 0));
+  b.u8(clamp(Math.round(s[T.LAMP_L] * 255), 0, 255));
+  b.u8(clamp(Math.round(s[T.LAMP_R] * 255), 0, 255));
+  b.u8(clamp(Math.round(s[T.SHOCK_CD] * 25), 0, 255));
+  b.u8(clamp(Math.round(s[T.FLARES]), 0, 255));
+  b.u8(clamp(Math.round(s[T.NOISE]), 0, 100));
+  if (s[T.SEARCH] > 0) {
+    b.i8((wrap(s[T.SYAW]) / Math.PI) * 127);
+    b.i8(s[T.SPITCH] * 80);
+  }
 }
 const SHARES = [T.OIL, T.FUEL, T.WEAR, T.ENGINE, T.RADIATOR, T.SUMP, T.TANK, T.CHARGE] as const;
 function writeDent(b: Buf, d: Dent): void { b.i8(d.x * 40); b.i8(d.y * 40); b.i8(d.z * 40); b.i8(d.nx * 127); b.i8(d.ny * 127); b.i8(d.nz * 127); b.u16(d.e * 60); }
@@ -794,6 +844,8 @@ export interface TruckView {
   dents: Dent[]; /** Goes up with every new or changed dent. */ marks: number;
   /** Slice 12: fitted upgrade bytes, show-off looks, habit levels (0..3), radio level (0..3), docked player, garage open. */
   kit: Uint8Array; looks: Uint8Array; habits: Uint8Array; radio: number; docked: number; dockMount: number; garageOpen: boolean;
+  /** Slice 17: lost body-part mask, bonnet state (0/1/2), headlight health (0..1), plough height (0/1/2), searchlight & aim, shock cd, flares, noise (0..100). */
+  lost: number; bonnet: number; lampL: number; lampR: number; plough: number; search: boolean; syaw: number; spitch: number; shockCd: number; flares: number; noise: number;
   /** Driven by the player here. */
   own: boolean;
   readonly snaps: Float64Array[]; readonly ticks: Float64Array; head: number;
@@ -801,12 +853,16 @@ export interface TruckView {
 export interface CrateView { id: number; live: boolean; up: number; x: number; y: number; z: number; by: number; price: number }
 /** The heavy battery, and the ids at its two ends (-1 nobody). */
 export interface BatteryView { id: number; live: boolean; x: number; y: number; z: number; yaw: number; a: number; b: number }
+export interface LoosePartView { id: number; live: boolean; partBit: number; truckId: number; x: number; y: number; z: number; yaw: number; by: number }
+export interface FlareView { id: number; live: boolean; x: number; y: number; z: number; ttl: number; seq: number }
 export interface MineView { live: boolean; x: number; y: number; z: number; falls: number }
 export const TRUCK_POSE = P;
 const newTruckView = (id: number): TruckView => ({
   id, kind: 0, present: false, now: new Float64Array(POSE), axes: newAxes(), gear: 1, dead: false, fire: false, stall: false, braking: false, cranking: false,
   temp: 70, hull: 1, belt: 0, oil: 1, fuel: 1, wear: 0, engine: 0, radiator: 0, sump: 0, tank: 0, charge: 1, fault: 0, warn: false, drift: 0, flat: new Float64Array(4), bent: new Float64Array(4), sprung: new Float64Array(4), glass: new Uint8Array(6), dents: [], marks: 0,
-  kit: new Uint8Array(MOUNTS), looks: new Uint8Array(LOOKS), habits: new Uint8Array(HABITS), radio: 0, docked: -1, dockMount: -1, garageOpen: false, own: false,
+  kit: new Uint8Array(MOUNTS), looks: new Uint8Array(LOOKS), habits: new Uint8Array(HABITS), radio: 0, docked: -1, dockMount: -1, garageOpen: false,
+  lost: 0, bonnet: 0, lampL: 1, lampR: 1, plough: 0, search: false, syaw: 0, spitch: 0, shockCd: 0, flares: 4, noise: 0,
+  own: false,
   snaps: Array.from({ length: RING }, () => new Float64Array(POSE)), ticks: new Float64Array(RING).fill(-1), head: -1,
 });
 /** A truck at time `t` between what the server sent; carried on for a moment where that ends. */
@@ -966,6 +1022,8 @@ export class ClientSession implements PlayerEnv {
   giant: { z: number; x: number; legL: number; legR: number; fall: number } | null = null;
   /** Slice 12: upgrade crates, dropped mines / falling mortar shells, and newly found blueprint bitmask. */
   readonly batteries: BatteryView[] = Array.from({ length: BATTERIES }, (_, id) => ({ id, live: false, x: 0, y: 0, z: 0, yaw: 0, a: -1, b: -1 }));
+  readonly looseParts: LoosePartView[] = Array.from({ length: LOOSE_PARTS }, (_, id) => ({ id, live: false, partBit: 0, truckId: 0, x: 0, y: 0, z: 0, yaw: 0, by: -1 }));
+  readonly flares: FlareView[] = Array.from({ length: MAX_FLARES }, (_, id) => ({ id, live: false, x: 0, y: 0, z: 0, ttl: 0, seq: 0 }));
   readonly crates: CrateView[] = Array.from({ length: CRATES }, (_, id) => ({ id, live: false, up: 0, x: 0, y: 0, z: 0, by: -1, price: 0 }));
   readonly mines: MineView[] = Array.from({ length: MINES }, () => ({ live: false, x: 0, y: 0, z: 0, falls: 0 }));
   found = 0;
@@ -1263,6 +1321,28 @@ export class ClientSession implements PlayerEnv {
         const a = b.ru8(), c = b.ru8(); q.a = a === 255 ? -1 : a; q.b = c === 255 ? -1 : c;
       }
     }
+    if (f & 32) {
+      const on = b.ru8();
+      for (let i = 0; i < LOOSE_PARTS; i++) {
+        const q = this.looseParts[i];
+        q.live = (on & (1 << i)) !== 0;
+        if (!q.live) { q.by = -1; continue; }
+        q.partBit = b.ru8(); q.truckId = b.ru8();
+        b.rspot(q); q.yaw = (b.ri8() / 127) * Math.PI;
+        const by = b.ru8(); q.by = by === 255 ? -1 : by;
+      }
+    }
+    if (f & 64) {
+      const on = b.ru8();
+      for (let i = 0; i < MAX_FLARES; i++) {
+        const fl = this.flares[i];
+        fl.live = (on & (1 << i)) !== 0;
+        if (!fl.live) { fl.ttl = 0; continue; }
+        b.rspot(fl);
+        fl.ttl = b.ru8() / 5;
+        fl.seq = b.ru16();
+      }
+    }
   }
   private readWorkshop(b: Buf): void {
     this.found = b.ru32();
@@ -1337,6 +1417,8 @@ export class ClientSession implements PlayerEnv {
     for (const k of this.cores) shiftSpot(k, dx, dz);
     for (const c of this.crates) if (c.live) shiftSpot(c, dx, dz);
     for (const c of this.batteries) if (c.live) shiftSpot(c, dx, dz);
+    for (const q of this.looseParts) if (q.live) shiftSpot(q, dx, dz);
+    for (const fl of this.flares) if (fl.live) shiftSpot(fl, dx, dz);
     for (const m of this.mines) if (m.live) shiftSpot(m, dx, dz);
     shiftState(this.s, dx, dz); shiftState(this.prev, dx, dz);
     for (const p of this.seen) { p[0] += dx; p[2] += dz; }
@@ -1381,6 +1463,12 @@ export class ClientSession implements PlayerEnv {
       v.radio = rf & 3;
       v.garageOpen = !!(rf & 4);
       if (rf & 8) { v.docked = b.ru8(); v.dockMount = b.ru8(); } else { v.docked = -1; v.dockMount = -1; }
+      v.lost = b.ru8();
+      const s17 = b.ru8();
+      v.bonnet = s17 & 3; v.plough = (s17 >> 2) & 3; v.search = (s17 & 16) !== 0;
+      v.lampL = b.ru8() / 255; v.lampR = b.ru8() / 255;
+      v.shockCd = b.ru8() / 25; v.flares = b.ru8(); v.noise = b.ru8();
+      if (v.search) { v.syaw = (b.ri8() / 127) * Math.PI; v.spitch = b.ri8() / 80; }
     }
     for (const v of this.trucks) if (!((here >> v.id) & 1)) { v.present = false; v.dents.length = 0; }
     for (let n = b.ru8(); n > 0; n--) { const k = b.ru8(), v = this.trucks[k >> 5]; v.dents[k & 31] = readDent(b); v.marks++; }
@@ -1424,6 +1512,7 @@ export class ClientSession implements PlayerEnv {
         const ahead = o[T.VX] * v.axes[6] + o[T.VY] * v.axes[7] + o[T.VZ] * v.axes[8];
         for (let i = 0; i < 4; i++) { const w = W0 + i * WN; n[P.SPRING + i] = lerp(a[w], o[w], alpha); n[P.SLIP + i] = o[w + TW.SPIN] * TRUCK.radius - ahead; v.flat[i] = o[w + TW.FLAT]; }
         v.gear = o[T.GEAR]; v.stall = o[T.STALL] > 0; v.cranking = o[T.CRANK] > 0; v.temp = o[T.TEMP]; v.oil = o[T.OIL]; v.fuel = o[T.FUEL]; v.charge = o[T.CHARGE]; v.fault = o[T.FAULT]; v.warn = o[T.WARN] > 0; v.drift = o[T.DRIFT]; v.wear = o[T.WEAR];
+        v.lost = o[T.LOST]; v.bonnet = o[T.BONNET]; v.lampL = o[T.LAMP_L]; v.lampR = o[T.LAMP_R]; v.plough = o[T.PLOUGH]; v.search = o[T.SEARCH] > 0; v.syaw = o[T.SYAW]; v.spitch = o[T.SPITCH]; v.shockCd = o[T.SHOCK_CD]; v.flares = o[T.FLARES]; v.noise = o[T.NOISE];
       } else if (truckAt(v, t, n)) axesOf(n, v.axes);
     }
   }

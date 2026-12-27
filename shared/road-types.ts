@@ -23,8 +23,8 @@ export interface CrewBody {
 export type NodeKind = 'town' | 'wadi' | 'depot' | 'checkpoint' | 'radio' | 'ambush' | 'finale';
 export interface RouteNode { id: number; column: number; row: number; kind: NodeKind; act: 1 | 2; name: string; next: number[] }
 export interface RunStats { kills: number; limbsLost: number; limbsLent: number; headsCarried: number; spotted: number; legs: number; dronesDown: number; seconds: number }
-/** Current save format version (Slice 12: truck upgrades, looks, habits, trophies, radio, seat ultimates, run length, weekly). */
-export const SAVE_VERSION = 6;
+/** Current save format version (Slice 17: flares, lost parts mask, headlight health, plough position). */
+export const SAVE_VERSION = 7;
 /** One truck saved at a checkpoint (fuel, wear, glass, dents, mounted belt, upgrades, looks, habits, trophies, radio). */
 export interface SavedTruck {
   live: boolean; kind: number; fuel: number; hull: number; belt: number; armOwner: number;
@@ -42,6 +42,11 @@ export interface SavedTruck {
   radio?: number;
   /** Slice 16: what is left in its battery (1 full). */
   charge?: number;
+  /** Slice 17 (Save v7): cab flares count, lost body-part bitmask, [left, right] headlight health (0..1), plough blade position (0 mid, 1 low, 2 high). */
+  flares?: number;
+  lost?: number;
+  lamps?: [number, number];
+  plough?: number;
 }
 /** Persisted Open Road / Dead Road / Long Haul trip checkpoint (Save version 6). */
 export interface OpenCheckpoint {
@@ -73,7 +78,7 @@ export interface OpenCheckpoint {
   weekly?: boolean;
 }
 export interface RunState {
-  version: 6; seed: number; route: RouteNode[];
+  version: 7; seed: number; route: RouteNode[];
   /** Node just finished (-1 before the first), and those finished so far. */
   node: number; done: number[];
   /** 0 to 100; what is carried into the next leg. */

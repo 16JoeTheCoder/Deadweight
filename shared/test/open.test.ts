@@ -154,7 +154,7 @@ test('Stage 4: road network stops & out-of-date forks, trucks per squad, checkpo
   // Persist checkpoint in Save v6, reload, and verify exact restoration on restart!
   const r = newRun(spec.seed, []); r.open = trip.checkpoint;
   const reloaded = load(save(r))!;
-  assert.equal(reloaded.version, 6);
+  assert.equal(reloaded.version, 7);
   assert.deepEqual(reloaded.open, trip.checkpoint);
 
   // Wreck the only friendly truck: trip must resume automatically at the last checkpoint with saved dents!

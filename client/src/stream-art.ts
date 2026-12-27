@@ -20,7 +20,7 @@ const open = (): Promise<Cache | null> => store ??= (async () => {
   if (typeof caches === 'undefined') return null;
   try {
     const c = await caches.open(STORE), live = new Set(Object.values(STREAM).map((f) => new URL(base + f.file, location.href).href));
-    for (const r of await c.keys()) if (!live.has(r.url)) await c.delete(r);
+    for (const r of await c.keys()) if (!live.has(r.url) && !r.url.includes('/assets/stream/truck/')) await c.delete(r);
     return c;
   } catch { return null; }
 })();

@@ -3,6 +3,7 @@
 import { HABITS, LOOKS, LOOK_MOST, Look, MOUNTS, UP, costOf, fits, habit, kgOf, tierAt, upAt, weight } from '@shared/upgrades';
 import { LOOK_NAMES, MOUNT_NAMES, groupHex, lookSvg, mountSvg, upSvg } from './rig-icons';
 import { BODY_NAMES, DECAL_NAMES, HORN_NAMES, PAINT_SWATCHES, TOY_NAMES, TROPHY_NAMES } from './rig-parts';
+import type { ModulePreview, Stage4ModuleId } from './truck-modules';
 
 export interface GarageDials {
   fuel: number;
@@ -13,6 +14,7 @@ export interface GarageDials {
 export interface GarageCallbacks {
   onMove?: (from: number, to: number) => void;
   onLook?: (kind: number, val: number) => void;
+  onPreview?: (preview: ModulePreview | null) => void;
   onClose?: () => void;
 }
 
@@ -54,7 +56,15 @@ const CSS = `
 .dw-g-opt{padding:4px 9px;border:1px solid rgba(255,255,255,0.15);border-radius:5px;background:rgba(255,255,255,0.04);color:#e2e8f0;font-size:11px;cursor:pointer}
 .dw-g-opt.on{border-color:#f59e0b;background:rgba(245,158,11,0.22);color:#fef3c7}
 .dw-g-badge{padding:2px 6px;border-radius:4px;background:rgba(255,255,255,0.08);font-size:10px;color:#fbbf24;text-transform:uppercase;letter-spacing:0.04em}
+.dw-g-prev{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin-bottom:10px;padding:8px 10px;border:1px solid rgba(245,158,11,0.22);border-radius:7px;background:rgba(24,28,32,0.82)}
+.dw-g-prev-lbl{font-size:11px;font-weight:700;letter-spacing:0.04em;text-transform:uppercase;color:#f5d58e;margin-right:4px}
 `;
+
+const PREVIEW_MODULES: readonly { id: Stage4ModuleId; label: string }[] = [
+  { id: 'searchlight', label: 'Searchlight' },
+  { id: 'shockcage', label: 'Shock cage' },
+  { id: 'plow', label: 'Ram plough' },
+];
 
 const ROMAN = ['', 'I', 'II', 'III'] as const;
 const HABIT_LABELS = ['Overclocked', 'Ram-scarred', 'Downed'] as const;
@@ -87,6 +97,9 @@ export class GarageUI {
   private dials: GarageDials = { fuel: 1, heat: 0, hull: 1 };
   private opened = false;
   private dirty = true;
+  private previewModules: Partial<Record<Stage4ModuleId, number>> = {};
+  private previewDamaged = false;
+  private previewFx = false;
 
   get isOpen(): boolean { return this.opened; }
 
@@ -161,11 +174,34 @@ export class GarageUI {
     this.render();
   }
 
+  private emitPreview(): void {
+    const hasMod = Object.keys(this.previewModules).length > 0;
+    if (!hasMod && !this.previewDamaged && !this.previewFx) {
+      this.cbs.onPreview?.(null);
+      return;
+    }
+    this.cbs.onPreview?.({
+      modules: hasMod ? { ...this.previewModules } : undefined,
+      damaged: this.previewDamaged ? true : undefined,
+      plowPos: this.previewFx ? 1 : 0,
+      searchOn: this.previewFx,
+      shockArc: this.previewFx,
+    });
+  }
+
+  private clearPreview(): void {
+    this.previewModules = {};
+    this.previewDamaged = false;
+    this.previewFx = false;
+    this.cbs.onPreview?.(null);
+  }
+
   close(): void {
     if (!this.opened) return;
     this.opened = false;
     this.selectedMount = -1;
     this.root.hidden = true;
+    this.clearPreview();
     this.cbs.onClose?.();
   }
 
@@ -227,6 +263,66 @@ export class GarageUI {
   }
 
   private renderMounts(): void {
+    const prev = document.createElement('div');
+    prev.className = 'dw-g-prev';
+    const lbl = document.createElement('span');
+    lbl.className = 'dw-g-prev-lbl';
+    lbl.textContent = '3D Module Preview';
+    prev.append(lbl);
+
+    const tierLabel = (v: number | undefined): string => (v === undefined ? 'Live' : v === 0 ? 'Off' : `T${v}`);
+    const nextTier = (v: number | undefined): number | undefined => (v === undefined ? 1 : v === 1 ? 2 : v === 2 ? 0 : undefined);
+
+    for (const pm of PREVIEW_MODULES) {
+      const cur = this.previewModules[pm.id];
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = `dw-g-opt${cur !== undefined && cur > 0 ? ' on' : ''}`;
+      b.textContent = `${pm.label}: ${tierLabel(cur)}`;
+      b.onclick = () => {
+        const nxt = nextTier(this.previewModules[pm.id]);
+        if (nxt === undefined) delete this.previewModules[pm.id];
+        else this.previewModules[pm.id] = nxt;
+        this.emitPreview();
+        this.dirty = true;
+        this.render();
+      };
+      prev.append(b);
+    }
+
+    const dmgBtn = document.createElement('button');
+    dmgBtn.type = 'button';
+    dmgBtn.className = `dw-g-opt${this.previewDamaged ? ' on' : ''}`;
+    dmgBtn.textContent = `Damaged: ${this.previewDamaged ? 'On' : 'Live'}`;
+    dmgBtn.onclick = () => {
+      this.previewDamaged = !this.previewDamaged;
+      this.emitPreview();
+      this.dirty = true;
+      this.render();
+    };
+    prev.append(dmgBtn);
+
+    const fxBtn = document.createElement('button');
+    fxBtn.type = 'button';
+    fxBtn.className = `dw-g-opt${this.previewFx ? ' on' : ''}`;
+    fxBtn.textContent = `Action/FX: ${this.previewFx ? 'On' : 'Off'}`;
+    fxBtn.onclick = () => {
+      this.previewFx = !this.previewFx;
+      this.emitPreview();
+      this.dirty = true;
+      this.render();
+    };
+    prev.append(fxBtn);
+
+    if (Object.keys(this.previewModules).length > 0 || this.previewDamaged || this.previewFx) {
+      const rst = document.createElement('button');
+      rst.type = 'button';
+      rst.className = 'dw-g-opt';
+      rst.textContent = 'Reset';
+      rst.onclick = () => { this.clearPreview(); this.dirty = true; this.render(); };
+      prev.append(rst);
+    }
+
     const grid = document.createElement('div');
     grid.className = 'dw-g-grid';
     const sel = this.selectedMount;
@@ -288,7 +384,7 @@ export class GarageUI {
       grid.append(card);
     }
 
-    this.bodyEl.replaceChildren(grid);
+    this.bodyEl.replaceChildren(prev, grid);
   }
 
   private renderLooks(): void {

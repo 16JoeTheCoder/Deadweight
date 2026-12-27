@@ -77,6 +77,12 @@ export class Sound {
     put('horn', 0.7, (t, u) => Math.tanh((Math.sign(Math.sin(TAU * 392 * t)) * 0.4 + Math.sign(Math.sin(TAU * 311 * t)) * 0.4 + Math.sin(TAU * 784 * t) * 0.3)) * Math.min(1, u * 30, (1 - u) * 12) * 0.35);
     let gate = 0; put('ult_zap', 1.1, (_t, u) => { if (Math.random() < 90 / R) gate = 1; gate *= 1 - 260 / R; p += (TAU * 100) / R; return (noise() * gate * 0.9 + Math.sign(Math.sin(p)) * 0.14 * (1 - u)) * (1 - u); });
     put('ult_ice', 1.8, (t, u) => { let v = 0; for (let k = 0; k < 6; k++) v += Math.sin(TAU * t * (1310 + 517 * k + 60 * Math.sin(k * 7))) * Math.exp(-t * (2.2 + k)) * 0.16; return v + rough(0.6) * 0.5 * Math.exp(-t * 7) + soft(0.04) * 2 * (1 - u) ** 2; });
+    // Slice 17: shock cage crack & hot metal sizzle, flare strike, engine knock warning, loose part clatter, plough hinge clank.
+    let zgate = 0; put('shock_crack', 0.65, (t, u) => { if (Math.random() < 160 / R) zgate = 1; zgate *= 1 - 380 / R; const snap = Math.exp(-t * 48) * (noise() * 1.4 + Math.sin(TAU * 920 * t) * 0.5); const arc = (noise() * zgate * 0.85 + Math.sin(TAU * 120 * t) * 0.25) * Math.exp(-t * 4.2); const sizzle = rough(0.55) * 0.35 * (1 - u); return Math.tanh((snap + arc + sizzle) * 1.4) * 0.85; });
+    put('flare_strike', 0.75, (t, u) => (Math.exp(-t * 42) * noise() * 0.9 + rough(0.45) * (0.28 + 0.18 * Math.sin(t * 70)) * Math.min(1, u * 12) * (1 - u * 0.6)) * 0.65);
+    put('engine_knock', 0.26, (t) => (Math.sin(TAU * 210 * t) * Math.exp(-t * 36) + Math.sin(TAU * 520 * t) * Math.exp(-t * 55) * 0.55 + soft(0.18) * Math.exp(-t * 24)) * 0.75);
+    put('part_drop', 0.55, (t) => (Math.sin(TAU * 340 * t) * Math.exp(-t * 14) + Math.sin(TAU * 615 * t) * Math.exp(-t * 19) * 0.5 + Math.sin(TAU * 240 * Math.max(0, t - 0.18)) * (t > 0.18 ? Math.exp(-(t - 0.18) * 18) : 0) * 0.65 + rough(0.3) * Math.exp(-t * 25) * 0.3) * 0.65);
+    put('plough_clank', 0.42, (t) => (Math.sin(TAU * 145 * t) * Math.exp(-t * 14) + Math.sin(TAU * 410 * t) * Math.exp(-t * 28) * 0.5 + soft(0.12) * Math.exp(-t * 10) * 1.4) * 0.75);
   }
   /** Everything else falls quiet for a while, down to `left`, then comes back. The ultimates themselves are heard over it. */
   hush(seconds: number, left: number): void {

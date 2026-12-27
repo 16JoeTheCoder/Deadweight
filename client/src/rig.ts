@@ -15,6 +15,7 @@ import { BARE, Forge, mix, type V } from './forge';
 import { GROUP_COLORS, buildRigGeometry } from './rig-parts';
 import { UP } from '@shared/upgrades';
 import type { Stage } from './stage';
+import { TruckModules, type ModuleSyncParams } from './truck-modules';
 
 export interface TruckRigOptions {
   /** Set true if `parent` is at the truck's physics centre instead of `pickup.root`. */
@@ -97,6 +98,7 @@ function buildHabitMesh(stage: Stage, parent: TransformNode, downLv: number, ocL
 }
 
 export class TruckRig {
+  readonly modules: TruckModules;
   private readonly stage: Stage;
   private readonly parent: TransformNode;
   private readonly physicsSpace: boolean;
@@ -108,9 +110,11 @@ export class TruckRig {
   private readonly prevKit = new Uint8Array(MOUNTS);
   private readonly prevLooks = new Uint8Array(LOOKS);
   private readonly prevHabits = new Uint8Array(HABITS);
+  private readonly skipStreamed = (up: number, mount: number): boolean => this.modules.readyFor(up, mount);
   private habitMesh: Mesh | null = null;
   private hasRig = false;
   private initialized = false;
+  private prevModVer = -1;
   private lod = -1;
   private clock = 0;
   private flashMount = -1;
@@ -124,11 +128,14 @@ export class TruckRig {
   get currentLod(): number { return this.lod < 0 ? 0 : this.lod; }
   /** Triangle count of the currently built merged upgrade mesh. */
   get triangles(): number { return this.hasRig ? Math.floor(this.mesh.getTotalIndices() / 3) : 0; }
+  /** Live draw calls used by streamed 3D truck modules on this rig. */
+  get moduleDrawCalls(): number { return this.modules.drawCalls(); }
 
   constructor(stage: Stage, parent: TransformNode, opts: TruckRigOptions = {}) {
     this.stage = stage;
     this.parent = parent;
     this.physicsSpace = Boolean(opts.physicsSpace);
+    this.modules = new TruckModules(stage, parent, this.physicsSpace);
 
     this.mesh = new Mesh('rig-merged', stage.scene);
     this.mesh.parent = parent;
@@ -291,10 +298,16 @@ export class TruckRig {
     carryingUp: number,
     garageOpen: boolean,
     dt: number,
+    damaged = false,
+    moduleParams?: ModuleSyncParams,
   ): void {
     if (this.disposed) return;
     this.clock += dt;
     if (this.flashT > 0) this.flashT = Math.max(0, this.flashT - dt);
+
+    // Sync streamed 3D modules first so `readyFor` reflects newly loaded GLBs immediately.
+    if (moduleParams) moduleParams.dt = dt;
+    this.modules.sync(kit, damaged, dist, moduleParams);
 
     // Hysteresis around LOD thresholds so trucks near a boundary don't rebuild repeatedly.
     let nextLod = this.lod < 0 ? (dist < 22 ? 0 : dist < 58 ? 1 : 2) : this.lod;
@@ -302,7 +315,7 @@ export class TruckRig {
     else if (nextLod === 1) { if (dist < 19) nextLod = 0; else if (dist > 61) nextLod = 2; }
     else if (nextLod === 2 && dist < 55) nextLod = dist < 19 ? 0 : 1;
 
-    let dirty = !this.initialized || nextLod !== this.lod;
+    let dirty = !this.initialized || nextLod !== this.lod || this.modules.version !== this.prevModVer;
     if (!dirty) {
       for (let m = 0; m < MOUNTS; m++) if ((kit[m] ?? 0) !== this.prevKit[m]) { dirty = true; break; }
     }
@@ -313,10 +326,11 @@ export class TruckRig {
     if (dirty) {
       this.initialized = true;
       this.lod = nextLod;
+      this.prevModVer = this.modules.version;
       for (let m = 0; m < MOUNTS; m++) this.prevKit[m] = kit[m] ?? 0;
       for (let k = 0; k < LOOKS; k++) this.prevLooks[k] = looks[k] ?? 0;
 
-      const vd = buildRigGeometry(kit, looks, nextLod, this.physicsSpace);
+      const vd = buildRigGeometry(kit, looks, nextLod, this.physicsSpace, this.skipStreamed);
       const verts = (vd.positions as Float32Array | number[]).length;
       if (verts > 0) {
         if (this.hasRig) this.stage.shadows.removeShadowCaster(this.mesh);
@@ -411,6 +425,7 @@ export class TruckRig {
   dispose(): void {
     if (this.disposed) return;
     this.disposed = true;
+    this.modules.dispose();
     if (this.hasRig) this.stage.shadows.removeShadowCaster(this.mesh);
     this.mesh.dispose();
     if (this.habitMesh) {

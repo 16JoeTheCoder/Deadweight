@@ -361,7 +361,7 @@ test('save v6 migration from v1..v5, new-group seat/ultimate/core reassignment, 
     if (oldVer === 1) for (const c of raw.crew) delete c.look;
     const migrated = load(JSON.stringify(raw))!;
     assert.ok(migrated, `v${oldVer} migrates`);
-    assert.equal(migrated.version, 6);
+    assert.equal(migrated.version, SAVE_VERSION);
     assert.equal(migrated.scrap, 64);
     assert.equal(migrated.open!.trucks[0].kit!.length, MOUNTS);
     assert.equal(migrated.open!.trucks[0].looks!.length, 6);

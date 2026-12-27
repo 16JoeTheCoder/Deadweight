@@ -233,7 +233,7 @@ export class DeadRoad {
     this.holdElapsed = 0;
     this.resumeTimer = -1;
     this.view.phase = RoadPhase.SNEAK;
-    w.pods?.reset(); this.errands?.reset();
+    w.pods?.reset(); this.errands?.reset(); w.flares.reset(); w.noiseField.reset(); w.looseParts.reset();
   }
 
   tick(): void {
@@ -268,6 +268,7 @@ export class DeadRoad {
       this.resumeTimer = -1;
     }
     this.crew.hold = this.view.phase === RoadPhase.HOLD;
+    this.horde.inSetPiece = Boolean(this.bridge || this.view.phase === RoadPhase.HOLD);
     this.crew.tick();
     if (this.view.phase < RoadPhase.HOLD) this.errands.tick(lead, this.crew.bots, refZ, !!lead && w.tick % 15 === 0 && this.horde.list.some((q) => q.live && Math.hypot(q.x - lead.s[T.X], q.z - lead.s[T.Z]) < 30)); else this.errands.limit = Infinity;
 
@@ -338,6 +339,7 @@ export class DeadRoad {
         }
         if (full) {
           this.pumpT = 0;
+          this.refillFlares(2);
           this.visited.add(stop.id);
           this.saveHere(stop.z, stop.chunk, stop.id);
         }
@@ -353,19 +355,22 @@ export class DeadRoad {
             v.hull = Math.min(1, v.hull + 0.5); v.changed = this.w.tick;
           }
         }
+        this.refillFlares(2);
         this.visited.add(stop.id);
         this.saveHere(stop.z, stop.chunk, stop.id);
       } else if (stop.kind === 'camp' && Math.abs(dz) < 45 && Math.abs(refX - stop.x) < 55) {
         // The nest fights back for as long as it takes to set alight.
         if (halted) { burning = true; this.burnT += DT; this.horde.intensity = 1; if (this.burnT >= NEST_S) { this.burnT = 0; const x = stop.x - this.land.originX * CHUNK, z = stop.z - this.land.originZ * CHUNK; this.w.event(Ev.BROKE, 255, 0, 9, 1, x, this.land.height(x, z) + 1.5, z, 0, 0); this.burnNest(stop.id); } }
       } else if (stop.kind === 'wreck' && halted && Math.abs(dz) < 42) {
-        // Shop/salvage supplies: scrap & battery top-off
+        // Shop/salvage supplies: scrap, flares & battery top-off
         this.scrap += 18 + stop.tier * 5;
+        this.refillFlares(2);
         for (const p of this.w.players) if (p.team === 0 && p.s.alive) p.s.power = Math.min(100, p.s.power + 35);
         this.visited.add(stop.id);
       } else if (stop.kind === 'town' && refZ >= stop.z + CHUNK * 0.95) {
         this.visited.add(stop.id);
         this.scrap += 12;
+        this.refillFlares(2);
         this.saveHere(stop.z + CHUNK * 0.95, stop.chunk + 1, stop.id);
       }
     }
@@ -430,6 +435,13 @@ export class DeadRoad {
       this.view.timer = 0;
       this.horde.clear();
       this.note(Note.WON, 0);
+    }
+  }
+
+  private refillFlares(add: number): void {
+    for (const id of this.friendlyIds) {
+      const v = this.w.fleet.list[id];
+      if (v?.live && !v.s[T.DEAD]) { v.s[T.FLARES] = Math.min(8, Math.round(v.s[T.FLARES]) + add); v.changed = this.w.tick; }
     }
   }
 

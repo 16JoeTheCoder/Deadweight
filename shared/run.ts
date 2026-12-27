@@ -61,7 +61,7 @@ export const UNLOCKS: Record<string, { text: string; from: string }> = {
 export function newRun(seed: number, unlocks: readonly string[], many = CREW): RunState {
   const has = (u: string) => unlocks.includes(u);
   return {
-    version: SAVE_VERSION as 6, seed, route: makeRoute(seed), node: -1, done: [], heat: 0, scrap: has('scrap') ? 30 : 10, fuel: 2, parts: [], upgrades: has('optics') ? [Upgrade.OPTICS] : [], chassis: has('scout') ? ['standard', 'scout'] : ['standard'],
+    version: SAVE_VERSION as 7, seed, route: makeRoute(seed), node: -1, done: [], heat: 0, scrap: has('scrap') ? 30 : 10, fuel: 2, parts: [], upgrades: has('optics') ? [Upgrade.OPTICS] : [], chassis: has('scout') ? ['standard', 'scout'] : ['standard'],
     crew: NAMES.slice(0, many).map((_, i) => body(i, i === 1 ? 'heavy' : i === 4 ? 'scout' : 'standard')), contract: null,
     stats: { kills: 0, limbsLost: 0, limbsLent: 0, headsCarried: 0, spotted: 0, legs: 0, dronesDown: 0, seconds: 0 }, nicknames: {}, phase: 'truck', won: false,
   };
@@ -236,7 +236,11 @@ function cleanTruck(t: unknown): SavedTruck | null {
   const trophies = num(o.trophies, 0, LOOK_MOST[Look.TROPHY]) ? Math.floor(o.trophies) : looks[Look.TROPHY];
   looks[Look.TROPHY] = trophies;
   const radio = num(o.radio, 0, 3) ? Math.floor(o.radio) : 0;
-  return { live: o.live, kind: o.kind, fuel: o.fuel, hull: o.hull, belt: o.belt, armOwner: o.armOwner, wear: [...o.wear], glass: [...o.glass], dents: o.dents.map((d) => [...d]), kit, looks, habits, trophies, radio, ...(num(o.charge, 0, 1) ? { charge: o.charge } : {}) };
+  const flares = num(o.flares, 0, 20) ? Math.floor(o.flares) : 4;
+  const lost = num(o.lost, 0, 255) && Number.isInteger(o.lost) ? o.lost : 0;
+  const lamps: [number, number] = Array.isArray(o.lamps) && o.lamps.length === 2 && num(o.lamps[0], 0, 1) && num(o.lamps[1], 0, 1) ? [o.lamps[0], o.lamps[1]] : [1, 1];
+  const plough = num(o.plough, 0, 2) && Number.isInteger(o.plough) ? o.plough : 0;
+  return { live: o.live, kind: o.kind, fuel: o.fuel, hull: o.hull, belt: o.belt, armOwner: o.armOwner, wear: [...o.wear], glass: [...o.glass], dents: o.dents.map((d) => [...d]), kit, looks, habits, trophies, radio, flares, lost, lamps, plough, ...(num(o.charge, 0, 1) ? { charge: o.charge } : {}) };
 }
 const isRunLength = (v: unknown): v is OpenCheckpoint['length'] => v === 'short' || v === 'long' || v === 'story' || v === 'haul';
 function cleanOpen(o: unknown): OpenCheckpoint | undefined {
@@ -264,18 +268,19 @@ function cleanOpen(o: unknown): OpenCheckpoint | undefined {
   if (c.weekly === true) out.weekly = true;
   return out;
 }
-/** Null when it is not ours, damaged or from another version. Migrates versions 1..5 to version 6. */
+/** Null when it is not ours, damaged or from another version. Migrates versions 1..6 to version 7. */
 export function load(text: string): RunState | null {
   try {
     const raw = JSON.parse(text) as Record<string, unknown>, r = raw as unknown as RunState, list = (v: unknown, ok: (x: never) => boolean): boolean => Array.isArray(v) && v.length < 300 && (v as never[]).every(ok);
     const kind = (x: unknown) => x === 'standard' || x === 'heavy' || x === 'scout';
     // Version 1 had no looks: everybody gets the one their name gives.
     if (raw?.version === 1) { raw.version = 2; if (Array.isArray(r.crew)) for (const c of r.crew) c.look = lookFor(String(c.name)); }
-    // Version 2 -> 3 -> 4 -> 5 -> 6 seamless migration.
+    // Version 2 -> 3 -> 4 -> 5 -> 6 -> 7 seamless migration.
     if (raw?.version === 2) raw.version = 3;
     if (raw?.version === 3) raw.version = 4;
     if (raw?.version === 4) raw.version = 5;
     if (raw?.version === 5) raw.version = 6;
+    if (raw?.version === 6) raw.version = 7;
     if (raw?.version !== SAVE_VERSION || !num(r.seed, 0, 0xffffffff) || !num(r.heat, 0, 100) || !num(r.scrap, 0, 1e6) || !num(r.fuel, 0, 9)) return null;
     const route = makeRoute(r.seed), node = (n: unknown) => num(n, 0, route.length - 1) && Number.isInteger(n);
     if (!(r.node === -1 || node(r.node)) || !list(r.done, node) || !list(r.parts, (n) => num(n, 0, PARTS.length - 1) && Number.isInteger(n)) || !list(r.upgrades, (n) => n === 1 || n === 2 || n === 4) || !list(r.chassis, kind)) return null;

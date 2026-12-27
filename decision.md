@@ -329,3 +329,16 @@ Items 4 (reloads, jams, heat) and 5 (recoil, high-ready run) landed in one commi
 - **Buildings nobody can enter:** dark rooms behind real openings look deep enough from the road, and cost a few solid boxes each instead of dozens.
 - **Six kinds a track, dealt in turn:** three to a stretch, so the next stretch always gets the other three. Cheaper and surer than chance with a check.
 - **One draw per kind:** more houses cost triangles, not draws; that is why the number of kinds is what we ration.
+- **Middle distance & yards reuse streamed kinds:** `midChunk` (42–125 m) and `yardChunk` reuse the existing streamed `ArtName` models so streamed bytes stay unchanged (~5.1 MB/track) while cutting the max bare 80 m gap to ~306–486 m.
+
+## Slice 17, Stages 1–5 (the wreck, noise, lights, flares, first three modules)
+- **Stuck bot crews:** `Pilot` keeps steering while stalled/cranking, uses zero-alloc 3-ray static-obstacle feelers + lateral `avoid`, caps reverse recovery to `1.8–2.4 s` with a rear feeler and post-reverse dodge hold, and `patchUp` rights flipped bot trucks.
+- **Module loader & draws (`client/src/assets.ts`, `truck-modules.ts`, `module-links.ts`):** `readGlbTree` preserves hierarchy, empty pivots, mirrored transforms and `extras` (note: `searchlight` GLB already bakes its `+0.45` X offset and `extras.link.at` is already in game space). Each near module renders as **1 skinned draw call** (+1 additive glow draw only while `fx_beam`/`fx_arc` is active) and **1 static merged draw** on far.
+- **Moving lights (`client/src/moving-lights.ts`, `scenery-material.ts`):** Fixed array of 8 moving lights (4 on Low under `SCENERYSLIM`) filled by priority: Searchlight (`0`) > nearest truck headlights (`1`) > road flares (`2`, hard-capped at 4 slots, oldest dims first) > bonnet work light (`3`).
+- **Controls (no new key added):**
+  - **Seated `X` tap priority:** active fault job (`Slam bonnet`, `Thump horn`, `Clear gearbox`, `Fix under dash`, `Free pedal`, `Tighten nuts`) -> module job -> exit.
+  - **Hold-`X` seat wheel:** Throw road flare (`Op.FLARE`, any seat), Searchlight on/off (`Op.SEARCHLIGHT`, passenger when `Up.LIGHTS` fitted), Ram Plough Low/Mid/High (`Op.PLOUGH_POS`, driver when `Up.PLOUGH` fitted), plus seats & overclock.
+  - **Hold-`Q` body wheel (on foot):** Throw road flare (`Op.FLARE`).
+  - **Cab `F` (`Btn.MAGNET`):** Fires Shock Cage (`Op.SHOCK_CAGE`) from Driver/Passenger seats (did nothing in cab previously; stays magnet in bed, roof, and on foot).
+  - **On-foot `X`:** Pick up / drop / bolt loose parts (`PartBit`, no Spare engine parts needed) and scavenge replacement headlights from roadside metal wrecks (`LAMP_SCAVENGE`).
+- **Save v7 (`shared/road-types.ts`, `shared/run.ts`, `shared/open-trip.ts`):** Persists `flares`, `lost`, `lamps`, and `plough` on `SavedTruck` with tested migration from v1–v6. Active faults, lit flares and the noise field stay run-scoped.
