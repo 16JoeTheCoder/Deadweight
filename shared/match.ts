@@ -240,7 +240,7 @@ export class Match {
         if (m.along !== undefined && trip) trip.applyCheckpoint({ ...trip.checkpoint, distance: m.along });
         if (m.hero !== undefined && trip) { const h = heroesOf(this.open!.stream.road)[m.hero]; if (h) trip.applyCheckpoint({ ...trip.checkpoint, distance: h.chunk * CHUNK + HERO_Z - (m.far ?? 90) }); }
         if (m.happen !== undefined && trip) { const h = trip.happenings.plan.find((q) => (m.happen! < 0 ? q.i === -1 - m.happen! : q.kind === m.happen)); if (h) trip.applyCheckpoint({ ...trip.checkpoint, happened: [], distance: h.z - (m.far ?? 90) }); }
-        if (m.block !== undefined && trip) { const b = trip.roadblocks.plan[m.block]; trip.roadblocks.always = true; if (b) trip.applyCheckpoint({ ...trip.checkpoint, distance: b.z - (m.far ?? 400) }); }
+        if (m.block !== undefined && trip) { const b = trip.roadblocks.plan[m.block]; trip.roadblocks.always = true; if (b) trip.applyCheckpoint({ ...trip.checkpoint, distance: b.z - (m.far ?? 400) }); if (b) trip.roadblocks.state[b.i] = 0; }
         if (m.end && purse) purse.view.phase = RoadPhase.WON;
         for (const id of m.down ?? []) { const p = id < 0 ? me : w.byId(id); if (p) w.kill(p, p.id); }
         if (m.fault && this.open) { const v = w.fleet.of(me) ?? w.fleet.list.find((q) => q.live); if (v) this.open.faults.begin(v, m.fault, m.soon ?? 2); }

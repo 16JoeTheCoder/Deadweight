@@ -1036,6 +1036,7 @@ export class ClientSession implements PlayerEnv {
   /** Slice 12: upgrade crates, dropped mines / falling mortar shells, and newly found blueprint bitmask. */
   readonly batteries: BatteryView[] = Array.from({ length: BATTERIES }, (_, id) => ({ id, live: false, x: 0, y: 0, z: 0, yaw: 0, a: -1, b: -1 }));
   readonly looseParts: LoosePartView[] = Array.from({ length: LOOSE_PARTS }, (_, id) => ({ id, live: false, partBit: 0, truckId: 0, x: 0, y: 0, z: 0, yaw: 0, by: -1 }));
+  private flaresAt = 0;
   readonly flares: FlareView[] = Array.from({ length: MAX_FLARES }, (_, id) => ({ id, live: false, x: 0, y: 0, z: 0, ttl: 0, seq: 0 }));
   readonly crates: CrateView[] = Array.from({ length: CRATES }, (_, id) => ({ id, live: false, up: 0, x: 0, y: 0, z: 0, by: -1, price: 0 }));
   readonly mines: MineView[] = Array.from({ length: MINES }, () => ({ live: false, x: 0, y: 0, z: 0, falls: 0 }));
@@ -1354,6 +1355,7 @@ export class ClientSession implements PlayerEnv {
       }
     }
     if (f & 64) {
+      this.flaresAt = this.serverTickAck;
       const on = b.ru8();
       for (let i = 0; i < MAX_FLARES; i++) {
         const fl = this.flares[i];
@@ -1363,7 +1365,7 @@ export class ClientSession implements PlayerEnv {
         fl.ttl = b.ru8() / 5;
         fl.seq = b.ru16();
       }
-    }
+    } else if (this.serverTickAck - this.flaresAt > 30) for (const q of this.flares) q.live = false; // Cleared away, not burnt out: after a checkpoint.
     if (f & 128) { const h = this.happening; h.i = b.ru8(); h.phase = b.ru8(); h.t = b.ru8(); h.bits = b.ru8(); } else this.happening.i = -1;
   }
   private readWorkshop(b: Buf): void {

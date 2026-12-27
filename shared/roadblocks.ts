@@ -15,7 +15,7 @@ import { Rig } from './workshop.ts';
 import type { World } from './world.ts';
 
 /** Metres: laid out this far ahead, forgotten this far behind; searched within `reach`. Seconds to search it. What it holds, who comes. */
-export const BLOCK = { ahead: 460, behind: 140, late: 280, held: 200, reach: 17, search: 6, scrap: 14, flares: 2, dead: 12, raiders: 3, /** A burnt-out car weighs this much less than ours. */ light: -1500, kind: 5 };
+export const BLOCK = { ahead: 460, behind: 140, late: 280, held: 200, reach: 17, search: 6, scrap: 14, flares: 2, dead: 12, raiders: 3, /** A burnt-out car weighs this much less than ours. */ light: -1500, kind: 7 };
 export const BlockState = { AHEAD: 0, UP: 1, OVER: 2 } as const;
 /** Across, along and turned (from straight across) for each of the three, by kind. */
 const LAY: readonly (readonly (readonly [number, number, number])[])[] = [
@@ -28,13 +28,14 @@ export class Roadblocks {
   readonly plan: readonly Roadblock[];
   readonly state: Uint8Array;
   /** The one standing now, or -1; its cars; how long the crew has searched it, and whether it has been emptied. */
-  up = -1; searched = 0; paid = false;
+  up = -1; searched = 0; paid = false; private since = 0;
   readonly cars: Vehicle[] = [];
   /** For a machine at the wheel: no faster than this. */
   limit = Infinity;
   /** For tests: closed by day too. */
   always = false;
   private readonly height: number[] = [];
+  /** Which flare, and its number: one the crew threw may have taken its place. */
   private readonly fires: number[] = [];
   private seen = false; private called = false;
   private readonly w: World; private readonly land: Land; private readonly road: Highway; private readonly host: HapHost;
@@ -63,7 +64,7 @@ export class Roadblocks {
         if (this.state[b.i] !== BlockState.AHEAD || d > BLOCK.ahead) continue;
         const sky = dayCycle(w.tick * DT);
         // By day, or once it would appear before their eyes, the road stays open.
-        if (d < BLOCK.late) this.state[b.i] = BlockState.OVER;
+        if (d < BLOCK.late && !this.always) this.state[b.i] = BlockState.OVER;
         else if (this.always || sky.night > 0.2 || sky.dusk > 0.5) this.close(b);
       }
       return;
@@ -71,12 +72,12 @@ export class Roadblocks {
     const b = this.plan[this.up], d = b.z - at;
     if (d < -BLOCK.behind || d > BLOCK.ahead + 300) { this.state[b.i] = d < 0 ? BlockState.OVER : BlockState.AHEAD; this.clear(); return; }
     // The ground out there comes in only as they get nearer: until then the cars are held where they were put.
-    if (d > BLOCK.held) for (let i = 0; i < this.cars.length; i++) {
+    if (d > BLOCK.held || w.tick - this.since < TICK_HZ) for (let i = 0; i < this.cars.length; i++) {
       const s = this.cars[i].s;
       s[T.Y] = this.height[i]; s[T.VX] = s[T.VY] = s[T.VZ] = s[T.WX] = s[T.WY] = s[T.WZ] = 0;
     }
     // The fires burn until it is behind them.
-    for (const f of this.fires) { const q = w.flares.list[f]; if (q.live) q.ttl = Math.max(q.ttl, 20); }
+    for (let i = 0; i < this.fires.length; i += 2) { const q = w.flares.list[this.fires[i]]; if (q.live && q.seq === this.fires[i + 1]) q.ttl = Math.max(q.ttl, 20); }
     if (!lead) return;
     if (!this.seen && d < 330) { this.seen = true; this.tell(lead, 0, b); }
     this.limit = d < -8 ? Infinity : d < 16 ? 3.2 : d < 70 ? 8 : Infinity;
@@ -99,7 +100,7 @@ export class Roadblocks {
     const { w, land, road } = this;
     // Room for raiders and our own stays free.
     if (w.fleet.list.filter((v) => v.live).length > 4) return;
-    this.up = b.i; this.state[b.i] = BlockState.UP;
+    this.up = b.i; this.since = w.tick; this.state[b.i] = BlockState.UP;
     const put = (off: number, along: number, up: number): [number, number, number] => { const z = b.z + along, x = road.x(z) + off; return [x - land.originX * CHUNK, road.height(x, z) + up, z - land.originZ * CHUNK]; };
     for (const [off, along, turn] of LAY[b.kind]) {
       const [x, y, z] = put(off, along, 0.3), v = w.fleet.add(x, y, z, Math.atan2(road.slope(b.z), 1) + Math.PI / 2 + turn, BLOCK.kind);
@@ -107,7 +108,7 @@ export class Roadblocks {
       w.fleet.dent(v, -0.7, 0.3, 1.9, 0.6, 0, -0.8, 160_000); w.fleet.dent(v, 0.9, 0.3, -0.6, -1, 0, 0, 120_000);
       this.cars.push(v); this.height.push(v.s[T.Y]);
     }
-    for (const [off, along] of FIRES) { const [x, y, z] = put(off, along, 0.1), f = w.flares.throw(x, y, z, 0, 0, 0, w.tick); this.fires.push(f.id); }
+    for (const [off, along] of FIRES) { const [x, y, z] = put(off, along, 0.03), f = w.flares.throw(x, y, z, 0, 0, 0, w.tick); f.settled = true; this.fires.push(f.id, f.seq); }
   }
 
   /** The work is heard: the dead come out of the dark on both sides, or raiders who had been waiting for this. */

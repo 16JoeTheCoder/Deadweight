@@ -37,8 +37,10 @@ function trip(dead: boolean, seed = 7, far = 400) {
 }
 
 test('it stands when the crew is 400 m away, three cars and two fires; by day the road is open', () => {
-  const { m, b, w } = trip(true); for (let i = 0; i < 40; i++) m.tick();
+  const { m, b, w, t } = trip(true); for (let i = 0; i < 40; i++) m.tick();
   assert.equal(b.up, 0); assert.equal(b.cars.length, 3); assert.equal(w.flares.list.filter((f) => f.live).length, 2);
+  for (let i = 0; i < 200; i++) m.tick();
+  for (const f of w.flares.list) if (f.live) assert.ok(Math.abs(f.y - t.road.y(b.plan[0].z - 5)) < 1.5, 'the fires lie on the road, though its ground is not there yet');
   const day = trip(true); day.b.always = false; day.b.restore(0); for (let i = 0; i < 40; i++) day.m.tick();
   assert.equal(day.b.up, -1);
 });
@@ -46,7 +48,7 @@ test('it stands when the crew is 400 m away, three cars and two fires; by day th
 test('rammed at full speed it opens, and costs the front of the truck; a low plough halves that', () => {
   const cost: number[] = [];
   for (const plough of [0, 1]) {
-    const { m, b, t, w } = trip(true), v = w.fleet.list[t.friendlyIds[0]]; for (let i = 0; i < 40; i++) m.tick();
+    const { m, b, t, w } = trip(true), v = w.fleet.list[t.friendlyIds[0]]; for (let i = 0; i < 75; i++) m.tick();
     assert.equal(b.up, 0); for (const id of v.seats) if (id >= 0) w.fleet.leave(w.byId(id)!, true);
     const z0 = b.plan[0].z, at = () => v.s[T.Z] + t.land.originZ * CHUNK; let jump = 0;
     const { road, land } = t, up = v.s[T.Y] - road.y(at());
@@ -63,7 +65,7 @@ test('rammed at full speed it opens, and costs the front of the truck; a low plo
 test('standing beside it searches it: scrap, flares, and company', () => {
   for (const dead of [true, false]) {
     const { m, b, t, w } = trip(dead, 7, 14), v = w.fleet.list[t.friendlyIds[0]]; b.always = true;
-    m.control({ k: 'give', block: 0, far: 400 }); for (let i = 0; i < 40; i++) m.tick();
+    m.control({ k: 'give', block: 0, far: 400 }); for (let i = 0; i < 75; i++) m.tick();
     for (const id of v.seats) if (id >= 0) w.fleet.leave(w.byId(id)!, true);
     v.s[T.Z] += b.plan[0].z - (v.s[T.Z] + t.land.originZ * CHUNK) - 12; v.s[T.GEAR] = Gear.N; const scrap = t.scrap, foes = w.horde ? w.horde.aliveCount : w.players.filter((p) => p.team === 1).length;
     for (let i = 0; i < 60 * (BLOCK.search + 7); i++) m.tick();
