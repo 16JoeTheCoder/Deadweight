@@ -50,8 +50,10 @@ export const STEEP = [3, 4, 5] as const, EASY = [8, 15, 17] as const, LOW = [5, 
 export type Slope = readonly [number, number, number];
 
 /** `box()` for yaw then pitch given as cosine and sine, so no engine's own trigonometry is involved. */
-function exactBox(mat: Mat, x: number, y: number, z: number, w: number, h: number, d: number, [cy, sy]: CS, [cp, sp]: CS, solid: boolean, tint: number): Brush {
-  const axes = [cy, 0, -sy, sy * sp, cp, cy * sp, sy * cp, -sp, cy * cp], half = [w / 2, h / 2, d / 2], c = [x, y, z];
+const exactBox = (mat: Mat, x: number, y: number, z: number, w: number, h: number, d: number, [cy, sy]: CS, [cp, sp]: CS, solid: boolean, tint: number): Brush => axesBox(mat, x, y, z, w, h, d, [cy, 0, -sy, sy * sp, cp, cy * sp, sy * cp, -sp, cy * cp], solid, tint);
+/** The same for a box whose own directions are known. */
+export function axesBox(mat: Mat, x: number, y: number, z: number, w: number, h: number, d: number, axes: number[], solid = true, tint = 0): Brush {
+  const half = [w / 2, h / 2, d / 2], c = [x, y, z];
   const min: V3 = [0, 0, 0], max: V3 = [0, 0, 0], planes: number[] = [];
   for (let i = 0; i < 3; i++) {
     const e = Math.abs(axes[i]) * half[0] + Math.abs(axes[3 + i]) * half[1] + Math.abs(axes[6 + i]) * half[2];

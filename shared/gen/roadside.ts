@@ -7,6 +7,7 @@ import { fuelStation, haulFurnish, powerStation } from './haul-props.ts';
 import { HERO_Z, dressChunk, heroesOf, houseChunk, midChunk, standArt, townHouse, yardChunk } from './stream-art.ts';
 import { regionAt } from './regions.ts';
 import { CHUNK } from '../frame.ts';
+import { dressStretch, strength } from './environs.ts';
 import type { Highway } from './highway.ts';
 import { POWER_Z, networkOf, type RoadFork, type RoadStop } from './network.ts';
 import {
@@ -405,7 +406,13 @@ export function furnish(road: Highway, index: number, cx: number): Tagged[] {
 
   // Periodic roadside beyond-town / track special places on non-stop chunks.
   let hasSpecial = false;
-  if (!stop && index >= 3 && index % 5 === 3) {
+  // A stretch with a land shape of its own keeps such places out, and buildings from where the land rises, falls or is under water.
+  const env = road.environIn(index), shut = !!env?.def.shut, build = (x: number, z: number): boolean => {
+    if (!env || strength(env, z) < 0.12) return true;
+    if (env.kind === 'canyon' || env.kind === 'dunes' || env.kind === 'terraces' || env.kind === 'birch-bog' || env.kind === 'arches' || (env.kind === 'lake-shore' && (x > road.x(z) ? 1 : -1) === env.side)) return false;
+    const y = road.height(x, z) - road.y(z); return env.kind === 'causeway' || (y > -1.6 && y < 9);
+  };
+  if (!stop && index >= 3 && index % 5 === 3 && !shut) {
     const placed = placeForChunk(track, road.seed, index, false);
     buildSpecialPlace(placed.kind, placed.layout, track, road.seed, z0, at, r);
     hasSpecial = true;
@@ -420,8 +427,8 @@ export function furnish(road: Highway, index: number, cx: number): Tagged[] {
     ({ trees, stones } = regionAt(road.seed, z0 + CHUNK / 2));
   } else {
     const reg = trackRegionAt(track, road.seed, z0 + CHUNK / 2);
-    trees = reg.trees;
-    stones = reg.stones;
+    trees = reg.trees * (env?.def.trees ?? 1);
+    stones = reg.stones * (env?.def.stones ?? 1);
   }
 
   const side = (): number => (r.chance(0.5) ? 1 : -1);
@@ -440,7 +447,7 @@ export function furnish(road: Highway, index: number, cx: number): Tagged[] {
     if (r.chance(0.3)) { const s = side(); car(at(s * r.cm(7.6, 11.4), r.cm(12, CHUNK - 12), 1.2), 0, 0, r.chance(0.7) ? 'z' : 'x', true); }
     else if (r.chance(0.12)) truck(at(side() * r.cm(8, 14), r.cm(16, CHUNK - 16), 1.4), 0, 0, 'z', r.chance(0.5));
     if (r.chance(0.14)) { const s = side(), z = r.cm(20, CHUNK - 20); for (let i = 0; i < 3; i++) if (r.chance(0.8)) jersey(at(s * (5.6 + i * 0.35), z + i * 3.1, 0.4), 0, 0, 'z'); }
-    if (r.chance(0.12)) crates(at(side() * r.cm(8, 20), r.cm(10, CHUNK - 10), 0.8), 0, 0, r.int(1, 3));
+    if (r.chance(0.12) && !shut) crates(at(side() * r.cm(8, 20), r.cm(10, CHUNK - 10), 0.8), 0, 0, r.int(1, 3));
   }
   // Models that are fetched on the way, from seeds of their own: a landmark every few kilometres, smaller things in between.
   if (!road.haul) {
@@ -452,6 +459,7 @@ export function furnish(road: Highway, index: number, cx: number): Tagged[] {
       const clear = (off: number, z: number, hx: number, hz: number, maxSlope = 1.2): boolean => {
         if (z < hz + 2 || z > CHUNK - hz - 2) return false;
         const [x, wz] = spot(off, z), was = out.brushes;
+        if (!build(x, wz)) return false;
         // The road bends: both ends of the house/prop have to keep off it.
         for (const e of [-hz, 0, hz]) if (Math.abs(x - road.x(wz + e)) < hx + 9.5) return false;
         if (f && Math.abs(off - f.offset) < 14 + hx) return false;
@@ -473,7 +481,7 @@ export function furnish(road: Highway, index: number, cx: number): Tagged[] {
         });
         midChunk(road, index, at, clear, placed.map((h) => h.kind), false);
       }
-      dressChunk(road, index, (off, z, size) => at(off, z, size), free, (off, z, hx = 4, hz = 6) => { const [x] = spot(off, z); for (let i = 0; i < out.brushes.length; i++) { const b = out.brushes[i]; if (b.hy > 0.4 && Math.abs(b.x - (x - x0)) < b.hx + hx + 0.5 && Math.abs(b.z - z) < b.hz + hz + 0.5) return false; } return true; });
+      if (!shut) dressChunk(road, index, (off, z, size) => at(off, z, size), free, (off, z, hx = 4, hz = 6) => { const [x] = spot(off, z); for (let i = 0; i < out.brushes.length; i++) { const b = out.brushes[i]; if (b.hy > 0.4 && Math.abs(b.x - (x - x0)) < b.hx + hx + 0.5 && Math.abs(b.z - z) < b.hz + hz + 0.5) return false; } return true; });
     } else if (!stop && !planned && !detour && !bfork && index > 1) {
       // Special-place chunks still get outer middle-distance silhouettes (68-125 m) so the horizon stays rich.
       const f = net.forkAt(z0 + 64);
@@ -481,6 +489,7 @@ export function furnish(road: Highway, index: number, cx: number): Tagged[] {
       midChunk(road, index, at, (off, z, hx, hz, maxSlope = 2.0) => {
         if (z < hz + 2 || z > CHUNK - hz - 2) return false;
         const [x, wz] = spot(off, z), was = out.brushes;
+        if (!build(x, wz)) return false;
         for (const e of [-hz, 0, hz]) if (Math.abs(x - road.x(wz + e)) < hx + 12) return false;
         if (f && Math.abs(off - f.offset) < 16 + hx) return false;
         let lo = Infinity, hi = -Infinity;
@@ -491,6 +500,16 @@ export function furnish(road: Highway, index: number, cx: number): Tagged[] {
         return true;
       }, [], true);
     }
+  }
+  if (env) {
+    const f = net.forkAt(z0 + 64), had = out.brushes.length;
+    dressStretch(road, env, index, x0, out, at, (off, z, rad) => {
+      const s = road.slope(z0 + z), x = road.x(z0 + z) + off * Math.sqrt(1 + s * s), g = net.forkAt(z0 + z) ?? f;
+      if (g && Math.abs(x - road.x(z0 + z) - g.offset) < 7 + rad) return false;
+      if (detour && Math.abs(x - road.x(z0 + z) - detour.offX) < 16 && Math.abs(z - 64) < 16) return false;
+      for (let i = 0; i < had; i++) { const b = out.brushes[i]; if (Math.abs(b.x - (x - x0)) < b.hx + rad + 0.6 && Math.abs(b.z - z) < b.hz + rad + 0.6) return false; }
+      return true;
+    });
   }
   return out.brushes;
 }
