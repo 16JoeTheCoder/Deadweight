@@ -108,8 +108,11 @@ export function heroesOf(road: Highway): readonly Hero[] {
   if (list) return list;
   const out: Hero[] = [], net = networkOf(road, road.length), r = makeRng((road.seed ^ 0x4e20c1) >>> 0), last = net.totalChunks - 8;
   if (!road.haul) for (let at = r.int(18, 26), n = r.int(0, 2); at < last; n++) {
-    let c = at;
-    while (c < last && (net.stopAt(c) || net.stopAt(c - 1) || net.stopAt(c + 1) || net.forkAt((c + 0.5) * CHUNK) || c % 5 === 3 || road.environIn(c)?.def.shut)) c++;
+    // Clear of stops, forks and places; and of a stretch with land of its own, unless that would leave the road bare: then a little earlier, or in it after all.
+    const barred = (c: number): boolean => !!(net.stopAt(c) || net.stopAt(c - 1) || net.stopAt(c + 1) || net.forkAt((c + 0.5) * CHUNK)) || c % 5 === 3, shut = (c: number): boolean => barred(c) || !!road.environIn(c)?.def.shut;
+    const before = out[out.length - 1]?.chunk ?? at - 58, far = Math.min(last, before + 64);
+    let c = at; while (c < far && shut(c)) c++;
+    if (c >= far) { c = at; while (c > before + 40 && shut(c)) c--; if (shut(c)) { c = at; while (c < last && barred(c)) c++; } }
     if (c >= last) break;
     const kinds = heroKinds(trackRegionAt(road.track, road.seed, (c + 0.5) * CHUNK).id), was = out[out.length - 1]?.kind;
     let kind = kinds[n % kinds.length]; if (kind === was) kind = kinds[(n + 1) % kinds.length];

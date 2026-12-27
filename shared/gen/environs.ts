@@ -25,15 +25,15 @@ export interface EnvDef {
   stones: number; trees: number;
 }
 export const ENVIRONS: Record<EnvKind, EnvDef> = {
-  canyon: { track: 'desert', homes: ['desert', 'mountain-pass'], long: [450, 1000], shut: true, stones: 0.8, trees: 0.3 },
+  canyon: { track: 'desert', homes: ['desert', 'mountain-pass'], long: [440, 620], shut: true, stones: 0.8, trees: 0.3 },
   dunes: { track: 'desert', homes: ['desert', 'salt-flats', 'coast'], long: [500, 1200], shut: true, stones: 0, trees: 0 },
   'dry-river': { track: 'desert', homes: ['ruined-city', 'oasis-farm', 'coast', 'mountain-pass'], long: [440, 700], shut: true, level: true, stones: 1, trees: 0.5 },
   'salt-pans': { track: 'desert', homes: ['salt-flats', 'coast'], long: [600, 1200], level: true, stones: 0, trees: 0 },
-  arches: { track: 'desert', homes: ['desert', 'mountain-pass', 'ruined-city'], long: [420, 900], shut: true, stones: 1.2, trees: 0.3 },
+  arches: { track: 'desert', homes: ['desert', 'mountain-pass', 'ruined-city'], long: [420, 640], shut: true, stones: 1.2, trees: 0.3 },
   'burnt-palms': { track: 'desert', homes: ['oasis-farm', 'ruined-city', 'coast'], long: [400, 900], stones: 0.2, trees: 0 },
   terraces: { track: 'desert', homes: ['oasis-farm', 'mountain-pass'], long: [420, 900], shut: true, stones: 0.1, trees: 0 },
   'pine-corridor': { track: 'europe', homes: ['pine-forest', 'mountain-pass-eu', 'military-zone'], long: [500, 1200], stones: 0.5, trees: 0 },
-  'birch-bog': { track: 'europe', homes: ['swamp', 'pine-forest', 'exclusion-zone'], long: [440, 900], shut: true, level: true, wet: 1, stones: 0, trees: 0 },
+  'birch-bog': { track: 'europe', homes: ['swamp', 'pine-forest', 'exclusion-zone'], long: [440, 680], shut: true, level: true, wet: 1, stones: 0, trees: 0 },
   sunflowers: { track: 'europe', homes: ['farmland', 'panel-city', 'exclusion-zone'], long: [450, 1200], stones: 0, trees: 0 },
   'snow-pass': { track: 'europe', homes: ['mountain-pass-eu'], long: [500, 1200], shut: true, stones: 0.8, trees: 0 },
   'quarry-edge': { track: 'europe', homes: ['industrial-belt', 'military-zone', 'mountain-pass-eu', 'panel-city'], long: [520, 900], shut: true, stones: 0.4, trees: 0.3 },
