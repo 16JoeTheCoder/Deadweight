@@ -9,7 +9,7 @@ import { TransformNode } from '@babylonjs/core/Meshes/transformNode';
 import { Move, placeOf, truckOf } from '@shared/contracts';
 import { clamp, lerp, wrapAngle } from '@shared/math';
 import { TRUCK_POSE as P, type ClientSession, type TruckView, type View } from '@shared/net';
-import { Gear, HANG, MODEL_Y, MODEL_Z, PLACES, Pane, Seat, TRUCK, TRUCK_SCALE, newAxes, onTruck } from '@shared/truck';
+import { CRADLE, Gear, HANG, MODEL_Y, MODEL_Z, PLACES, Pane, Seat, TRUCK, TRUCK_SCALE, newAxes, onTruck } from '@shared/truck';
 import type { Sound } from './audio';
 import { CrumpleCage, DebrisPanels } from './crumple';
 import { Dash, type Reading } from './dash';
@@ -251,11 +251,13 @@ export class Trucks {
     this.sound.loop('tyres', clamp(sp / 32, 0, 1) * lerp(0.42, 0.24, hard) * k, 0.55 + sp * 0.02);
     this.sound.loop('skid', clamp((Math.max(side, slip * 0.7) - 1.6) / 5, 0, 1) * (0.08 + 0.3 * hard) * k, 0.85 + clamp(sp / 60, 0, 0.4));
   }
+  /** The axes of the truck somebody rides, as drawn. */
+  axesOf(v: View): ArrayLike<number> | null { return this.shown.get(truckOf(v.seat))?.riding.axes ?? null; }
   /** How this body sits, or null. */
   riding(v: View): Riding | null {
     if (v.move !== Move.SEAT || !v.seat) return null;
     const t = this.shown.get(truckOf(v.seat)); if (!t) return null;
-    const p = placeOf(v.seat); t.riding.place = p;
+    const p = placeOf(v.seat); if (p >= CRADLE) return null; t.riding.place = p;
     return Object.assign(poses[v.id & 31], t.riding, { yaw: wrapAngle(t.riding.yaw + (p === Seat.PASSENGER || p === Seat.GUNNER ? 0 : PLACES[p]?.arc ?? 0)) });
   }
   /** Where the end of a truck's gun is. */

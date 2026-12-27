@@ -5,7 +5,8 @@ import { newTrace, type Collider, type Level, type Trace } from './collide.ts';
 import { approach, clamp, lerp, nextSeed, rand, smooth, wrapAngle } from './math.ts';
 import { newAim, solveAim, type Target, type Targets } from './aim.ts';
 import { LEAN, eyeX, eyeZ, isLow, legCount, limbPoint, nearLimb } from './poses.ts';
-import { PLACES, Seat, fires, type Ride } from './truck.ts';
+import { Arm, Chest, JUNK, Leg, gait, hands, hasArm, hasChest, hasLeg, kick as kick0 } from './junk.ts';
+import { CRADLE, SPOTS, Seat, fires, type Ride } from './truck.ts';
 import { AIM, BODY, COMBAT, COVER, DT, GEAR, GRAPPLE, GUN, HEAD, MAGNET, MANTLE, MOVE, POWER, SLIDE, WALL, WEAPONS, type WeaponDef } from './tuning.ts';
 
 const makeState = () => ({
@@ -88,12 +89,14 @@ const makeState = () => ({
   seat: 0,
   /** Limbs worn from another body, and whose they are: a byte each, head first, three to a number. */
   foreign: 0, from0: 0, from1: 0,
+  /** Junk parts it wears (see junk.ts). */
+  junk: 0,
 });
 export type PlayerState = ReturnType<typeof makeState>;
 
 const KEYS = Object.keys(makeState()) as (keyof PlayerState)[];
 /** Fields sent as uint32; everything before them is sent as float32. */
-export const STATE_U32 = 11;
+export const STATE_U32 = 12;
 export const STATE_KEYS: readonly (keyof PlayerState)[] = KEYS;
 /** Every float field holds a fraction once, so the engine settles on one layout now and not in the middle of a fight. */
 export function newPlayerState(): PlayerState {
@@ -119,7 +122,7 @@ export function copyState(to: PlayerState, from: PlayerState): void {
   to.fluid = from.fluid; to.power = from.power; to.cover = from.cover; to.peek = from.peek; to.lean = from.lean;
   to.cnx = from.cnx; to.cnz = from.cnz; to.cside = from.cside; to.csh = from.csh; to.cup = from.cup; to.cgx = from.cgx; to.cgz = from.cgz; to.cgt = from.cgt; to.scd = from.scd; to.load = from.load; to.useT = from.useT; to.charge = from.charge;
   to.chargeWait = from.chargeWait; to.magHeld = from.magHeld; to.recalling = from.recalling; to.alive = from.alive; to.respawnT = from.respawnT; to.pinned = from.pinned; to.struggle = from.struggle; to.pinGrace = from.pinGrace; to.sacHold = from.sacHold; to.powerId = from.powerId; to.powerCd = from.powerCd; to.powerFeed = from.powerFeed; to.titanT = from.titanT; to.chainT = from.chainT; to.prev = from.prev; to.rng = from.rng;
-  to.mask = from.mask; to.parts = from.parts; to.gear = from.gear; to.on = from.on; to.offer = from.offer; to.seat = from.seat; to.foreign = from.foreign; to.from0 = from.from0; to.from1 = from.from1;
+  to.mask = from.mask; to.parts = from.parts; to.gear = from.gear; to.on = from.on; to.offer = from.offer; to.seat = from.seat; to.foreign = from.foreign; to.from0 = from.from0; to.from1 = from.from1; to.junk = from.junk;
 }
 /** Round to what the wire carries, so a replay from a received state matches the server bit for bit. */
 export function roundState(s: PlayerState): void {
@@ -265,7 +268,8 @@ function move(s: PlayerState, c: Cmd, env: PlayerEnv): void {
   s.cam += (third - s.cam) * (1 - Math.exp(-AIM.rate * DT));
   if (Math.abs(third - s.cam) < 0.004) s.cam = third;
 
-  if (s.move === Move.CARRIED) { roundState(s); return; }
+  // In a pod the clock of the flight runs here, so that both ends count it (see pods.ts).
+  if (s.move === Move.CARRIED) { if (s.on === 63) s.mt += DT; roundState(s); return; }
   if (s.move === Move.HEAD) { rollHead(s, c, pressed, env); return; }
   if (s.move === Move.SEAT) { sit(s, c, pressed, env); return; }
   if (s.pinGrace > 0) s.pinGrace = Math.max(0, s.pinGrace - DT);
@@ -344,13 +348,13 @@ function sit(s: PlayerState, c: Cmd, pressed: number, env: PlayerEnv): void {
   s.cam = 0;
   s.rope = Rope.IDLE; s.recalling = 0; s.magHeld = -1; s.cover = s.peek = s.lean = s.cgt = s.cup = s.crouched = 0; s.grounded = 1; s.faceYaw = s.yaw;
   if (r) {
-    const p = PLACES[r.place];
+    const p = SPOTS[r.place];
     s.eye = p.eye; s.height = p.height;
     s.x = r.x; s.y = r.y - p.eye; s.z = r.z; s.vx = r.vx; s.vy = r.vy; s.vz = r.vz;
   }
   if (c.op === Op.LIGHT && !off) s.gear ^= DARK;
   // Hands on the wheel, or the gun would point through the truck.
-  if (!r || off || r.place === Seat.DRIVER) { c = idle(c); c.slot = s.weapon; pressed = 0; }
+  if (!r || off || r.place === Seat.DRIVER || r.place >= CRADLE) { c = idle(c); c.slot = s.weapon; pressed = 0; }
   else if (!fires(r.place, aimYaw(s) - r.yaw, aimPitch(s))) { const b = c.buttons & ~(Btn.FIRE | Btn.ADS); c = idle(c); c.buttons = b; pressed &= ~Btn.FIRE; s.trig = 0; }
   if (r?.place === Seat.GUNNER && c.slot !== 0) { const b = c.buttons; c = c === still ? c : idle(c); c.buttons = b; c.slot = 0; }
   weapons(s, c, pressed & ~Btn.SPRINT, env);
@@ -640,7 +644,7 @@ function movement(s: PlayerState, c: Cmd, pressed: number, env: PlayerEnv): void
   if (s.jumpBuf > 0 && s.coyote > 0 && legs === 2 && !roped) {
     if (s.move === Move.SLIDE) s.slideCd = SLIDE.cooldown;
     setHeight(s, MOVE.standHeight, env);
-    s.vy = MOVE.jumpSpeed * (s.gear & Upgrade.ACTUATORS && legs === 2 ? GEAR.jump : 1);
+    s.vy = MOVE.jumpSpeed * (s.gear & Upgrade.ACTUATORS && legs === 2 ? GEAR.jump : 1) * (hasLeg(s.junk, s.mask, Leg.POST) ? JUNK.postJump : 1);
     beginJump(s);
     env.emit(Ev.JUMP, s, 0, s.x, s.y, s.z);
     integrate(s, env, 1);
@@ -675,12 +679,14 @@ function movement(s: PlayerState, c: Cmd, pressed: number, env: PlayerEnv): void
     let cap = legs === 0 ? MOVE.crawlSpeed : s.crouched ? MOVE.crouchSpeed : sprint ? sprintOf(s) : lerp(MOVE.walkSpeed, MOVE.adsSpeed, s.ads);
     if (legs === 1) cap *= MOVE.oneLegSpeed;
     cap *= pace(s);
+    const wheel = s.junk !== 0 && hasLeg(s.junk, s.mask, Leg.WHEEL);
+    if (s.junk) cap *= gait(s.junk, s.mask, c.seq, moving ? s.gnx * wx + s.gnz * wz : 0);
     if (moving) {
       const dx = wx * cap - s.vx, dz = wz * cap - s.vz, d = Math.hypot(dx, dz);
       const k = Math.min(1, (MOVE.acceleration * DT) / Math.max(d, 1e-6));
       s.vx += dx * k;
       s.vz += dz * k;
-    } else friction(s, MOVE.groundFriction * DT);
+    } else friction(s, MOVE.groundFriction * (wheel ? JUNK.wheelGrip : 1) * DT);
     // On solid ground: a climb left over from the rope is done.
     if (s.rope === Rope.IDLE) s.rt = 0;
     integrate(s, env, 1);
@@ -1360,7 +1366,7 @@ function weapons(s: PlayerState, c: Cmd, pressed: number, env: PlayerEnv): void 
   }
 
   let ammo = ammoOf(s);
-  const firing = (c.buttons & Btn.FIRE) !== 0, slow = (arms === 1 ? GUN.oneArmReload : 1) * (1 + 0.5 * s.armHurt + 0.25 * s.torsoHurt);
+  const firing = (c.buttons & Btn.FIRE) !== 0, slow = hands(s.junk, s.mask) * (arms === 1 ? GUN.oneArmReload : 1) * (1 + 0.5 * s.armHurt + 0.25 * s.torsoHurt);
   if (s.reloadT > 0 && !roped) {
     const before = s.reloadT, was = before / s.actT, left = Math.max(0, before - DT), now = left / s.actT;
     s.reloadT = left;
@@ -1395,13 +1401,13 @@ function weapons(s: PlayerState, c: Cmd, pressed: number, env: PlayerEnv): void 
   }
 
   const sprinting = (c.buttons & Btn.SPRINT) !== 0 && s.grounded === 1 && s.move === Move.GROUND && Math.hypot(s.vx, s.vz) > 5.5;
-  const aiming = (c.buttons & Btn.ADS) !== 0 && s.reloadT === 0 && s.switchT === 0 && arms > 0 && !busy;
+  const aiming = (c.buttons & Btn.ADS) !== 0 && s.reloadT === 0 && s.switchT === 0 && arms > 0 && !busy && !hasArm(s.junk, s.mask, Arm.DOOR);
   const run = sprinting && !firing && s.trig === 0 && !aiming && s.reloadT === 0 && s.switchT === 0;
   s.sprintT = approach(s.sprintT, run ? 1 : 0, DT / (run ? GUN.raise : GUN.lower));
   // The sights only come up once the gun is down from the run.
   s.ads = approach(s.ads, aiming && s.sprintT < 0.5 ? 1 : 0, DT / (w.adsTime * (1 + 0.5 * s.torsoHurt)));
   // A ruined arm or a dry body cannot hold the sights still.
-  const shaky = Math.max(s.armHurt, faint(s));
+  const shaky = Math.max(s.armHurt, faint(s), hasChest(s.junk, Chest.WASHER) ? JUNK.washerSway : 0);
   if (shaky > 0 && s.ads > 0.5) { s.recY += Math.cos(c.seq * 0.045) * BODY.sway * shaky * DT; s.recP += Math.sin(c.seq * 0.072) * BODY.sway * 0.6 * shaky * DT; }
 
   const trigger = s.trig > 0 || (w.auto && firing);
@@ -1425,7 +1431,7 @@ function weapons(s: PlayerState, c: Cmd, pressed: number, env: PlayerEnv): void 
   if (lone) spread *= GUN.oneArmSpread;
   solveAim(s, aimYaw(s), aimPitch(s), env.col, env.see(), aim);
   env.fire(s, seed, aim.yaw, aim.pitch, spread);
-  recoil(s, w, (lone ? 1.6 : 1) * (s.crouched ? 0.8 : 1) * (machine(env.team) ? GUN.robotSteady : GUN.humanSteady) * (1 + s.armHurt * GUN.hurtArm));
+  recoil(s, w, kick0(s.junk, s.mask) * (lone ? 1.6 : 1) * (s.crouched ? 0.8 : 1) * (machine(env.team) ? GUN.robotSteady : GUN.humanSteady) * (1 + s.armHurt * GUN.hurtArm));
   s.sinceShot = 0;
   if (rules.heat) {
     setHeat(s, Math.min(1.1, heat + w.heat));

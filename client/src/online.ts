@@ -24,6 +24,7 @@ export class Online implements Transport {
   ping = 0;
   onRoom: () => void = () => {};
   onStart: (s: Start) => void = () => {};
+  onSay: (seat: number, text: string) => void = () => {};
   onOver: (m: Extract<FromRoom, { t: 'over' }>) => void = () => {};
   onNo: (why: string) => void = () => {};
   onGone: () => void = () => {};
@@ -81,6 +82,7 @@ export class Online implements Transport {
       case 'room': this.room = m.room; this.onRoom(); break;
       case 'start': this.gen = m.start.gen & 255; this.box.length = 0; this.down = this.up = 0; this.bodies = []; this.onStart(m.start); break;
       case 'who': this.bodies = m.bodies; this.onRoom(); break;
+      case 'say': this.onSay(m.seat, m.text); break;
       case 'over': this.gen = -1; this.onOver(m); break;
       case 'no': {
         if (m.why === 'old') { this.end(true); this.onOld(this.wanted); break; }

@@ -39,7 +39,7 @@ const SACS: Record<string, ([number, number, number, number] | null)[]> = {
   trawler: [[0, ABOM_DEFS[ZKind.TRAWLER].weakY, ABOM_DEFS[ZKind.TRAWLER].weakZ, 0.2], null, null, null, null],
   landslide: [[-0.57, 0.92, 0.16, 0.18], [0.57, 0.92, 0.16, 0.18], [0, ABOM_DEFS[ZKind.LANDSLIDE].weakY, ABOM_DEFS[ZKind.LANDSLIDE].weakZ, 0.23]],
 };
-const MID_NEAR = 13.5, LIVE_MID = 6, DEAD_MID = 4, GROUND_BUDGET = 32, PILE_HIGH = 48, PILE_LOW = 24, FELLS = 8;
+const MID_NEAR = 13.5, LIVE_MID = 6, DEAD_MID = 4, GROUND_BUDGET = 32, PILE_HIGH = 48, PILE_LOW = 16, FELLS = 8;
 /** Deaths at once: how many may tumble at a time and start in one frame, how many recorded falls start in one, and the
  *  sprays (a severed head goes with one) and sounds one frame pays for. */
 const TUMBLING = 6, TUMBLE_STARTS = 1, FALL_STARTS = 6, SPRAYS = 2, SOUNDS = 1, DEATHS = 96;

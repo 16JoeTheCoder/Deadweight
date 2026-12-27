@@ -241,6 +241,7 @@ export class LongHaul implements Boss {
     if (this.distanceM >= this.checkpointM) {
       this.checkpointM = this.distanceM + CHECKPOINT_M;
       this.onCheckpoint(this.captureCheckpoint());
+      w.pods?.checkpoint();
     }
 
     // What the screen is told. In this mode `wave` is km, `timer` and `loot` distance and best in hundreds of metres,

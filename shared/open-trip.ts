@@ -220,6 +220,11 @@ export class OpenTrip {
     const cmd = p.cmd;
     cmd.mx = cmd.mz = cmd.buttons = cmd.drive = 0;
     if (!p.s.alive) return;
+    if (isHead(p)) {
+      const v = w.fleet.of(p);
+      if (v && w.pods?.steers(p)) { bot.pilot.role = 'road'; bot.pilot.speed = 9; bot.pilot.step(p, v, w, cmd); }
+      return;
+    }
     if (p.s.seat) {
       const v = w.fleet.of(p);
       if (!v) return;
@@ -370,6 +375,7 @@ export class OpenTrip {
     this.resumeTimer = -1;
     this.view.phase = RoadPhase.SNEAK;
     this.view.progress = clamp(cp.distance / this.network.totalM, 0, 1);
+    w.pods?.reset();
   }
 
   private clearEnemies(): void {
@@ -413,7 +419,7 @@ export class OpenTrip {
       this.resumeTimer = -1;
       // If a crew bot is down to a head, lift them into glovebox / carrier if nearby.
       for (const b of this.crewBots) {
-        if (b.p.s.alive && isHead(b.p) && human && !human.s.seat && Math.hypot(b.p.s.x - human.s.x, b.p.s.z - human.s.z) < 6) {
+        if (!w.pods && b.p.s.alive && isHead(b.p) && human && !human.s.seat && Math.hypot(b.p.s.x - human.s.x, b.p.s.z - human.s.z) < 6) {
           w.arsenal.lift(human, b.p);
         }
       }
@@ -527,6 +533,7 @@ export class OpenTrip {
     this.checkpoints++;
     this.checkpoint = this.captureCheckpoint(worldZ, chunk, stopId);
     this.onCheckpoint(this.checkpoint);
+    this.w.pods?.checkpoint();
     this.note(Note.GO, stopId + 1);
   }
 

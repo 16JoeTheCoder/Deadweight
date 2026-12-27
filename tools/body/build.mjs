@@ -326,7 +326,8 @@ const doc = new Document();
 const buf = doc.createBuffer();
 const scene = doc.createScene('soldiers');
 const toLin = (v) => Math.pow(Math.min(1, v), 2.2);
-for (const kind of ['operator', 'militia']) {
+// Our own robots come from art/robots (tools/body/robots.mjs); only the enemy humans are built here.
+for (const kind of ['militia']) {
   const parts = build(kind);
   const map = new Map(), P = [], N = [], C = [], JO = [], W = [], idx = [], ranges = [];
   for (const list of parts) {

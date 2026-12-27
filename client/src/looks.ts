@@ -1,171 +1,175 @@
-// Robots made to look like themselves: paint, wear, a stripe, a number, a face and some kit, all built into the body's own
-// mesh. It costs no extra draw call, bends with the bone it sits on, and leaves with the limb when that is torn off.
+// Robots made to look like themselves: paint, wear, a number, a face and some kit, all built into the body's own mesh.
+// It costs no extra draw call, bends with the bone it sits on, and leaves with the limb when that is torn off.
+// The colouring is art/robots/src/dress.js; the finish of each material is left to robot-finish.
 import type { Mesh } from '@babylonjs/core/Meshes/mesh';
 import { bitIndex, LimbBit } from '@shared/contracts';
-import { lookFor, unpack } from '@shared/looks';
+import { lookFor, unpack, type Look } from '@shared/looks';
 import type { MeshData } from './assets';
-import { BARE, DARK, Forge, mix, mul, type V } from './forge';
+import type { Piece, RobotLevel } from './robot-mesh';
 
+type V = [number, number, number];
 /** Sand, olive, grey, black, navy, khaki, gunmetal, white. Never red or orange: those mean damage and danger. */
 const PAINT: V[] = [[0.66, 0.58, 0.42], [0.35, 0.39, 0.23], [0.47, 0.48, 0.48], [0.16, 0.16, 0.17], [0.17, 0.23, 0.36], [0.5, 0.48, 0.32], [0.29, 0.33, 0.37], [0.76, 0.75, 0.71]];
 /** Teal, straw, bone, slate blue, sage. */
 const ACCENT: V[] = [[0.22, 0.52, 0.52], [0.72, 0.66, 0.34], [0.82, 0.8, 0.74], [0.32, 0.47, 0.64], [0.5, 0.62, 0.44]];
-const STEEL: V = [0.36, 0.37, 0.38], DUST: V = [0.52, 0.44, 0.31], GLOW: V = [0.75, 1.5, 1.6], LAMP: V = [1.7, 1.55, 1.2];
-const HEAD = 0, TORSO = 1, SHOULDER_R = bitIndex(LimbBit.PLATE_SH_R), SHOULDER_L = bitIndex(LimbBit.PLATE_SH_L), BACK = bitIndex(LimbBit.PLATE_BACK), CHEST = bitIndex(LimbBit.PLATE_CHEST);
-const hash = (a: number, b: number, c: number): number => { const s = Math.sin(a * 127.1 + b * 311.7 + c * 74.7) * 43758.5453; return s - Math.floor(s); };
+const DUST: V = [0.52, 0.44, 0.31];
+/** Material codes, as art/robots/src/model.mjs numbers them. */
+const PLATE = 7, ACCENTED = 8, PAINTED = 0, BARE = 3, GLOW = 6, LAMP = 9, INK = 10;
 
+const mix = (a: V, b: V, t: number): V => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t];
+const hash = (a: number, b: number, c: number): number => { const s = Math.sin(a * 127.1 + b * 311.7 + c * 74.7) * 43758.5453; return s - Math.floor(s); };
+function noise(x: number, y: number, z: number): number {
+  const i = Math.floor(x), j = Math.floor(y), k = Math.floor(z), ease = (t: number): number => t * t * (3 - 2 * t), u = ease(x - i), v = ease(y - j), w = ease(z - k);
+  const L = (a: number, b: number, t: number): number => a + (b - a) * t, row = (b: number, c: number): number => L(hash(i, j + b, k + c), hash(i + 1, j + b, k + c), u);
+  return L(L(row(0, 0), row(1, 0), v), L(row(0, 1), row(1, 1), v), w);
+}
+
+/** One colour per material code. */
+function palette(look: Look): V[] {
+  const paint = PAINT[look.paint];
+  // paint, frame, steel, bare, cloth, rubber, glow, plate, accent, lamp, ink
+  return [paint, [0.17, 0.17, 0.18], [0.36, 0.37, 0.39], [0.62, 0.62, 0.64], mix([0.27, 0.24, 0.17], paint, 0.28), [0.075, 0.075, 0.08], [0.45, 0.95, 1],
+    mix(paint, [0.95, 0.93, 0.88], 0.1), mix(ACCENT[look.accent], paint, 0.08), [1, 0.93, 0.74], (paint[0] + paint[1] + paint[2]) / 3 > 0.42 ? [0.09, 0.09, 0.1] : [0.84, 0.82, 0.76]];
+}
+
+/** What wear and dust look up at each corner; the same whoever wears it, so worked out once. */
+const grains = new WeakMap<Piece, Float32Array>();
+function grain(p: Piece): Float32Array {
+  let g = grains.get(p);
+  if (!g) {
+    g = new Float32Array(p.verts * 4);
+    for (let v = 0; v < p.verts; v++) {
+      const x = p.positions[v * 3], y = p.positions[v * 3 + 1], z = p.positions[v * 3 + 2];
+      g[v * 4] = noise(x * 9, y * 9, z * 9); g[v * 4 + 1] = noise(x * 38, y * 38, z * 38); g[v * 4 + 2] = noise(x * 55, y * 55, z * 55);
+      g[v * 4 + 3] = Math.max(0, 1 - y / 0.6) * (0.5 + noise(x * 25, y * 25, z * 25));
+    }
+    grains.set(p, g);
+  }
+  return g;
+}
+
+/** A body in one look. */
+export interface Worn extends MeshData { codes: Uint8Array; grain: Float32Array }
+
+/** Vertex colours of a body as somebody of another look would have painted it. The alpha keeps the material code. */
+export function painted(d: Worn, packed: number): Float32Array {
+  const look = unpack(packed), pal = palette(look), out = new Float32Array(d.codes.length * 4), g = d.grain;
+  for (let v = 0; v < d.codes.length; v++) {
+    const a = d.codes[v], code = a >> 4, edge = (a & 15) / 15;
+    let c = pal[code];
+    if (code !== GLOW && code !== LAMP && code !== INK) {
+      const big = 0.9 + 0.2 * g[v * 4];
+      c = [c[0] * big, c[1] * big, c[2] * big];
+      if (code === PAINTED || code === PLATE || code === ACCENTED) {
+        // Paint rubs off the edges first, then in patches.
+        const rub = edge * Math.max(0, g[v * 4 + 1] - 0.3) * (0.5 + look.wear * 0.4) + (g[v * 4 + 2] > 0.86 - look.wear * 0.045 ? look.wear * 0.3 : 0);
+        c = mix(c, pal[BARE], Math.min(0.9, rub));
+      }
+      // The road settles from the feet up.
+      c = mix(c, DUST, g[v * 4 + 3] * (0.14 + look.wear * 0.1));
+    }
+    out[v * 4] = c[0]; out[v * 4 + 1] = c[1]; out[v * 4 + 2] = c[2]; out[v * 4 + 3] = a / 255;
+  }
+  return out;
+}
+
+// ---------------------------------------------------------------- the number
 /** Segments lit for each digit: top, upper right, lower right, bottom, lower left, upper left, middle. */
 const DIGITS = [0x3f, 0x06, 0x5b, 0x4f, 0x66, 0x6d, 0x7d, 0x07, 0x7f, 0x6f];
-
-function build(d: MeshData, joints: Record<string, number>, packed: number): MeshData {
-  const look = unpack(packed), paint = PAINT[look.paint], accent = mix(ACCENT[look.accent], paint, 0.12), { positions: P } = d;
-  const colors = Float32Array.from(d.colors);
-  // ---- paint: cloth and camouflage become one coat, lighter on the plates; boots, gloves and joints go dark.
-  d.ranges.forEach(([start, count], part) => {
-    for (let q = start; q < start + count; q += 3) {
-      const vs = [d.indices[q], d.indices[q + 1], d.indices[q + 2]], x = (P[vs[0] * 3] + P[vs[1] * 3] + P[vs[2] * 3]) / 3, y = (P[vs[0] * 3 + 1] + P[vs[1] * 3 + 1] + P[vs[2] * 3 + 1]) / 3, z = (P[vs[0] * 3 + 2] + P[vs[1] * 3 + 2] + P[vs[2] * 3 + 2]) / 3, h = hash(x, y, z);
-      for (const v of vs) {
-        const o = v * 4, r = d.colors[o], g = d.colors[o + 1], b = d.colors[o + 2], lum = (r + g + b) / 3, tan = r - b > 0.075 && lum > 0.19;
-        if (!tan) continue;
-        let c: V;
-        if (part > 5) c = mul(paint, 0.62 + lum * 1.15);
-        // Undersuit below, shell above: calves, forearms and chest carry paint, the soft parts between them stay dark.
-        else if ((part === 4 || part === 5) && y < 0.13) c = mul(DARK, 1 + h * 0.5);
-        else { const soft = (part > 3 && y > 0.5 && y < 0.62) || (part === 1 && y > 1.02 && y < 1.13) || ((part === 2 || part === 3) && Math.abs(x) > 0.42 && Math.abs(x) < 0.5); c = soft ? mul(DARK, 1.2 + h * 0.6) : mul(paint, 0.5 + lum * 0.72); }
-        if (h < look.wear * 0.035 * (part > 5 || part === 0 ? 1.5 : 1)) c = mul(BARE, 0.75 + h);
-        // The road settles from the feet up.
-        c = mix(c, DUST, Math.max(0, 1 - y / 0.55) * (0.12 + look.wear * 0.1) + (hash(z, x, y) < 0.2 ? look.wear * 0.05 : 0));
-        colors[o] = c[0]; colors[o + 1] = c[1]; colors[o + 2] = c[2];
-      }
-    }
+/** Two seven-segment digits as bars [x, y of the top left, width, height] in a flat frame: x to the reader's right, y up. */
+function bars(number: number, size: number): [number, number, number, number][] {
+  return [Math.floor(number / 10), number % 10].flatMap((n, i) => {
+    const w = size * 0.56, t = size * 0.15, x = (i ? 0.5 : -0.5) * size * 0.78 - w / 2, h = size / 2, s = DIGITS[n];
+    const all: [number, number, number, number][] = [[x, h, w, t], [x + w - t, h, t, h], [x + w - t, 0, t, h], [x, -h + t, w, t], [x, 0, t, h], [x, h, t, h], [x, t / 2, w, t]];
+    return all.filter((_, k) => s & (1 << k));
   });
-  const more = d.ranges.map(() => new Forge()), J = (n: string) => joints[n], at = (n: string): V => REST[n];
-  /** Nearest hit of a ray against one part of the body as it was modelled, or its extras. */
-  const cast = (part: number, o: V, way: V): V | null => {
-    let best = 1;
-    const e1: V = [0, 0, 0], e2: V = [0, 0, 0], x = more[part].p, [s, n] = d.ranges[part];
-    const test = (a: ArrayLike<number>, i: number, b: number, c: number) => {
-      for (let k = 0; k < 3; k++) { e1[k] = a[b + k] - a[i + k]; e2[k] = a[c + k] - a[i + k]; }
-      const px = way[1] * e2[2] - way[2] * e2[1], py = way[2] * e2[0] - way[0] * e2[2], pz = way[0] * e2[1] - way[1] * e2[0], det = e1[0] * px + e1[1] * py + e1[2] * pz;
-      if (Math.abs(det) < 1e-12) return;
-      const tx = o[0] - a[i], ty = o[1] - a[i + 1], tz = o[2] - a[i + 2], u = (tx * px + ty * py + tz * pz) / det; if (u < 0 || u > 1) return;
-      const qx = ty * e1[2] - tz * e1[1], qy = tz * e1[0] - tx * e1[2], qz = tx * e1[1] - ty * e1[0], v = (way[0] * qx + way[1] * qy + way[2] * qz) / det; if (v < 0 || u + v > 1) return;
-      const t = (e2[0] * qx + e2[1] * qy + e2[2] * qz) / det; if (t > 0 && t < best) best = t;
-    };
-    for (let q = s; q < s + n; q += 3) test(P, d.indices[q] * 3, d.indices[q + 1] * 3, d.indices[q + 2] * 3);
-    for (let q = 0; q < x.length; q += 9) test(x, q, q + 3, q + 6);
-    if (best === 1) return null;
-    const t = best - 0.0035 / Math.hypot(...way);
-    return [o[0] + way[0] * t, o[1] + way[1] * t, o[2] + way[2] * t];
-  };
-  /** Paint laid on a surface: a grid of rays, and a skin over every cell whose corners all landed. */
-  const lay = (part: number, bone: number, nu: number, nv: number, ray: (u: number, v: number) => [V, V], col: V, chips = 0): void => {
-    const pts: (V | null)[] = [], out: V[] = [];
-    for (let v = 0; v <= nv; v++) for (let u = 0; u <= nu; u++) { const [o, w] = ray(u / nu, v / nv); pts.push(cast(part, o, w)); out.push(mul(w, -1)); }
-    for (let v = 0; v < nv; v++) for (let u = 0; u < nu; u++) {
-      const i = v * (nu + 1) + u, [a, b, c, e] = [pts[i], pts[i + 1], pts[i + nu + 2], pts[i + nu + 1]];
-      if (!a || !b || !c || !e || hash(u * 3.1, v * 1.7, part) < chips || Math.hypot(a[0] - c[0], a[1] - c[1], a[2] - c[2]) > 0.09) continue;
-      more[part].quad(a, b, c, e, col, bone, out[i]);
-    }
-  };
-  const chips = look.wear * 0.07;
-  // ---- the same on every machine: hinges at knee and elbow, a collar ring, ear caps. Limbs come first, so borrowed ones can swap paint.
-  for (const [s, part, up, low] of [[-1, 2, 'upperarm_l', 'lowerarm_l'], [1, 3, 'upperarm_r', 'lowerarm_r']] as const) {
-    const e = at(low), x = more[part];
-    x.tube([e[0], e[1] - 0.052, e[2]], [e[0], e[1] + 0.052, e[2]], 0.034, 0.034, 10, STEEL, J(low), DARK);
-    x.tube([e[0], e[1] + 0.05, e[2]], [e[0], e[1] + 0.058, e[2]], 0.015, 0.012, 6, BARE, J(low));
-    // A piston along the upper arm.
-    const a = at(up); x.tube([a[0] + s * 0.13, a[1] + 0.005, a[2] - 0.052], [e[0] - s * 0.05, e[1], e[2] - 0.05], 0.009, 0.009, 6, BARE, J(up)); x.tube([a[0] + s * 0.11, a[1] + 0.005, a[2] - 0.053], [a[0] + s * 0.19, a[1] + 0.003, a[2] - 0.052], 0.015, 0.015, 6, DARK, J(up));
-  }
-  for (const [s, part, up, low] of [[-1, 4, 'thigh_l', 'calf_l'], [1, 5, 'thigh_r', 'calf_r']] as const) {
-    const k = at(low), x = more[part];
-    x.tube([k[0] - 0.066, k[1], k[2]], [k[0] + 0.066, k[1], k[2]], 0.046, 0.046, 10, STEEL, J(low), DARK);
-    for (const q of [-1, 1]) x.tube([k[0] + q * 0.064, k[1], k[2]], [k[0] + q * 0.073, k[1], k[2]], 0.02, 0.016, 6, BARE, J(low));
-    x.tube([k[0], k[1] - 0.06, k[2] - 0.075], [k[0], k[1] - 0.25, k[2] - 0.06], 0.011, 0.011, 6, BARE, J(low)); x.tube([k[0], k[1] - 0.19, k[2] - 0.066], [k[0], k[1] - 0.33, k[2] - 0.055], 0.018, 0.018, 6, DARK, J(low));
-    // Accent garter on the thigh, all the way round.
-    const y = at(up)[1] - 0.17; lay(part, J(up), 16, 1, (u, v) => { const a = u * Math.PI * 2; return [[k[0] + Math.sin(a) * 0.3, y - v * 0.028, k[2] + Math.cos(a) * 0.3], [-Math.sin(a) * 0.3, 0, -Math.cos(a) * 0.3]]; }, s > 0 ? accent : mul(paint, 0.7));
-  }
-  const head = more[HEAD], h = J('Head'), chest = more[TORSO], b3 = J('spine_03');
-  head.arc(1.505, 1.535, 0.082, 0.078, 0.02, -Math.PI, Math.PI, 14, STEEL, J('neck_01'));
-  // ---- the face: a shield bolted over jaw and eyes, in the machine's own metal.
-  const metal = mix(STEEL, paint, 0.35), plate = mix(metal, BARE, 0.25);
-  if (look.face === 0) {
-    // One long slit.
-    head.arc(1.552, 1.64, 0.104, 0.132, 0.02, -1.25, 1.25, 10, plate, h); head.arc(1.64, 1.672, 0.126, 0.127, 0.02, -1.2, 1.2, 10, DARK, h); head.arc(1.65, 1.663, 0.129, 0.129, 0.004, -0.75, 0.75, 8, GLOW, h); head.arc(1.672, 1.722, 0.135, 0.138, 0.02, -1.25, 1.25, 10, plate, h);
-    for (const x of [-0.05, 0.05]) head.box([x, 1.592, 0.108], [0.012, 0.03, 0.016], DARK, h, -0.28);
-  } else if (look.face === 1) {
-    // Three round eyes of different sizes in a flat mask.
-    head.arc(1.552, 1.722, 0.106, 0.138, 0.02, -1.25, 1.25, 10, plate, h);
-    for (const [x, y, r] of [[-0.047, 1.655, 0.03], [0.05, 1.662, 0.021], [0.038, 1.612, 0.014]]) { const z = 0.112; head.tube([x, y, z], [x, y, z + 0.034], r * 1.22, r * 1.12, 10, DARK, h); head.tube([x, y, z + 0.034], [x, y, z + 0.037], r * 0.82, r * 0.7, 10, GLOW, h); }
-    head.box([0, 1.575, 0.113], [0.06, 0.01, 0.014], DARK, h, -0.2);
-  } else {
-    // A grille below two narrow eyes.
-    head.arc(1.552, 1.722, 0.104, 0.138, 0.02, -1.25, 1.25, 10, plate, h);
-    for (let i = -2; i <= 2; i++) head.box([i * 0.019, 1.594, 0.115 - Math.abs(i) * 0.004], [0.009, 0.056, 0.016], DARK, h, -0.2);
-    for (const s of [-1, 1]) { head.box([s * 0.045, 1.668, 0.123], [0.058, 0.028, 0.022], DARK, h, -0.15); head.box([s * 0.045, 1.668, 0.1345], [0.04, 0.01, 0.004], GLOW, h, -0.15, 0.3); }
-  }
-  // ---- kit
-  if (look.kit === 0) {
-    for (const [x, long] of [[-0.11, 0.52], [-0.075, 0.33]]) { chest.tube([x, 1.44, -0.17], [x, 1.49, -0.175], 0.013, 0.009, 6, DARK, b3); chest.tube([x, 1.49, -0.175], [x * 1.25, 1.49 + long, -0.23], 0.0045, 0.0025, 5, STEEL, b3, accent); }
-    chest.box([-0.092, 1.42, -0.165], [0.08, 0.06, 0.05], mul(paint, 0.8), b3);
-  } else if (look.kit === 1) {
-    // Goggles pushed up on the brow, with a strap.
-    lay(HEAD, h, 24, 1, (u, v) => { const a = u * Math.PI * 2; return [[Math.sin(a) * 0.4, 1.742 + v * 0.024, Math.cos(a) * 0.4], [-Math.sin(a) * 0.4, 0, -Math.cos(a) * 0.4]]; }, DARK);
-    for (const s of [-1, 1]) { head.box([s * 0.048, 1.752, 0.158], [0.078, 0.05, 0.034], mix(DARK, paint, 0.25), h, 0.3); head.box([s * 0.048, 1.7555, 0.174], [0.056, 0.03, 0.008], mix(ACCENT[look.accent], [0.1, 0.16, 0.2], 0.55), h, 0.3); }
-  } else if (look.kit === 2) {
-    chest.box([0.012, 1.33, -0.235], [0.27, 0.27, 0.12], mul(paint, 0.85), b3, 0, 0.16); chest.box([0.012, 1.478, -0.235], [0.24, 0.028, 0.1], DARK, b3);
-    for (const x of [-0.06, -0.02, 0.02]) chest.tube([x, 1.49, -0.23], [x, 1.508, -0.23], 0.012, 0.01, 7, BARE, b3);
-    chest.tube([0.115, 1.485, -0.25], [0.15, 1.84, -0.27], 0.0065, 0.003, 5, STEEL, b3, accent); chest.box([-0.145, 1.36, -0.235], [0.036, 0.15, 0.045], DARK, b3); chest.tube([-0.145, 1.29, -0.235], [-0.12, 1.19, -0.2], 0.006, 0.006, 5, DARK, b3);
-  } else {
-    const c = J('clavicle_l'); chest.box([-0.128, 1.525, 0.012], [0.05, 0.026, 0.06], DARK, c); chest.tube([-0.128, 1.562, -0.03], [-0.128, 1.562, 0.058], 0.026, 0.032, 10, mul(paint, 0.75), c, DARK); chest.tube([-0.128, 1.562, 0.058], [-0.128, 1.562, 0.062], 0.026, 0.024, 10, LAMP, c);
-  }
-  // ---- stripe over the crown and down the left shoulder, numbers on the back and the right shoulder
-  const top: V = [0, 1.7, 0.005];
-  lay(HEAD, h, 2, 18, (u, v) => { const a = -0.62 - v * 2.35 + Math.PI / 2 + 0.35, x = 0.012 + u * 0.034; return [[x, top[1] + Math.cos(a - 0.35) * 0.4, top[2] + Math.sin(a - 0.35) * 0.4], [0, -Math.cos(a - 0.35) * 0.4, -Math.sin(a - 0.35) * 0.4]]; }, accent, chips);
-  lay(SHOULDER_L, J('upperarm_l'), 14, 3, (u, v) => [[-0.36 + u * 0.17, 1.75, -0.1 + v * 0.03], [0, -0.4, 0]], accent, chips);
-  lay(CHEST, b3, 3, 12, (u, v) => [[0.05 + u * 0.028 - v * 0.02, 1.47 - v * 0.3, 0.5], [0, 0, -0.45]], accent, chips);
-  const digits = [Math.floor(look.number / 10), look.number % 10], ink: V = lumOf(paint) > 0.42 ? [0.09, 0.09, 0.1] : [0.84, 0.82, 0.76];
-  const write = (part: number, bone: number, place: (x: number, y: number) => [V, V], size: number): void => digits.forEach((n, i) => {
-    const w = size * 0.56, t = size * 0.15, x0 = (i ? 0.5 : -0.5) * size * 0.78 - w / 2;
-    const bar = (x: number, y: number, bw: number, bh: number) => lay(part, bone, bw > bh ? 4 : 1, bh > bw ? 4 : 1, (u, v) => place(x0 + x + u * bw, y - v * bh), ink, chips * 0.6);
-    const s = DIGITS[n], half = size / 2, m = t / 2;
-    if (s & 1) bar(0, half, w, t); if (s & 64) bar(0, m, w, t); if (s & 8) bar(0, -half + t, w, t);
-    if (s & 2) bar(w - t, half - (s & 1 ? t : 0), t, half - m - (s & 1 ? t : 0)); if (s & 4) bar(w - t, -(s & 64 ? m : -m), t, half - m - (s & 8 ? t : 0) + (s & 64 ? 0 : t));
-    if (s & 32) bar(0, half - (s & 1 ? t : 0), t, half - m - (s & 1 ? t : 0)); if (s & 16) bar(0, -m, t, half - m - (s & 8 ? t : 0));
-  });
-  // Seen from behind, right is +X; on a shoulder that hangs, up is towards the neck.
-  const pack = look.kit === 2, by = pack ? 1.33 : 1.415;
-  write(pack ? TORSO : BACK, b3, (x, y) => [[x + (pack ? 0.012 : 0), by + y, -0.6], [0, 0, 0.55]], pack ? 0.13 : 0.1);
-  write(SHOULDER_R, J('upperarm_r'), (x, y) => [[0.272 - y, 1.75, -0.066 + x], [0, -0.4, 0]], 0.075);
-
-  // ---- one mesh out of all of it, every part's own triangles still in one unbroken run
-  const base = P.length / 3, extra = more.reduce((n, e) => n + e.p.length / 3, 0), all = base + extra, grow = (a: Float32Array, k: number) => { const o = new Float32Array(all * k); o.set(a); return o; };
-  const positions = grow(P, 3), normals = grow(d.normals, 3), col = grow(colors, 4), js = grow(d.joints!, 4), ws = grow(d.weights!, 4), indices = new Uint32Array(d.indices.length + extra), ranges: [number, number][] = [];
-  let v = base, k = 0;
-  d.ranges.forEach(([s, n], part) => {
-    const e = more[part], many = e.p.length / 3, from = k;
-    indices.set(d.indices.subarray(s, s + n), k); k += n;
-    positions.set(e.p, v * 3); normals.set(e.n, v * 3); col.set(e.c, v * 4);
-    for (let i = 0; i < many; i++) { js[(v + i) * 4] = e.j[i]; ws[(v + i) * 4] = 1; indices[k++] = v + i; }
-    v += many; ranges.push([from, k - from]);
-  });
-  return { name: `${d.name}-${packed}`, positions, normals, colors: col, joints: js, weights: ws, indices, ranges };
 }
-const lumOf = (c: V): number => (c[0] + c[1] + c[2]) / 3;
-let REST: Record<string, V> = {};
 
-/** Bodies already dressed, by look. */
-const wardrobe = new Map<number, { data: MeshData; mesh: Mesh }>();
-export function dressed(packed: number, plain: MeshData, joints: Record<string, number>, bind: Float32Array, make: (d: MeshData) => Mesh): { data: MeshData; mesh: Mesh } {
-  let w = wardrobe.get(packed);
+/** Height of the topmost surface of one limb range under a point. */
+function topAt(p: Piece, limb: number, x: number, z: number): number | null {
+  const [start, count] = p.ranges[limb], P = p.positions;
+  let top: number | null = null;
+  for (let q = start; q < start + count; q += 3) {
+    const a = p.indices[q] * 3, b = p.indices[q + 1] * 3, c = p.indices[q + 2] * 3;
+    const ux = P[b] - P[a], uz = P[b + 2] - P[a + 2], vx = P[c] - P[a], vz = P[c + 2] - P[a + 2], det = ux * vz - uz * vx;
+    if (Math.abs(det) < 1e-12) continue;
+    const s = ((x - P[a]) * vz - (z - P[a + 2]) * vx) / det, t = (ux * (z - P[a + 2]) - uz * (x - P[a])) / det;
+    if (s < 0 || t < 0 || s + t > 1) continue;
+    const y = P[a + 1] + s * (P[b + 1] - P[a + 1]) + t * (P[c + 1] - P[a + 1]);
+    if (top === null || y > top) top = y;
+  }
+  return top;
+}
+
+interface Mark { limb: number; joint: number; normal: V; quads: V[][] }
+const BACK = bitIndex(LimbBit.PLATE_BACK), SHOULDER = bitIndex(LimbBit.PLATE_SH_R), TORSO = bitIndex(LimbBit.TORSO);
+/** The number on the back (on the pack of one who carries one) and on top of the right shoulder. */
+function numbers(look: Look, body: Piece, joints: Record<string, number>): Mark[] {
+  const pack = look.kit === 2, z = pack ? -0.2515 : -0.1475;
+  const back: Mark = { limb: pack ? TORSO : BACK, joint: joints.spine_03, normal: [0, 0, -1], quads: bars(look.number, 0.1).map(([x, y, w, h]) => [[x, 1.345 + y, z], [x + w, 1.345 + y, z], [x + w, 1.345 + y - h, z], [x, 1.345 + y - h, z]]) };
+  // On the rear half of the cap, clear of its stripe, read from behind like the one on the back. Cut in pieces, so that it lies on the curve.
+  const shoulder: Mark = { limb: SHOULDER, joint: joints.upperarm_r, normal: [0, 1, 0], quads: [] };
+  for (const [x, y, w, h] of bars(look.number, 0.046)) {
+    const nu = w > h ? 3 : 1, nv = h > w ? 3 : 1;
+    for (let v = 0; v < nv; v++) for (let u = 0; u < nu; u++) {
+      const quad = ([[u, v], [u + 1, v], [u + 1, v + 1], [u, v + 1]] as const).map(([i, j]): V | null => {
+        const px = 0.232 + x + (w * i) / nu, pz = -0.102 + y - (h * j) / nv, top = topAt(body, SHOULDER, px, pz);
+        return top === null ? null : [px, top + 0.0015, pz];
+      });
+      if (quad.every((p) => p !== null)) shoulder.quads.push(quad as V[]);
+    }
+  }
+  return [back, shoulder];
+}
+
+// ---------------------------------------------------------------- one mesh out of all of it
+/** Body, face, kit and number; every limb's triangles in one unbroken run. */
+function build(level: RobotLevel, look: Look, marks: boolean, joints: Record<string, number>, name: string): Worn {
+  const pieces = [level.body, level.faces[look.face], level.kits[look.kit]], more = marks ? numbers(look, level.body, joints) : [];
+  const corners = more.reduce((n, m) => n + m.quads.length * 4, 0), verts = pieces.reduce((n, p) => n + p.verts, 0) + corners;
+  const count = pieces.reduce((n, p) => n + p.indices.length, 0) + (corners / 4) * 6;
+  const positions = new Float32Array(verts * 3), normals = new Float32Array(verts * 3), codes = new Uint8Array(verts), grains4 = new Float32Array(verts * 4);
+  const js = new Float32Array(verts * 4), ws = new Float32Array(verts * 4), indices = new Uint32Array(count), ranges: [number, number][] = [];
+  let v = 0, k = 0;
+  const base = pieces.map((p) => {
+    const from = v;
+    positions.set(p.positions, v * 3); normals.set(p.normals, v * 3); codes.set(p.codes, v); grains4.set(grain(p), v * 4);
+    for (let i = 0; i < p.verts; i++) { js[(v + i) * 4] = p.joints[i]; ws[(v + i) * 4] = 1; }
+    v += p.verts;
+    return from;
+  });
+  level.body.ranges.forEach((_, limb) => {
+    const from = k;
+    pieces.forEach((p, n) => {
+      if (n && p.limb !== limb) return;
+      const [start, long] = p.ranges[n ? 0 : limb];
+      for (let i = start; i < start + long; i++) indices[k++] = base[n] + p.indices[i];
+    });
+    for (const m of more) if (m.limb === limb) for (const q of m.quads) {
+      // Wound the way the body is: the cross product of a triangle points into it.
+      const [a, b, c] = q, u = [b[0] - a[0], b[1] - a[1], b[2] - a[2]], w = [c[0] - a[0], c[1] - a[1], c[2] - a[2]];
+      const out = (u[1] * w[2] - u[2] * w[1]) * m.normal[0] + (u[2] * w[0] - u[0] * w[2]) * m.normal[1] + (u[0] * w[1] - u[1] * w[0]) * m.normal[2] > 0;
+      for (let i = 0; i < 4; i++) { positions.set(q[i], (v + i) * 3); normals.set(m.normal, (v + i) * 3); codes[v + i] = INK * 16; js[(v + i) * 4] = m.joint; ws[(v + i) * 4] = 1; }
+      for (const i of out ? [0, 2, 1, 0, 3, 2] : [0, 1, 2, 0, 2, 3]) indices[k++] = v + i;
+      v += 4;
+    }
+    ranges.push([from, k - from]);
+  });
+  return { name, positions, normals, colors: new Float32Array(0), joints: js, weights: ws, indices, ranges, codes, grain: grains4 };
+}
+
+/** Bodies already dressed, by look and level. */
+const wardrobe = new Map<number, { data: Worn; mesh: Mesh }>();
+export function dressed(packed: number, level: number, robots: RobotLevel[], joints: Record<string, number>, make: (d: MeshData) => Mesh): { data: Worn; mesh: Mesh } {
+  const key = packed * 4 + level;
+  let w = wardrobe.get(key);
   if (!w || w.mesh.isDisposed()) {
-    REST = Object.fromEntries(Object.entries(joints).map(([n, i]) => [n, [bind[i * 3], bind[i * 3 + 1], bind[i * 3 + 2]]]));
-    const data = build(plain, joints, packed); w = { data, mesh: make(data) }; wardrobe.set(packed, w);
+    const data = build(robots[level], unpack(packed), level < 2, joints, `robot-${packed}-${level}`);
+    data.colors = painted(data, packed);
+    w = { data, mesh: make(data) }; wardrobe.set(key, w);
   }
   return w;
 }
-/** The paint a borrowed limb came with. Arms and legs have the same corners in every look. */
-export const paintOf = (packed: number): Float32Array | null => wardrobe.get(packed)?.data.colors ?? null;
 
 /** Who wears what in this fight, by body; the squad fills it, bodies ask it. */
 let crew: number[] = [];

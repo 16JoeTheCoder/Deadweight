@@ -1,7 +1,7 @@
 // Several people in one match, broken packets, and the truck's list of actions.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { cleanCode, cleanName } from '../lobby.ts';
+import { cleanCode, cleanName, cleanSay, SAY } from '../lobby.ts';
 import { Match } from '../match.ts';
 import type { Transport } from '../net.ts';
 import * as R from '../run.ts';
@@ -40,3 +40,4 @@ test('nonsense at the truck does nothing', () => {
   R.enlist(r, 6); assert.equal(r.crew.length, 6); assert.deepEqual(R.load(R.save(r)), r);
 });
 test('names and codes', () => { assert.equal(cleanName('<img src=x>  Zoë'), 'img srcx Zoë'); assert.equal(cleanName(7), 'Player'); assert.equal(cleanName('x'.repeat(50)).length, 14); assert.equal(cleanCode(' ab-c9 99zz'), 'ABC999'); });
+test('typed messages are one short line', () => { assert.equal(cleanSay('  hi\n\u0000there\u202e '), 'hi there'); assert.equal(cleanSay({}), ''); assert.equal(cleanSay('x'.repeat(500)).length, SAY); });

@@ -427,6 +427,11 @@ export const PLACES: readonly Place[] = [
   place(0.52 * S, 1.97, -1.2 * S, Math.PI / 2, 1.4, 0.7, 1.35 * S, -1.2 * S),
   place(0.46 * S, 1.97, -2.28 * S, Math.PI, 1.3, 0.7, 0.4 * S, -3.1 * S),
 ];
+/** Heads ride in cradles on the dashboard: seats 7 to 12, one for each robot. (6 is kept for one on the roof.) */
+export const CRADLE = 7, CRADLES = 6;
+const cradle = (x: number): Place => ({ x: x * S, y: 1.42 + MODEL_Y, z: 0.42 * S + MODEL_Z, eye: 0.2, height: 0.3, arc: 0, half: 9, up: 1.2, down: 1.2, doorX: (x < 0 ? -1.35 : 1.35) * S, doorZ: 0.2 * S + MODEL_Z });
+/** Every seat by its number, cradles and all. The one on the wheel's side is the last to fill. */
+export const SPOTS: readonly Place[] = [...PLACES, PLACES[2], cradle(0.56), cradle(0.34), cradle(0.12), cradle(-0.1), cradle(-0.62), cradle(-0.38)];
 export const Pane = { WIND: 0, LEFT: 1, RIGHT: 2, BACK: 3, LAMP_L: 4, LAMP_R: 5 } as const;
 /** What a box of the shell is: plain metal, a part (`Broke`), a tyre from 5 on, or a pane from 16 on. */
 export const METAL = 15, PANE = 16;
@@ -473,7 +478,7 @@ export const newRide = (): Ride => ({ x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, yaw
 export const BEHIND = 0.54;
 /** Where a seat is; `yaw` is where its rider looks, since the gunner walks round the mount. */
 export function rideOf(s: ArrayLike<number>, a: ArrayLike<number>, seat: number, r: Ride, yaw = 0): Ride {
-  const p = PLACES[seat];
+  const p = SPOTS[seat];
   onTruck(s, a, p.x, p.y, p.z, r);
   if (seat === Seat.GUNNER) { r.x -= Math.sin(yaw) * BEHIND; r.z -= Math.cos(yaw) * BEHIND; }
   r.yaw = Math.atan2(a[6], a[8]); r.place = seat;
@@ -481,6 +486,6 @@ export function rideOf(s: ArrayLike<number>, a: ArrayLike<number>, seat: number,
 }
 /** Whether this seat can point a gun that way: turned from ahead, and down. */
 export function fires(seat: number, turn: number, pitch: number): boolean {
-  const p = PLACES[seat], d = turn - p.arc;
-  return seat !== Seat.DRIVER && Math.abs(Math.atan2(Math.sin(d), Math.cos(d))) <= p.half && pitch <= p.down && pitch >= -p.up;
+  const p = SPOTS[seat], d = turn - p.arc;
+  return seat !== Seat.DRIVER && seat < CRADLE && Math.abs(Math.atan2(Math.sin(d), Math.cos(d))) <= p.half && pitch <= p.down && pitch >= -p.up;
 }

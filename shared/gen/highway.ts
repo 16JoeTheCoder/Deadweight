@@ -80,7 +80,7 @@ export class Highway {
 export class Mason {
   readonly chunk: Chunk;
   private readonly road: Highway;
-  private row = 0;
+  private row = 0; private bare = false;
   constructor(road: Highway, index: number) {
     this.road = road;
     const cx = Math.round(road.x((index + 0.5) * CHUNK) / CHUNK);
@@ -88,6 +88,7 @@ export class Mason {
   }
   /** True once it is finished. */
   step(rows: number): boolean {
+    const rest = rows;
     const { road, chunk: c } = this, z0 = c.index * CHUNK, x0 = c.cx * CHUNK - HALF, n = COLS + 1;
     for (; rows > 0 && this.row <= ROWS; rows--, this.row++) {
       const j = this.row, z = z0 + j * CELL, zz = z + CELL / 2, mid = road.x(z), s = road.slope(z), k = 1 / Math.sqrt(1 + s * s), y = road.y(z), mid2 = road.x(zz), s2 = road.slope(zz), k2 = 1 / Math.sqrt(1 + s2 * s2);
@@ -98,6 +99,8 @@ export class Mason {
       }
     }
     if (this.row <= ROWS) return false;
+    // What stands on it gets a tick of its own, unless somebody is about to step on it.
+    if (rest < 99 && this.row === ROWS + 1 && !this.bare) { this.bare = true; return false; }
     c.brushes = furnish(road, c.index, c.cx);
     return true;
   }

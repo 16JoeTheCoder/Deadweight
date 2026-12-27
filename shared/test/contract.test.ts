@@ -60,7 +60,7 @@ test('possess swaps bodies without leaving anything behind', () => {
   assert.ok(r.c.remotes.get(r.me.id)?.view.present && !r.c.remotes.get(other.id)?.view.present);
 });
 
-test('packets stay in one piece, near bodies come twice as often, ids up to 62 work', () => {
+test('packets stay in one piece, near bodies come twice as often, ids up to 61 work', () => {
   const w = new World(level()), r = setup(0.1, 0, w);
   for (let i = 1; i < MAX_BODIES; i++) { const a = i * 2.4, d = i % 2 ? 12 + (i % 9) : 60; w.add(1, { x: Math.sin(a) * d, y: 0, z: Math.cos(a) * d, yaw: 0 }, (p, q) => { p.s.ammo0 = 30; p.s.alive = 1; Brains.busy(p, q); }); }
   assert.throws(() => w.add(1, w.level.spawn));
@@ -72,11 +72,11 @@ test('packets stay in one piece, near bodies come twice as often, ids up to 62 w
   assert.equal([...r.c.remotes.values()].filter((v) => v.view.present).length, MAX_BODIES - 1);
   r.c.interpolate(1);
   for (const v of r.c.remotes.values()) { const p = w.byId(v.view.id)!; assert.ok(Math.hypot(v.view.x - p.s.x, v.view.z - p.s.z) < 6, `body ${v.view.id}`); }
-  // A thrown part hits body 62 once, and body 30 is not mistaken for it.
-  const q = w.parts[0], d = w.byId(62)!, before = d.integrity[1];
-  Object.assign(q, { live: true, owner: 0, origin: 0, bit: LimbBit.LEG_L, mode: 4, by: 0, x: d.s.x, y: d.s.y + 1, z: d.s.z - 0.6, vx: 0, vy: 0, vz: 20, t: 0, power: 5, hitLo: 1 << 30, hitHi: 0 });
+  // A thrown part hits body 61 once, and body 29 is not mistaken for it.
+  const q = w.parts[0], d = w.byId(61)!, before = d.integrity[1];
+  Object.assign(q, { live: true, owner: 0, origin: 0, bit: LimbBit.LEG_L, mode: 4, by: 0, x: d.s.x, y: d.s.y + 1, z: d.s.z - 0.6, vx: 0, vy: 0, vz: 20, t: 0, power: 5, hitLo: 1 << 29, hitHi: 0 });
   w.step();
-  assert.ok(d.integrity[1] < before && q.hitHi === 1 << 30);
+  assert.ok(d.integrity[1] < before && q.hitHi === 1 << 29);
 });
 
 test('a limb remembers whose it is', () => {

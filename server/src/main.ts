@@ -1,5 +1,5 @@
 // The whole server: hands out the game page, keeps the rooms, runs their fights. No accounts, no tracking; on disk only the rooms themselves.
-// Settings by environment: PORT (2567), ROOMS (4), SITE (the built client), PROXY=1 behind Caddy or nginx, HOST (127.0.0.1 behind one), ORIGIN (allow one site only),
+// Settings by environment: PORT (2567), ROOMS (4, and fewer while the machine is busy: see headroom.ts; HEADROOM=0 never looks), SITE (the built client), PROXY=1 behind Caddy or nginx, HOST (127.0.0.1 behind one), ORIGIN (allow one site only),
 // DATA (folder for the rooms; systemd's STATE_DIRECTORY, else server/data), NOTICE (seconds of warning before a restart, 60).
 import { createReadStream, existsSync, readFileSync, statSync } from 'node:fs';
 import { createServer, type IncomingMessage } from 'node:http';
@@ -10,6 +10,7 @@ import { Worker } from 'node:worker_threads';
 import { createGzip } from 'node:zlib';
 import { WebSocketServer, type WebSocket } from 'ws';
 import { cleanCode, type FromRoom, type ToRoom } from '../../shared/lobby.ts';
+import { Headroom } from './headroom.ts';
 import { Store } from './store.ts';
 import type { FromGame, GameData, ToGame } from './game.ts';
 import { Rooms, type Line, type Room, type StartFight } from './room.ts';
@@ -26,7 +27,7 @@ const load = { ms: 0, worst: 0 };
 /** Corrections on all screens in this minute and the last, and the round trip of every open line. Sums only: nothing says whose. */
 const fixes = [0, 0], trips = new Map<WebSocket, number>();
 const begin: StartFight = (options, gen, seats, on) => {
-  const w = new Worker(new URL('./game.ts', import.meta.url), { workerData: { options, gen, seats } satisfies GameData, resourceLimits: { maxOldGenerationSizeMb: 320 } });
+  const w = new Worker(new URL('./game.ts', import.meta.url), { workerData: { options, gen, seats } satisfies GameData, resourceLimits: { maxOldGenerationSizeMb: 256 } });
   let done = false;
   const say = (m: ToGame): void => { if (!done) w.postMessage(m); }, broke = (e?: unknown): void => { if (done) return; done = true; console.error('a game broke', e ?? ''); on.crash(); };
   w.on('message', (m: FromGame) => {
@@ -37,7 +38,9 @@ const begin: StartFight = (options, gen, seats, on) => {
   w.on('error', broke); w.on('exit', () => broke());
   return { join: (seat, fresh) => say({ t: 'join', seat, fresh }), gone: (seat) => say({ t: 'gone', seat }), input: (seat, data) => say({ t: 'in', seat, data }), stop: () => { done = true; void w.terminate(); } };
 };
-const rooms = new Rooms(begin, Number(env.ROOMS ?? 4));
+const head = new Headroom();
+head.look(); setInterval(() => head.look(), 5000).unref();
+const rooms = new Rooms(begin, Number(env.ROOMS ?? 4), () => env.HEADROOM === '0' || head.enough);
 let store: Store | null = null;
 try {
   store = new Store(resolve(env.DATA ?? env.STATE_DIRECTORY ?? fileURLToPath(new URL('../data', import.meta.url))));
@@ -53,7 +56,7 @@ const PACK = new Set(['.html', '.js', '.css', '.json', '.svg', '.bin', '.glb']);
 const http = createServer((q, a) => {
   let path = '/';
   try { path = decodeURIComponent(new URL(q.url ?? '/', 'http://x').pathname); } catch { a.writeHead(400).end(); return; }
-  if (path === '/health') { a.writeHead(200, { 'content-type': 'application/json', 'access-control-allow-origin': '*' }).end(JSON.stringify({ rooms: rooms.list.size, playing: [...rooms.list.values()].filter((r) => r.playing && r.people).length, people: [...rooms.list.values()].reduce((n, r) => n + r.people, 0), tickMs: +load.ms.toFixed(2), worstMs: +load.worst.toFixed(1), roundTripMs: Math.round(Math.max(0, ...trips.values())), correctionsPerMin: fixes[1], memoryMb: Math.round(process.memoryUsage().rss / 1e6) })); return; }
+  if (path === '/health') { a.writeHead(200, { 'content-type': 'application/json', 'access-control-allow-origin': '*' }).end(JSON.stringify({ rooms: rooms.list.size, playing: [...rooms.list.values()].filter((r) => r.playing && r.people).length, people: [...rooms.list.values()].reduce((n, r) => n + r.people, 0), tickMs: +load.ms.toFixed(2), worstMs: +load.worst.toFixed(1), roundTripMs: Math.round(Math.max(0, ...trips.values())), correctionsPerMin: fixes[1], memoryMb: Math.round(process.memoryUsage().rss / 1e6), cpu: +head.now.cpu.toFixed(2), freeMb: Math.round(head.now.freeMb) })); return; }
   if (q.method !== 'GET' && q.method !== 'HEAD') { a.writeHead(405).end(); return; }
   const file = normalize(join(SITE, path.endsWith('/') ? `${path}index.html` : path));
   if (path.includes('\0') || !file.startsWith(SITE + sep) || !existsSync(file) || !statSync(file).isFile()) { a.writeHead(404, { 'content-type': 'text/plain' }).end('Not here'); return; }
@@ -109,7 +112,7 @@ function greet(ws: WebSocket, from: string): void {
       if (BUILD && m.build !== BUILD && m.build !== 'dev') { say({ t: 'no', why: 'old' }); return; }
       if (m.t === 'join' && (wrong.get(from) ?? 0) >= WRONG) { say({ t: 'no', why: 'slow' }); return; }
       const r = m.t === 'make' ? rooms.make(from) : rooms.list.get(cleanCode(m.code)) ?? null;
-      if (!r) { if (m.t === 'join') wrong.set(from, (wrong.get(from) ?? 0) + 1); say({ t: 'no', why: m.t === 'make' ? 'busy' : 'code' }); return; }
+      if (!r) { if (m.t === 'join') wrong.set(from, (wrong.get(from) ?? 0) + 1); say({ t: 'no', why: m.t !== 'make' ? 'code' : head.enough ? 'busy' : 'load' }); return; }
       const i = r.enter(line, m.name, m.t === 'join' && typeof m.key === 'string' ? m.key : '');
       if (i < 0) { say({ t: 'no', why: 'full' }); return; }
       room = r; seat = i;

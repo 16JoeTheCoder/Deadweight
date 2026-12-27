@@ -27,7 +27,7 @@ const until = async (f: () => boolean, what: string, ms = 8000) => { const t = D
 const DATA = mkdtempSync(join(tmpdir(), 'deadweight-rooms-'));
 const servers: ChildProcess[] = [];
 async function up(port = PORT, more: NodeJS.ProcessEnv = {}): Promise<ChildProcess> {
-  const p = spawn(process.execPath, [new URL('../src/main.ts', import.meta.url).pathname], { env: { ...process.env, PORT: String(port), ROOMS: '8', PROXY: '1', SITE, DATA: join(DATA, String(port)), NOTICE: '2', ...more }, stdio: ['ignore', 'pipe', 'inherit'] });
+  const p = spawn(process.execPath, [new URL('../src/main.ts', import.meta.url).pathname], { env: { ...process.env, PORT: String(port), HEADROOM: '0', ROOMS: '8', PROXY: '1', SITE, DATA: join(DATA, String(port)), NOTICE: '2', ...more }, stdio: ['ignore', 'pipe', 'inherit'] });
   servers.push(p); let said = ''; p.stdout!.on('data', (d) => { said += d; });
   await until(() => said.includes('on port'), 'the server is up'); return p;
 }

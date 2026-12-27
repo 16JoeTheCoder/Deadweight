@@ -14,10 +14,12 @@ import type { Player, World } from './world.ts';
 const WAIT = 45;
 /** People of ours. */
 export const person = (p: Player): boolean => p.team === 0 && !p.brain && !p.dummy;
+/** A person with a body to walk about in. */
+const walker = (p: Player): boolean => person(p) && p.s.alive === 1 && !p.s.seat && !isHead(p);
 
 /** Should a machine driving `v` hold still: a person is on foot beside it. */
 export function awaits(w: World, v: Vehicle): boolean {
-  for (const p of w.players) if (person(p) && p.s.alive && !p.s.seat && Math.hypot(p.s.x - v.s[T.X], p.s.z - v.s[T.Z]) < WAIT) return true;
+  for (const p of w.players) if (walker(p) && Math.hypot(p.s.x - v.s[T.X], p.s.z - v.s[T.Z]) < WAIT) return true;
   return false;
 }
 /** Metres behind the truck at which one of the crew is out of the fight and out of sight, and simply back aboard. */
@@ -26,7 +28,7 @@ const LEFT = 90;
 export function catchUp(w: World, v: Vehicle | null, bots: readonly { p: Player }[]): void {
   if (!v || w.tick % 60) return;
   for (const { p } of bots) {
-    if (!p.s.alive || p.s.seat || p.s.pinned > 0 || Math.hypot(p.s.x - v.s[T.X], p.s.z - v.s[T.Z]) < LEFT) continue;
+    if (!p.s.alive || p.s.seat || p.s.pinned > 0 || (w.pods && isHead(p)) || Math.hypot(p.s.x - v.s[T.X], p.s.z - v.s[T.Z]) < LEFT) continue;
     const k = v.seats.findIndex((q) => q < 0);
     if (k < 0) return;
     if (isHead(p)) w.restore(p);
@@ -53,15 +55,15 @@ export function patchUp(w: World, v: Vehicle | null, bots: readonly { p: Player 
 /** Nobody at the wheel while a person rides, or with no person left: somebody climbs over, unless the person on foot may want it. */
 export function takeWheel(w: World, v: Vehicle | null, bots: readonly { p: Player }[]): void {
   if (!v || v.seats[Seat.DRIVER] >= 0 || w.tick % 30 || awaits(w, v)) return;
-  const people = w.players.filter((p) => person(p) && p.s.alive);
+  const people = w.players.filter((p) => person(p) && p.s.alive && !isHead(p));
   if (people.length && !people.some((p) => p.s.seat && truckOf(p.s.seat) === v.id)) return;
-  const b = bots.find((q) => q.p.s.alive && q.p.s.seat && truckOf(q.p.s.seat) === v.id);
+  const b = bots.find((q) => q.p.s.alive && !isHead(q.p) && q.p.s.seat && truckOf(q.p.s.seat) === v.id);
   if (b) w.fleet.enter(b.p, v, Seat.DRIVER);
 }
 /** The machine a newcomer becomes: riding rather than walking, and not the one at the wheel. It stops thinking for itself. */
 export function handOver<B extends { p: Player }>(bots: B[], own: Player | null = null): Player | undefined {
   let best = own ? bots.findIndex((b) => b.p === own) : -1, top = -1;
-  if (best < 0) bots.forEach(({ p }, i) => { const s = p.s.alive ? 1 + (p.s.seat ? 2 : 0) + (p.s.seat && placeOf(p.s.seat) !== Seat.DRIVER ? 1 : 0) + (placeOf(p.s.seat) === Seat.GUNNER ? 1 : 0) : 0; if (s > top && s) { top = s; best = i; } });
+  if (best < 0) bots.forEach(({ p }, i) => { const s = isHead(p) ? 1 : p.s.alive ? 1 + (p.s.seat ? 2 : 0) + (p.s.seat && placeOf(p.s.seat) !== Seat.DRIVER ? 1 : 0) + (placeOf(p.s.seat) === Seat.GUNNER ? 1 : 0) : 0; if (s > top && s) { top = s; best = i; } });
   if (best < 0) return undefined;
   const [b] = bots.splice(best, 1);
   b.p.brain = null;
@@ -109,13 +111,18 @@ export class Crew {
     catchUp(w, v, this.bots); takeWheel(w, v, this.bots); patchUp(w, v, this.bots, !!v && !!this.target(v.s[T.X], v.s[T.Z], 35));
     // Down to a head: a person on foot nearby picks them up.
     const by = w.players.find((p) => person(p) && p.s.alive && !p.s.seat);
-    if (by) for (const { p } of this.bots) if (p.s.alive && isHead(p) && Math.hypot(p.s.x - by.s.x, p.s.z - by.s.z) < 6) w.arsenal.lift(by, p);
+    if (by && !w.pods) for (const { p } of this.bots) if (p.s.alive && isHead(p) && Math.hypot(p.s.x - by.s.x, p.s.z - by.s.z) < 6) w.arsenal.lift(by, p);
   }
 
   private think(b: Mate): void {
     const { p } = b, { w } = this, cmd = p.cmd;
     cmd.mx = cmd.mz = cmd.buttons = cmd.drive = 0;
     if (!p.s.alive) return;
+    if (isHead(p)) {
+      const v = w.fleet.of(p);
+      if (v && w.pods?.steers(p)) { b.pilot.role = 'road'; b.pilot.speed = 9; b.pilot.step(p, v, w, cmd); }
+      return;
+    }
     if (p.s.pinned > 0) { if (w.tick % 10 === 0) cmd.buttons |= Btn.JUMP; return; }
     const v = p.s.seat ? w.fleet.of(p) : null;
     if (v && placeOf(p.s.seat) === Seat.DRIVER) {

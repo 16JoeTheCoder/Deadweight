@@ -157,10 +157,11 @@ export class EndCard {
   constructor() { this.root.className = 'endcard'; this.root.hidden = true; document.body.append(this.root); }
   get open(): boolean { return !this.root.hidden; }
   hide(): void { this.root.hidden = true; document.body.classList.remove('home-up'); for (const u of this.urls) URL.revokeObjectURL(u); this.urls = []; }
-  show(won: boolean, title: string, stats: [Icon, string | number, string][], buttons: [Icon, string, () => void][], album = false): void {
+  show(won: boolean, title: string, stats: [Icon, string | number, string][], buttons: [Icon, string, () => void][], album = false, extra: HTMLElement | null = null): void {
     this.root.hidden = false; document.body.classList.add('home-up');
     this.root.innerHTML = `<div class="sheet ${won ? 'won' : 'lost'}"><h1>${icon(won ? 'finale' : 'lost')}${safe(title)}</h1><div class="nums">${stats.map(([i, n, t]) => `<span class="num" title="${t}">${icon(i)}<b>${n}</b><small>${t}</small></span>`).join('')}</div><div class="album"></div><div class="row"></div></div>`;
     const row = this.root.querySelector('.row')!;
+    if (extra) row.before(extra);
     buttons.forEach(([i, t, f], k) => { const b = document.createElement('button'); b.className = k ? 'wide' : 'go'; b.innerHTML = icon(i) + safe(t); b.onclick = () => { this.hide(); f(); }; row.append(b); if (!k) b.focus(); });
     if (album) void cards.all().then((l) => { const box = this.root.querySelector('.album'); if (box) for (const c of l) { const u = URL.createObjectURL(c.image); this.urls.push(u); const f = document.createElement('figure'); f.innerHTML = `<img src="${u}" alt="The crew at ${safe(c.name)}"><figcaption>${safe(c.name)}</figcaption>`; box.append(f); } });
   }

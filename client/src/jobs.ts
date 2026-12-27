@@ -56,7 +56,7 @@ export class JobPanel {
 
   /** Key 1 to 4 while a job is up: one answer to each question. */
   private readonly press = (n: number): void => {
-    if (!this.q || this.sent || this.locked) return;
+    if (n > 3 || !this.q || this.sent || this.locked) return;
     this.sent = performance.now(); this.right = n === this.q.answer; this.broke = false;
     this.input!.op(Op.REPAIR_ANSWER, n);
     this.answers[n].className = n === this.q.answer ? 'right' : 'wrong';

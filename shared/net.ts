@@ -11,7 +11,8 @@ import { STATE_KEYS, STATE_U32, copyState, heatOf, isDown, newPlayerState, quant
 import { PARTS, newCmd, type Player, type World } from './world.ts';
 import { DENTS, TRUCKS, type Dent, type Vehicle } from './fleet.ts';
 import { MAX_PILES, ZOMBIE_MIN, ZOMBIE_SLOTS, ZState, type Horde } from './horde.ts';
-import { PLACES, REACH, SEATS, SHELL, Seat, T, TRUCK, TRUCK_SIZE, TW, W0, WN, axesOf, driveOf, newAxes, newDrive, newRide, newTruck, rideOf, rpmOf, stepTruck, type Ride, type TruckEnv, type TruckState } from './truck.ts';
+import { POD, arc } from './pods.ts';
+import { REACH, SHELL, SPOTS, Seat, T, TRUCK, TRUCK_SIZE, TW, W0, WN, axesOf, driveOf, newAxes, newDrive, newRide, newTruck, onTruck, rideOf, rpmOf, stepTruck, type Ride, type TruckEnv, type TruckState } from './truck.ts';
 import { newSocket, socket } from './poses.ts';
 import { CODE_MAX, STOCK_LOADOUT, loadout, type Loadout } from './gunsmith.ts';
 import { BODY, COMBAT, DT, MOVE, NET, TICK_HZ, type WeaponDef } from './tuning.ts';
@@ -613,7 +614,7 @@ function writeRemote(b: Buf, p: Player): void {
   // Which of the fields below are away from rest; most bodies leave out most of them.
   const heat = Math.min(127, Math.round(heatOf(s) * 120));
   const foreign = s.foreign & s.mask;
-  const extra = (p.mass !== COMBAT.bodyMass ? X.MASS : 0) | (s.cover || s.lean ? X.COVER : 0) | (s.gear ? X.UPGRADES : 0) | (s.power < LOW_POWER || s.fluid < BODY.low ? X.WEAK : 0) | (foreign ? X.FOREIGN : 0) | (s.parts & 0xfff ? X.PARTS : 0) | (s.on > 0 && s.on < 256 ? X.ON : 0) | (p.disguise ? X.DISGUISE : 0);
+  const extra = (p.mass !== COMBAT.bodyMass ? X.MASS : 0) | (s.cover || s.lean ? X.COVER : 0) | (s.gear ? X.UPGRADES : 0) | (s.power < LOW_POWER || s.fluid < BODY.low ? X.WEAK : 0) | (foreign ? X.FOREIGN : 0) | (s.parts & 0xfff || s.junk ? X.PARTS : 0) | (s.on > 0 && s.on < 256 ? X.ON : 0) | (p.disguise ? X.DISGUISE : 0);
   const flags = (moving ? 1 : 0) | (s.ads || s.sprintT ? 2 : 0) | (heat > 40 || s.jam & (1 << s.weapon) ? 4 : 0) | (s.reloadT ? 8 : 0) | (s.switchT ? 16 : 0) | (Math.abs(s.height - STAND) > 0.005 ? 32 : 0) | (whole ? 0 : 64) | (extra ? 128 : 0);
   b.u8(flags);
   b.spot(s.x, s.y, s.z);
@@ -636,7 +637,7 @@ function writeRemote(b: Buf, p: Player): void {
     if (extra & X.MASS) b.u8(p.mass / 10);
     if (extra & X.COVER) { b.u8(s.cover | (s.cside > 0 ? 4 : 0) | (Math.round(s.peek * 31) << 3)); b.i8(s.lean * 127); b.u8(Math.round((Math.atan2(s.cnx, s.cnz) / (2 * Math.PI)) * 256) & 255); }
     if (extra & X.UPGRADES) b.u8(s.gear);
-    if (extra & X.PARTS) b.u16(s.parts & 0xfff);
+    if (extra & X.PARTS) { b.u16((s.parts & 0xfff) | (s.junk ? 0x1000 : 0)); if (s.junk) b.u16(s.junk); }
     if (extra & X.FOREIGN) { b.u8(foreign); for (let i = 0; i < 6; i++) if (foreign & (1 << i)) b.u8(originOf(s, i, p.id)); }
     if (extra & X.ON) b.u8(s.on);
   }
@@ -661,6 +662,8 @@ export interface View {
   rope: number; rx: number; ry: number; rz: number;
   cover: number; peek: number; lean: number; cnx: number; cnz: number; cside: number;
   gear: number; weak: number; parts: number; disguise: number;
+  /** Junk it wears (see junk.ts). */
+  junk: number;
   /** Who carries this body: id + 1, and the place in the bag from bit 6. */
   on: number;
   /** Its seat in a truck (`seatOf`). */
@@ -673,7 +676,7 @@ export interface View {
 export const newView = (id: number): View => ({
   id, team: 0, x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, yaw: 0, pitch: 0, move: 0, alive: 1, grounded: 1, crouched: 0,
   weapon: 0, mask: 0xfff, mass: 90, ads: 0, sprintT: 0, act: 0, actU: 0, actT: 1, heat: 0, jam: 0, switchT: 0, height: 1.9, wsgn: 1, wallYaw: 0, recalling: 0,
-  rope: Rope.IDLE, rx: 0, ry: 0, rz: 0, cover: 0, peek: 0, lean: 0, cnx: 0, cnz: 0, cside: 1, gear: 0, weak: 0, parts: 0, disguise: 0, on: 0, seat: 0, foreign: 0, from0: 0, from1: 0, present: true,
+  rope: Rope.IDLE, rx: 0, ry: 0, rz: 0, cover: 0, peek: 0, lean: 0, cnx: 0, cnz: 0, cside: 1, gear: 0, weak: 0, parts: 0, disguise: 0, junk: 0, on: 0, seat: 0, foreign: 0, from0: 0, from1: 0, present: true,
 });
 const VIEW_KEYS = Object.keys(newView(0)) as (keyof View)[];
 const copyView = (a: View, b: View) => { for (const k of VIEW_KEYS) (a as unknown as Record<string, unknown>)[k] = b[k]; };
@@ -707,6 +710,7 @@ function readRemote(b: Buf, v: View): void {
   v.weak = extra & X.WEAK ? 1 : 0;
   v.disguise = extra & X.DISGUISE ? 1 : 0;
   v.parts = extra & X.PARTS ? b.ru16() : 0;
+  v.junk = v.parts & 0x1000 ? b.ru16() : 0; v.parts &= 0xfff;
   if (extra & X.FOREIGN) { const worn = b.ru8(); for (let i = 0; i < 6; i++) if (worn & (1 << i)) setOrigin(v, i, b.ru8(), -1); }
   v.on = extra & X.ON ? b.ru8() : 0;
   v.seat = 0;
@@ -937,9 +941,9 @@ export class ClientSession implements PlayerEnv {
     const t = v.move === Move.SEAT && v.seat ? this.trucks[truckOf(v.seat)] : null;
     if (!t || !truckAt(t, this.seeAt, this.rough)) return;
     const k = placeOf(v.seat);
-    if (k >= SEATS) return;
+    if (!SPOTS[k]) return;
     const r = rideOf(this.rough, axesOf(this.rough, axes), k, sitting, v.yaw);
-    v.x = r.x; v.y = r.y - PLACES[k].eye; v.z = r.z;
+    v.x = r.x; v.y = r.y - SPOTS[k].eye; v.z = r.z;
   }
   private run(c: Cmd): void {
     this.seeAt = c.viewTick;
@@ -1307,12 +1311,13 @@ export class ClientSession implements PlayerEnv {
   carry(v: View): void {
     if (v.move === Move.SEAT && v.seat) {
       const t = this.trucks[truckOf(v.seat)], k = placeOf(v.seat);
-      if (!t?.present || k >= SEATS) return;
+      if (!t?.present || !SPOTS[k]) return;
       const r = rideOf(t.now, t.axes, k, sitting, v.yaw);
-      v.x = r.x; v.y = r.y - PLACES[k].eye; v.z = r.z; v.vx = t.now[P.VX]; v.vy = t.now[P.VX + 1]; v.vz = t.now[P.VX + 2];
+      v.x = r.x; v.y = r.y - SPOTS[k].eye; v.z = r.z; v.vx = t.now[P.VX]; v.vy = t.now[P.VX + 1]; v.vz = t.now[P.VX + 2];
       return;
     }
     if (!v.on || v.move !== Move.CARRIED) return;
+    if (v.on === POD) { if (v === this.self) this.fly(v); return; }
     const id = (v.on & 63) - 1, c = id === this.id ? this.self : this.remotes.get(id)?.view;
     if (!c || c === v || !c.present) return;
     socket(c, v.on >> 6, v.mask === LimbBit.HEAD, this.seat);
@@ -1320,9 +1325,18 @@ export class ClientSession implements PlayerEnv {
     if (v !== this.self) v.yaw = c.yaw;
   }
   private readonly seat = newSocket();
+  /** One's own pod flies to the truck as it is drawn here, on the clock both ends count (see pods.ts). */
+  private fly(v: View): void {
+    const s = this.s, t = s.mvx ? this.trucks[truckOf(s.mvx)] : null, u = clamp(lerp(this.prev.mt, s.mt, this.alphaNow) / s.mdur, 0, 1);
+    this.seat.x = s.m1x; this.seat.y = s.m1y; this.seat.z = s.m1z;
+    if (t?.present) { const q = SPOTS[placeOf(s.mvx)]; onTruck(t.now, t.axes, q.x, q.y - q.eye, q.z, this.seat); }
+    arc(s, this.seat.x, this.seat.y, this.seat.z, u, v);
+  }
+  private alphaNow = 0;
 
   /** Fill `self` and every remote `view` for drawing, `alpha` (0..1) of the way into the current tick. */
   interpolate(alpha: number): void {
+    this.alphaNow = alpha;
     const a = this.prev, s = this.s, v = this.self;
     v.x = lerp(a.x, s.x, alpha) + this.ex; v.y = lerp(a.y, s.y, alpha) + this.ey; v.z = lerp(a.z, s.z, alpha) + this.ez;
     v.vx = s.vx; v.vy = s.vy; v.vz = s.vz;
@@ -1334,7 +1348,7 @@ export class ClientSession implements PlayerEnv {
     v.heat = heatOf(s); v.jam = (s.jam >> s.weapon) & 1;
     v.switchT = s.switchT; v.height = s.height;
     v.wsgn = s.wsgn; v.wallYaw = Math.atan2(s.wnx, s.wnz); v.recalling = s.recalling;
-    v.cover = s.cover; v.peek = lerp(a.peek, s.peek, alpha); v.lean = lerp(a.lean, s.lean, alpha); v.cnx = s.cnx; v.cnz = s.cnz; v.cside = s.cside; v.parts = s.parts; v.gear = s.gear; v.foreign = s.foreign; v.from0 = s.from0; v.from1 = s.from1; v.weak = s.power < LOW_POWER || s.fluid < BODY.low ? 1 : 0;
+    v.cover = s.cover; v.peek = lerp(a.peek, s.peek, alpha); v.lean = lerp(a.lean, s.lean, alpha); v.cnx = s.cnx; v.cnz = s.cnz; v.cside = s.cside; v.parts = s.parts; v.junk = s.junk; v.gear = s.gear; v.foreign = s.foreign; v.from0 = s.from0; v.from1 = s.from1; v.weak = s.power < LOW_POWER || s.fluid < BODY.low ? 1 : 0;
     v.rope = s.rope; v.rx = s.rx; v.ry = s.ry; v.rz = s.rz;
     const t = this.renderTick - 1 + alpha;
     for (const r of this.remotes.values()) {

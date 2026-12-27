@@ -4,6 +4,7 @@ import { Btn, Ev, LimbBit } from '../contracts.ts';
 import { box, type Level } from '../collide.ts';
 import { ClientSession, Loopback, ServerHost, TICK_SECONDS } from '../net.ts';
 import { Brains, World, newCmd } from '../world.ts';
+import { setJunk } from '../junk.ts';
 
 const level = (): Level => ({
   brushes: [box('sand', 0, -0.5, 0, 200, 1, 200), box('mud', 6, 3, 0, 1, 6, 40), box('mud', -12, 1, 4, 8, 2, 8),
@@ -173,4 +174,17 @@ test('prediction and positions hold at the far corner of a 300 m leg', () => {
   c.interpolate(0.5);
   const v = c.remotes.get(far.id)!.view;
   assert.ok(Math.abs(v.x - far.s.x) < 0.01 && Math.abs(v.z - far.s.z) < 0.01, `${v.x} ${v.z}`);
+});
+test('junk limbs are foreseen: no corrections at 100 ms and 5% loss', () => {
+  for (const [arm, leg, chest] of [[1, 1, 2], [2, 2, 1], [3, 1, 3]]) {
+    const { w, clients, step } = setup(0.1, 0.05, 1), s = w.players[0].s;
+    for (const [i, k] of [[1, chest], [2, arm], [3, arm === 2 ? 1 : arm], [4, leg], [5, 3 - leg]]) s.junk = setJunk(s.junk, i, k);
+    w.refit(w.players[0]);
+    step(60);
+    const before = clients[0].c.corrections, from = [s.x, s.z];
+    step(1500, thrash(clients));
+    assert.equal(clients[0].c.s.junk, s.junk);
+    assert.equal(clients[0].c.corrections - before, 0, `arm ${arm}, leg ${leg}: worst ${clients[0].c.worst}`);
+    assert.ok(Math.hypot(s.x - from[0], s.z - from[1]) > 0.5);
+  }
 });
