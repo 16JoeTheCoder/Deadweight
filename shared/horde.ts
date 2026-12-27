@@ -1214,6 +1214,10 @@ export class Horde {
       if (crawl) {
         tryCap(LimbBit.HEAD, zx + sy * 0.65, zy + 0.35, zz + cyaw * 0.65, zx + sy * 0.85, zy + 0.38, zz + cyaw * 0.85, 0.22);
         tryCap(LimbBit.TORSO, zx - sy * 0.2, zy + 0.28, zz - cyaw * 0.2, zx + sy * 0.5, zy + 0.32, zz + cyaw * 0.5, 0.28);
+      } else if (z.kind === ZKind.HOUND) {
+        // Low quadrupedal hound profile (~0.45..0.75 m tall) so aiming at its body connects cleanly.
+        tryCap(LimbBit.HEAD, zx + sy * 0.45, zy + 0.52, zz + cyaw * 0.45, zx + sy * 0.68, zy + 0.58, zz + cyaw * 0.68, 0.22);
+        tryCap(LimbBit.TORSO, zx - sy * 0.35, zy + 0.46, zz - cyaw * 0.35, zx + sy * 0.38, zy + 0.5, zz + cyaw * 0.38, 0.3);
       } else {
         // Head (slightly forward in lope)
         tryCap(LimbBit.HEAD, zx + sy * 0.14, zy + 1.54 * sc, zz + cyaw * 0.14, zx + sy * 0.16, zy + 1.82 * sc, zz + cyaw * 0.16, 0.22);

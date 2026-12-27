@@ -38,12 +38,12 @@ export class Ground {
   private landmarkChunk = -9999;
   private readonly patches: { mesh: Mesh; to: Float32Array }[] = [];
   private px = NaN; private pz = NaN; private wasLow = false;
-  constructor(stage: Stage, road: Highway, land: Land) {
+  constructor(stage: Stage, road: Highway, land: Land, low = false) {
     this.stage = stage; this.road = road; this.land = land;
     const s = new Shape(); horizon(s, [], 1, 'open', 0, 0, road.seed);
     this.hills = s.mesh('hills', stage.scene)!; this.hills.material = stage.world; this.hills.unfreezeWorldMatrix(); this.hills.alwaysSelectAsActiveMesh = true; this.hills.applyFog = false;
     this.far = new FarLayer(stage);
-    this.streamer = new RegionStreamer(road.track, road.seed);
+    this.streamer = new RegionStreamer(road.track, road.seed, low);
     for (let i = 0; i < 7; i++) this.patches.push({ mesh: this.patch(i), to: new Float32Array(16 * 640) });
     stage.tex.level(null, null);
     this.moved();

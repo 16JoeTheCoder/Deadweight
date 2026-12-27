@@ -233,6 +233,8 @@ export class FarLayer {
   private lastCamWX = Infinity;
   private lastCamWZ = Infinity;
   private lastCamY = Infinity;
+  private lastOriginX = NaN;
+  private lastOriginZ = NaN;
   private dirty = false;
   private disposed = false;
 
@@ -366,13 +368,16 @@ export class FarLayer {
 
     const camWX = camX + originX * CHUNK;
     const camWZ = camZ + originZ * CHUNK;
+    const rebased = originX !== this.lastOriginX || originZ !== this.lastOriginZ;
     const moved = Math.hypot(camWX - this.lastCamWX, camWZ - this.lastCamWZ, camY - this.lastCamY);
-    if (!this.dirty && moved < 1.5) return;
+    if (!this.dirty && !rebased && moved < 1.5) return;
 
     this.dirty = false;
     this.lastCamWX = camWX;
     this.lastCamWZ = camWZ;
     this.lastCamY = camY;
+    this.lastOriginX = originX;
+    this.lastOriginZ = originZ;
 
     const pos = this.posBuf;
     let activeBeacons = 0;
