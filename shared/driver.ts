@@ -32,6 +32,9 @@ function feelStatic(w: World, skipId: number, px: number, py: number, pz: number
   return TR.stuck ? 0.05 : TR.t;
 }
 
+/** A crew shoves a truck that has not left a circle of PIN metres in SHOVE_AFTER seconds; each way is (along the road, towards its middle). */
+const PIN = 4, SHOVE_AFTER = 20, SHOVE = 1.2, SHOVES = [[0, 1], [1, 1], [-1, 1], [1, 0], [-1, 0], [0, -1]] as const;
+
 /** One AI driver's stateful controller: steers along a road, follows a convoy, or pursues a target truck. */
 export class Pilot {
   role: DriveRole = 'road';
@@ -53,9 +56,13 @@ export class Pilot {
   /** Smooth lateral obstacle-avoidance shift (m, positive = truck right). */
   private avoid = 0;
   private avoidHold = 0;
+  /** Seconds it has wanted to go and not left a small circle round (pinX, pinZ), in the road's own frame. */
+  private pinned = 0;
+  private pinX = 0;
+  private pinZ = 0;
   private wantGear: number = Gear.FIRST;
 
-  reset(): void { this.stuck = this.tries = 0; this.back = this.backSpent = 0; this.avoid = this.avoidHold = 0; this.wantGear = Gear.FIRST; }
+  reset(): void { this.stuck = this.tries = 0; this.back = this.backSpent = 0; this.avoid = this.avoidHold = this.pinned = 0; this.wantGear = Gear.FIRST; }
 
   /** Fill driver command `c` for player `p` driving `v`. */
   step(p: Player, v: Vehicle, w: World, c: Cmd): void {
@@ -191,12 +198,26 @@ export class Pilot {
       }
     }
 
+    // Wedged for good: whoever rides gets out and shoves, at walking pace, one way after another. What is solid stays solid.
+    if (this.role === 'road' && this.road && !stopHere && wantSpeed > 2) {
+      if (Math.hypot(xOff - this.pinX, wz - this.pinZ) > PIN) { this.pinX = xOff; this.pinZ = wz; this.pinned = 0; }
+      else if ((this.pinned += DT) > SHOVE_AFTER && s[T.ENGINE] < 0.94) {
+        const way = Math.floor((this.pinned - SHOVE_AFTER) / 3) % SHOVES.length, slope = this.road.slope(wz), home = xOff > 0 ? -1 : 1;
+        const along = SHOVES[way][0], over = SHOVES[way][1] * home, n = SHOVE / Math.hypot(along + 1e-3, over);
+        s[T.VX] = (over + along * slope) * n; s[T.VZ] = along * n;
+        s[T.WY] = clamp(wrapAngle(Math.atan2(slope, 1) - have), -0.35, 0.35);
+        v.touched = w.tick; this.stuck = this.back = 0; this.wantGear = Gear.FIRST;
+        c.mx = c.mz = 0; c.drive = 16 | Gear.N;
+        return;
+      }
+    }
+
     // Stuck detection: if trying to move forward but barely creeping, reverse out briefly with a rear feeler.
     if (this.back > 0) {
-      this.back -= DT;
-      this.backSpent += DT;
+      // The clock runs once the gear is in, and a hurt engine gets longer to move the truck.
+      if (s[T.SHIFT] <= 0 && s[T.GEAR] === Gear.R) { this.back -= DT; this.backSpent += DT; }
       const rearHit = feelStatic(w, v.id, s[T.X] - a[6] * 1.5, s[T.Y] + 0.35, s[T.Z] - a[8] * 1.5, -a[6] * 4.5, -a[7] * 4.5, -a[8] * 4.5, 0.55, 0.25);
-      const rearBlocked = rearHit < 0.35 || (this.backSpent > 1.35 && sp < 0.3);
+      const rearBlocked = rearHit < 0.35 || (this.backSpent > 1.35 + 1.5 * s[T.ENGINE] && sp < 0.3);
       if (this.back <= 0 || rearBlocked) {
         this.back = 0;
         this.backSpent = 0;
@@ -215,7 +236,7 @@ export class Pilot {
       if (s[T.SHIFT] <= 0) this.stuck += DT;
       if (this.stuck > 1.5 + (s[T.FUEL] > 0 ? 0 : 2) + 1.5 * s[T.ENGINE]) {
         this.stuck = 0;
-        this.back = Math.min(2.4, 1.8 + 0.3 * this.tries);
+        this.back = Math.min(4.5, 1.8 + 0.3 * this.tries + 1.5 * s[T.ENGINE]);
         this.backSpent = 0;
         if (this.tries === 0) {
           const err = wrapAngle(Math.atan2(aimX - s[T.X], aimZ - s[T.Z]) - have);
