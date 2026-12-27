@@ -72,24 +72,25 @@ export class StreamArt {
   }
   private *build(m: Model, buf: ArrayBuffer): Generator<void, void> {
     const dv = new DataView(buf), len = dv.getUint32(12, true), json = JSON.parse(new TextDecoder().decode(new Uint8Array(buf, 20, len))), bin = 28 + len;
-    const at = (i: number): [number, number, number] => { const a = json.accessors[i], v = json.bufferViews[a.bufferView]; return [bin + (v.byteOffset ?? 0) + (a.byteOffset ?? 0), v.byteStride ?? 0, a.count]; };
+    const at = (i: number): [number, number] => { const a = json.accessors[i]; return [bin + json.bufferViews[a.bufferView].byteOffset, a.count]; };
     for (const node of json.nodes) {
-      const p = json.meshes[node.mesh].primitives[0], [P, ps] = at(p.attributes.POSITION), [N, ns] = at(p.attributes.NORMAL), [C, cs] = at(p.attributes.COLOR_0), [I, , ni] = at(p.indices), wide = json.accessors[p.indices].componentType === 5125;
-      const s = new Shape(), count = json.accessors[p.attributes.POSITION].count, had = new Int32Array(count * 3).fill(-1), c = [0, 0, 0];
+      // Twelve bytes a corner: place in 16-bit steps of the model's size, direction in bytes, material (tools/sculta/kit.mjs, packSmall).
+      const p = json.meshes[node.mesh].primitives[0], [P, count] = at(p.attributes.POSITION), [I, ni] = at(p.indices), wide = json.accessors[p.indices].componentType === 5125, t = node.translation, u = node.scale[0] / 32767;
+      const s = new Shape(), had = new Int32Array(count * 3).fill(-1), c = [0, 0, 0];
       let paint = -1;
       for (let k = 0; k < ni; k += 3) {
         if (k % 450 === 0) yield;
         for (let e = 0; e < 3; e++) c[e] = wide ? dv.getUint32(I + (k + e) * 4, true) : dv.getUint16(I + (k + e) * 2, true);
         // The pattern lies on each face from the side it faces most.
-        let gx = 0, gy = 0, gz = 0; for (const i of c) { const o = N + i * (ns || 12); gx += dv.getFloat32(o, true); gy += dv.getFloat32(o + 4, true); gz += dv.getFloat32(o + 8, true); }
+        let gx = 0, gy = 0, gz = 0; for (const i of c) { const o = P + i * 12 + 8; gx += dv.getInt8(o); gy += dv.getInt8(o + 1); gz += dv.getInt8(o + 2); }
         gx = Math.abs(gx); gy = Math.abs(gy); gz = Math.abs(gz);
         const side = gy >= gx && gy >= gz ? 1 : gx >= gz ? 0 : 2;
         for (let e = 0; e < 3; e++) {
           const i = c[e], key = i * 3 + side;
           if (had[key] < 0) {
-            const o = P + i * (ps || 12), q = N + i * (ns || 12), mat = dv.getUint8(C + i * (cs || 4) + 3), x = -dv.getFloat32(o, true), y = dv.getFloat32(o + 4, true), z = dv.getFloat32(o + 8, true);
+            const o = P + i * 12, mat = dv.getUint8(o + 11), x = -dv.getInt16(o, true) * u - t[0], y = dv.getInt16(o + 2, true) * u + t[1], z = dv.getInt16(o + 4, true) * u + t[2];
             if (mat !== paint) { paint = mat; const w = PAINT[mat] ?? PAINT[0]; s.paint(w.c, w.on, w.o); }
-            had[key] = s.v(x, y, z, -dv.getFloat32(q, true), dv.getFloat32(q + 4, true), dv.getFloat32(q + 8, true), side === 0 ? z : x, side === 1 ? z : -y);
+            had[key] = s.v(x, y, z, -dv.getInt8(o + 8) / 127, dv.getInt8(o + 9) / 127, dv.getInt8(o + 10) / 127, side === 0 ? z : x, side === 1 ? z : -y);
           }
           c[e] = had[key];
         }

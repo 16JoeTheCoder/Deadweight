@@ -5,12 +5,23 @@ import { CHUNK } from '../frame.ts';
 import { Highway } from '../gen/highway.ts';
 import { networkOf } from '../gen/network.ts';
 import { furnish } from '../gen/roadside.ts';
-import { modelOf } from '../gen/stream-art.ts';
-import type { TrackId } from '../gen/tracks.ts';
+import { ART, housesOf, modelOf, type HouseKind } from '../gen/stream-art.ts';
+import { kitsForTrack, type TrackId } from '../gen/tracks.ts';
 
-const KINDS = new Set(['mud-house', 'cafe', 'shell-house', 'shop-row', 'depot', 'garage', 'farmhouse', 'brick-shop', 'barn', 'terrace', 'mill', 'panel-block']);
-const MID_KINDS = new Set(['grain-silo', 'pumpjack', 'road-shack', 'pylon', 'brick-stack', 'stone-wall', 'yard-fence', 'bus-shelter', ...KINDS]);
+const ofTrack = (track: TrackId): Set<HouseKind> => new Set(kitsForTrack(track).flatMap((k) => housesOf(k.id).flat()));
+const KINDS = new Set<string>([...ofTrack('desert'), ...ofTrack('europe')]);
+const MID_KINDS = new Set(['grain-silo', 'pumpjack', 'road-shack', 'pylon', 'brick-stack', 'stone-wall', 'yard-fence', 'bus-shelter', 'plane-tail', 'sprinkler', 'field-pump', 'hay-cart', 'bee-hives', ...KINDS]);
 const SEEDS = [3, 7, 9, 13, 17, 23] as const;
+
+test('every region has a face of its own, and a kind keeps to one half of its country', () => {
+  for (const track of ['desert', 'europe'] as TrackId[]) {
+    const kits = kitsForTrack(track), all = ofTrack(track), halves = [0, 1].map((h) => new Set(kits.flatMap((k) => housesOf(k.id)[h])));
+    assert.equal(all.size, 14); assert.equal(halves[0].size + halves[1].size, 14, 'a kind stands in both halves');
+    assert.equal(new Set(kits.map((k) => housesOf(k.id).flat().sort().join())).size, kits.length);
+    for (const k of kits) for (const half of housesOf(k.id)) assert.ok(half.length >= 3 && new Set(half).size === half.length, k.id);
+    for (const k of all) assert.equal(ART[k].pack, track);
+  }
+});
 
 test('the open road is never bare for long, and its houses keep off it', () => {
   for (const track of ['desert', 'europe'] as TrackId[]) for (const seed of SEEDS) {
@@ -45,7 +56,7 @@ test('the open road is never bare for long, and its houses keep off it', () => {
         }
       }
       assert.equal(new Set(here).size, here.length, `${track} ${seed}: twice the same in chunk ${i}`);
-      // Town streets show all six.
+      // Town streets show six kinds.
       if (net.stopAt(i)) { last = []; continue; }
       assert.ok(!here.some((k) => last.includes(k)), `${track} ${seed}: the same again in chunk ${i}, next to its twin`);
       last = here;
@@ -54,7 +65,7 @@ test('the open road is never bare for long, and its houses keep off it', () => {
     let bare = 0;
     for (let i = 1; i < near.length; i++) bare = Math.max(bare, near[i] - near[i - 1]);
     assert.ok(bare < 750, `${track} ${seed}: nothing for ${Math.round(bare)} m`);
-    assert.ok(seen.size === 6 && houses > 60, `${track} ${seed}: ${houses} houses of ${seen.size} kinds`);
+    assert.ok(seen.size >= 11 && houses > 60, `${track} ${seed}: ${houses} houses of ${seen.size} kinds`);
     assert.ok(midCount > 90, `${track} ${seed}: only ${midCount} middle-distance structures`);
   }
 });

@@ -354,6 +354,8 @@ function mill() {
     B('brick', 4, 5.5, -8, 1.7, 9.5, 1.7, { b: 0.04 }), B('concrete', 4, 15, -8, 2, 0.35, 2, { b: 0.05 }), B('dark', 4, 15.35, -8, 1.2, 0.05, 1.2), [8, 11, 14].map((y) => B('rust', 4, y, -8, 1.78, 0.1, 1.78)), RL('rust', -8.6, 5.0, 8.0, [[0, 0], [0.3, 0], [0.3, 2.8], [0, 2.8]], 'x', 12), T('steel', 0.07, [[-8.3, -0.6, 8], [-8.3, 4.75, 8]], 6), B('dark', -6.2, 4.0, 2.2, 0.3, 0.1, 3.2), B('wood', -7, 0, 5.2, 1.1, 0.95, 1.1, { b: 0.02 }), B('wood', -6.9, 0.95, 5.2, 0.8, 0.7, 0.8, { b: 0.02, r: [0, 18, 0] }), drum('rust', -7, 3.9), pipe(-6.25, -8.4, 5.7, 'rust')] };
 }
 
+export { B, M, O, P, R, RL, T, cooler, dice, doorIn, drum, f, four, gable, inset, ladder, lattice, peak, pipe, pm, rail, range, rebar, ring, roofTank, room, shutter, wall, windowIn };
+
 export const MODELS = {
   overpass, 'motel-sign': motelSign, 'wind-turbine': windTurbine, 'giant-tank': giantTank, 'tall-mast': tallMast, 'dock-crane': dockCrane, 'dry-ferry': dryFerry,
   'gas-canopy': gasCanopy, 'price-board': priceBoard, transformer, 'battery-cradle': cradle, 'flood-tower': floodTower, 'bolt-board': boltBoard, 'yard-fence': yardFence, 'bus-bar': busBar,
