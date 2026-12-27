@@ -1,159 +1,159 @@
 // Written by tools/sculta/stream.mjs. File names carry a hash of their content, so a cached one is never stale.
 export const STREAM = {
  "overpass": {
-  "file": "heroes/overpass.5ef1f276.glb",
-  "bytes": 398292
+  "file": "heroes/overpass.92cb24ee.glb",
+  "bytes": 194372
  },
  "motel-sign": {
-  "file": "heroes/motel-sign.09b756db.glb",
-  "bytes": 165104
+  "file": "heroes/motel-sign.fd839409.glb",
+  "bytes": 81292
  },
  "wind-turbine": {
-  "file": "heroes/wind-turbine.59de847f.glb",
-  "bytes": 107280
+  "file": "heroes/wind-turbine.78470e36.glb",
+  "bytes": 55092
  },
  "giant-tank": {
-  "file": "heroes/giant-tank.953d6bf8.glb",
-  "bytes": 359716
+  "file": "heroes/giant-tank.84b05613.glb",
+  "bytes": 178764
  },
  "tall-mast": {
-  "file": "heroes/tall-mast.e4648c5a.glb",
-  "bytes": 712252
+  "file": "heroes/tall-mast.1e7b0c36.glb",
+  "bytes": 348424
  },
  "dock-crane": {
-  "file": "heroes/dock-crane.00f48340.glb",
-  "bytes": 297300
+  "file": "heroes/dock-crane.7f77465e.glb",
+  "bytes": 147124
  },
  "dry-ferry": {
-  "file": "heroes/dry-ferry.c4cae2d9.glb",
-  "bytes": 276568
+  "file": "heroes/dry-ferry.3418c376.glb",
+  "bytes": 129788
  },
  "gas-canopy": {
-  "file": "common/gas-canopy.410bc08a.glb",
-  "bytes": 180316
+  "file": "common/gas-canopy.cab36584.glb",
+  "bytes": 90696
  },
  "price-board": {
-  "file": "common/price-board.c52738f8.glb",
-  "bytes": 32176
+  "file": "common/price-board.8a740c08.glb",
+  "bytes": 15980
  },
  "transformer": {
-  "file": "common/transformer.f4ba775e.glb",
-  "bytes": 101852
+  "file": "common/transformer.1c4ab7ad.glb",
+  "bytes": 50908
  },
  "battery-cradle": {
-  "file": "common/battery-cradle.22f4378c.glb",
-  "bytes": 18228
+  "file": "common/battery-cradle.769ff467.glb",
+  "bytes": 9276
  },
  "flood-tower": {
-  "file": "common/flood-tower.5276f9b0.glb",
-  "bytes": 97888
+  "file": "common/flood-tower.879377e9.glb",
+  "bytes": 47496
  },
  "bolt-board": {
-  "file": "common/bolt-board.89b9ef82.glb",
-  "bytes": 14036
+  "file": "common/bolt-board.d79a6574.glb",
+  "bytes": 7216
  },
  "yard-fence": {
-  "file": "common/yard-fence.0dbc4f75.glb",
-  "bytes": 72568
+  "file": "common/yard-fence.0b1f9929.glb",
+  "bytes": 35988
  },
  "bus-bar": {
-  "file": "common/bus-bar.3427371a.glb",
-  "bytes": 144308
+  "file": "common/bus-bar.401a9960.glb",
+  "bytes": 72488
  },
  "billboard": {
-  "file": "common/billboard.16ad3d2c.glb",
-  "bytes": 72812
+  "file": "common/billboard.819952ec.glb",
+  "bytes": 34996
  },
  "pylon": {
-  "file": "common/pylon.42582e76.glb",
-  "bytes": 156080
+  "file": "common/pylon.81a0dcd7.glb",
+  "bytes": 76432
  },
  "guardrail": {
-  "file": "common/guardrail.d15b7ad3.glb",
-  "bytes": 12836
+  "file": "common/guardrail.5a2da4ac.glb",
+  "bytes": 6800
  },
  "gantry": {
-  "file": "common/gantry.801645dd.glb",
-  "bytes": 199184
+  "file": "common/gantry.af1d4452.glb",
+  "bytes": 97776
  },
  "pumpjack": {
-  "file": "desert/pumpjack.5825c280.glb",
-  "bytes": 53664
+  "file": "desert/pumpjack.8e153d69.glb",
+  "bytes": 26592
  },
  "grain-silo": {
-  "file": "desert/grain-silo.7c366aad.glb",
-  "bytes": 104116
+  "file": "desert/grain-silo.8580770e.glb",
+  "bytes": 53756
  },
  "road-shack": {
-  "file": "desert/road-shack.45b3f98b.glb",
-  "bytes": 54652
+  "file": "desert/road-shack.75e7a335.glb",
+  "bytes": 27328
  },
  "dead-pump": {
-  "file": "desert/dead-pump.78a278ed.glb",
-  "bytes": 18948
+  "file": "desert/dead-pump.22ab58dc.glb",
+  "bytes": 10008
  },
  "bus-shelter": {
-  "file": "europe/bus-shelter.172edd82.glb",
-  "bytes": 30284
+  "file": "europe/bus-shelter.b4411ca7.glb",
+  "bytes": 15032
  },
  "brick-stack": {
-  "file": "europe/brick-stack.83d3d485.glb",
-  "bytes": 54156
+  "file": "europe/brick-stack.5d2ac113.glb",
+  "bytes": 28180
  },
  "stone-wall": {
-  "file": "europe/stone-wall.387156a2.glb",
-  "bytes": 116204
+  "file": "europe/stone-wall.4214a322.glb",
+  "bytes": 56196
  },
  "rail-signal": {
-  "file": "europe/rail-signal.68787163.glb",
-  "bytes": 22892
+  "file": "europe/rail-signal.89fe7c73.glb",
+  "bytes": 11864
  },
  "mud-house": {
-  "file": "desert/mud-house.672ee294.glb",
-  "bytes": 166424
+  "file": "desert/mud-house.c7f6d24b.glb",
+  "bytes": 79872
  },
  "farmhouse": {
-  "file": "europe/farmhouse.1ab1be58.glb",
-  "bytes": 251088
+  "file": "europe/farmhouse.2d1043b0.glb",
+  "bytes": 118804
  },
  "panel-block": {
-  "file": "europe/panel-block.43e81fa0.glb",
-  "bytes": 285844
+  "file": "europe/panel-block.6ebabeb4.glb",
+  "bytes": 130720
  },
  "shop-row": {
-  "file": "desert/shop-row.00642088.glb",
-  "bytes": 205864
+  "file": "desert/shop-row.f27cdad7.glb",
+  "bytes": 97564
  },
  "garage": {
-  "file": "desert/garage.d10d8455.glb",
-  "bytes": 272556
+  "file": "desert/garage.621b24fa.glb",
+  "bytes": 137116
  },
  "shell-house": {
-  "file": "desert/shell-house.a5c495cc.glb",
-  "bytes": 317304
+  "file": "desert/shell-house.e539c3a5.glb",
+  "bytes": 153372
  },
  "barn": {
-  "file": "europe/barn.92b81144.glb",
-  "bytes": 182300
+  "file": "europe/barn.34a026d1.glb",
+  "bytes": 89236
  },
  "brick-shop": {
-  "file": "europe/brick-shop.8da11db2.glb",
-  "bytes": 170204
+  "file": "europe/brick-shop.4eaeffc0.glb",
+  "bytes": 79452
  },
  "cafe": {
-  "file": "desert/cafe.febdb72b.glb",
-  "bytes": 192240
+  "file": "desert/cafe.6e4eef56.glb",
+  "bytes": 92588
  },
  "depot": {
-  "file": "desert/depot.63d19cd6.glb",
-  "bytes": 281796
+  "file": "desert/depot.4b9faaf0.glb",
+  "bytes": 137272
  },
  "terrace": {
-  "file": "europe/terrace.834a7853.glb",
-  "bytes": 300556
+  "file": "europe/terrace.bb612f34.glb",
+  "bytes": 142012
  },
  "mill": {
-  "file": "europe/mill.25a7edf3.glb",
-  "bytes": 278004
+  "file": "europe/mill.2905bf51.glb",
+  "bytes": 132624
  }
 } as Record<string, { file: string; bytes: number }>;
