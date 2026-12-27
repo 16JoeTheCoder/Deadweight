@@ -24,6 +24,8 @@ export const TOLL = 10;
 const PAY = { DROP: 5, SMOKE: 12, TURRET: 18, NEST: 12, SIREN: 18, MINES: 14, CONVOY: 7, BROKEN: 16, SNIPER: 18, ROOFS: 14, BUS: 16, HERD: 8, ALARM: 12, TANKER: 6 } as const;
 /** Hull that comes back with every place that is cleaned out. */
 const PATCH = 0.15;
+/** Seconds a machine at the wheel waits at one, whatever for; then it drives on. */
+const PATIENCE = 30;
 /** Metres: how near a place is stepped and sent, and where its people are put out. */
 export const NEAR = 300;
 const WAKE = 185;
@@ -64,7 +66,7 @@ export class Happenings implements Extra {
   private readonly aims: Aim[] = Array.from({ length: 10 }, () => ({ x: 0, y: 0, z: 0, r: 0, on: false, foe: false }));
   private readonly hp = new Int16Array(10);
   private readonly guards: Guard[] = [];
-  private struckAt = -1; private wait = 0; private held = 0; private still = 0;
+  private struckAt = -1; private wait = 0; private held = 0; private still = 0; private stood = 0;
   private readonly w: World; private readonly land: Land; private readonly road: Highway; private readonly host: HapHost;
   constructor(w: World, land: Land, road: Highway, host: HapHost) {
     this.w = w; this.land = land; this.road = road; this.host = host;
@@ -83,7 +85,7 @@ export class Happenings implements Extra {
     this.phase.fill(0); this.t.fill(0); this.bits.fill(0); this.put.fill(0); this.guards.length = 0; this.leave();
     for (const i of done) if (i >= 0 && i < this.plan.length) { this.phase[i] = DONE; this.bits[i] = 255; this.put[i] = 1; }
   }
-  private leave(): void { this.near = -1; this.limit = Infinity; this.lane = 0; for (const a of this.aims) a.on = false; }
+  private leave(): void { this.near = -1; this.stood = 0; this.limit = Infinity; this.lane = 0; for (const a of this.aims) a.on = false; }
 
   // ---------------------------------------------------------------- where
 
@@ -93,11 +95,15 @@ export class Happenings implements Extra {
     spot.x = x - this.w.originX * CHUNK; spot.z = z - this.w.originZ * CHUNK; spot.y = this.road.height(x, z);
     return spot;
   }
+  /** How far something is from there, across the road and along it: where the road runs aslant, level with a thing is still beside it. */
+  private from(h: Happening, off: number, dz: number, x: number, z: number): number {
+    const wz = z + this.w.originZ * CHUNK, s = this.road.slope(wz), across = ((x + this.w.originX * CHUNK - this.road.x(wz)) * h.side) / Math.sqrt(1 + s * s);
+    return Math.hypot(across - off, wz - h.z - dz);
+  }
   /** One of ours has stopped within `r` metres of there, or stands right by it. */
   private halted(h: Happening, off: number, dz: number, r = 8.5): boolean {
-    const { x, z } = this.at(h, off, dz);
-    for (const id of this.host.friendlyIds) { const v = this.w.fleet.list[id]; if (v?.live && !v.s[T.DEAD] && truckSpeed(v.s) < 1.2 && Math.hypot(v.s[T.X] - x, v.s[T.Z] - z) < r) return true; }
-    for (const p of this.w.players) if (p.team === 0 && p.s.alive && !p.s.seat && Math.hypot(p.s.x - x, p.s.z - z) < 3.4) return true;
+    for (const id of this.host.friendlyIds) { const v = this.w.fleet.list[id]; if (v?.live && !v.s[T.DEAD] && truckSpeed(v.s) < 1.2 && this.from(h, off, dz, v.s[T.X], v.s[T.Z]) < r) return true; }
+    for (const p of this.w.players) if (p.team === 0 && p.s.alive && !p.s.seat && this.from(h, off, dz, p.s.x, p.s.z) < 3.4) return true;
     return false;
   }
   /** How loud it is there; `heard` has the rest. */
@@ -193,7 +199,8 @@ export class Happenings implements Extra {
       if (this.hurt() || near || this.loud(h) > 46) this.rouse();
     }
     this.run(h, i, lead, along, speed);
-    if (lead.s[T.DEAD]) this.limit = Infinity;
+    if (this.limit < 3 && speed < 1.2) this.stood += DT;
+    if (lead.s[T.DEAD] || this.stood > PATIENCE) this.limit = Infinity;
   }
   private aim(n: number, x: number, y: number, z: number, r: number, foe = false): void { const a = this.aims[n]; a.x = x; a.y = y; a.z = z; a.r = r; a.on = true; a.foe = foe; }
   /** Fills `t` over `s` seconds of standing there; true when full. */
