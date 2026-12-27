@@ -1,6 +1,7 @@
 // Lightweight Garage overlay UI opened ONLY when stopped at a garage stop (never in a fight).
 // Lets the player move/swap/sell parts across the 12 mounts and customize the 6 Look categories.
 import { HABITS, LOOKS, LOOK_MOST, Look, MOUNTS, UP, canMove, costOf, habit, heldBy, kgOf, tierAt, upAt, weight } from '@shared/upgrades';
+import { SLING } from './settings';
 import { LOOK_NAMES, MOUNT_NAMES, groupHex, lookSvg, mountSvg, upSvg } from './rig-icons';
 import { BODY_NAMES, DECAL_NAMES, HORN_NAMES, PAINT_SWATCHES, TOY_NAMES, TROPHY_NAMES } from './rig-parts';
 import type { ModulePreview, Stage4ModuleId } from './truck-modules';
@@ -64,6 +65,9 @@ const PREVIEW_MODULES: readonly { id: Stage4ModuleId; label: string }[] = [
   { id: 'searchlight', label: 'Searchlight' },
   { id: 'shockcage', label: 'Shock cage' },
   { id: 'plow', label: 'Ram plough' },
+  { id: 'thumper', label: 'Thumper' },
+  { id: 'armsocket', label: 'Arm socket' },
+  ...(SLING ? [{ id: 'sling', label: 'Man-sling' } as const] : []),
 ];
 
 const ROMAN = ['', 'I', 'II', 'III'] as const;

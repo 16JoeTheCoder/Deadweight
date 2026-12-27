@@ -70,6 +70,9 @@ export const ICONS = {
   searchlight: 'M2 7h7l5-4v18l-5-4H2zM16 5l7-3v4l-7 2zM16 11h7v2h-7zM16 16l7 2v4l-7-3z',
   shock: 'M2 4h20v16H2zM5 7v10h14V7zM13 6L8 13h4l-1 5 5-7h-4z',
   plough: 'M2 16l5-9h10l5 9v4H2zM6 12h12v3H6z',
+  // Slice 18: the Thumper's three beats (a shell, the rammer, the breech), and the man-sling
+  shell: 'M12 1l3.500 6v10h-7V7zM7.500 18.500h9V23h-9z', ram: 'M10 1h4v9h-4zM6 11h12v3.500H6zM12 23l-6-6.500h12z', breech: 'M2 9h9v8H2zM12.500 7h4v12h-4zM15 1h7v3.500h-3.200L16 6h-2.500z',
+  sling: 'M1 19h22v3H1zM4 18L19 7l1.800 2.400L9 18zM8 2h4v4H8zM5 7h6l3 3-2 2-3-2H5z',
   lamp: 'M3 8a6 6 0 0 1 6-6h4v20H9a6 6 0 0 1-6-6zM15 5h6v2h-6zM15 11h7v2h-7zM15 17h6v2h-6z',
 } as const;
 export type Icon = keyof typeof ICONS;
