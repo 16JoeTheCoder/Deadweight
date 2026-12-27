@@ -1,7 +1,7 @@
 // What the robots say aloud: pings, what they see first, and what happens to them. Words and voices are in assets/voice; here is only who says what, and when.
 import { Broke, Ev, Move, Note, allied, machine, type GameEvent } from '@shared/contracts';
 import { SPEAKER } from '@shared/junk';
-import { ZKind } from '@shared/horde';
+import { ZKind, isAbom } from '@shared/horde';
 import type { ClientSession, View } from '@shared/net';
 import { RoadPhase } from '@shared/road-types';
 import type { Sound } from './audio';
@@ -37,7 +37,7 @@ export class Chatter {
   /** What stands where somebody pointed. */
   private at(s: ClientSession, x: number, y: number, z: number): string {
     let best = 3, what = 'here';
-    for (const q of s.zombies) if (q.present && Math.abs(q.y - y) < 4) { const d = Math.hypot(q.x - x, q.z - z) - (q.kind >= ZKind.YOKE ? 1.5 : 0); if (d < best) { best = d; what = KIND[q.kind]; } }
+    for (const q of s.zombies) if (q.present && Math.abs(q.y - y) < 4) { const d = Math.hypot(q.x - x, q.z - z) - (isAbom(q.kind) ? 1.5 : 0); if (d < best) { best = d; what = KIND[q.kind]; } }
     if (what === 'here') for (const t of s.trucks) if (t.present && Math.hypot(t.now[0] - x, t.now[2] - z) < 3.2) what = this.foe(s, t.id) ? 'raider' : 'truck';
     return what;
   }

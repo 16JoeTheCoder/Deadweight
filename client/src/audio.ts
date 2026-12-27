@@ -1,4 +1,5 @@
 // Small WebAudio mixer: decoded one-shots with distance and direction, plus a few loops.
+import { deadVoices } from './dead-voice';
 import type { Mat } from '@shared/collide';
 import { isLate, late } from './late';
 
@@ -87,6 +88,7 @@ export class Sound {
     put('engine_knock', 0.26, (t) => (Math.sin(TAU * 210 * t) * Math.exp(-t * 36) + Math.sin(TAU * 520 * t) * Math.exp(-t * 55) * 0.55 + soft(0.18) * Math.exp(-t * 24)) * 0.75);
     put('part_drop', 0.55, (t) => (Math.sin(TAU * 340 * t) * Math.exp(-t * 14) + Math.sin(TAU * 615 * t) * Math.exp(-t * 19) * 0.5 + Math.sin(TAU * 240 * Math.max(0, t - 0.18)) * (t > 0.18 ? Math.exp(-(t - 0.18) * 18) : 0) * 0.65 + rough(0.3) * Math.exp(-t * 25) * 0.3) * 0.65);
     put('plough_clank', 0.42, (t) => (Math.sin(TAU * 145 * t) * Math.exp(-t * 14) + Math.sin(TAU * 410 * t) * Math.exp(-t * 28) * 0.5 + soft(0.12) * Math.exp(-t * 10) * 1.4) * 0.75);
+    deadVoices(put, R);
   }
   /** Everything else falls quiet for a while, down to `left`, then comes back. The ultimates themselves are heard over it. */
   hush(seconds: number, left: number): void {

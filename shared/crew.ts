@@ -4,14 +4,17 @@ import { Broke, Btn, Ev, LimbBit, Op, placeOf, truckOf } from './contracts.ts';
 import { Pilot, boardTruck } from './driver.ts';
 import type { Errands } from './errands.ts';
 import type { Vehicle } from './fleet.ts';
+import { CHUNK } from './frame.ts';
 import type { Highway } from './gen/highway.ts';
-import { BONNET_L, ZKind, ZState, type Horde } from './horde.ts';
+import { TAIL, upFront, ZKind, ZState, type Horde } from './horde.ts';
 import type { Land } from './land.ts';
 import { clamp, wrapAngle } from './math.ts';
 import { Pane, Seat, T, truckSpeed } from './truck.ts';
 import { DT, TICK_HZ, dayCycle } from './tuning.ts';
 import type { Player, World } from './world.ts';
 
+/** Throwing a Tailgater off: ticks hard over to each side, and how far from the middle of the road (m) and across it (radians) it goes at most. */
+const SWERVE = { beat: 50, edge: 3.6, turn: 0.42 } as const;
 /** How near somebody on foot must be for a machine at the wheel to wait for them, metres. */
 const WAIT = 45;
 /** People of ours. */
@@ -152,6 +155,8 @@ export class Crew {
       b.pilot.step(p, v, w, cmd);
       // Somebody kneels on the bonnet: tread on the brake.
       if (w.horde && w.horde.onBonnet(v) > 1.1 && truckSpeed(v.s) > 7) { cmd.mz = -1; cmd.buttons &= ~Btn.SPRINT; }
+      // One hangs on the tailgate: throw the back about, hard over one way and then the other, but only where the road is.
+      else if (v.s[T.TAIL] && truckSpeed(v.s) > 7 && !v.s[T.STALL]) this.swerve(v, cmd);
       return;
     }
     if (v && this.tryNightFlare(v, b, cmd)) return;
@@ -188,6 +193,13 @@ export class Crew {
     this.lastFlareTick = w.tick;
     return true;
   }
+  /** Hard over towards the side with more road, and back before the edge. */
+  private swerve(v: Vehicle, cmd: Player['cmd']): void {
+    const z = v.s[T.Z] + this.w.originZ * CHUNK, off = v.s[T.X] + this.w.originX * CHUNK - this.road.x(z), drift = Math.atan2(v.axes[6], v.axes[8]) - Math.atan(this.road.slope(z));
+    // Off the road or across it already: the pilot's own steering comes first.
+    if (Math.abs(off) > SWERVE.edge || Math.abs(wrapAngle(drift)) > SWERVE.turn) return;
+    cmd.mx = this.w.tick % (2 * SWERVE.beat) < SWERVE.beat ? 1 : -1;
+  }
   private packAhead(v: Vehicle): boolean {
     let n = 0;
     for (const q of this.horde.list) {
@@ -197,14 +209,14 @@ export class Crew {
     }
     return n > 1;
   }
-  /** Those holding a friend down first, then those on the truck, then the big ones, then the nearest. */
+  /** Those holding a friend down first, then a Howler, then what drags on the tailgate and those on the truck, then the big ones, then the nearest. */
   private target(x: number, z: number, range: number, on: Vehicle | null = null, seat = 0): Horde['list'][number] | null {
     let best: Horde['list'][number] | null = null, top = -1e9;
     for (const q of this.horde.list) {
       if (!q.live) continue;
       // The cab hides the bonnet from the bed, and the others leave it to the driver until the glass is nearly out.
-      if (on && q.state === ZState.CLING && q.clingTruck === on.id && q.clingSlot >= BONNET_L && (on.glass[Pane.WIND] < 2 || (seat !== Seat.PASSENGER && seat !== Seat.ROOF && seat !== Seat.GUNNER))) continue;
-      const d = Math.hypot(q.x - x, q.z - z), score = (q.state === ZState.PIN ? 500 : q.state === ZState.CLING ? 220 : q.kind >= ZKind.YOKE ? 120 : 0) - d;
+      if (on && q.state === ZState.CLING && q.clingTruck === on.id && upFront(q.clingSlot) && (on.glass[Pane.WIND] < 2 || (seat !== Seat.PASSENGER && seat !== Seat.ROOF && seat !== Seat.GUNNER))) continue;
+      const d = Math.hypot(q.x - x, q.z - z), score = (q.state === ZState.PIN ? 500 : q.kind === ZKind.HOWLER ? 340 : q.clingSlot === TAIL ? 300 : q.state === ZState.CLING ? 220 : q.kind >= ZKind.YOKE ? 120 : 0) - d;
       if (d <= range && score > top) { top = score; best = q; }
     }
     return best;

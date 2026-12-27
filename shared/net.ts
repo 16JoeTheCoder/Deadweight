@@ -617,7 +617,7 @@ function writeTruck(b: Buf, v: Vehicle, news: boolean, garageOpen = false, late 
   if (v.docked >= 0) { b.u8(v.docked); b.u8(v.dockMount >= 0 ? v.dockMount : 0); }
   // Slice 17 compact truck state: lost parts, bonnet/plough/search flags, lamps, shock cd, flares, noise (+2 B aim when searchlight on).
   b.u8(s[T.LOST] & 255);
-  b.u8((s[T.BONNET] & 3) | ((s[T.PLOUGH] & 3) << 2) | (s[T.SEARCH] > 0 ? 16 : 0));
+  b.u8((s[T.BONNET] & 3) | ((s[T.PLOUGH] & 3) << 2) | (s[T.SEARCH] > 0 ? 16 : 0) | (s[T.TAIL] > 0 ? 32 : 0));
   b.u8(clamp(Math.round(s[T.LAMP_L] * 255), 0, 255));
   b.u8(clamp(Math.round(s[T.LAMP_R] * 255), 0, 255));
   b.u8(clamp(Math.round(s[T.SHOCK_CD] * 25), 0, 255));
@@ -850,7 +850,7 @@ export interface TruckView {
   /** Slice 12: fitted upgrade bytes, show-off looks, habit levels (0..3), radio level (0..3), docked player, garage open. */
   kit: Uint8Array; looks: Uint8Array; habits: Uint8Array; radio: number; docked: number; dockMount: number; garageOpen: boolean;
   /** Slice 17: lost body-part mask, bonnet state (0/1/2), headlight health (0..1), plough height (0/1/2), searchlight & aim, shock cd, flares, noise (0..100). */
-  lost: number; bonnet: number; lampL: number; lampR: number; plough: number; search: boolean; syaw: number; spitch: number; shockCd: number; flares: number; noise: number;
+  lost: number; bonnet: number; lampL: number; lampR: number; plough: number; search: boolean; syaw: number; spitch: number; shockCd: number; flares: number; noise: number; /** A Tailgater hangs on the tailgate. */ tailed: boolean;
   /** Driven by the player here. */
   own: boolean;
   readonly snaps: Float64Array[]; readonly ticks: Float64Array; head: number;
@@ -866,7 +866,7 @@ const newTruckView = (id: number): TruckView => ({
   id, kind: 0, present: false, now: new Float64Array(POSE), axes: newAxes(), gear: 1, dead: false, fire: false, stall: false, braking: false, cranking: false,
   temp: 70, hull: 1, belt: 0, oil: 1, fuel: 1, wear: 0, engine: 0, radiator: 0, sump: 0, tank: 0, charge: 1, fault: 0, warn: false, drift: 0, flat: new Float64Array(4), bent: new Float64Array(4), sprung: new Float64Array(4), glass: new Uint8Array(6), dents: [], marks: 0,
   kit: new Uint8Array(MOUNTS), looks: new Uint8Array(LOOKS), habits: new Uint8Array(HABITS), radio: 0, docked: -1, dockMount: -1, garageOpen: false,
-  lost: 0, bonnet: 0, lampL: 1, lampR: 1, plough: 0, search: false, syaw: 0, spitch: 0, shockCd: 0, flares: 4, noise: 0,
+  lost: 0, bonnet: 0, lampL: 1, lampR: 1, plough: 0, search: false, syaw: 0, spitch: 0, shockCd: 0, flares: 4, noise: 0, tailed: false,
   own: false,
   snaps: Array.from({ length: RING }, () => new Float64Array(POSE)), ticks: new Float64Array(RING).fill(-1), head: -1,
 });
@@ -1084,7 +1084,7 @@ export class ClientSession implements PlayerEnv {
   /** PlayerEnv: a tow ring, where the acting player sees it. */
   tow(truck: number): Ring | null {
     const v = this.trucks[truck];
-    if (!v || !v.present || v.dead || v.kind >= 4 || !truckAt(v, this.seeAt - RING_APART, this.ringWas) || !truckAt(v, this.seeAt, this.rough)) return null;
+    if (!v || !v.present || v.dead || v.tailed || v.kind >= 4 || !truckAt(v, this.seeAt - RING_APART, this.ringWas) || !truckAt(v, this.seeAt, this.rough)) return null;
     return ringOf(this.rough, this.ringWas, this.ringNow);
   }
   /** Somebody in a seat is wherever that seat was at the moment looked at. */
@@ -1478,7 +1478,7 @@ export class ClientSession implements PlayerEnv {
       if (rf & 8) { v.docked = b.ru8(); v.dockMount = b.ru8(); } else { v.docked = -1; v.dockMount = -1; }
       v.lost = b.ru8();
       const s17 = b.ru8();
-      v.bonnet = s17 & 3; v.plough = (s17 >> 2) & 3; v.search = (s17 & 16) !== 0;
+      v.bonnet = s17 & 3; v.plough = (s17 >> 2) & 3; v.search = (s17 & 16) !== 0; v.tailed = (s17 & 32) !== 0;
       v.lampL = b.ru8() / 255; v.lampR = b.ru8() / 255;
       v.shockCd = b.ru8() / 25; v.flares = b.ru8(); v.noise = b.ru8();
       if (v.search) { v.syaw = (b.ri8() / 127) * Math.PI; v.spitch = b.ri8() / 80; }
@@ -1525,7 +1525,7 @@ export class ClientSession implements PlayerEnv {
         const ahead = o[T.VX] * v.axes[6] + o[T.VY] * v.axes[7] + o[T.VZ] * v.axes[8];
         for (let i = 0; i < 4; i++) { const w = W0 + i * WN; n[P.SPRING + i] = lerp(a[w], o[w], alpha); n[P.SLIP + i] = o[w + TW.SPIN] * TRUCK.radius - ahead; v.flat[i] = o[w + TW.FLAT]; }
         v.gear = o[T.GEAR]; v.stall = o[T.STALL] > 0; v.cranking = o[T.CRANK] > 0; v.temp = o[T.TEMP]; v.oil = o[T.OIL]; v.fuel = o[T.FUEL]; v.charge = o[T.CHARGE]; v.fault = o[T.FAULT]; v.warn = o[T.WARN] > 0; v.drift = o[T.DRIFT]; v.wear = o[T.WEAR];
-        v.lost = o[T.LOST]; v.bonnet = o[T.BONNET]; v.lampL = o[T.LAMP_L]; v.lampR = o[T.LAMP_R]; v.plough = o[T.PLOUGH]; v.search = o[T.SEARCH] > 0; v.syaw = o[T.SYAW]; v.spitch = o[T.SPITCH]; v.shockCd = o[T.SHOCK_CD]; v.flares = o[T.FLARES]; v.noise = o[T.NOISE];
+        v.lost = o[T.LOST]; v.bonnet = o[T.BONNET]; v.lampL = o[T.LAMP_L]; v.lampR = o[T.LAMP_R]; v.plough = o[T.PLOUGH]; v.search = o[T.SEARCH] > 0; v.syaw = o[T.SYAW]; v.spitch = o[T.SPITCH]; v.shockCd = o[T.SHOCK_CD]; v.flares = o[T.FLARES]; v.noise = o[T.NOISE]; v.tailed = o[T.TAIL] > 0;
       } else if (truckAt(v, t, n)) axesOf(n, v.axes);
     }
   }

@@ -37,7 +37,9 @@ export const Rig = { FITTED: 0, TAKEN: 1, GUN: 2, FLAME: 3, HARPOON: 4, MINE: 5,
   /** Clingers thrown off by a hard turn, and the dead knocked over by a part of ours that came off (`value` how many). */
   SHAKEN: 24, BOWLED: 25,
   /** One of the dead lands on the front (`value` 0 the bonnet, 1 the roof), or strikes from there (`value` 2 the glass, 3 through it). */
-  CLIMBER: 40 } as const;
+  CLIMBER: 40,
+  /** A Howler (`value` 0 takes breath, 1 screams, `other` the truck it calls the dead to, 2 is cut short); a Tailgater takes hold (`value` robots it threw off) or, at 100, loses it. */
+  HOWL: 41, TAILED: 42 } as const;
 
 /** A part in a crate: on the ground, or in somebody's arms (`by`, else -1). `price`: what a garage wants for it. */
 export interface Crate { id: number; live: boolean; up: number; x: number; y: number; z: number; by: number; price: number; changed: number }
@@ -247,7 +249,7 @@ export class Workshop {
     if (w.horde) for (const q of w.horde.list) {
       if (!q.live || (big && q.kind <= ZKind.LEAPER) || q.state === ZState.CLING) continue;
       const d = near(q.x, q.y + 1, q.z);
-      if (d < best) { best = d; aim.zed = q.slot; aim.man = -1; aim.x = q.x; aim.y = q.y + (q.kind > ZKind.LEAPER ? 2 : 1.1); aim.z = q.z; }
+      if (d < best) { best = d; aim.zed = q.slot; aim.man = -1; aim.x = q.x; aim.y = q.y + (q.kind === ZKind.TAILGATER ? 0.8 : q.kind > ZKind.LEAPER ? 2 : 1.1); aim.z = q.z; }
     }
     if (!big) for (const p of w.players) {
       if (!p.s.alive || allied(p.team, 0)) continue;

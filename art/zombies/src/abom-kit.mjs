@@ -12,8 +12,9 @@ export class Creature {
   /**
    * Add a human body. `pose(toLocal)` returns a Pose (goals can be given in creature space through toLocal);
    * the pelvis lands at `at_`, turned by `turn`, scaled by `s`. `parent` is the bone it hangs from.
+   * `keep`: the joints that get a bone, for a body of which only a part shows.
    */
-  human(tag, { at: where, turn = [0, 0, 0, 1], s = 1, parent = 'root', pose, seed = 1, drop = [], lite = true, bulk = 0 }) {
+  human(tag, { at: where, turn = [0, 0, 0, 1], s = 1, parent = 'root', pose, seed = 1, drop = [], lite = true, bulk = 0, keep = KEEP }) {
     // The pelvis position depends on the pose's shift, so solve once to find it.
     const probe = pose((w) => w);
     const pel = probe.solve().wp[J.pelvis];
@@ -21,8 +22,8 @@ export class Creature {
     const p = pose(toLocal), solved = p.solve(), origin = solved.wp[J.pelvis];
     const place = (x) => V.add(where, Q.rot(turn, V.mul(V.sub(x, origin), s)));
     const B = { tag, s, seed, turn, bones: {}, solved, place };
-    for (const n of KEEP) {
-      const j = J[n]; let up = hParents[j]; while (up > 0 && !KEEP.includes(joints[up])) up = hParents[up];
+    for (const n of keep) {
+      const j = J[n]; let up = hParents[j]; while (up > 0 && !keep.includes(joints[up])) up = hParents[up];
       B.bones[n] = this.bone(`${tag}.${n}`, up > 0 ? `${tag}.${joints[up]}` : parent, place(solved.wp[j]), Q.mul(turn, solved.wq[j]));
     }
     /** Bind-pose point on human joint j to creature space, and back. */

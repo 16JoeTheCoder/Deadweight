@@ -4,7 +4,7 @@ import { ball, noise, fbm, near } from './sdf.mjs';
 import { surface, rigid, merge, simplify } from './build-body.mjs';
 import { colourFor } from './abom-kit.mjs';
 import { PAL, mix, step } from './zombie.mjs';
-import { yoke, trawler, landslide } from './aboms.mjs';
+import { yoke, trawler, landslide, howler, tailgater } from './aboms.mjs';
 import { skeleton, sampleRig, Rigging } from './skel.mjs';
 import { parts as sc } from './sculta.mjs';
 import { writeGlb } from './glb.mjs';
@@ -43,7 +43,10 @@ function details(c, full) {
   return out;
 }
 
-for (const make of [yoke, trawler, landslide]) {
+// All of them, or only those named: node build-aboms.mjs howler
+const named = process.argv.slice(2);
+for (const make of [yoke, trawler, landslide, howler, tailgater]) {
+  if (named.length && !named.includes(make.name)) continue;
   const def = make(), c = def.creature, t0 = Date.now();
   const colour = colourFor(c.prims);
   // Colour needs only what is close by.

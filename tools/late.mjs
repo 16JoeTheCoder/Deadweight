@@ -10,7 +10,7 @@ import { BOLTS, FLAT } from '../shared/parts.ts';
 
 const ASSETS = 'client/public/assets', OUT = `${ASSETS}/stream/late`, LIST = 'client/src/late-list.ts';
 /** In the order they are fetched. Guns first: the bench and a saved loadout want them soonest. */
-const MOVE = ['dead/zombie-mid.glb', 'dead/yoke-mid.glb', 'dead/trawler-far.glb', 'dead/landslide-far.glb', 'sfx/ambience.mp3',
+const MOVE = ['dead/zombie-mid.glb', 'dead/yoke-mid.glb', 'dead/trawler-far.glb', 'dead/landslide-far.glb', 'dead/howler-mid.glb', 'dead/howler-far.glb', 'dead/tailgater-mid.glb', 'dead/tailgater-far.glb', 'sfx/ambience.mp3',
   ...['0-veteran', '1-rookie', '2-nervous', '3-showoff', '4-polite', '5-mechanic'].map((n) => `voice/${n}.mp3`)];
 const was = fs.existsSync(LIST) ? (await import(`../${LIST}`)).LATE : {}, list = {};
 

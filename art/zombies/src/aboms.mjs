@@ -1,5 +1,5 @@
-// The three stages. Metres, +Y up, +Z forward.
-import { V, Q, at } from './rig.mjs';
+// The fused ones: the three stages, the Howler and the Tailgater. Metres, +Y up, +Z forward.
+import { V, Q, J, at } from './rig.mjs';
 import { cone, egg, ball } from './sdf.mjs';
 import { posed } from './anim.mjs';
 import { Creature } from './abom-kit.mjs';
@@ -184,4 +184,62 @@ export function landslide() {
         plant(r, f); heads(r, t, up);
       } },
     ] };
+}
+
+// ---------------- the howler: five heads round one swollen throat (its motion is posed in the game: client/src/dead-rig.ts) ----------------
+/** Only a head and its neck, the skull's base at `where`, the face towards `front`. */
+function skull(c, tag, where, up, front, s, seed, parent, o = {}) {
+  const turn = orient(up, front), low = V.mul(V.sub(at('Head'), at('pelvis')), s);
+  return c.human(tag, { at: V.sub(where, Q.rot(turn, low)), turn, s, seed, parent, lite: false, drop: ['TORSO', 'ARM_L', 'ARM_R', 'LEG_L', 'LEG_R'], keep: ['neck_01', 'Head', 'jaw'], pose: contort({ jaw: 0.85, ...o }) });
+}
+export function howler() {
+  const c = new Creature();
+  c.bone('core', 'root', [0, 0.95, 0]);
+  // One walks, bent back under the weight; a second hangs on its back and holds the bag with both arms.
+  const A = c.human('a', { at: [0, 0.9, -0.05], s: 1.1, parent: 'core', seed: 31, lite: false, drop: ['HEAD'], pose: contort({ pelvis: -0.12, lean: -0.1, handL: [0.66, 0.86, -0.02], handR: [-0.6, 0.98, 0.16], elbowL: [1, 0.3, -0.8], elbowR: [-1, 0.3, -0.8], clawL: 0.1, clawR: 0.25,
+    footL: [0.24, FY, 0.2], footR: [-0.25, FY, -0.16], kneeL: [0.5, 0, 1], kneeR: [-0.5, 0, 1] }) });
+  const chest = A.place(A.solved.wp[J.spine_03]), T = [0, chest[1] + 0.2, chest[2] + 0.27];
+  c.bone('ruff', 'a.spine_03', [0, T[1] + 0.12, T[2] - 0.12]); c.bone('crop', 'a.spine_03', T);
+  c.human('b', { at: V.add(chest, [-0.03, -0.22, -0.2]), turn: orient([0.05, 1, 0.12], [0, 0, 1]), s: 1.04, parent: 'a.spine_02', seed: 34, lite: false, drop: ['LEG_L', 'LEG_R', 'HEAD'], pose: contort({ lean: 0.2, handL: V.add(T, [0.33, -0.2, 0.12]), handR: V.add(T, [-0.33, -0.1, 0.16]), elbowL: [1, -0.2, 0.2], elbowR: [-1, -0.2, 0.2], clawL: 0.35, clawR: 0.35 }) });
+  // The throat: a bag of skin from collar bone to jaws, with folds under it.
+  c.lump(T, [0.31, 0.3, 0.28], 'crop', { k: 0.09, lump: 0.016, soft: 0.07 });
+  c.lump(V.add(T, [0.13, -0.17, 0.05]), [0.19, 0.17, 0.18], 'crop', { k: 0.05, lump: 0.014 }); c.lump(V.add(T, [-0.14, -0.13, 0.07]), [0.18, 0.18, 0.18], 'crop', { k: 0.05, lump: 0.014 });
+  c.lump(V.add(T, [0, 0.17, -0.12]), [0.3, 0.18, 0.2], 'ruff', { k: 0.1, lump: 0.014, soft: 0.08 });
+  for (const s of [1, -1]) { c.tube(V.add(chest, [0.2 * s, 0.06, 0]), V.add(T, [0.25 * s, 0.18, -0.1]), 0.075, 0.06, 'a.spine_03', { k: 0.08 }); }
+  for (let i = -2; i <= 2; i++) c.tube(V.add(T, [i * 0.075, -0.31, 0.12 - Math.abs(i) * 0.02]), V.add(T, [i * 0.13, 0.1, 0.285 - Math.abs(i) * 0.055]), 0.012, 0.017, 'crop', { k: 0.02, lump: 0.003, kind: 'gore' });
+  const faces = [
+    ['h1', [0.03, 0.4, -0.02], [0, 0.95, -0.35], [0.05, 0.42, 1], 1.32, 35, 0.2], ['h2', [0.3, 0.3, 0.0], [0.5, 0.9, -0.2], [0.6, 0.25, 0.85], 1.16, 36, -0.3], ['h3', [-0.29, 0.33, -0.02], [-0.45, 0.95, -0.25], [-0.62, 0.36, 0.8], 1.22, 37, 0.25],
+    ['h4', [0.4, 0.05, 0.05], [0.95, 0.5, 0], [0.62, -0.05, 0.85], 1.05, 38, 0.3], ['h5', [-0.4, 0.08, 0.02], [-0.95, 0.6, 0], [-0.75, 0.05, 0.75], 1.08, 39, -0.35],
+  ];
+  for (const [tag, d, up, front, s, seed, roll] of faces) {
+    const p = V.add(T, d), n = V.norm(d), root = V.add(T, V.mul(n, 0.2));
+    skull(c, tag, p, up, front, s, seed, 'ruff', { headRoll: roll });
+    c.tube(root, V.sub(p, V.mul(n, 0.02)), 0.085, 0.058 * s, `${tag}.neck_01`, { k: 0.06, lump: 0.01 });
+    for (const k of [1, -1]) c.sinew(V.add(root, [0.07 * k, -0.02, 0.05]), V.add(p, [0.05 * k, 0.02, 0.04]), 0.015, 0.012, `${tag}.neck_01`);
+  }
+  c.sinew(V.add(T, [0.3, 0.12, 0.08]), V.add(T, [-0.02, 0.3, 0.14]), 0.05, 0.013, 'ruff'); c.sinew(V.add(T, [-0.3, 0.14, 0.08]), V.add(T, [0.04, 0.3, 0.14]), 0.06, 0.012, 'ruff');
+  c.sac(V.add(T, [0, -0.02, 0.2]), 0.19, 'crop', 'throat');
+  return { key: 'howler', creature: c, voxel: 0.0072, budget: [40000, 9000, 3000], clips: [] };
+}
+
+// ---------------- the tailgater: three runners in one long low animal, all of it hands ----------------
+export function tailgater() {
+  const c = new Creature();
+  c.bone('core', 'root', [0, 0.62, -0.1]); c.bone('fore', 'core', [0, 0.64, 0.0]); c.bone('hind', 'core', [0, 0.62, -0.2]);
+  // The front one gives the arms it runs on, the rear one the legs, both face down and head to foot.
+  c.human('b', { at: [0, 0.62, -0.62], turn: orient([0, 0.04, 1], [0, -1, 0.04]), s: 1.16, parent: 'hind', seed: 42, lite: false, drop: ['HEAD', 'ARM_L', 'ARM_R'], pose: contort({ lean: -0.1, footL: [0.36, 0.13, -0.5], footR: [-0.33, 0.13, -1.02], kneeL: [0.8, 0.9, -0.2], kneeR: [-0.8, 0.9, -0.2] }) });
+  c.human('a', { at: [0, 0.6, -0.08], turn: orient([0, 0.13, 1], [0, -1, 0.13]), s: 1.24, parent: 'fore', seed: 41, lite: false, drop: ['LEG_L', 'LEG_R'], pose: contort({ lean: -0.12, neck: -0.55, head: -0.75, headRoll: 0.25, jaw: 0.95, handL: [0.42, 0.07, 0.78], handR: [-0.38, 0.07, 1.12], elbowL: [1, 0, -1], elbowR: [-1, 0, -1], clawL: 0.12, clawR: 0.12 }) });
+  // The third lies along the back with its arms out in front: those are what it takes hold with.
+  c.human('c', { at: [0.05, 0.75, -0.3], turn: orient([-0.06, 0.32, 1], [0, -0.95, 0.4]), s: 1.08, parent: 'fore', seed: 43, lite: false, drop: ['LEG_L', 'LEG_R'], pose: contort({ lean: -0.25, neck: -0.45, head: -0.7, headRoll: -0.6, jaw: 0.7, handL: [0.5, 0.74, 0.86], handR: [-0.46, 0.9, 0.72], elbowL: [1, 0.2, -0.7], elbowR: [-1, 0.2, -0.7], clawL: 0.3, clawR: 0.2 }) });
+  c.lump([0, 0.62, -0.16], [0.16, 0.13, 0.24], 'core', { k: 0.1, lump: 0.016, soft: 0.1 });
+  c.lump([0.03, 0.74, -0.34], [0.12, 0.1, 0.2], 'core', { k: 0.08, lump: 0.014, soft: 0.08 });
+  for (const s of [1, -1]) {
+    // Haunches and shoulders heavier than any one body has, for something this fast.
+    c.lump([0.13 * s, 0.63, -0.62], [0.1, 0.13, 0.17], 'hind', { k: 0.07, lump: 0.012 }); c.lump([0.19 * s, 0.66, 0.42], [0.11, 0.11, 0.14], 'fore', { k: 0.07, lump: 0.012 });
+    c.sinew([0.12 * s, 0.6, 0.3], [0.13 * s, 0.6, -0.5], 0.07, 0.02, 'core'); c.sinew([0.1 * s, 0.78, 0.18], [0.12 * s, 0.7, -0.6], -0.02, 0.014, 'core');
+  }
+  // Broken spines laid back along it.
+  for (const [y, z, l] of [[0.84, 0.12, 0.13], [0.85, -0.04, 0.17], [0.74, -0.52, 0.19], [0.72, -0.66, 0.15], [0.7, -0.78, 0.11]]) c.tube([0.012, y - 0.05, z], [0.0, y + l * 0.55, z - l * 0.95], 0.022, 0.004, z > -0.3 ? 'fore' : 'hind', { k: 0.014, kind: 'bone' });
+  c.sac([0.02, 0.86, -0.3], 0.115, 'core', 'back knot');
+  return { key: 'tailgater', creature: c, voxel: 0.0068, budget: [40000, 9000, 3000], clips: [] };
 }

@@ -243,7 +243,7 @@ export class Pods {
   /** Something big fell to this robot: now and then a piece of it is worth wearing. */
   prize(p: Player, kind: number): void {
     if (!this.ours(p) || !standing(p) || this.rnd() > 0.25) return;
-    const i = kind === ZKind.TRAWLER ? 2 : kind === ZKind.YOKE ? 1 : 0;
+    const i = kind === ZKind.TRAWLER || kind === ZKind.TAILGATER ? 2 : kind === ZKind.YOKE || kind === ZKind.HOWLER ? 1 : 0;
     if (!i || !(p.s.mask & (1 << i))) return;
     p.s.junk = setJunk(p.s.junk, i, 3); p.integrity[i] = this.w.full(p, i);
     this.w.wounds(p);
