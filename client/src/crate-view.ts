@@ -61,7 +61,7 @@ const tmpScreen = new Vector3();
 const tmpViewport = new Viewport(0, 0, 1, 1);
 const tmpId = Matrix.Identity();
 
-function forgeToMesh(stage: Stage, name: string, f: Forge): Mesh {
+export function forgeToMesh(stage: Stage, name: string, f: Forge): Mesh {
   const m = new Mesh(name, stage.scene);
   const vd = new VertexData();
   const idx = new Uint16Array(f.p.length / 3);
