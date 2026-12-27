@@ -8,6 +8,15 @@ Read DONT-TOUCH.md, then the top section of continuation.md. Slice 17 is finishe
 
 ---
 
+## Newest state (27 Dec 2026, evening): start here, it overrides what is below
+
+- **Ready pull requests, not merged, in this order:** #28 `slice-17`, #29 `quality-17`, #30 `more-road`. Do not merge or deploy.
+- **`slice-18`** (pushed, no pull request yet): tow rope, harpoon, magnet, Thumper, arm socket, man-sling (`?sling=1`) and the finished road. All shared tests (timing ones alone) and 9 server tests pass on merge c21b316. The stress scene (`server/test/stress/fill.ts`) now keeps two robots in tow, a harpoon line and the Thumper going: flat out p50 0.54, p99 1.09 ms, lines there 89% of the time.
+- **Left for Slice 18:** `npm run stress -- 1.2 3` (started, result not read); two-window gate with `--tow` on the merged branch, and `tools/gates/harpoon.mjs`, `magnet.mjs`, `night.mjs`; one scene with two in tow, harpoon and Thumper for fps, corrections and KB/s; add "grapple the ring and get back in" to `shared/test/trip.ts`; testers on tow fun at 40, 70, 100 km/h and on the man-sling; tags `s18-stage1..5`; docs; ready pull request. Then Quality Pass 18 (known rough: loading icons drawn over the truck from outside, sling pose).
+- **`slice-19`** (pushed at 99cc7ab, no pull request yet): roadblocks, climbers, Howler, Tailgater, first drive, with slice-18 merged in. Typecheck passes; its tests were not rerun after the last merges. Left: tests, `big-seeds` with roadblocks, Stage 5 balance, the gates in `SLICE-19-PROMPT.md`, docs, pull request, then Quality Pass 19.
+- All builders are finished. Their worktrees in `.claude/worktrees/` can stay; `m18` holds `slice-18`.
+- **Lesson:** test roads with seeds past 2^31; real rooms draw them.
+
 ## Exact Current State (27 Dec 2026)
 
 - **Active branch:** `slice-17` (merged `slice-17-towns`; tagged `s17-stage1`, `s17-stage2`, `s17-stage3`, `s17-stage4`, `s17-stage5`; pushed to `origin/slice-17`).
