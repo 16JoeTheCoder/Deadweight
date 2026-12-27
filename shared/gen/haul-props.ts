@@ -77,7 +77,7 @@ function cache(k: Kit): void {
 }
 
 /** A four-legged mast narrowing in three stages. */
-function mast(k: Kit, h: number, foot: number): void {
+export function mast(k: Kit, h: number, foot: number): void {
   for (let i = 0; i < 3; i++) {
     const y = (i * h) / 3, w = foot * (1 - i * 0.28);
     for (const x of [-1, 1]) for (const z of [-1, 1]) k.put('metal', (x * w) / 2, y, (z * w) / 2, 0.3, h / 3, 0.3, { tint: -0.2 });

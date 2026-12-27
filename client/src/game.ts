@@ -29,6 +29,7 @@ import { CRADLE, Gear, MODEL_Y, MODEL_Z, Pane, PartBit, SEATS, SPOTS, Seat, T, T
 import { OVERCLOCK, REBUILD } from '@shared/fleet';
 import { Ground } from './ground';
 import { HaulView } from './haul-view';
+import { HappeningsView } from './happenings-view';
 import { Crowd } from './crowd';
 import { AIMED, ULT_DEFS } from '@shared/ultimates';
 import { UltFx } from './ult-fx';
@@ -213,6 +214,8 @@ export class Game {
   readonly awards: (Award & { id: number })[] = [];
   private ended = 0;
   private haulView: HaulView | null = null;
+  /** What lies between the stops of a road trip. */
+  private happenings: HappeningsView | null = null;
   trip: Trip | undefined;
   /** Bodies whose head went its own way: they fall and stay for a while. The same few are used again and again. */
   private readonly husks: { body: Soldier; view: View; t: number }[] = [];
@@ -472,7 +475,7 @@ export class Game {
     const { net } = this, leg = mode === 'road' ? trip?.leg ?? net.leg ?? { seed: 1, node: 0, kind: 'town' as const, act: 1 as const } : undefined, open = mode === 'open' ? trip?.open ?? net.open ?? { seed: 1 + Math.floor(Math.random() * 1e6), trucks: 1, length: 'short', trip: true } : undefined, level = levelOf(mode, leg, open);
     this.awards.length = 0; this.ended = 0; this.chatter.clear(); this.garage.close(); this.lastFound = 0; this.lastFlareSeq = 0; this.bayCam = 0;
     this.looseParts.update(EMPTY_LOOSE); this.flareView.update(EMPTY_FLARES, 0);
-    this.trucks.clear(); this.crowd.clear(); this.ultFx.clear(); this.haulView?.dispose(); this.haulView = null; this.ground?.dispose(); this.ground = null; this.land = null; this.stream = null; this.input.drive(null); this.roadmap.hide();
+    this.trucks.clear(); this.crowd.clear(); this.ultFx.clear(); this.haulView?.dispose(); this.haulView = null; this.happenings?.dispose(); this.happenings = null; this.ground?.dispose(); this.ground = null; this.land = null; this.stream = null; this.input.drive(null); this.roadmap.hide();
     if (level !== this.level) {
       this.view?.dispose();
       this.view = open ? null : new LevelView(this.stage, [...level.brushes, ...propsOf(level)]);
@@ -495,9 +498,10 @@ export class Game {
     if (open) {
       const track = open.track ?? 'desert';
       this.crowd.track = track;
-      this.land = new Land(); this.stream = new Stream(open.seed, this.land, 3, 2, open.length ?? 'short', open.haul, track); this.stream.step(0, START);
+      this.land = new Land(); this.stream = new Stream(open.seed, this.land, 3, 2, open.length ?? 'short', open.haul, track, open.dead); this.stream.step(0, START);
       this.ground = new Ground(this.stage, this.stream.road, this.land, settings.graphics === 'low'); this.ground.update(0, 2, START, settings.graphics === 'low', true);
       if (open.haul) { this.haulView = new HaulView(this.stage, this.stream.road, this.land, (t, s) => this.say(t, s)); this.haulView.onOver = (km, best) => this.onHaulOver(km, best); }
+      else this.happenings = new HappeningsView(this.stage, this.stream.road, this.land, document.querySelector('#hud')!, this.sound, this.submitFlare);
     }
     this.col = this.gore.col = Ragdoll.col = this.land ?? new Collider(level.brushes);
     const crew = trip?.road?.crew ?? (leg ? newRun(leg.seed, []).crew : []);
@@ -764,7 +768,7 @@ export class Game {
     this.view?.update(this.cam.x, this.cam.z, settings.graphics === 'low');
     this.ground?.update(this.stage.camera.position.x, this.stage.camera.position.y, this.stage.camera.position.z, settings.graphics === 'low', false, Math.cos(this.cam.yaw));
     this.sound.loop('buzz', this.ground ? this.ground.buzz * this.ground.buzz * 0.25 : 0);
-    this.haulView?.update(dt, this.session);
+    this.haulView?.update(dt, this.session); this.happenings?.update(dt, this.session);
     if (this.mode === 'open' && !this.haulView && (this.session.road?.phase ?? 0) >= RoadPhase.WON && this.ended < 3 && (this.ended += dt) >= 3) this.onTripOver(this.session.road!.phase === RoadPhase.WON, (this.session.s.z + this.session.originZ * CHUNK) / 1000, this.session.serverTick / 60);
     this.drawBeams(first);
     this.trucks.lamps(this.session, this.cam, settings.graphics === 'low');
@@ -1249,7 +1253,7 @@ export class Game {
       }
       case Ev.ROCKET: this.rockets.launch(e); break;
       case Ev.NOTE: if ((e.bits & 255) === Note.AWARD) { if (!this.awards.some((a) => a.id === e.who)) this.awards.push({ id: e.who, name: mine ? settings.name || 'You' : nameOf(e.who, 0), award: e.bits >> 8, n: e.value * (e.other || 1), mine }); break; }
-        this.road.event(e); this.haulView?.event(e); snd.play(e.bits === 3 || e.bits === 4 || e.bits === 7 ? 'hitmarker' : 'switch', 0.6, e.bits === 3 || e.bits === 4 || e.bits === 7 ? 0.5 : 1.2, undefined); break;
+        this.road.event(e); this.haulView?.event(e); this.happenings?.event(e); snd.play(e.bits === 3 || e.bits === 4 || e.bits === 7 ? 'hitmarker' : 'switch', 0.6, e.bits === 3 || e.bits === 4 || e.bits === 7 ? 0.5 : 1.2, undefined); break;
       case Ev.BLAST: { this.rockets.blast(e); const d = Math.hypot(e.x - this.cam.x, e.y - this.cam.y, e.z - this.cam.z); this.shake += clamp(1.6 - d / 12, 0, 1.4);
         for (const q of [this.me, ...this.soldiers.values()]) { const b = q.skin.root.position, x = b.x - e.x, y = b.y + 0.9 - e.y, z = b.z - e.z, l = Math.hypot(x, y, z) || 1; if (l < 6) q.struck(e.x, e.y, e.z, x / l * 0.8, y / l * 0.6 + 0.5, z / l * 0.8, 26 * (1 - l / 6)); }
         break; }
