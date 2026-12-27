@@ -442,6 +442,17 @@ export function furnish(road: Highway, index: number, cx: number): Tagged[] {
     if (r.chance(0.14)) { const s = side(), z = r.cm(20, CHUNK - 20); for (let i = 0; i < 3; i++) if (r.chance(0.8)) jersey(at(s * (5.6 + i * 0.35), z + i * 3.1, 0.4), 0, 0, 'z'); }
     if (r.chance(0.12)) crates(at(side() * r.cm(8, 20), r.cm(10, CHUNK - 10), 0.8), 0, 0, r.int(1, 3));
   }
+  // The whole ground of each model, the gaps between its solid parts included: nothing else may stand in those.
+  const plots = new Map<object, [number, number, number, number]>(); let counted = 0;
+  const taken = (x: number, z: number, hx: number, hz: number): boolean => {
+    for (; counted < out.brushes.length; counted++) {
+      const b = out.brushes[counted]; if (!b.art?.kind.startsWith('model:') || !b.solid) continue;
+      const q = plots.get(b.art); if (!q) { plots.set(b.art, [b.min[0], b.max[0], b.min[2], b.max[2]]); continue; }
+      q[0] = Math.min(q[0], b.min[0]); q[1] = Math.max(q[1], b.max[0]); q[2] = Math.min(q[2], b.min[2]); q[3] = Math.max(q[3], b.max[2]);
+    }
+    for (const q of plots.values()) if (x + hx > q[0] && x - hx < q[1] && z + hz > q[2] && z - hz < q[3]) return true;
+    return false;
+  };
   // Models that are fetched on the way, from seeds of their own: a landmark every few kilometres, smaller things in between.
   if (!road.haul) {
     const hero = heroesOf(road).find((h) => h.chunk === index);
@@ -455,6 +466,7 @@ export function furnish(road: Highway, index: number, cx: number): Tagged[] {
         // The road bends: both ends of the house/prop have to keep off it.
         for (const e of [-hz, 0, hz]) if (Math.abs(x - road.x(wz + e)) < hx + 9.5) return false;
         if (f && Math.abs(off - f.offset) < 14 + hx) return false;
+        if (taken(x - x0, z, hx, hz)) return false;
         let lo = Infinity, hi = -Infinity;
         const sx = Math.min(4.4, Math.max(1.2, hx)), sz = Math.max(1, hz - 1);
         for (const a of [-sx, 0, sx]) for (const b of [-sz, 0, sz]) { const h = road.height(x + a, wz + b); lo = Math.min(lo, h); hi = Math.max(hi, h); }
@@ -473,7 +485,7 @@ export function furnish(road: Highway, index: number, cx: number): Tagged[] {
         });
         midChunk(road, index, at, clear, placed.map((h) => h.kind), false);
       }
-      dressChunk(road, index, (off, z, size) => at(off, z, size), free, (off, z, hx = 4, hz = 6) => { const [x] = spot(off, z); for (let i = 0; i < out.brushes.length; i++) { const b = out.brushes[i]; if (b.hy > 0.4 && Math.abs(b.x - (x - x0)) < b.hx + hx + 0.5 && Math.abs(b.z - z) < b.hz + hz + 0.5) return false; } return true; });
+      dressChunk(road, index, (off, z, size) => at(off, z, size), free, (off, z, hx = 4, hz = 6) => { const [x] = spot(off, z); if (taken(x - x0, z, hx, hz)) return false; for (let i = 0; i < out.brushes.length; i++) { const b = out.brushes[i]; if (b.hy > 0.4 && Math.abs(b.x - (x - x0)) < b.hx + hx + 0.5 && Math.abs(b.z - z) < b.hz + hz + 0.5) return false; } return true; });
     } else if (!stop && !planned && !detour && !bfork && index > 1) {
       // Special-place chunks still get outer middle-distance silhouettes (68-125 m) so the horizon stays rich.
       const f = net.forkAt(z0 + 64);
@@ -483,6 +495,7 @@ export function furnish(road: Highway, index: number, cx: number): Tagged[] {
         const [x, wz] = spot(off, z), was = out.brushes;
         for (const e of [-hz, 0, hz]) if (Math.abs(x - road.x(wz + e)) < hx + 12) return false;
         if (f && Math.abs(off - f.offset) < 16 + hx) return false;
+        if (taken(x - x0, z, hx, hz)) return false;
         let lo = Infinity, hi = -Infinity;
         const sx = Math.min(4.4, Math.max(1.2, hx)), sz = Math.max(1, hz - 1);
         for (const a of [-sx, 0, sx]) for (const b of [-sz, 0, sz]) { const h = road.height(x + a, wz + b); lo = Math.min(lo, h); hi = Math.max(hi, h); }

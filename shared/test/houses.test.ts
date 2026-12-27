@@ -11,7 +11,7 @@ import { kitsForTrack, type TrackId } from '../gen/tracks.ts';
 const ofTrack = (track: TrackId): Set<HouseKind> => new Set(kitsForTrack(track).flatMap((k) => housesOf(k.id).flat()));
 const KINDS = new Set<string>([...ofTrack('desert'), ...ofTrack('europe')]);
 const MID_KINDS = new Set(['grain-silo', 'pumpjack', 'road-shack', 'pylon', 'brick-stack', 'stone-wall', 'yard-fence', 'bus-shelter', 'plane-tail', 'sprinkler', 'field-pump', 'hay-cart', 'bee-hives', ...KINDS]);
-const SEEDS = [3, 7, 9, 13, 17, 23] as const;
+const SEEDS = [2, 3, 7, 9, 13, 17, 23, 31, 42] as const;
 
 test('every region has a face of its own, and a kind keeps to one half of its country', () => {
   for (const track of ['desert', 'europe'] as TrackId[]) {

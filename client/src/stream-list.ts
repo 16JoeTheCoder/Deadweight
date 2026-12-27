@@ -249,7 +249,7 @@ export const STREAM = {
   "bytes": 45780
  },
  "boat-trailer": {
-  "file": "europe/boat-trailer.43be3d9f.glb",
+  "file": "europe/boat-trailer.bc990590.glb",
   "bytes": 24340
  },
  "phone-box": {
