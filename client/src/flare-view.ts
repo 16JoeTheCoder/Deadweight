@@ -54,12 +54,13 @@ export class FlareView {
   private readonly fx: Effects;
   private readonly topIdx = new Int8Array(MAX_FLARE_LIGHTS);
   private readonly topSeq = new Float64Array(MAX_FLARE_LIGHTS);
+  private readonly stage: Stage;
   private clock = 0;
   private emitAcc = 0;
 
   constructor(stage: Stage, fx: Effects) {
     this.all = new Swarm(buildFlareMesh(stage), MAX_FLARES);
-    this.fx = fx;
+    this.fx = fx; this.stage = stage;
   }
 
   update(list: readonly FlareLike[], dt: number, submitLight?: SubmitFlareLight): void {
@@ -83,6 +84,13 @@ export class FlareView {
         const tx = f.x + sy * 0.12, ty = f.y + 0.07, tz = f.z + cy * 0.12;
         // Bright red-white flare core spark + crimson smoke puff.
         this.fx.spawn(Cell.GLOW, true, tx, ty, tz, Math.sin(this.clock * 17 + i) * 0.35, 1.1 + 0.4 * pulse, Math.cos(this.clock * 19 + i) * 0.35, 0.24 * fade, 0.3, 0.16, 1.0, 0.24, 0.12, 0.9, -0.4, 1.5);
+        // From far off a glare that keeps its size on the screen, and a column of smoke lit from below: seen half a kilometre away.
+        const eye = this.stage.camera.position, far = Math.hypot(f.x - eye.x, f.z - eye.z);
+        if (far > 45) {
+          const big = Math.min(12, far / 42) * fade;
+          this.fx.spawn(Cell.GLOW, true, tx, ty + big * 0.4, tz, 0, 0, 0, big * (0.8 + 0.4 * pulse), 0, 0.12, 1.0, 0.3, 0.14, 0.85);
+          this.fx.spawn(Cell.SMOKE, true, tx, ty + 1.5, tz, 0.5, 4.2, 0.2, 1.4, 2.2, 3, 0.75, 0.2, 0.1, 0.42, 0, 0.2);
+        }
         this.fx.spawn(Cell.SMOKE, false, tx, ty + 0.08, tz, Math.sin(this.clock * 5 + i) * 0.25, 0.9, Math.cos(this.clock * 4 + i) * 0.25, 0.35, 0.7, 0.7, 0.92, 0.22, 0.18, 0.42, -0.3, 1.2);
       }
 

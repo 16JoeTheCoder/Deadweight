@@ -12,6 +12,7 @@ import { PRESETS, STOCK, encode, loadout, type Loadout } from './gunsmith.ts';
 import { networkOf, type RoadNetwork, type RoadStop, type TripLength } from './gen/network.ts';
 import type { Highway } from './gen/highway.ts';
 import { Happenings, type Guard, type HapHost } from './happenings.ts';
+import { Roadblocks } from './roadblocks.ts';
 import type { Land } from './land.ts';
 import { clamp, nextSeed, rand } from './math.ts';
 import { newRoadView, RoadPhase, type OpenCheckpoint, type RoadView, type SavedTruck } from './road-types.ts';
@@ -168,6 +169,7 @@ export class OpenTrip implements HapHost {
   readonly errands: Errands;
   /** What lies between the stops. */
   readonly happenings: Happenings;
+  readonly roadblocks: Roadblocks;
 
   constructor(
     w: World,
@@ -185,6 +187,7 @@ export class OpenTrip implements HapHost {
     this.errands = new Errands(w, land, road, this.network);
     this.friendlyIds = [...friendlyIds];
     this.happenings = new Happenings(w, land, road, this);
+    this.roadblocks = new Roadblocks(w, land, road, this);
     this.startTrucks = friendlyIds.length;
     this.botsOn = opts.bots ?? true;
     this.threatsOn = opts.threats ?? true;
@@ -426,7 +429,7 @@ export class OpenTrip implements HapHost {
     this.resumeTimer = -1;
     this.view.phase = RoadPhase.SNEAK;
     this.view.progress = clamp(cp.distance / this.network.totalM, 0, 1);
-    this.happenings.restore(cp.happened);
+    this.happenings.restore(cp.happened); this.roadblocks.restore(cp.distance);
     w.pods?.reset(); this.errands.reset(); w.flares.reset(); w.noiseField.reset(); w.looseParts.reset();
   }
 
@@ -481,7 +484,7 @@ export class OpenTrip implements HapHost {
     catchUp(w, lead, this.crewBots); takeWheel(w, lead, this.crewBots); patchUp(w, lead, this.crewBots, !!lead && w.tick % 6 === 0 && !!this.nearestEnemy(lead.s[T.X], lead.s[T.Z], 40));
 
     if (this.view.phase < RoadPhase.HOLD) this.errands.tick(lead, this.crewBots, refZ, !!lead && w.tick % 15 === 0 && !!this.nearestEnemy(lead.s[T.X], lead.s[T.Z], 90)); else this.errands.limit = Infinity;
-    if (this.view.phase < RoadPhase.HOLD) { this.happenings.tick(lead, refZ); this.errands.limit = Math.min(this.errands.limit, this.happenings.limit); }
+    if (this.view.phase < RoadPhase.HOLD) { this.happenings.tick(lead, refZ); this.roadblocks.tick(lead, refZ); this.errands.limit = Math.min(this.errands.limit, this.happenings.limit, this.roadblocks.limit); }
 
     // 3. Stops & checkpoints along the highway.
     if (this.view.phase < RoadPhase.WON) {

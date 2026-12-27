@@ -1438,6 +1438,9 @@ export class Game {
           snd.play('part_drop', 0.88, 0.92 + Math.random() * 0.16, e, 45);
           if (this.session.truck?.id === e.other) { this.shake += 0.2; this.say(`Lost ${partBitName(e.value)}`); }
         }
+        else if (e.bits === Rig.BLOCK) {
+          if (this.session.truck?.id === e.other) { this.say(e.value ? `+${e.value} scrap, flares` : 'Roadblock'); snd.play(e.value ? 'switch' : 'hitmarker', 0.6, e.value ? 1 : 0.6); }
+        }
         else if (e.bits === Rig.CLIMBER) {
           const ours = this.session.truck?.id === e.other;
           if (e.value < 2) { snd.play('land', 1, 0.75, e, 40); if (ours) { this.shake += 0.3; this.say(e.value ? 'On the roof' : 'On the bonnet'); } }

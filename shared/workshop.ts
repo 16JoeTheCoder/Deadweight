@@ -37,7 +37,9 @@ export const Rig = { FITTED: 0, TAKEN: 1, GUN: 2, FLAME: 3, HARPOON: 4, MINE: 5,
   /** Clingers thrown off by a hard turn, and the dead knocked over by a part of ours that came off (`value` how many). */
   SHAKEN: 24, BOWLED: 25,
   /** One of the dead lands on the front (`value` 0 the bonnet, 1 the roof), or strikes from there (`value` 2 the glass, 3 through it). */
-  CLIMBER: 40 } as const;
+  CLIMBER: 40,
+  /** The road is closed ahead (`value` 0), or has been searched (`value` the scrap it held). */
+  BLOCK: 41 } as const;
 
 /** A part in a crate: on the ground, or in somebody's arms (`by`, else -1). `price`: what a garage wants for it. */
 export interface Crate { id: number; live: boolean; up: number; x: number; y: number; z: number; by: number; price: number; changed: number }
