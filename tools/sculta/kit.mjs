@@ -58,7 +58,7 @@ export function shade(tris, crease = 32) {
 }
 
 /** Write named triangle groups as one GLB, one mesh each. `color(t)` may return [r, g, b, a] per triangle, linear. */
-export async function pack(file, groups, color = (t) => [...t.color, 1], crease = 32) {
+export async function pack(file, groups, color = (t) => [...t.color, 1], crease = 32, bytes = false) {
   const doc = new Document(), buffer = doc.createBuffer(), scene = doc.createScene(), counts = {};
   const material = doc.createMaterial('vertex').setRoughnessFactor(0.6).setMetallicFactor(0.2);
   for (const [name, raw] of Object.entries(groups)) {
@@ -75,7 +75,7 @@ export async function pack(file, groups, color = (t) => [...t.color, 1], crease 
     const N3 = new Float32Array(P.length);
     for (let i = 0, k = 0; i < N.length; i += 4) for (let j = 0; j < 3; j++) N3[k++] = N[i + j] / 127;
     scene.addChild(doc.createNode(name).setMesh(doc.createMesh(name).addPrimitive(doc.createPrimitive()
-      .setAttribute('POSITION', acc('VEC3', new Float32Array(P))).setAttribute('NORMAL', acc('VEC3', N3))
+      .setAttribute('POSITION', acc('VEC3', new Float32Array(P))).setAttribute('NORMAL', bytes ? acc('VEC4', new Int8Array(N), true) : acc('VEC3', N3))
       .setAttribute('COLOR_0', acc('VEC4', new Uint8Array(C), true))
       .setIndices(acc('SCALAR', P.length / 3 > 65535 ? new Uint32Array(I) : new Uint16Array(I))).setMaterial(material))));
     counts[name] = tris.length;

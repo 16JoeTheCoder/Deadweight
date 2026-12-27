@@ -20,11 +20,13 @@ import { Stream } from './stream.ts';
 import { Ultimates } from './ultimates.ts';
 import { Up, packUp, starter } from './upgrades.ts';
 import { Workshop } from './workshop.ts';
-import { Broke, Ev, LimbBit, Move } from './contracts.ts';
+import { Batteries } from './battery.ts';
+import { Faults } from './faults.ts';
+import { LimbBit, Move } from './contracts.ts';
 import { DT, dayCycle } from './tuning.ts';
 import type { Player, World } from './world.ts';
 import type { Vehicle } from './fleet.ts';
-import { T, speedOf } from './truck.ts';
+import { T, TRUCK, rpmOf, speedOf } from './truck.ts';
 
 /** One road, how many trucks start on it, trip length, and optional Dead Road / Long Haul / checkpoint flags. */
 export interface OpenSpec {
@@ -92,6 +94,7 @@ export class Open {
     const length: TripLength = spec.haul ? 'haul' : spec.length ?? 'short';
     this.director = new StoryDirector(spec.seed, length, !!spec.weekly);
     this.stream = new Stream(spec.seed, land, 2, 2, length, spec.haul, this.track);
+    this.faults = new Faults(w, spec.seed);
     if (this.conditions.includes('melee-only')) w.rules.shoot = false;
     const startLeg = !spec.checkpoint && spec.startLeg && spec.startLeg > 0 ? spec.startLeg : 0;
     const startZ = spec.checkpoint ? Math.max(START, spec.checkpoint.distance) : startLeg > 0 ? Math.max(START, legStartM(startLeg, length)) : START;
@@ -129,6 +132,7 @@ export class Open {
       w.pods = new Pods(w, friendlyIds, purse, (x, z) => land.height(x, z), spec.seed);
       const ws = w.workshop = new Workshop(w, friendlyIds, purse, (x, z) => land.height(x, z), spec.seed);
       ws.seen = [...(spec.blueprints ?? [])];
+      w.batteries = new Batteries(w, friendlyIds, purse, (x, z) => land.height(x, z));
       if (!spec.checkpoint) {
         // Every new run starts with a bare truck regardless of blueprints; leg 0 starts with 1 Spare Engine Parts kit beside it.
         for (const id of friendlyIds) { const v = w.fleet.list[id]; if (v) { v.kit.fill(0); ws.fit(v); } }
@@ -147,8 +151,8 @@ export class Open {
   private told = false;
   private readonly gone = new Set<number>();
   private readonly friendly: number[] = [];
-  private readonly breakdownT = new Float32Array(8);
-  private breakdownCount = 0;
+  /** What goes wrong with the trucks by itself. */
+  readonly faults: Faults;
   /** A new body stands beside the truck, never back at the start of the road; if the truck is driving, in it. */
   private comeBack(): void {
     const { w } = this;
@@ -233,36 +237,13 @@ export class Open {
       if (purse && (reg.rule === 'heat' || heatwave) && sp > 12 && v.s[T.TEMP] < (heatwave ? 0.92 : 0.78)) {
         v.s[T.TEMP] = Math.min(heatwave ? 0.92 : 0.78, v.s[T.TEMP] + (heatwave ? 0.012 : 0.008) * DT);
       }
-      // Realistic roadside & midnight breakdowns: builds faster at night and above 145 km/h.
+      // Troubles brew faster with revs, heat and darkness.
       if (purse) {
         const cyc = dayCycle(w.tick * DT);
         const isNight = this.conditions.includes('night') || cyc.isNight;
-        const rate = (isNight ? 1.5 : 1.0) * (sp > 40 ? 1.65 : sp > 10 ? 1.1 : 0.15);
-        this.breakdownT[id] += DT * rate;
-        if (this.breakdownT[id] >= 115) {
-          this.breakdownT[id] = 0;
-          const pick = (this.breakdownCount++ + id + this.stream.road.seed) & 3;
-          if (pick === 0) {
-            v.s[T.RADIATOR] = Math.min(1, v.s[T.RADIATOR] + 0.44);
-            v.s[T.TEMP] = Math.max(v.s[T.TEMP], 112);
-            w.event(Ev.BROKE, 255, v.id, Broke.RADIATOR, v.s[T.RADIATOR], v.s[T.X], v.s[T.Y] + 0.8, v.s[T.Z], 0, 0);
-          } else if (pick === 1) {
-            v.s[T.SUMP] = Math.min(1, v.s[T.SUMP] + 0.42);
-            v.s[T.OIL] = Math.max(0.15, v.s[T.OIL] - 0.35);
-            w.event(Ev.BROKE, 255, v.id, Broke.SUMP, v.s[T.SUMP], v.s[T.X], v.s[T.Y] + 0.5, v.s[T.Z], 0, 0);
-          } else if (pick === 2) {
-            v.s[T.ENGINE] = Math.min(0.95, v.s[T.ENGINE] + 0.36);
-            if (v.s[T.ENGINE] > 0.65) { v.s[T.STALL] = 1; v.s[T.CRANK] = 0; }
-            w.event(Ev.BROKE, 255, v.id, Broke.ENGINE, v.s[T.ENGINE], v.s[T.X], v.s[T.Y] + 0.9, v.s[T.Z], 0, 0);
-          } else {
-            v.s[T.WEAR] = Math.min(1, v.s[T.WEAR] + 0.42);
-            w.event(Ev.BROKE, 255, v.id, Broke.CLUTCH, v.s[T.WEAR], v.s[T.X], v.s[T.Y] + 0.5, v.s[T.Z], 0, 0);
-          }
-          v.changed = v.touched = w.tick;
-          // Breakdown noise at night draws nearby zombies toward the stalled truck!
-          w.noise(v.s[T.X], v.s[T.Y], v.s[T.Z], isNight ? 105 : 65, -1);
-          if (isNight && w.horde) w.horde.intensity = Math.min(1, w.horde.intensity + 0.25);
-        }
+        const rate = (isNight ? 1.25 : 1) * (0.6 + 0.4 * Math.min(1.2, rpmOf(v.s) / TRUCK.limit) + 0.4 * Math.max(0, Math.min(1, (v.s[T.TEMP] - 95) / 20)));
+        const { phase } = purse.view;
+        this.faults.tick(v, rate, isNight, !!this.dead?.bridge || phase === RoadPhase.HOLD || phase >= RoadPhase.WON);
       }
       // Glass Truck condition amplifies sudden hard impact wear.
       if (this.conditions.includes('glass-truck') && this.prevSpeed[id] - sp > 7) {

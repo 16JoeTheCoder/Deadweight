@@ -12,7 +12,8 @@ import {
 } from './truck.ts';
 import { DT, HEAD, TICK_HZ } from './tuning.ts';
 import { HABITS, Habit, LOOKS, MOUNTS, MOUNT_AT, Mount, Up, power, tune, upAt } from './upgrades.ts';
-import { FIT, WORKSHOP, armour } from './workshop.ts';
+import { FIT, THUMP, WORKSHOP, armour } from './workshop.ts';
+import { canThump, thump } from './faults.ts';
 import type { Player, World } from './world.ts';
 
 /** Special Use.MEND part ids for plugging a robot's right arm into a dead engine, and taking it back. */
@@ -206,7 +207,7 @@ export class Fleet implements TruckEnv {
       else if (!d || (!d.brain && w.tick - v.driven > 15) || (d.brain && v.driven !== w.tick)) {
         v.drive.gas = v.drive.steer = 0; v.drive.brake = s[T.GEAR] === Gear.N ? 0 : 0.28; v.drive.gear = s[T.GEAR] === Gear.N ? Gear.N : s[T.GEAR]; v.drive.hand = 0;
         const slow = Math.abs(speedOf(s)) < 3;
-        if (slow) { v.drive.gear = Gear.N; v.drive.hand = v.drive.brake = 1; }
+        if (slow) { v.drive.gear = Gear.N; v.drive.hand = v.drive.brake = this.leanedOn(v) ? 0.04 : 1; }
         const speed = Math.hypot(s[T.VX], s[T.VY], s[T.VZ]) + Math.hypot(s[T.WX], s[T.WY], s[T.WZ]);
         if (speed > 0.02) v.moved = w.tick;
         // At rest it sleeps until something touches it.
@@ -445,6 +446,12 @@ export class Fleet implements TruckEnv {
     void by;
   }
 
+  /** Somebody at the wheel of another one is up against it and wants past: an empty one gives way, or it would wedge them in for good. */
+  private leanedOn(v: Vehicle): boolean {
+    for (const o of this.list) if (o !== v && o.live && o.seats[Seat.DRIVER] >= 0 && Math.abs(o.drive.gas) > 0.3 && Math.hypot(o.s[T.X] - v.s[T.X], o.s[T.Z] - v.s[T.Z]) < 5.5 * TRUCK_SCALE && Math.abs(o.s[T.Y] - v.s[T.Y]) < 3) return true;
+    return false;
+  }
+
   // ---------------------------------------------------------------- in, out, and hands on it
 
   /** Put somebody in a seat, whatever they were doing. */
@@ -557,7 +564,8 @@ export class Fleet implements TruckEnv {
       }
       if (!hold && seat !== Seat.DRIVER && seat !== DOCK_SEAT && fast >= STILL && this.w.mechanics && own.s[T.OC] < 0.9 && !own.s[T.DEAD]) hold = useOf(Use.MEND, OVERCLOCK);
       if (!hold && seat !== DOCK_SEAT && fast < STILL) { const to = this.next(own, seat, p); if (to >= 0) hold = useOf(Use.SWAP, to); }
-      return ((fast < SLOW ? useOf(Use.SEAT, 0) : 0) | (hold << 16)) >>> 0;
+      const tap = canThump(own, p, seat) ? useOf(Use.MEND, THUMP) : fast < SLOW ? useOf(Use.SEAT, 0) : 0;
+      return (tap | (hold << 16)) >>> 0;
     }
     if (!onFoot(s.move) || (machine(p.team) && (isDown(s) || !(s.mask & LimbBit.HEAD)))) return 0;
     // A core at one's feet comes before the truck beside it.
@@ -568,6 +576,7 @@ export class Fleet implements TruckEnv {
       const a = v.axes, x = s.x - v.s[T.X], z = s.z - v.s[T.Z], lx = x * a[0] + z * a[2], lz = x * a[6] + z * a[8], fast = Math.hypot(v.s[T.VX], v.s[T.VZ]);
       if (a[4] < 0.5) return fast < STILL ? (useOf(Use.RIGHT, v.id) << 16) >>> 0 : 0;
       if (fast > SLOW || v.seats.some((id) => { const o = id >= 0 ? this.w.byId(id) : undefined; return o && !allied(o.team, p.team); })) continue;
+      if (canThump(v, p, -1)) return (useOf(Use.MEND, THUMP) | 1 << 15) >>> 0;
       let seat = -1, best = 1.7 * TRUCK_SCALE, part = -1, near = 1.5 * TRUCK_SCALE, fit = 0;
       for (let k = 0; k < SEATS; k++) {
         if (k === Seat.ROOF && power(v.kit, Up.PLATFORM) <= 0) continue;
@@ -622,7 +631,7 @@ export class Fleet implements TruckEnv {
     if (jobs?.jobs.has(p.id)) { if (held && p.held < 0) { jobs.stop(p.id); p.held = 1; s.offer = 0; } else if (!held) p.held = -1; s.useT = 0; return true; }
     if (!held) {
       if (p.wantParts) { if (v && (hold >> 4 & 63) === REBUILD && (hold & 15) === Use.MEND) w.pods?.chosen(v, p.wantParts, p.id); p.wantParts = 0; }
-      if (p.held < 0.3 && tap && v) { if (s.seat) this.leave(p); else this.enter(p, v, (tap >> 4) & 15); }
+      if (p.held < 0.3 && tap && v) { if ((tap & 15) === Use.MEND) { if (canThump(v, p, s.seat ? placeOf(s.seat) : -1)) thump(w, v, p.id); } else if (s.seat) this.leave(p); else this.enter(p, v, (tap >> 4) & 15); }
       p.using = 0; s.useT = 0;
       return true;
     }

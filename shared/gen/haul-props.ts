@@ -5,6 +5,7 @@ import type { Mat } from '../collide.ts';
 import { spotOf, type Planned } from './encounters.ts';
 import { EAST, LOW, WEST, cm, turn, type Kit } from './kit.ts';
 import { apc, bags, bareTree, boulder, car, container, crates, hulk, jersey, lamp, shell, tank, tent, tower, truck } from './props.ts';
+import { standArt } from './stream-art.ts';
 import { boxcar, tracks } from './town.ts';
 
 /** Lights and moving things the screen adds to the solid ones. `off` is metres to the entry's side of the road, `y` above the ground there. */
@@ -30,21 +31,28 @@ type Part = (dz: number, off: number, size: number, make: (k: Kit) => void) => v
 
 /** Fuel station on one side of the road: canopy, three pumps, a shack and tanks. `z` is its middle within the chunk. */
 export function fuelStation(at: At, s: number, z: number): void {
-  const base = at(s * 22, z, 8);
-  base.put('concrete', 0, 0, 0, 20, 0.3, 32);
-  for (const px of [-6.5, 6.5]) for (const pz of [-9, 9]) base.put('metal', px, 0, pz, 0.7, 5.4, 0.7);
-  base.put('metal', 0, 5.2, 0, 16, 0.84, 23);
-  base.deco('plaster', 0, 5.35, 0, 16.1, 0.3, 23.1, { tint: 0.15 });
-  for (const pz of [-5.5, 0, 5.5]) { base.put('concrete', 0, 0, pz, 3.6, 0.5, 1.4); base.put('metal', 0, 0.5, pz, 1, 1.5, 0.8); }
+  standArt(at(s * 22, z, 8), 'gas-canopy', s < 0);
   block(at(s * 36, z - 2, 5), s, 10, 12, 1, 'plaster', 0);
   const tanks = at(s * 34, z + 18, 4);
   tank(tanks, 0, -2.6, 2.2, 0, 3.4, -0.1); tank(tanks, 0, 2.6, 2.2, 0, 3.4, -0.2);
   crates(at(s * 16, z - 16, 1), 0, 0, 3);
   // The tall price board, its numbers long gone.
-  const sign = at(s * 10, z - 24, 0.6);
-  sign.put('metal', 0, 0, 0, 0.35, 7, 0.35, { tint: -0.2 });
-  sign.put('plaster', 0, 5.4, 0, 2.6, 2.4, 0.3);
-  for (const y of [5.8, 6.5, 7.2]) sign.deco('dark', 0, y, 0, 1.9, 0.35, 0.36);
+  standArt(at(s * 10, z - 24, 0.6), 'price-board', s < 0);
+}
+
+/** Power station behind the houses of a town: a yard of transformers, a hut, a flood light, and the cradle its battery stands by (`POWER_OFF`). `z` is the free way in from the road. */
+export function powerStation(at: At, s: number, z: number): void {
+  standArt(at(s * 41.6, z, 0.8), 'battery-cradle', s < 0);
+  for (const dz of [-9, 0, 9]) standArt(at(s * 50, z + dz, 1.6), 'transformer', s < 0);
+  // The bus bar that ties them together.
+  standArt(at(s * 50, z, 9), 'bus-bar', s < 0);
+  block(at(s * 46, z + 20, 4), s, 6, 7, 1, 'concrete', -0.05);
+  // Fence: back and both ends, open to the road.
+  for (const dz of [-15, 26]) for (const x of [45.5, 52.5]) standArt(at(s * x, z + dz, 3), 'yard-fence', s < 0);
+  for (let i = 0; i < 6; i++) standArt(at(s * 56, z - 12 + i * 7, 3), 'yard-fence', s < 0, true);
+  standArt(at(s * 43, z - 13, 0.6), 'flood-tower', s < 0);
+  // By the road: a tall board with a bolt on it.
+  standArt(at(s * 9.4, z - 7, 0.5), 'bolt-board', s < 0);
 }
 
 /** A plain building with a parapet, windows and a door on the face towards the road (`s` is which side it stands on). */

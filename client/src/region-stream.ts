@@ -1,6 +1,6 @@
 // Slice 13 Stage 1: Region kit streaming with strict memory budget (at most 2 region kits loaded: current + next).
 // Starts prefetching 2 km before the boundary, extends current region if next isn't ready (never a loading screen),
-// budgets GPU uploads to <= 2 ms/frame, disposes old regions cleanly, and prefetches via Cache Storage when available.
+// budgets GPU uploads to <= 2 ms/frame, disposes old regions cleanly. The files themselves are stream-art.ts's business.
 import { nextTrackRegion, trackRegionAt, type RegionKit, type TrackId } from '../../shared/gen/tracks.ts';
 
 export interface LoadedRegion {
@@ -13,10 +13,12 @@ export interface LoadedRegion {
   disposed: boolean;
 }
 
+/** Where a region's models really come from; without one (in tests) loading only takes its three frames. */
+export interface RegionArt { want(kit: RegionKit): void; ready(kit: RegionKit): boolean; drop(kit: RegionKit, left: readonly RegionKit[]): void }
+
 export const PREFETCH_BEFORE_M = 2000;
 export const GPU_BUDGET_MB = { high: 256, low: 128 } as const;
 const REGION_TEX_MB = { high: 48, low: 18 } as const;
-const CACHE_NAME = 'deadweight-regions-v1';
 
 export class RegionStreamer {
   readonly track: TrackId;
@@ -32,13 +34,17 @@ export class RegionStreamer {
   /** Number of old regions disposed (memory stays flat over 30+ min drives). */
   disposedCount = 0;
 
-  constructor(track: TrackId, seed: number, low = false) {
+  private readonly art: RegionArt | null;
+
+  constructor(track: TrackId, seed: number, low = false, art: RegionArt | null = null) {
+    this.art = art;
     this.track = track;
     this.seed = seed;
     this.low = low;
     const first = trackRegionAt(track, seed, 0);
     this.loaded.set(first.id, { kit: first, ready: true, texMb: REGION_TEX_MB[low ? 'low' : 'high'], uploadLeft: 0, disposed: false });
     this.currentId = first.id;
+    art?.want(first);
   }
 
   /** Active region kit for rendering — seamlessly extends current if next hasn't finished uploading. */
@@ -62,8 +68,8 @@ export class RegionStreamer {
     const want = trackRegionAt(this.track, this.seed, worldZ);
     const ahead = nextTrackRegion(this.track, this.seed, worldZ);
 
-    // Prefetch next region 2 km before boundary.
-    if (ahead.distToBoundary <= PREFETCH_BEFORE_M && ahead.kit.id !== this.currentId && !this.loaded.has(ahead.kit.id)) {
+    // Prefetch next region 2 km before boundary; never while the one we are in is still coming, or the two would push each other out.
+    if (want.id === this.currentId && ahead.distToBoundary <= PREFETCH_BEFORE_M && ahead.kit.id !== this.currentId && !this.loaded.has(ahead.kit.id)) {
       this.startFetch(ahead.kit);
     }
 
@@ -72,7 +78,7 @@ export class RegionStreamer {
       if (r.ready) continue;
       if (performance.now() - t0 >= frameBudgetMs) break;
       r.uploadLeft = Math.max(0, r.uploadLeft - 1);
-      if (r.uploadLeft === 0) r.ready = true;
+      if (r.uploadLeft === 0 && (this.art?.ready(r.kit) ?? true)) r.ready = true;
     }
 
     // Switch active region only when target kit is ready (otherwise extend current region with zero loading screen).
@@ -118,10 +124,7 @@ export class RegionStreamer {
       disposed: false,
     };
     this.loaded.set(kit.id, entry);
-    // Warm Cache Storage API in browsers (immutable asset URLs) without blocking frame work.
-    if (typeof caches !== 'undefined') {
-      void caches.open(CACHE_NAME).catch(() => undefined);
-    }
+    this.art?.want(kit);
   }
 
   private evict(id: string): void {
@@ -130,6 +133,7 @@ export class RegionStreamer {
     r.disposed = true;
     this.loaded.delete(id);
     this.disposedCount++;
+    this.art?.drop(r.kit, [...this.loaded.values()].map((q) => q.kit));
   }
 
   dispose(): void {

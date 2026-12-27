@@ -31,6 +31,6 @@ for (const model of models) {
     groups[full ? model : `${model}.far`] = full ? wear(tris) : tris;
   }
 }
-const n = await pack('client/public/assets/guns/parts.glb', groups, (t) => [...t.color.map((v) => Math.sqrt(v)), (t.finish * 32 + Math.round((t.edge ?? 0) * 31)) / 255], 28);
+const n = await pack('client/public/assets/guns/parts.glb', groups, (t) => [...t.color.map((v) => Math.sqrt(v)), (t.finish * 32 + Math.round((t.edge ?? 0) * 31)) / 255], 28, true);
 const sum = (f) => Object.entries(n).filter(([k]) => k.endsWith('.far') === f).reduce((a, [, v]) => a + v, 0);
 console.log(`${models.length} models, ${sum(false)} triangles full, ${sum(true)} far`);

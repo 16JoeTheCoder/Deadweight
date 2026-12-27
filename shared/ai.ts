@@ -16,6 +16,8 @@ import { isHead } from './arsenal.ts';
 export const Bark = {
   CONTACT: 1, LOST: 2, RELOAD: 3, HURT: 4, MAN_DOWN: 5, COVER_ME: 6, FLANKING: 7, PINNING: 8, FALLING_BACK: 9, HOLDING: 10, PUSHING: 11, BAITING: 12, NOISE: 13,
   LEADER_DOWN: 14, ROGER: 15, ARRIVED: 16, CANNOT: 17, RECOVERING: 18, GOT_ONE: 19, HELPING: 20,
+  /** Between two who carry the heavy battery (battery.ts). */
+  LEFT: 21, RIGHT: 22, TO_TRUCK: 23, DROP_IT: 24,
 } as const;
 /** How much of a normal look a machine in uniform gets: little from afar, more up close, less in the dark. */
 const disguised = (d: number): number => (d < 3 ? 0.35 : d < 8 ? 0.12 : 0.03) * Mind.sight;

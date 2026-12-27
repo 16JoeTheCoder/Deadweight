@@ -1,4 +1,6 @@
 // Trucks as seen and heard: stands each model where the session says, turns what turns, and gives riders the pose of their seat.
+import { Fault } from '@shared/fault-kinds';
+import { Skids } from './skids';
 import { FreeCamera } from '@babylonjs/core/Cameras/freeCamera';
 import { StandardMaterial } from '@babylonjs/core/Materials/standardMaterial';
 import { DynamicTexture } from '@babylonjs/core/Materials/Textures/dynamicTexture';
@@ -77,7 +79,7 @@ class Shown {
   private stick: [number, number] = [0, 0]; private gear = -1; lever = 9; private hand = 0;
   readonly riding: Riding = { axes: newAxes(), q: new Quaternion(), yaw: 0, place: 0, wheel: 0, gas: 0, brake: 0, lever: 9 };
   /** Metres driven, for the counter on the screen. */
-  km = 0; private dustAt = 0; private smokeAt = 0; private leakAt = 0;
+  km = 0; private hood = 0; private tyreAt = 0; private dustAt = 0; private smokeAt = 0; private leakAt = 0;
   private farMode = false;
   kind: number;
   constructor(stage: Stage, kind: number, low: boolean) {
@@ -123,6 +125,14 @@ class Shown {
     }
     const pane = (m: typeof parts.screen, st: number): void => { m.setEnabled(st < 3); if (st < 3) m.material = glassMats[st]; };
     pane(parts.glassL, v.glass[Pane.LEFT]); pane(parts.glassR, v.glass[Pane.RIGHT]); pane(parts.screen, v.glass[Pane.WIND]); pane(parts.rear, v.glass[Pane.BACK]);
+    // The bonnet, when its catch lets go: up against the glass at speed, slamming about.
+    const up = v.fault === Fault.BONNET && !v.warn ? 1 : 0, sp = Math.abs(ahead);
+    if (up || this.hood > 0.002) {
+      this.hood += (up * (0.75 + 0.3 * clamp(sp / 14, 0, 1)) - this.hood) * (1 - Math.exp(-dt * (up ? 7 : 16)));
+      if (!up && this.hood < 0.01) this.hood = 0;
+      const h = this.hood + up * Math.sin(performance.now() * 0.021) * 0.025 * clamp(sp / 20, 0, 1), y0 = 1.09 * TRUCK_SCALE, z0 = 0.99 * TRUCK_SCALE, c = Math.cos(h), s = Math.sin(h), m = parts.bonnet;
+      m.rotationQuaternion = Quaternion.RotationYawPitchRollToRef(0, -h, 0, m.rotationQuaternion ?? new Quaternion()); m.position.set(0, y0 - (y0 * c + z0 * s), z0 - (z0 * c - y0 * s));
+    }
     if (near > 18) { this.dash.visible = false; return; }
     this.dash.visible = true;
     Quaternion.RotationYawPitchRollToRef(0, 0.38, -r.wheel, parts.steering.rotationQuaternion!);
@@ -131,8 +141,8 @@ class Shown {
     this.hand += (Number(hand) - this.hand) * k; Quaternion.RotationYawPitchRollToRef(0, -0.5 * this.hand, 0, parts.handbrake.rotationQuaternion!);
     const press = (m: string, u: number): void => { Quaternion.RotationYawPitchRollToRef(0, -0.24 * u, 0, parts[m].rotationQuaternion!); };
     press('gas', r.gas); press('brake', r.brake); press('clutch', clamp(1 - this.lever / 0.35, 0, 1));
-    const g = reading; g.rpm = n[P.REV]; g.kmh = Math.abs(ahead) * 3.6; g.fuel = v.fuel; g.temp = v.temp; g.oil = v.oil; g.gear = v.gear; g.wear = v.wear; g.engine = v.engine; g.radiator = v.radiator; g.sump = v.sump; g.tank = v.tank; g.flat = v.flat; g.bent = v.bent; g.stall = v.stall; g.hand = hand; g.hull = v.hull; g.km = this.km; g.radio = v.radio;
-    this.dash.update(g, dt, air.night);
+    const g = reading; g.rpm = n[P.REV]; g.kmh = Math.abs(ahead) * 3.6; g.fuel = v.fuel; g.charge = v.charge; g.temp = v.temp; g.oil = v.oil; g.gear = v.gear; g.wear = v.wear; g.engine = v.engine; g.radiator = v.radiator; g.sump = v.sump; g.tank = v.tank; g.flat = v.flat; g.bent = v.bent; g.stall = v.stall; g.hand = hand; g.hull = v.hull; g.km = this.km; g.radio = v.radio;
+    this.dash.update(g, dt, v.charge < 0.02 || (v.fault === Fault.ELECTRICS && !v.warn && Math.sin(performance.now() * 0.013) + Math.sin(performance.now() * 0.031) > -0.2) ? 0 : air.night);
   }
   /** The gun on the back looks where its gunner looks, or rests. */
   gun(gunner: View | null, dt: number): void {
@@ -141,7 +151,7 @@ class Shown {
     else { Quaternion.RotationYawPitchRollToRef(0, -0.16, 0, aim); Quaternion.SlerpToRef(m, aim, 1 - Math.exp(-dt * 3), m); }
   }
   /** Dust off the wheels, exhaust, steam and smoke. */
-  effects(v: TruckView, fx: Effects, dt: number, near: number, soft: (x: number, z: number) => number): void {
+  effects(v: TruckView, fx: Effects, dt: number, near: number, soft: (x: number, z: number) => number, skids: Skids): void {
     if (near > 130) return;
     const n = v.now, a = v.axes, sp = Math.hypot(n[P.VX], n[P.VX + 2]), rnd = Math.random;
     this.dustAt += dt * Math.min(30, sp * 1.6);
@@ -152,6 +162,20 @@ class Shown {
       const k = soft(at.x, at.z) * clamp(sp / 16 + slip * 0.12, 0, 1);
       if (n[P.SPRING + i] < 0.01 || rnd() > k * 1.6) continue;
       fx.spawn(Cell.SMOKE + (rnd() < 0.5 ? 1 : 0), false, at.x, at.y + 0.1, at.z, n[P.VX] * 0.25 + (rnd() - 0.5) * 1.6, 0.4 + rnd() * 0.9, n[P.VX + 2] * 0.25 + (rnd() - 0.5) * 1.6, 0.35 + 0.35 * k, 2.2 + sp * 0.09, 0.9 + rnd() * 1.1, air.dust[0], air.dust[1], air.dust[2], 0.24 * k + 0.05, 0.12, 1.1);
+    }
+    // Rubber: smoke off tyres that slide on something hard, dust off the rest, and black strips on the road.
+    const side = n[P.VX] * a[0] + n[P.VX + 1] * a[1] + n[P.VX + 2] * a[2], onSand = soft(n[0], n[2]);
+    for (let i = 0; i < 4; i++) {
+      const down = n[P.SPRING + i] > 0.02, cut = down ? clamp((Math.max(Math.abs(side), Math.abs(n[P.SLIP + i]) * 0.6) - 2.2) / 5, 0, 1) * (i > 1 ? 1 : 0.55) : 0;
+      onTruck(n, a, (i & 1 ? 1 : -1) * TRUCK.track, HANG + n[P.SPRING + i] - TRUCK.radius, i < 2 ? TRUCK.front : TRUCK.rear, at);
+      skids.lay(v.id * 4 + i, at.x, at.y, at.z, a[0], a[2], 0.13, near < 90 ? cut * (0.62 - 0.4 * onSand) : 0);
+      if (i < 2 || !cut) continue;
+      this.tyreAt += dt * cut * (fx.low ? 9 : 22);
+      while (this.tyreAt > 1) {
+        this.tyreAt--;
+        const w = onSand > 0.6 ? air.dust : [0.8, 0.8, 0.8];
+        fx.spawn(Cell.SMOKE + (rnd() < 0.5 ? 1 : 0), false, at.x + (rnd() - 0.5) * 0.4, at.y + 0.15, at.z + (rnd() - 0.5) * 0.4, n[P.VX] * 0.22 + (rnd() - 0.5), 0.5 + rnd() * 0.8, n[P.VX + 2] * 0.22 + (rnd() - 0.5), 0.5, 3 + rnd() * 1.8, 1 + rnd(), w[0], w[1], w[2], 0.42 * cut + 0.08, -0.12, 1.2);
+      }
     }
     this.smokeAt += dt * (14 + 40 * Number(v.fire));
     while (this.smokeAt > 1) {
@@ -192,11 +216,12 @@ export class Trucks {
   private mirrorOn: Shown | null = null;
   /** 0 on hard ground to 1 on loose sand: how much dust comes up. */
   soft: (x: number, z: number) => number = () => 0.4;
+  private readonly skids: Skids;
   floorAt: (x: number, z: number) => number = () => 0;
-  constructor(stage: Stage, fx: Effects, sound: Sound) { this.stage = stage; this.fx = fx; this.sound = sound; this.glassMats = [stage.glass, makeGlassMat(stage, false), makeGlassMat(stage, true)]; }
-  clear(): void { this.setMirror(null, null); this.debris.clear(); for (const s of this.shown.values()) s.dispose(); this.shown.clear(); this.hush(); }
-  shift(dx: number, dz: number): void { this.debris.shift(dx, dz); }
-  private hush(): void { for (const k of ['engine', 'engine_load', 'tyres', 'skid']) this.sound.loop(k, 0); }
+  constructor(stage: Stage, fx: Effects, sound: Sound) { this.stage = stage; this.fx = fx; this.sound = sound; this.skids = new Skids(stage); this.glassMats = [stage.glass, makeGlassMat(stage, false), makeGlassMat(stage, true)]; }
+  clear(): void { this.skids.clear(); this.setMirror(null, null); this.debris.clear(); for (const s of this.shown.values()) s.dispose(); this.shown.clear(); this.hush(); }
+  shift(dx: number, dz: number): void { this.debris.shift(dx, dz); this.skids.move(dx, dz); }
+  private hush(): void { for (const k of ['engine', 'engine_load', 'tyres', 'skid', 'horn_on']) this.sound.loop(k, 0); }
   private setMirror(t: Shown | null, v: TruckView | null): void {
     const { scene } = this.stage;
     if (this.mirrorOn && this.mirrorOn !== t) {
@@ -237,23 +262,41 @@ export class Trucks {
       let gunner: View | null = null;
       for (const q of [me, ...[...s.remotes.values()].map((r) => r.view)]) if ((q === me || q.present) && q.alive && q.move === Move.SEAT && q.seat && truckOf(q.seat) === v.id && placeOf(q.seat) === Seat.GUNNER) gunner = q;
       t.gun(gunner, dt);
-      if (!held) t.effects(v, this.fx, dt, d, this.soft);
+      if (!held) t.effects(v, this.fx, dt, d, this.soft, this.skids);
       if (mine && mirror && placeOf(me.seat) <= Seat.PASSENGER) cab = [t, v];
       if (mine || d < nearest) { best = v; nearest = mine ? -1 : d; }
     }
     if (!held) this.debris.update(dt, this.floorAt);
+    this.skids.flush();
     this.setMirror(cab?.[0] ?? null, cab?.[1] ?? null);
     this.hear(best, Math.max(0, nearest));
+  }
+  /** Headlamps in the dark, two a truck: as bright as its battery is full, flickering near the end. */
+  lamps(s: ClientSession, cam: { x: number; y: number; z: number }, low: boolean): void {
+    if (air.night < 0.25) return;
+    let left = low ? 2 : 4;
+    for (const v of s.trucks) {
+      if (!v.present || v.dead || !left) continue;
+      const n = v.now, a = v.axes, d = Math.hypot(n[0] - cam.x, n[2] - cam.z), q = clamp(v.charge / 0.35, 0, 1);
+      if (d > (low ? 90 : 160) || q < 0.02) continue;
+      left--;
+      const k = clamp((air.night - 0.25) / 0.4, 0, 1) * (0.25 + 0.75 * q) * (v.charge < 0.1 && Math.sin(performance.now() * 0.021 + v.id) > 0.55 ? 0.35 : 1) * (v.fault === Fault.ELECTRICS ? (Math.sin(performance.now() * 0.013) + Math.sin(performance.now() * 0.031) > (v.warn ? 1.2 : -0.2) ? 0.05 : 1) : 1);
+      for (const side of [-0.62, 0.62]) {
+        onTruck(n, a, side * TRUCK_SCALE, 0.78 * TRUCK_SCALE + MODEL_Y, 2.3 * TRUCK_SCALE + MODEL_Z, at);
+        this.fx.headlamp(at.x, at.y, at.z, a[6], a[7] - 0.05, a[8], k, this.floorAt, low || d > 60);
+      }
+    }
   }
   private hear(v: TruckView | null, d: number): void {
     if (!v) { this.hush(); return; }
     const n = v.now, k = 1 / (1 + (d / 9) ** 1.6), rpm = n[P.REV], sp = Math.hypot(n[P.VX], n[P.VX + 2]), on = Number(!v.stall && !v.dead && rpm > 200), gas = n[P.GAS];
     const crank = v.cranking ? 0.35 + 0.1 * Math.sin(performance.now() * 0.02) : 0;
+    this.sound.loop('horn_on', (v.fault === Fault.HORN && (!v.warn || Math.sin(performance.now() * 0.004) > 0.97) ? 0.22 : 0) * k);
     this.sound.loop('engine', (on * (0.2 + 0.12 * (rpm / 4000)) + crank) * k, clamp((crank ? 420 : rpm) / 1500, 0.3, 3.4));
     this.sound.loop('engine_load', on * gas * (0.1 + 0.16 * (rpm / 4000)) * k, clamp(rpm / 1500, 0.4, 3.4));
     let slip = 0; for (let i = 0; i < 4; i++) if (n[P.SPRING + i] > 0.02) slip = Math.max(slip, Math.abs(n[P.SLIP + i]));
     const side = Math.abs(n[P.VX] * v.axes[0] + n[P.VX + 1] * v.axes[1] + n[P.VX + 2] * v.axes[2]), hard = 1 - this.soft(n[0], n[2]);
-    this.sound.loop('tyres', clamp(sp / 32, 0, 1) * lerp(0.42, 0.24, hard) * k, 0.55 + sp * 0.02);
+    this.sound.loop('tyres', clamp(sp / 30.5, 0, 1) * lerp(0.42, 0.24, hard) * k, 0.55 + sp * 0.02);
     this.sound.loop('skid', clamp((Math.max(side, slip * 0.7) - 1.6) / 5, 0, 1) * (0.08 + 0.3 * hard) * k, 0.85 + clamp(sp / 60, 0, 0.4));
   }
   /** The axes of the truck somebody rides, as drawn. */

@@ -9,6 +9,7 @@ import { furnish } from '@shared/gen/roadside';
 import { regionMix } from '@shared/gen/regions';
 import { PLACE_BY_KIND, placeForChunk, trackRegionMix } from '@shared/gen/tracks';
 import type { Art } from '@shared/gen/kit';
+import { ART, HERO_Z, heroKinds, heroesOf, modelOf, type ArtName } from '@shared/gen/stream-art';
 import type { Land } from '@shared/land';
 import { FarLayer, type FarLandmarkSpec } from './far-layer';
 import { RegionStreamer } from './region-stream';
@@ -17,6 +18,7 @@ import { air, Kind, L, SPAN } from './scenery-material';
 import { Dice, dim, mix, Shape, type P3, type RGB } from './scenery-shape';
 import { DARK, drawThing, scree, THINGS, type Place } from './scenery-things';
 import type { Stage } from './stage';
+import { StreamArt } from './stream-art';
 
 /** Chunks behind and ahead that are drawn: fine ones, coarse ones on High, on Low. */
 const FINE = [-1, 2], FAR = { high: [-4, 10], low: [-2, 5] };
@@ -24,7 +26,11 @@ const FINE = [-1, 2], FAR = { high: [-4, 10], low: [-2, 5] };
 const WIDE = 520, COARSE = 16;
 /** Size of a patch of scrub, and how far patches reach. */
 const PATCH = 8, SCRUB = { high: 96, low: 34 };
-interface Tile { index: number; cx: number; fine: boolean; meshes: Mesh[]; small: Mesh[]; caster: boolean }
+interface Tile { index: number; cx: number; fine: boolean; meshes: Mesh[]; small: Mesh[]; caster: boolean;
+  /** Streamed models on it: which, where on the tile, quarter turns; `stand` is drawn in their place until all of `wait` have come. */
+  models: { name: ArtName; x: number; y: number; z: number; q: number }[]; wait: ArtName[]; stand: Mesh | null }
+/** Where the turbine's hub is on its model. */
+const HUB = [0, 61.75, -3.6] as const;
 
 export class Ground {
   private readonly stage: Stage;
@@ -35,6 +41,12 @@ export class Ground {
   private readonly hills: Mesh;
   readonly far: FarLayer;
   readonly streamer: RegionStreamer;
+  readonly art: StreamArt;
+  /** What the models were last laid out for. */
+  private laid = -1; private dirty = true;
+  /** How loud the motel sign buzzes here, 0 to 1. */
+  buzz = 0;
+  private shadeT = 0; private readonly shading = new Set<Mesh>();
   private landmarkChunk = -9999;
   private readonly patches: { mesh: Mesh; to: Float32Array }[] = [];
   private px = NaN; private pz = NaN; private wasLow = false;
@@ -43,7 +55,14 @@ export class Ground {
     const s = new Shape(); horizon(s, [], 1, 'open', 0, 0, road.seed);
     this.hills = s.mesh('hills', stage.scene)!; this.hills.material = stage.world; this.hills.unfreezeWorldMatrix(); this.hills.alwaysSelectAsActiveMesh = true; this.hills.applyFog = false;
     this.far = new FarLayer(stage);
-    this.streamer = new RegionStreamer(road.track, road.seed, low);
+    this.art = new StreamArt(stage);
+    // A country's own landmarks come and go with it; everything else is asked for by the tile it stands on.
+    const kinds = (id: string): ArtName[] => { const all = heroKinds(id); return heroesOf(road).map((h) => h.kind).filter((k, i, l) => all.includes(k) && l.indexOf(k) === i); };
+    this.streamer = new RegionStreamer(road.track, road.seed, low, {
+      want: (kit) => { for (const k of kinds(kit.id)) this.art.want(k); },
+      ready: (kit) => kinds(kit.id).every((k) => { const s = this.art.models.get(k)?.state; return s === 'ready' || s === 'lost'; }),
+      drop: (kit, left) => { const still = new Set(left.flatMap((q) => kinds(q.id))); for (const k of kinds(kit.id)) if (!still.has(k) && ![...this.tiles.values()].some((t) => t.models.some((m) => m.name === k))) this.art.drop(k); },
+    });
     for (let i = 0; i < 7; i++) this.patches.push({ mesh: this.patch(i), to: new Float32Array(16 * 640) });
     stage.tex.level(null, null);
     this.moved();
@@ -52,6 +71,7 @@ export class Ground {
   moved(): void {
     air.moved = [this.land.originX * CHUNK, this.land.originZ * CHUNK]; air.hills = 1;
     for (const t of this.tiles.values()) this.place(t);
+    this.dirty = true;
     this.px = NaN;
   }
   private place(t: Tile): void {
@@ -63,9 +83,12 @@ export class Ground {
     this.hills.position.set(x, y * 0.6, z);
     const wz = z + land.originZ * CHUNK;
     this.streamer.update(wz, 2.0);
+    if (!all) this.art.pump(1.6);
     const tm = trackRegionMix(this.road.track, this.road.seed, wz);
     const hz = mix(tm.a.haze, tm.b.haze, tm.k);
-    this.far.setHaze(hz[0], hz[1], hz[2]);
+    // A region's haze is its colour by day; in the dark everything far away takes that of the air.
+    const dark = Math.min(1, air.night), h = air.haze;
+    this.far.setHaze(hz[0] + (h[0] - hz[0]) * dark, hz[1] + (h[1] - hz[1]) * dark, hz[2] + (h[2] - hz[2]) * dark);
     if (Math.abs(here - this.landmarkChunk) >= 8) {
       this.landmarkChunk = here;
       this.refreshLandmarks(here);
@@ -73,10 +96,10 @@ export class Ground {
     this.far.update(x, y, z, land.originX, land.originZ);
     for (const [k, t] of this.tiles) {
       const d = t.index - here, gone = t.fine ? d < FINE[0] - 1 || d > FINE[1] + 1 : d < far[0] - 1 || d > far[1] + 1;
-      if (gone) { this.drop(t); this.tiles.delete(k); continue; }
+      if (gone) { this.drop(t); this.tiles.delete(k); this.dirty = true; continue; }
       const behind = (lookZ > 0.35 && d < -1) || (lookZ < -0.35 && d > 1);
       const covered = behind || (!t.fine && this.tiles.has(`${t.index}f`)), near = Math.max(0, t.index * CHUNK - (z + land.originZ * CHUNK), z + land.originZ * CHUNK - (t.index + 1) * CHUNK);
-      for (const m of t.meshes) { const on = !covered && (!t.small.includes(m) || near < (low ? 60 : 190)); if (m.isEnabled() !== on) m.setEnabled(on); }
+      for (const m of t.meshes) { const on = !covered && (m !== t.stand || t.wait.length > 0) && (!t.small.includes(m) || near < (low ? 60 : 190)); if (m.isEnabled() !== on) m.setEnabled(on); }
       const cast = t.fine && !low && !behind && near < 60;
       if (cast !== t.caster) { t.caster = cast; for (const m of t.meshes.slice(1)) if (cast) this.stage.shadows.addShadowCaster(m, false); else this.stage.shadows.removeShadowCaster(m, false); }
     }
@@ -87,10 +110,45 @@ export class Ground {
         this.jobKey = want.key; this.job = this.build(want.index, want.fine);
       }
       const r = this.job.next();
-      if (r.done) { this.job = null; this.tiles.set(this.jobKey, r.value); this.place(r.value); }
+      if (r.done) { this.job = null; this.tiles.set(this.jobKey, r.value); this.place(r.value); this.dirty = true; }
       if (!all) break;
     }
+    if (this.dirty || this.laid !== this.art.version) this.layOut();
+    this.live(x, y, z);
     if (Math.hypot(x - this.px, z - this.pz) > PATCH / 2 || Number.isNaN(this.px) || low !== this.wasLow) { this.px = x; this.pz = z; this.wasLow = low; this.scatter(x, z, low ? SCRUB.low : SCRUB.high); }
+  }
+  /** Every streamed model where the drawn tiles have it. */
+  private layOut(): void {
+    const { art, land } = this;
+    this.dirty = false; this.laid = art.version; this.far.touch();
+    art.clear();
+    for (const t of this.tiles.values()) {
+      if (t.wait.length) t.wait = t.wait.filter((n) => !art.ready(n));
+      if (t.wait.length || (!t.fine && this.tiles.has(`${t.index}f`))) continue;
+      const x = (t.cx - land.originX) * CHUNK, z = (t.index - land.originZ) * CHUNK;
+      for (const m of t.models) art.put(m.name, x + m.x, m.y, z + m.z, m.q);
+    }
+    art.show();
+  }
+  /** What moves or hums on them. */
+  private live(x: number, y: number, z: number): void {
+    const { art } = this, now = air.time;
+    art.spin('wind-turbine', 'rotor', now * 0.32, HUB);
+    // Shadows only from what stands close, and only on High.
+    if ((this.shadeT = (this.shadeT + 1) % 20) === 0) for (const m of art.models.values()) for (const p of m.parts) {
+      let near = false;
+      if (!this.wasLow) for (let i = 0; i < p.n && !near; i++) near = Math.hypot(p.to[i * 16 + 12] - x, p.to[i * 16 + 14] - z) < 70;
+      if (near === this.shading.has(p.mesh)) continue;
+      if (near) { this.shading.add(p.mesh); this.stage.shadows.addShadowCaster(p.mesh, false); } else { this.shading.delete(p.mesh); this.stage.shadows.removeShadowCaster(p.mesh, false); }
+    }
+    this.buzz = 0;
+    const lit = art.part('motel-sign', 'lit');
+    if (!lit?.n) return;
+    // A tube that will not quite hold: mostly on, with a stutter every few seconds.
+    const u = (now * 0.37) % 1, on = u > 0.12 || Math.sin(now * 61) + Math.sin(now * 37) > 0.4;
+    if (lit.mesh.isEnabled() !== on) lit.mesh.setEnabled(on);
+    for (let i = 0; i < lit.n; i++) this.buzz = Math.max(this.buzz, 1 - Math.hypot(lit.to[i * 16 + 12] - x, lit.to[i * 16 + 13] + 8 - y, lit.to[i * 16 + 14] - z) / 55);
+    if (!on) this.buzz *= 0.25;
   }
   /** What is missing most: ground underfoot, then ahead. */
   private next(here: number, far: number[]): { index: number; fine: boolean; key: string } | null {
@@ -134,14 +192,20 @@ export class Ground {
     };
     add(s, 'land');
     yield;
+    const stand = new Shape(), models: Tile['models'] = [], wait: ArtName[] = [], seen = new Set<Art>();
     const main = new Shape(), little = new Shape(), p: Place = { act: 1, main, small: little, lamps: [], sparks: [], poles: [], stain: () => {} }, things = new Map<Art, ReturnType<typeof furnish>>();
     for (const b of furnish(road, index, cx)) {
       // What has no picture of its own is drawn as the boxes it is made of, turned as they are.
       if (b.art && THINGS[b.art.kind]) { const l = things.get(b.art); if (l) l.push(b); else things.set(b.art, [b]); continue; }
+      const model = b.art && modelOf(b.art.kind);
+      // Far off, only landmarks are worth their model; the rest is a few boxes.
+      const come = model && (fine || ART[model].pack === 'heroes');
+      if (come && !seen.has(b.art!)) { const a = b.art!; seen.add(a); models.push({ name: model, x: a.x, y: a.y, z: a.z, q: a.q }); if (!this.art.ready(model)) { this.art.want(model); if (!wait.includes(model)) wait.push(model); } }
+      const to = come ? stand : main;
       const [c, lay] = matStyle[b.mat] ?? matStyle.concrete;
-      main.paint(dim(c, 1 + b.tint), lay);
-      if (b.axes[0] > 0.999 && b.axes[4] > 0.999) main.box(b.x, b.y - b.hy, b.z, b.hx * 2, b.hy * 2, b.hz * 2);
-      else main.pushAxes(b.x, b.y, b.z, b.axes).box(0, -b.hy, 0, b.hx * 2, b.hy * 2, b.hz * 2).pop();
+      to.paint(dim(c, 1 + b.tint), lay);
+      if (b.axes[0] > 0.999 && b.axes[4] > 0.999) to.box(b.x, b.y - b.hy, b.z, b.hx * 2, b.hy * 2, b.hz * 2);
+      else to.pushAxes(b.x, b.y, b.z, b.axes).box(0, -b.hy, 0, b.hx * 2, b.hy * 2, b.hz * 2).pop();
     }
     for (const [a, l] of things) { if (fine || a.kind === 'pole' || a.kind === 'boulder' || a.kind === 'truck') drawThing(p, a, l); if (fine) yield; }
     // Wires run on into the next chunk, whose first pole follows from the seed as well.
@@ -154,7 +218,7 @@ export class Ground {
     }
     add(main, 'roadside');
     const m = add(little, 'roadside-small'); if (m) small.push(m);
-    return { index, cx, fine, meshes, small, caster: false };
+    return { index, cx, fine, meshes, small, caster: false, models, wait, stand: wait.length ? add(stand, 'stand-ins') : null };
   }
 
   /** A clump of dry things, about six metres across, on flat ground around 0. */
@@ -208,6 +272,12 @@ export class Ground {
         scale: 1.0 + ((ch * 13) % 5) * 0.12,
       });
     }
+    // The road's own landmarks, seen from afar as the boxes they are made of, until their tile is there to draw them.
+    for (const h of heroesOf(road)) {
+      if (h.chunk < here - 24 || h.chunk > here + 48) continue;
+      const wz = h.chunk * CHUNK + HERO_Z, wx = road.x(wz) + h.side * h.off;
+      list.push({ kind: 'hero', hero: h.kind, half: h.side < 0, worldX: wx, worldY: road.height(wx, wz), worldZ: wz, hide: () => this.tiles.has(`${h.chunk}c`) || this.tiles.has(`${h.chunk}f`) });
+    }
     this.far.setLandmarks(list);
   }
   dispose(): void {
@@ -216,6 +286,8 @@ export class Ground {
     this.hills.dispose();
     this.far.dispose();
     this.streamer.dispose();
+    for (const m of this.shading) this.stage.shadows.removeShadowCaster(m, false);
+    this.art.dispose();
     for (const p of this.patches) p.mesh.dispose();
     air.moved = [0, 0]; air.hills = 0;
   }

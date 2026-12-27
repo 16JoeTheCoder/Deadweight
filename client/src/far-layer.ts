@@ -8,6 +8,7 @@ import { Mesh } from '@babylonjs/core/Meshes/mesh';
 import { VertexData } from '@babylonjs/core/Meshes/mesh.vertexData';
 import '@babylonjs/core/Meshes/thinInstanceMesh';
 import { CHUNK } from '@shared/frame';
+import { ART, type HeroKind } from '@shared/gen/stream-art';
 import { Forge, mix, type V } from './forge';
 import type { Stage } from './stage';
 import { Swarm, disc } from './swarm';
@@ -23,7 +24,8 @@ export type FarLandmarkKind =
   | 'mountain'
   | 'skyline'
   | 'fortress-gate'
-  | 'ferry-crane';
+  | 'ferry-crane'
+  | 'hero';
 
 export interface FarLandmarkSpec {
   kind: FarLandmarkKind;
@@ -31,6 +33,10 @@ export interface FarLandmarkSpec {
   worldZ: number;
   worldY?: number;
   scale?: number;
+  /** For a `hero`: which, whether it is turned round, and whether something nearer draws it now. */
+  hero?: HeroKind;
+  half?: boolean;
+  hide?: () => boolean;
 }
 
 interface LandmarkSlice {
@@ -64,12 +70,18 @@ const box = (f: Forge, x: number, y: number, z: number, sx: number, sy: number, 
 };
 
 /** Build a generic low-poly silhouette in metres (base at y = 0). */
-function buildSilhouette(kind: FarLandmarkKind): { f: Forge; beaconY: number; beaconCol: V } {
+function buildSilhouette(kind: FarLandmarkKind, spec?: FarLandmarkSpec): { f: Forge; beaconY: number; beaconCol: V } {
   const f = new Forge();
   let beaconY = 0;
   let beaconCol: V = RED_BEACON;
 
   switch (kind) {
+    case 'hero': {
+      const def = ART[spec!.hero!], s = spec!.half ? -1 : 1;
+      for (const [m, x, y, z, w, h, d] of [...def.solid, ...(def.loose ?? [])]) box(f, x * s, y + h / 2, z * s, w, h, d, m === 'concrete' || m === 'plaster' ? CONCRETE : m === 'rubble' ? ROCK : STEEL);
+      if (spec!.hero === 'tall-mast') beaconY = 93;
+      break;
+    }
     case 'water-tower': {
       for (const sx of [-1, 1]) for (const sz of [-1, 1]) {
         f.tube([sx * 12, 0, sz * 12], [sx * 7, 46, sz * 7], 1.8, 1.4, 5, DARK_STEEL);
@@ -292,7 +304,7 @@ export class FarLayer {
     let totalFloats = 0;
 
     const built = list.map((spec) => {
-      const { f, beaconY, beaconCol } = buildSilhouette(spec.kind);
+      const { f, beaconY, beaconCol } = buildSilhouette(spec.kind, spec);
       const local = new Float32Array(f.p);
       const slice: LandmarkSlice = {
         spec,
@@ -344,14 +356,19 @@ export class FarLayer {
     this.landmarkMesh.setEnabled(true);
   }
 
+  /** What is drawn nearer by changed: look again at who hides. */
+  touch(): void { this.dirty = true; }
+
   /** Tint the horizon ring and atmospheric blend on landmarks to match current region haze. */
   setHaze(r: number, g: number, b: number): void {
     this.horizonMat.emissiveColor.set(r, g, b);
+    // By night they sink into it as well: nothing far away glows.
+    const day = Math.min(1, Math.max(0, (r + g + b) / 3 - 0.18) / 0.35);
     // Keep landmarks slightly darker than sky haze so silhouettes stay crisp and readable.
     this.landmarkMat.emissiveColor.set(
-      0.35 + r * 0.55,
-      0.35 + g * 0.55,
-      0.38 + b * 0.52,
+      0.35 * day + r * 0.55,
+      0.35 * day + g * 0.55,
+      0.38 * day + b * 0.52,
     );
   }
 
@@ -389,7 +406,7 @@ export class FarLayer {
       const dz = spec.worldZ - camWZ;
       const rawDist = Math.hypot(dx, dz);
 
-      if (rawDist > MAX_DIST || rawDist < 85) {
+      if (rawDist > MAX_DIST || rawDist < 85 || spec.hide?.()) {
         // Collapse slice behind clip plane when out of band.
         pos.fill(0, s.start, s.start + s.local.length);
         continue;

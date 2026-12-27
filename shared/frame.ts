@@ -26,6 +26,7 @@ export function shiftState(s: PlayerState, dx: number, dz: number): void {
   if (s.rope !== Rope.IDLE) { s.rx = f(s.rx + dx); s.rz = f(s.rz + dz); }
   if (s.rope !== Rope.IDLE || s.rt > 0) { s.rgx = f(s.rgx + dx); s.rgz = f(s.rgz + dz); }
   if (s.move === Move.MANTLE || (s.move === Move.CARRIED && s.on === 63)) { s.m0x = f(s.m0x + dx); s.m0z = f(s.m0z + dz); s.m1x = f(s.m1x + dx); s.m1z = f(s.m1z + dz); }
+  if (s.haul) { s.hx = f(s.hx + dx); s.hz = f(s.hz + dz); }
   if (s.cgt > 0) { s.cgx = f(s.cgx + dx); s.cgz = f(s.cgz + dz); }
 }
 export const shiftSpot = (p: { x: number; z: number }, dx: number, dz: number): void => { p.x += dx; p.z += dz; };

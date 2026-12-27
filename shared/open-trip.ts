@@ -2,7 +2,9 @@
 // home gate holdout), checkpoints (Save v3), truck loss handling, enemy vehicles (raider technicals & light bikes/buggies),
 // and heat-driven pursuit. Deterministic from seed, 60 Hz, runs in shared/ on the server.
 import { isHead } from './arsenal.ts';
-import { awaits, catchUp, handOver, patchUp, takeWheel } from './crew.ts';
+import { FUEL_PUMP_S } from './battery.ts';
+import { Errands } from './errands.ts';
+import { ahead, awaits, catchUp, handOver, patchUp, takeWheel } from './crew.ts';
 import { Ev, FULL_BODY_MASK, Move, Note, placeOf } from './contracts.ts';
 import { Pilot, boardTruck, rideShoot, type PilotRole } from './driver.ts';
 import { CHUNK } from './frame.ts';
@@ -34,6 +36,7 @@ export function saveTruck(v: Vehicle): SavedTruck {
     live: v.live && !s[T.DEAD],
     kind: v.kind,
     fuel: +s[T.FUEL].toFixed(2),
+    charge: +s[T.CHARGE].toFixed(2),
     hull: +v.hull.toFixed(3),
     belt: Math.round(v.belt),
     armOwner: v.armOwner,
@@ -57,6 +60,7 @@ export function restoreTruck(v: Vehicle, saved: SavedTruck, x: number, y: number
   v.kind = saved.kind;
   v.s.set(newTruck(x, y, z, yaw));
   v.s[T.FUEL] = saved.fuel;
+  v.s[T.CHARGE] = saved.charge ?? 1;
   v.s[T.DEAD] = saved.live ? 0 : 1;
   v.s[T.ENGINE] = saved.wear[0] ?? 0;
   v.s[T.RADIATOR] = saved.wear[1] ?? 0;
@@ -146,6 +150,7 @@ export class OpenTrip {
   private readonly threatsOn: boolean;
   readonly weekly: boolean;
   private readonly crateStops = new Set<number>();
+  readonly errands: Errands;
 
   constructor(
     w: World,
@@ -160,6 +165,7 @@ export class OpenTrip {
     this.road = road;
     this.length = length;
     this.network = networkOf(road, length);
+    this.errands = new Errands(w, land, road, this.network);
     this.friendlyIds = [...friendlyIds];
     this.startTrucks = friendlyIds.length;
     this.botsOn = opts.bots ?? true;
@@ -241,6 +247,7 @@ export class OpenTrip {
       if (v && w.pods?.steers(p)) { bot.pilot.role = 'road'; bot.pilot.speed = 9; bot.pilot.step(p, v, w, cmd); }
       return;
     }
+    if (p.s.pinned <= 0 && (w.batteries?.assist(p) || this.errands.assist(p))) return;
     if (p.s.seat) {
       const v = w.fleet.of(p);
       if (!v) return;
@@ -254,8 +261,8 @@ export class OpenTrip {
           bot.pilot.speed = 28;
         } else {
           // Stop if holding at Home Gate; otherwise cruise highway
-          bot.pilot.role = this.view.phase === RoadPhase.HOLD || awaits(w, v) ? 'stop' : 'road';
-          bot.pilot.speed = 24;
+          bot.pilot.role = this.view.phase === RoadPhase.HOLD || awaits(w, v) || this.errands.limit <= 0 ? 'stop' : 'road';
+          bot.pilot.speed = Math.min(24, this.errands.limit);
         }
         bot.pilot.step(p, v, w, cmd);
       } else {
@@ -302,7 +309,7 @@ export class OpenTrip {
     let best: Vehicle | null = null;
     for (const id of this.friendlyIds) {
       const v = this.w.fleet.list[id];
-      if (v && v.live && !v.s[T.DEAD] && (!best || v.s[T.Z] > best.s[T.Z])) best = v;
+      if (v && v.live && !v.s[T.DEAD] && ahead(v, best)) best = v;
     }
     return best;
   }
@@ -399,7 +406,7 @@ export class OpenTrip {
     this.resumeTimer = -1;
     this.view.phase = RoadPhase.SNEAK;
     this.view.progress = clamp(cp.distance / this.network.totalM, 0, 1);
-    w.pods?.reset();
+    w.pods?.reset(); this.errands.reset();
   }
 
   private clearEnemies(): void {
@@ -451,6 +458,8 @@ export class OpenTrip {
 
     // 2. Somebody takes an empty wheel while a person rides.
     catchUp(w, lead, this.crewBots); takeWheel(w, lead, this.crewBots); patchUp(w, lead, this.crewBots, !!lead && w.tick % 6 === 0 && !!this.nearestEnemy(lead.s[T.X], lead.s[T.Z], 40));
+
+    if (this.view.phase < RoadPhase.HOLD) this.errands.tick(lead, this.crewBots, refZ, !!lead && w.tick % 15 === 0 && !!this.nearestEnemy(lead.s[T.X], lead.s[T.Z], 90)); else this.errands.limit = Infinity;
 
     // 3. Stops & checkpoints along the highway.
     if (this.view.phase < RoadPhase.WON) {
@@ -514,12 +523,14 @@ export class OpenTrip {
 
       if (this.visited.has(stop.id)) continue;
 
-      if (stop.kind === 'fuel' && Math.abs(dz) < 48 && Math.abs(refX - stop.x) < 55) {
-        // Refuel all live friendly trucks and save checkpoint!
+      if (stop.kind === 'fuel' && Math.abs(dz) < 48 && Math.abs(refX - stop.x) < 55 && speed < 2.5) {
+        // Halted at the pumps: it runs in bit by bit, quicker than where the dead hear it. Full: a checkpoint.
+        let full = true;
         for (const id of this.friendlyIds) {
           const v = this.w.fleet.list[id];
-          if (v && v.live && !v.s[T.DEAD]) { v.s[T.FUEL] = 1; v.changed = this.w.tick; }
+          if (v && v.live && !v.s[T.DEAD]) { v.s[T.FUEL] = Math.min(1, v.s[T.FUEL] + (DT * 2) / FUEL_PUMP_S); if (v.s[T.FUEL] < 1) full = false; if (this.w.tick % 30 === 0) v.changed = this.w.tick; }
         }
+        if (!full) continue;
         this.visited.add(stop.id);
         this.stopsCleared++;
         this.saveHere(stop.z, stop.chunk, stop.id);
@@ -530,7 +541,7 @@ export class OpenTrip {
           for (const id of this.friendlyIds) {
             const v = this.w.fleet.list[id];
             if (!v || !v.live || v.s[T.DEAD]) continue;
-            v.s[T.FUEL] = 1;
+            v.s[T.FUEL] = Math.min(1, v.s[T.FUEL] + 0.3);
             v.s[T.ENGINE] = Math.max(0, v.s[T.ENGINE] - 0.5);
             v.s[T.RADIATOR] = Math.max(0, v.s[T.RADIATOR] - 0.5);
             v.s[T.SUMP] = Math.max(0, v.s[T.SUMP] - 0.5);
@@ -655,6 +666,7 @@ export class OpenTrip {
       if (hasFriend && !hasFoe) {
         this.enemyTrucks.delete(id);
         if (!this.friendlyIds.includes(id)) this.friendlyIds.push(id);
+        this.w.fleet.list[id].s[T.TUNE] = 0;
         continue;
       }
       if (v.s[T.DEAD] || Math.abs(wz - refZ) > 320 || (empty && Math.abs(wz - refZ) > 120)) {
@@ -719,6 +731,8 @@ export class OpenTrip {
     const v = this.w.fleet.add(lx, ly, lz, yaw, kind);
     // Light raider bikes/buggies (kind 6..7) are fragile; technicals (4..5) take more punishment.
     v.hull = kind >= 6 ? 0.55 : 0.85;
+    // Tuned a little past ours: about 110 and 115 km/h, so only a burst of overclock gets away from them.
+    v.s[T.TUNE] = Math.fround(kind >= 6 ? 0.18 : 0.12);
     this.enemyTrucks.add(v.id);
 
     const lead = this.leadFriendlyTruck();

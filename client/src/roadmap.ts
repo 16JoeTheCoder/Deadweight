@@ -246,6 +246,8 @@ export class RoadMap {
       g.fillRect(x - 6, y - 6, 12, 12);
       g.strokeStyle = '#e5d4b1';
       g.strokeRect(x - 3, y - 3, 6, 6);
+      // A power station: a bolt beside it.
+      if (st.power) { g.fillStyle = '#c8791a'; g.beginPath(); g.moveTo(x + 14, y - 9); g.lineTo(x + 8, y + 1); g.lineTo(x + 12, y + 1); g.lineTo(x + 10, y + 9); g.lineTo(x + 17, y - 2); g.lineTo(x + 13, y - 2); g.closePath(); g.fill(); }
     } else if (st.kind === 'fuel') {
       g.fillStyle = '#9f3322';
       g.beginPath(); g.arc(x, y, 5.5, 0, Math.PI * 2); g.fill();

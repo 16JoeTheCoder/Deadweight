@@ -17,11 +17,12 @@ npm run typecheck   # shared/, client/ and server/
 npm run build       # builds client/dist/
 npm run serve       # room server on http://localhost:2567, also hands out client/dist (build first)
 npm run test:server # rooms with real sockets and six players, about 50 s
+npm run size        # what a player downloads first, and what streams on the way (build first)
 ```
 
 Playing with friends on your own computer: `npm run build`, then `npm run serve`, then open http://localhost:2567 in two tabs. `npm run dev` is enough for single player. Run `npm run serve` in a second terminal as well and the room buttons appear there too.
 
-Address options: `?mode=open`, `?mode=range`, `?mode=yard`, `?mode=sandbox` or `?mode=skirmish` skips the menu; `?mode=open&road=7&trucks=2&trip=long` launches Open Road with seed 7, two forced trucks, and the 30 km Long trip; add `&dead=1` for **Dead Road** (zombies, horde piles, set pieces & abominations) or `&haul=1` for **The Long Haul** (endless road across 8 regions, 34 encounters, ultimates & The Giant); `&wave=5` starts a skirmish at a later wave; `?net=100,5` fakes 100 ms round trip and 5% loss; `?bots=8` is the load test. `window.__DW__` holds the test hooks (`client/src/debug.ts`).
+Address options: `?mode=open`, `?mode=range`, `?mode=yard`, `?mode=sandbox` or `?mode=skirmish` skips the menu; `?mode=open&road=7&trucks=2&trip=long` launches Open Road with seed 7, two forced trucks, and the 30 km Long trip; add `&track=europe` for the other track, `&dead=1` for **Dead Road** (zombies, horde piles, set pieces & abominations) or `&haul=1` for **The Long Haul** (endless road across 8 regions, 34 encounters, ultimates & The Giant); `&wave=5` starts a skirmish at a later wave; `?net=100,5` fakes 100 ms round trip and 5% loss; `?bots=8` is the load test. `window.__DW__` holds the test hooks (`client/src/debug.ts`).
 
 `tools/build-questions.mjs` regenerates and second-pass verifies `client/public/data/questions.json` (3,330 questions across 10 subjects, 249 KB) used by mechanic repairs and overclock jobs. Normal builds use the checked-in file directly.
 
@@ -112,6 +113,8 @@ Keep port 2567 closed in the firewall then (`HOST=127.0.0.1` closes it on the ma
 
 **Without a domain, to try it:** set `Environment=PORT=2567 ROOMS=2` (no `PROXY`, no `HOST`), open port 2567, and play at `http://<ip>:2567`. Names and codes then travel unencrypted.
 
+Roadside models load while driving, from `/assets/stream/`; their names carry a version, so they may be cached for good. Players keep them in the browser's Cache Storage.
+
 Settings: `PORT` (2567), `HOST` (all addresses), `ROOMS` (4 if unset; use 2 on the 2-core, 2 GB Lighthouse box), `PROXY=1` (behind a proxy only), `ORIGIN=https://<your-domain>` (refuse pages from elsewhere), `SITE` (another folder to hand out), `DATA` (folder for the rooms), `NOTICE` (max seconds to wait for rooms to reach a truck, lobby or checkpoint before a restart, default `600` = 10 min; keep `TimeoutStopSec` above it).
 
 Update. On `SIGTERM`, the server waits until every occupied room is at a truck, lobby, or Open Road checkpoint (up to 10 minutes), warning players along the way, then flushes Save v3 state to disk and restarts cleanly under the same room codes. An interrupted trip resumes at the last checkpoint. Pages of an old build reload themselves automatically.
@@ -126,7 +129,7 @@ A server set up before Slice 7 needs the three lines `StateDirectory=deadweight`
 Verify after deploy:
 1. `systemctl is-active deadweight` prints `active`.
 2. `curl -sf https://<your-domain>/health` returns JSON with `rooms`, `playing` (rooms in a fight), `people`, `tickMs` and `memoryMb`.
-3. `curl -sfI https://<your-domain>/` and `/assets/guns/parts.glb` return `200`.
+3. `curl -sfI https://<your-domain>/` and `/assets/guns/parts.glb` return `200`, and so does one file of `client/dist/assets/stream/`.
 4. In a browser: `Create room` shows a code; a second browser on another network joins with it, readies up, and both see each other move. Zero console errors.
 5. During a full room `tickMs` stays under 4 and `worstMs` under 16. If not, lower `ROOMS`.
 
@@ -161,7 +164,7 @@ Verify after deploy:
 1. Command exits 0 and prints the `*.workers.dev` URL (or custom route).
 2. `curl -sfI "<deployed-url>"` returns HTTP `200` with `content-type: text/html`.
 3. `curl -sfI "<deployed-url>/assets/<hashed-js-from-client/dist/assets>"` returns `200`.
-4. `curl -sfI "<deployed-url>/assets/body/soldiers.glb"`, `/assets/grapple/grapple.glb`, `/assets/guns/parts.glb` and `/assets/sfx/sfx.json` return `200`.
+4. `curl -sfI "<deployed-url>/assets/body/soldiers.glb"`, `/assets/grapple/grapple.glb`, `/assets/guns/parts.glb`, `/assets/sfx/sfx.json` and one file of `client/dist/assets/stream/` return `200`.
 5. Open `<deployed-url>/?mode=skirmish` in a headless browser with WebGL2 and verify zero console errors, that the canvas renders, and that `window.__DW__.game.session.ready` becomes true (this proves the worker file loaded).
 
 ### Firebase (Hosting)
@@ -209,5 +212,5 @@ Verify after deploy:
 1. Command exits 0 and prints the Hosting URL (`https://<project-id>.web.app`).
 2. `curl -sfI "https://<project-id>.web.app"` returns HTTP `200` with `content-type: text/html`.
 3. `curl -sfI "https://<project-id>.web.app/assets/<hashed-js-from-client/dist/assets>"` returns `200`.
-4. The same four asset files as in the Cloudflare list return `200`.
+4. The same asset files as in the Cloudflare list return `200`.
 5. Open `https://<project-id>.web.app/?mode=skirmish` in a headless browser and make the same checks as step 5 of the Cloudflare list.

@@ -80,3 +80,9 @@ A part with a module on it (a bumper with the plough or harpoon, a tailgate with
 
 ## Finish
 Update `log.md`, `decision.md` and `SETUP.md` (agentic deployment for Cloudflare and Firebase, plus the Lighthouse room server). Push `slice-17`, open a ready pull request into `main`, do not merge or deploy, and don't wait for the merge. End with plain text: what is new, the controls, five things to try first, and a ready-to-paste prompt for Josef's deployment agent (which holds the Cloudflare and Firebase keys and does all deploys; keep `ROOMS=2` on the Lighthouse box until a stress test on that box says otherwise).
+
+## Note from 26 Dec, after Slice 16 (read before Stage 2)
+Josef asked for more troubles, drifts and a view from outside with the Slice 16 work, so part of Stage 2 exists already. Check `log.md` ("Slice 16 Stages 2b to 4 and the car") and `decision.md`, and build on it:
+- **Done:** items 0, 6 and 8, and of item 7 the backfire, stall, bonnet, horn, gearbox, electrics, coolant hose, oil, engine, clutch and tyre, plus a stuck throttle and loose wheel nuts (`shared/fault-kinds.ts`, `shared/faults.ts`, `T.FAULT`, `T.WARN`, `T.LEFT`). Seconds left are stored instead of `T.FAULT_AT`. Also item 7b without the module job, which goes between the fault and getting out.
+- **Still to do:** bits that fall off and are bolted back on; an electrics job under the dash; bonnet-up repairs (item 9); the extra backfires without an exhaust; sparks and smoke of their own for each warning (now: stutter, flicker, a horn chirp and the blinking icon); maintenance that lowers the odds; faults in saves.
+- **Drifts and the follow camera** are done (`T.DRIFT`, `client/src/chase.ts`, `client/src/skids.ts`). New modules must look right from outside as well.

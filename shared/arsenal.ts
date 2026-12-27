@@ -113,7 +113,7 @@ export class Arsenal {
   }
   setDown(o: Player): void { this.release(o); }
   /** Put down everything: the hands are gone, or needed. */
-  letGo(p: Player): void { this.w.workshop?.letGo(p); for (const o of this.cargo(p)) this.release(o); }
+  letGo(p: Player): void { if (p.s.haul) this.w.batteries?.letGo(p); this.w.workshop?.letGo(p); for (const o of this.cargo(p)) this.release(o); }
 
   // ---------------------------------------------------------------- limbs
 
@@ -313,6 +313,7 @@ export class Arsenal {
     const { w } = this, s = p.s, held = (cmd.buttons & Btn.USE) !== 0;
     if (cmd.op) this.request(p, cmd.op);
     if (s.gear & Kit.HUNTER) { if (held) w.foes.grab(p); return; }
+    if (w.batteries?.use(p, held)) return;
     if (w.fleet.use(p, held)) return;
     if (p.using > 1 << 19) p.using = 0;
     if (p.using === 0) {
@@ -339,7 +340,7 @@ export class Arsenal {
   private request(p: Player, op: number): void {
     const { w } = this;
     if (!p.s.alive) return;
-    if (op === Op.PING) { this.ping(p); if (p.s.junk & SPEAKER) w.pods?.honk(p); }
+    if (op === Op.PING) { if (p.s.haul && w.batteries?.call(p)) return; this.ping(p); if (p.s.junk & SPEAKER) w.pods?.honk(p); }
     else if (op === Op.THROW_HEAD) this.throwHead(p);
     else if (op === Op.SENTRY) this.plant(p);
     else if (op >= Op.EMOTE_1 && op <= Op.EMOTE_4) this.w.event(Ev.EMOTE, p.id, 0, op - Op.EMOTE_1 + 1, 0, p.s.x, p.s.y + 1.4, p.s.z, 0, 0);

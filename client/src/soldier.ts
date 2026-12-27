@@ -693,6 +693,8 @@ export class Soldier {
     else { const p = this.skin.root.position; p.x += v.x - this.lx; p.y += v.y - this.ly; p.z += v.z - this.lz; }
     this.lx = v.x; this.ly = v.y; this.lz = v.z;
   }
+  /** Where its left hand holds a heavy battery, in the world. */
+  grip: { x: number; y: number; z: number } | null = null;
   update(v: View, dt: number): void {
     // Hidden, a body stands with its back quarter to the wall; the rest of the figure follows from that.
     const { yaw, vx, vz } = v; if (this.ride && v.alive) v.vx = v.vz = 0;
@@ -824,7 +826,7 @@ export class Soldier {
     if (ride) this.seat(v, ride, place, sits);
 
     this.gun.shot += dt;
-    const useLeft = v.rope !== Rope.IDLE && (v.mask & LimbBit.ARM_L) !== 0;
+    const grip = v.alive ? this.grip : null, useLeft = (v.rope !== Rope.IDLE || !!grip) && (v.mask & LimbBit.ARM_L) !== 0;
     if (!v.alive && this.hadGun) this.gun.fall(dt, v.weapon);
     else {
       this.gun.held();
@@ -834,7 +836,7 @@ export class Soldier {
       if (v.alive) this.hadGun = armed;
     }
     if (ride && held) this.grab(v, ride, place, dt);
-    if (useLeft && v.alive) this.reachRope(v, sin, cos);
+    if (useLeft && grip) this.reachGrip(v, grip, sin, cos); else if (useLeft && v.alive) this.reachRope(v, sin, cos);
     this.act(v, dt);
     this.idle?.after(pose);
     if (this.rag) {
@@ -984,6 +986,16 @@ export class Soldier {
   }
 
   /** The arm on the grapple points along the line. */
+  /** Holding its end of something heavy, at arm's length by the hip. */
+  private reachGrip(v: View, g: { x: number; y: number; z: number }, sin: number, cos: number): void {
+    const { pose } = this.skin, { J, wp } = pose, u = J.upperarm_l * 3, wx = g.x - v.x, wz = g.z - v.z;
+    let x = wx * cos - wz * sin - wp[u], y = g.y - v.y - wp[u + 1], z = wz * cos + wx * sin - wp[u + 2];
+    const l = Math.hypot(x, y, z) || 1, k = Math.min(1, 0.55 / l);
+    x *= k; y *= k; z *= k;
+    dir3[0] = 0; dir3[1] = -1; dir3[2] = 0.15;
+    qHand(tmpQ, -1, ROPE_PALM, dir3);
+    pose.reach(J.upperarm_l, J.lowerarm_l, J.hand_l, J.clavicle_r, wp[u] + x, wp[u + 1] + y, wp[u + 2] + z, -1, -0.2, -0.5, tmpQ);
+  }
   private reachRope(v: View, sin: number, cos: number): void {
     const { pose } = this.skin, { J, wp } = pose, u = J.upperarm_l * 3;
     const wx = v.rx - v.x, wy = v.ry - v.y - wp[u + 1], wz = v.rz - v.z, l = Math.hypot(wx, wy, wz) || 1;
@@ -1099,6 +1111,8 @@ export class Arms {
     this.kickR += (Math.random() - 0.42) * (0.05 + (1 - one) * 0.1); this.gun.shot = 0;
   }
   equip(l: Loadout): void { this.gun.equip(l); }
+  /** One hand is on something heavy. */
+  hauls = false;
 
   /** Follow the camera transform (position plus yaw, pitch, roll) and pose the hands. */
   update(v: View, cam: { x: number; y: number; z: number; yaw: number; pitch: number; roll: number }, dt: number, winch = 1, spear = 1): void {
@@ -1119,7 +1133,7 @@ export class Arms {
     const amp = clamp(speed / 8, 0, 1) * loose, run = smooth(v.sprintT);
     this.fall += (clamp(-v.vy * 0.006, -0.035, 0.05) * (v.grounded ? 0 : 1) - this.fall) * ease(8, dt);
     // One-handed while roped: canted and a little lower, but up and ready to fire.
-    const oneHand = v.rope !== Rope.IDLE && (v.mask & LimbBit.ARM_R) !== 0;
+    const oneHand = (v.rope !== Rope.IDLE || this.hauls) && (v.mask & LimbBit.ARM_R) !== 0;
     const busy = (v.rope !== Rope.IDLE && !oneHand) || v.move === Move.MANTLE || !v.alive ? 1 : 0;
     this.one += ((oneHand ? 1 : 0) - this.one) * ease(16, dt);
     this.low += (busy - this.low) * ease(14, dt);
@@ -1152,7 +1166,7 @@ export class Arms {
     // Bring the shoulders forward so both hands reach; the stumps stay behind the camera.
     for (let j = J.clavicle_l; j < J.thigh_l; j++) { pose.wp[j * 3 + 2] += f.push; pose.wp[j * 3 + 1] -= 0.05; }
     aimQ[0] = aimQ[1] = aimQ[2] = 0; aimQ[3] = 1;
-    const spare = v.rope !== Rope.IDLE;
+    const spare = v.rope !== Rope.IDLE || this.hauls;
     if (armed) this.gun.apply(pose, h0, aimQ, EYE[0], EYE[1], EYE[2], v, spare);
     if ((spare || v.move === Move.MANTLE) && v.mask & LimbBit.ARM_L) this.offHand(v, cam);
 
@@ -1175,7 +1189,7 @@ export class Arms {
       tmpQ[0] *= -1; tmpQ[1] *= -1; tmpQ[2] *= -1;
       qRot(a3, 0, tmpQ, 0, wx / l, wy / l, wz / l);
       x = a3[0]; y = a3[1]; z = Math.max(0.25, a3[2]);
-    }
+    } else if (this.hauls) { x = -0.5; y = -0.95; z = 0.35; }
     dir3[0] = x; dir3[1] = y + 0.15; dir3[2] = z;
     qHand(tmpQ, -1, ROPE_PALM_FP, dir3);
     const gx = EYE[0] - 0.16 + x * 0.42, gy = EYE[1] - 0.2 + y * 0.42, gz = EYE[2] + 0.05 + z * 0.42;

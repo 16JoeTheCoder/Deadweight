@@ -1,7 +1,8 @@
-// The pickup as a machine: one rigid body on four sprung wheels, an engine, a clutch and five gears. Stepped 240 times a second
+// The pickup as a machine: one rigid body on four sprung wheels, an engine, a clutch and five gears. Stepped SUB times a tick (240 a second)
 // inside the 60 Hz tick. Server and the driver's own prediction run exactly this; the whole state is one array of 32-bit floats.
 import { Collider, MOVER, box, newTrace, type Mat } from './collide.ts';
 import type { Cmd } from './contracts.ts';
+import { FAULT_ROUGH, FAULT_SECS, Fault } from './fault-kinds.ts';
 import { clamp } from './math.ts';
 import { DT, MOVE } from './tuning.ts';
 
@@ -18,6 +19,12 @@ const names = [
   'CLING', 'DEAD', 'OC',
   // What is bolted on (Slice 12, see upgrades.ts): kilograms, more pull, cooling, clutch, tread, overclock store, how the frame pulls, and more fuel.
   'LOAD', 'BOOST', 'COOL', 'PLATE', 'TREAD', 'BANK', 'PULLS', 'SPARE',
+  // Seconds of the overclock's burst already used; how much more a raider's engine revs and pulls than ours (Slice 16).
+  'BURST', 'TUNE',
+  // The battery under the bonnet (1 full): flat, it pulls less and will not overclock.
+  'CHARGE',
+  // How far it is let go into a drift (0 to 1). What is going wrong (fault-kinds.ts), the seconds until it does, and the seconds it has left.
+  'DRIFT', 'FAULT', 'WARN', 'LEFT',
 ] as const;
 const WHEEL = [
   // How far up the spring is pressed and how fast, spin, how far the tyre is wrung lengthways and sideways.
@@ -52,19 +59,34 @@ export const TRUCK = {
   /** Slip at which grip peaks, lengthways and sideways; metres a tyre rolls before it has settled; grip left when sliding. */
   slipX: 0.1, slipY: 0.13, settle: 0.32, slide: 0.76, grip: 1.02,
   /** Engine: turning mass, idle, light, limit (revolutions a minute), where it dies and where it breaks. */
-  flywheel: 0.42, idle: 820, light: 5400, limit: 6200, dies: 430, breaks: 6600,
-  /** R, N, 1 to 5, axle included (geared realistically up to ~250 km/h in 5th). */
-  ratio: [-14.0 * S, 0, 14.5 * S, 8.6 * S, 5.6 * S, 3.85 * S, 2.52 * S], shift: 0.22, clutch: 1250,
+  flywheel: 0.42, idle: 780, light: 4500, limit: 5200, dies: 430, breaks: 6400,
+  /** R, N, 1 to 5, axle included: an overloaded pickup that runs out of revs at just under 100 km/h in 5th. */
+  ratio: [-33 * S, 0, 23 * S, 15.4 * S, 11.4 * S, 9.05 * S, 7.55 * S], shift: 0.34, clutch: 480,
   /** Share of the push on the front axle; how hard an axle ties its two wheels together. */
   front4: 0.35, tie: 145,
   brake: [5800, 3900], hand: 6400, /** Steering: most, and sideways pull it allows at speed (m/s²). */ lock: 0.66, pull: 8.6,
   /** Air (½ρCdA) and rolling. */
   air: 0.54, roll: 0.012,
-  /** Litres; at full power 1 litre lasts about 90 s, so a tank is about 45 minutes of hard driving. */
+  /** A tank is about 11 km of hard driving: stations stand 6 to 8 km apart (network.ts). */
   tank: 1,
 } as const;
-/** Newton metres by revolutions a minute (heavy V8 tuned for realistic highway pulls up to 250 km/h). */
-const TORQUE = [[0, 0], [600, 260], [1200, 415], [2200, 565], [3600, 625], [4800, 595], [5600, 530], [6200, 410], [6800, 0]] as const;
+/** Newton metres by revolutions a minute: a tired engine with little to spare. */
+const TORQUE = [[0, 0], [500, 60], [900, 205], [1200, 260], [1800, 297], [2800, 312], [3800, 290], [4600, 250], [5200, 210], [5700, 0]] as const;
+/** Seconds the overclock lets it rev past its limit, how far, and how much sooner than that the time comes back. */
+export const BURST = { secs: 6, over: 1.2, pull: 1.28, back: 1 / 3 } as const;
+/** An empty tank does not end a run: on the last fumes it crawls on to the next pumps. */
+/** However much is wrong with it at once, an engine that runs revs and pulls this much: enough for any hill of the road, slowly. */
+export const LIMP = { limit: 0.42, pull: 0.5 } as const;
+export const FUMES = { limit: 0.56, pull: 0.5 } as const;
+/**
+ * The handbrake with the wheel turned, above `from` m/s, lets the tail go; the throttle keeps it out and the wheel sets how far (`angle`, radians).
+ * Loose, the rear holds `grip` less, the push goes to the back, and `carry` (m/s²) makes up for part of what sliding sideways costs, up to `top`.
+ */
+export const DRIFT = { from: 7, angle: 0.6, grip: 0.3, carry: 3.6, top: 25, hold: 52000, calm: 21000, charge: 0.05 } as const;
+/** Seconds a charge lasts with the engine running. */
+export const CHARGE_S = 12 * 60;
+/** Where the engine runs out of revs now: a hurt one sooner, a raider's later, an overclocked one later still. */
+export const limitOf = (s: ArrayLike<number>, burst = false): number => TRUCK.limit * Math.max(LIMP.limit, (1 - 0.6 * s[T.ENGINE]) * (s[T.FUEL] > 0 ? 1 : FUMES.limit)) * (1 + s[T.TUNE]) * (burst ? BURST.over : 1);
 function torque(rpm: number): number {
   for (let i = 1; i < TORQUE.length; i++) if (rpm <= TORQUE[i][0]) { const a = TORQUE[i - 1], b = TORQUE[i]; return a[1] + ((b[1] - a[1]) * (rpm - a[0])) / (b[0] - a[0]); }
   return 0;
@@ -90,16 +112,18 @@ export interface TruckEnv {
   other?(brush: number): TruckState | null;
   crash(s: TruckState, x: number, y: number, z: number, nx: number, ny: number, nz: number, energy: number): void;
 }
-const RPM = 60 / (2 * Math.PI), SUB = 5, H = DT / SUB;
+const RPM = 60 / (2 * Math.PI), SUB = 4, H = DT / SUB;
 export const rpmOf = (s: TruckState): number => s[T.REV] * RPM;
 
 export function newTruck(x = 0, y = 0, z = 0, yaw = 0): TruckState {
   const s = new Float32Array(TRUCK_SIZE);
   s[T.X] = x; s[T.Y] = y + TRUCK.stand; s[T.Z] = z; s[T.QY] = Math.sin(yaw / 2); s[T.QW] = Math.cos(yaw / 2);
-  s[T.GEAR] = Gear.N; s[T.REV] = TRUCK.idle / RPM; s[T.TEMP] = 70; s[T.OIL] = 1; s[T.FUEL] = 1; s[T.CLUTCH] = 1;
+  s[T.GEAR] = Gear.N; s[T.REV] = TRUCK.idle / RPM; s[T.TEMP] = 70; s[T.OIL] = 1; s[T.FUEL] = 1; s[T.CLUTCH] = 1; s[T.CHARGE] = 1;
   for (let i = 0; i < 4; i++) s[W0 + i * WN] = 0.13 * S;
   return s;
 }
+/** Metres a second over the ground, whichever way. */
+export const truckSpeed = (s: ArrayLike<number>): number => Math.hypot(s[T.VX], s[T.VZ]);
 /** The body's own axes in the frame: right, up, ahead. */
 export const newAxes = (): Float64Array => new Float64Array(9);
 export function axesOf(s: ArrayLike<number>, o: Float64Array): Float64Array {
@@ -139,25 +163,43 @@ export function stepTruck(s: TruckState, d: Drive, env: TruckEnv): void {
   const ahead = s[T.VX] * A[6] + s[T.VY] * A[7] + s[T.VZ] * A[8], fast = Math.abs(ahead);
 
   // ---- pedals, gears, wheel
-  const back = s[T.GEAR] === Gear.BACK, gas = dead ? 0 : back ? d.brake : d.gas, brake = back ? d.gas : d.brake;
+  const back = s[T.GEAR] === Gear.BACK, brake = back ? d.gas : d.brake, wrong = s[T.FAULT];
+  let gas = dead ? 0 : back ? d.brake : d.gas;
+  // Trouble: first it announces itself, then it is there, then it passes.
+  if (wrong && s[T.WARN] > 0) {
+    s[T.WARN] = Math.max(0, s[T.WARN] - DT);
+    if (s[T.WARN] === 0) { s[T.LEFT] = FAULT_SECS[wrong]; if (wrong === Fault.STALL) { s[T.STALL] = 1; s[T.CRANK] = 0; } }
+  } else if (wrong) { s[T.LEFT] = Math.max(0, s[T.LEFT] - DT * (wrong === Fault.THROTTLE && brake > 0.1 ? 5 : 1)); if (s[T.LEFT] === 0) s[T.FAULT] = 0; }
+  const live = s[T.WARN] > 0 ? 0 : s[T.FAULT], cut = wrong > 0 && (s[T.WARN] > 0 ? FAULT_ROUGH[wrong] > 0 && s[T.WARN] % 1.4 < 0.14 : live === Fault.BACKFIRE && s[T.LEFT] % 1.6 < 0.4);
+  // The pedal sticks: a foot on the brake frees it sooner.
+  if (live === Fault.THROTTLE && !dead && brake <= 0.1 && s[T.GEAR] >= Gear.FIRST && s[T.GEAR] <= Gear.TOP) gas = Math.max(gas, 0.8);
   s[T.GAS] += clamp(gas - s[T.GAS], -9 * DT, 6 * DT);
-  if (d.gear !== s[T.GEAR]) {
+  if (d.gear !== s[T.GEAR] && live !== Fault.GEARBOX) {
     // Between the gears the clutch is open; reverse only bites when nearly standing.
     if (!((d.gear === Gear.R || d.gear === Gear.BACK) && ahead > 2) && !(d.gear >= Gear.FIRST && d.gear <= Gear.TOP && ahead < -3)) { s[T.GEAR] = d.gear; s[T.SHIFT] = K.shift; s[T.CLUTCH] = 0; }
   }
   s[T.SHIFT] = Math.max(0, s[T.SHIFT] - DT);
   const g = s[T.GEAR] === Gear.BACK ? Gear.R : s[T.GEAR], ratio = K.ratio[g];
   // At speed the wheel gives no more than the tyres can use, and turns into a slide by itself, a little.
-  const side = s[T.VX] * A[0] + s[T.VY] * A[1] + s[T.VZ] * A[2], most = Math.min(K.lock, Math.atan(((K.front - K.rear) * K.pull) / Math.max(1, ahead * ahead)) + (fast > 35 ? 0.018 : 0.045));
+  const side = s[T.VX] * A[0] + s[T.VY] * A[1] + s[T.VZ] * A[2], most = Math.min(K.lock, Math.atan(((K.front - K.rear) * K.pull) / Math.max(1, ahead * ahead)) + 0.045);
   const askew = Math.hypot(side, ahead) > 4 ? Math.abs(Math.atan2(side, ahead)) : 0;
-  const slip = ahead > 4 ? Math.atan2(side, ahead) : 0, want = clamp(d.steer * most + slip * 0.48 + s[T.PULLS] * Math.min(1, fast / 8), -K.lock, K.lock), quick = (Math.abs(want) < Math.abs(s[T.STEER]) ? 2.8 : 1.55) / (1 + fast * 0.024);
+  const slip = ahead > 4 ? Math.atan2(side, ahead) : 0;
+  // ---- drift: begun by the handbrake, held by the throttle, over when either the speed, the foot or the angle goes
+  let loose = s[T.DRIFT];
+  if (d.hand && Math.abs(d.steer) > 0.3 && ahead > DRIFT.from) loose = Math.min(1, loose + 5 * DT);
+  else if (loose > 0) loose = Math.max(0, loose - (ahead < DRIFT.from * 0.7 || brake > 0.1 ? 4 : gas > 0.3 && askew > 0.14 ? 0 : 1.6) * DT);
+  s[T.DRIFT] = loose;
+  if (loose > 0.5 && askew > 0.25 && !d.hand && !dead) s[T.OC] = Math.min(1, s[T.OC] + DRIFT.charge * DT);
+  // Loose wheel nuts: the faster, the worse.
+  const shimmy = live === Fault.WOBBLE ? Math.sin(s[T.LEFT] * 27) * 0.07 * clamp((fast - 5) / 14, 0, 1) : 0;
+  const want = clamp(d.steer * most + slip * (0.48 + 0.35 * loose) + shimmy + s[T.PULLS] * Math.min(1, fast / 8), -K.lock, K.lock), quick = (Math.abs(want) < Math.abs(s[T.STEER]) ? 2.8 : 1.55) / (1 + fast * 0.024);
   s[T.STEER] += clamp(want - s[T.STEER], -quick * DT, quick * DT);
 
   // ---- engine: starting, clutch
   const rpm = rpmOf(s), health = 1 - s[T.ENGINE];
   if (s[T.STALL]) {
     // Hold the pedal and it turns over; a hurt engine takes longer.
-    if (gas > 0.3 && !dead && s[T.FUEL] > 0 && s[T.ENGINE] < 1) s[T.CRANK] += DT; else s[T.CRANK] = 0;
+    if (gas > 0.3 && !dead && s[T.ENGINE] < 1) s[T.CRANK] += DT; else s[T.CRANK] = 0;
     s[T.REV] = s[T.CRANK] > 0 ? (190 + 40 * Math.sin(s[T.CRANK] * 22)) / RPM : s[T.REV] * 0.9;
     if (s[T.CRANK] > 0.8 + 2.6 * s[T.ENGINE]) { s[T.STALL] = 0; s[T.CRANK] = 0; s[T.REV] = 1100 / RPM; s[T.CLUTCH] = 0; }
   }
@@ -187,9 +229,12 @@ export function stepTruck(s: TruckState, d: Drive, env: TruckEnv): void {
   for (let i = 0; i < HULL.length; i++) at(s, A, HULL[i], OLD, i * 3);
 
   const mass = K.mass + s[T.LOAD] + 75 * s[T.CLING], soft = (1 + s[T.CLING] * 0.12);
-  const ocOn = Boolean(d.oc) && s[T.OC] > 0 && !dead && !s[T.STALL] && s[T.FUEL] > 0;
+  const ocOn = Boolean(d.oc) && s[T.OC] > 0 && !dead && !s[T.STALL] && s[T.FUEL] > 0 && s[T.CHARGE] > 0 && live !== Fault.ELECTRICS;
   if (ocOn) s[T.OC] = Math.max(0, s[T.OC] - (0.14 / (1 + s[T.BANK])) * DT);
-  const ocBoost = ocOn ? 1.35 : 1;
+  // The charge is what it pulls with; past the limit it revs only for a burst, whatever is left in the bank.
+  const burst = ocOn && s[T.BURST] < BURST.secs, limit = limitOf(s, burst), wild = (ocOn ? BURST.over : 1) * (1 + s[T.TUNE]), pull = (ocOn ? BURST.pull : 1) * (1 + s[T.TUNE]) * (1 + s[T.BOOST]) * Math.max(LIMP.pull, (0.35 + 0.65 * health) * (s[T.FUEL] > 0 ? 1 : FUMES.pull) * (s[T.CHARGE] > 0 ? 1 : 0.82));
+  s[T.BURST] = ocOn ? Math.min(BURST.secs, s[T.BURST] + DT) : Math.max(0, s[T.BURST] - BURST.back * DT);
+  const frontShare = K.front4 * (1 - 0.8 * loose), standing = HIT[2] + HIT[3];
   for (let n = 0; n < SUB; n++) {
     axesOf(s, A);
     let fx = 0, fy = MOVE.gravity * GRAVITY * mass, fz = 0, tx = 0, ty = 0, tz = 0;
@@ -197,15 +242,15 @@ export function stepTruck(s: TruckState, d: Drive, env: TruckEnv): void {
     const w = s[T.REV], shaft = ((s[W0 + TW.SPIN] + s[W0 + WN + TW.SPIN]) * 0.5 * K.front4 + (s[W0 + 2 * WN + TW.SPIN] + s[W0 + 3 * WN + TW.SPIN]) * 0.5 * (1 - K.front4)) * ratio;
     let push = 0;
     if (!s[T.STALL]) {
-      const r = w * RPM, run = s[T.FUEL] > 0 && !dead && s[T.ENGINE] < 1;
-      const feed = run ? Math.max(s[T.SHIFT] > 0 ? 0 : s[T.GAS], clamp((K.idle - r) / 260, 0, 0.55)) : 0;
-      push = (r > K.limit * ocBoost ? 0 : torque(r / ocBoost) * ocBoost * (1 + s[T.BOOST]) * feed * (0.35 + 0.65 * health)) - (19 + 0.018 * r) * (run ? 1 : 2.5);
+      const r = w * RPM, run = !dead && s[T.ENGINE] < 1;
+      const feed = run ? Math.max(s[T.SHIFT] > 0 || cut ? 0 : s[T.GAS], clamp((K.idle - r) / 260, 0, 0.55)) : 0;
+      push = (r > limit ? 0 : torque(Math.min(r / wild, K.limit)) * pull * feed) - (19 + 0.018 * r) * (run ? 1 : 2.5);
     }
     let through = 0;
     if (ratio && s[T.CLUTCH] > 0) {
-      const hold = K.clutch * (1 + s[T.PLATE]) * s[T.CLUTCH] * (1 - 0.72 * s[T.WEAR]), heavy = (K.spin * 4) / (ratio * ratio);
+      const hold = K.clutch * (1 + s[T.PLATE]) * s[T.CLUTCH] * (1 - 0.82 * s[T.WEAR]), heavy = (K.spin * 4) / (ratio * ratio);
       // As much as would bring both sides to one speed within this step, if the plates can hold it.
-      through = clamp((w - shaft) / (H * (1 / K.flywheel + 1 / Math.max(0.02, heavy))), -hold, hold);
+      through = clamp((w - shaft) / (H * (1 / K.flywheel + 1 / Math.max(0.004, heavy))), -hold, hold);
       s[T.WEAR] = Math.min(1, s[T.WEAR] + Math.abs(through * (w - shaft)) * H * WEARS / (1 + s[T.PLATE]));
     }
     if (!s[T.STALL]) {
@@ -213,7 +258,7 @@ export function stepTruck(s: TruckState, d: Drive, env: TruckEnv): void {
       if (s[T.REV] * RPM < K.dies) { s[T.STALL] = 1; s[T.CRANK] = 0; }
     }
     const turn = through * ratio;
-    drive[0] = drive[1] = turn * K.front4 * 0.5; drive[2] = drive[3] = turn * (1 - K.front4) * 0.5;
+    drive[0] = drive[1] = turn * frontShare * 0.5; drive[2] = drive[3] = turn * (1 - frontShare) * 0.5;
     for (const a of [0, 2]) { const l = W0 + a * WN + TW.SPIN, k = clamp((s[l] - s[l + WN]) * K.tie, -500, 500); drive[a] -= k; drive[a + 1] += k; }
 
     // ---- springs
@@ -258,7 +303,7 @@ export function stepTruck(s: TruckState, d: Drive, env: TruckEnv): void {
         // The tread is wrung by what slips and lets go as it rolls on: at a standstill it simply holds.
         const pace = Math.min(200, Math.max(Math.abs(roll), Math.abs(s[spinAt] * R)) / K.settle);
         let u = (s[o + TW.U] + rub * H) / (1 + pace * H), q = (s[o + TW.W] + drift * H) / (1 + pace * H);
-        const mu = K.grip * GRIP[i] * (1 - 0.42 * s[o + TW.FLAT]) * (1.12 - 0.12 * Math.min(2, load / 6500));
+        const mu = K.grip * GRIP[i] * (i > 1 ? 1 - DRIFT.grip * loose : 1) * (1 - 0.42 * s[o + TW.FLAT]) * (1.12 - 0.12 * Math.min(2, load / 6500));
         let e = Math.hypot(u / (K.settle * K.slipX), q / (K.settle * K.slipY));
         if (e > 5) { u *= 5 / e; q *= 5 / e; e = 5; }
         s[o + TW.U] = u; s[o + TW.W] = q;
@@ -279,23 +324,25 @@ export function stepTruck(s: TruckState, d: Drive, env: TruckEnv): void {
       tx += (ry * A[5] - rz * A[4]) * up; ty += (rz * A[3] - rx * A[5]) * up; tz += (rx * A[4] - ry * A[3]) * up;
       // ---- spin: driven, braked, dragged
       let spin = s[spinAt] + ((drive[i] - fl * R) / K.spin) * H;
-      const stop = ((brake * K.brake[i >> 1] + (i > 1 ? d.hand * K.hand : 0) + load * K.roll * DRAG[i] * R * (1 + 5 * s[o + TW.FLAT])) / K.spin) * H;
+      const stop = ((brake * K.brake[i >> 1] + (i > 1 ? d.hand * K.hand : 0) + load * K.roll * DRAG[i] * R * (1 + 3 * s[o + TW.FLAT])) / K.spin) * H;
       spin = spin > stop ? spin - stop : spin < -stop ? spin + stop : 0;
       s[spinAt] = spin;
     }
-    // ---- air, high-speed downforce, and a hand that keeps it off its side on level ground
-    const v = Math.hypot(s[T.VX], s[T.VY], s[T.VZ]);
-    const capV = ocOn ? 73.5 : 69.5; // Realistic ~250 km/h top speed (~265 km/h on overclock)
-    const gov = v > capV ? (v - capV) * 85 : 0;
-    const drag = K.air * v * soft + 14 * s[T.CLING] + gov;
+    // ---- air, and a hand that keeps it off its side on level ground
+    const v = Math.hypot(s[T.VX], s[T.VY], s[T.VZ]), drag = K.air * v * soft + 14 * s[T.CLING];
     fx -= s[T.VX] * drag; fy -= s[T.VY] * drag; fz -= s[T.VZ] * drag;
-    // Aerodynamic downforce keeps tyres planted over highway crests at 140..250 km/h.
-    if (v > 25 && A[4] > 0.5) { const df = 0.24 * (v - 25) * (v - 25); fx -= A[3] * df; fy -= A[4] * df; fz -= A[5] * df; }
     const bank = A[1], rate = s[T.WX] * A[6] + s[T.WY] * A[7] + s[T.WZ] * A[8];
     if (A[4] > 0.3) { const hold = -(bank * Math.max(0, Math.abs(bank) - 0.12) * 88000) - rate * (950 + v * 28); tx += A[6] * hold; ty += A[7] * hold; tz += A[8] * hold; }
 
     // Past about 35 degrees of slide it is held back from spinning right round.
-    const wide = Math.max(0, askew - 0.6) * (1 - d.hand * 0.5);
+    if (loose > 0 && standing && A[4] > 0.7) {
+      // The driver's hands do the rest: the tail goes as far out as the wheel asks and no further.
+      const flat = Math.hypot(s[T.VX], s[T.VZ]), off = Math.atan2(s[T.VX] * A[0] + s[T.VZ] * A[2], s[T.VX] * A[6] + s[T.VZ] * A[8]);
+      const yaw = s[T.WX] * A[3] + s[T.WY] * A[4] + s[T.WZ] * A[5], aim = d.steer * DRIFT.angle - (d.steer === 0 ? off * 0.4 : 0), hold = loose * (clamp(off + aim, -0.7, 0.7) * DRIFT.hold - (yaw - d.steer * 0.35) * DRIFT.calm);
+      tx += A[3] * hold; ty += A[4] * hold; tz += A[5] * hold;
+      if (!d.hand && flat > 1 && flat < DRIFT.top) { const push = (loose * s[T.GAS] * Math.min(1, Math.abs(off) * 2.2) * DRIFT.carry * mass * Math.min(1, (DRIFT.top - flat) / 6) * (s[T.STALL] ? 0 : 1)) / flat; fx += s[T.VX] * push; fz += s[T.VZ] * push; }
+    }
+    const wide = Math.max(0, askew - 0.6 - 0.25 * loose) * (1 - d.hand * 0.5);
     if (wide > 0) { const hold = -(s[T.WX] * A[3] + s[T.WY] * A[4] + s[T.WZ] * A[5]) * Math.min(1, wide * 2) * 26000; tx += A[3] * hold; ty += A[4] * hold; tz += A[5] * hold; }
 
     // ---- move
@@ -404,20 +451,21 @@ export function strike(s: TruckState, rx: number, ry: number, rz: number, nx: nu
 
 /** Heat, oil, fuel, and what neglect does to an engine. */
 function wearAndTear(s: TruckState, dead: boolean, ocOn = false): void {
-  const r = rpmOf(s), on = !s[T.STALL] && !dead, sp = Math.hypot(s[T.VX], s[T.VZ]), work = on ? s[T.GAS] * (r / 4600) : 0, wind = Math.min(1, sp / 18);
-  // Sustained high speed (> 135 km/h) adds real thermal & mechanical strain.
-  const strain = on && sp > 37 ? (sp - 37) / 32 : 0;
+  const r = rpmOf(s), on = !s[T.STALL] && !dead, sp = Math.hypot(s[T.VX], s[T.VZ]), work = on ? s[T.GAS] * (r / 5200) : 0, wind = Math.min(1, sp / 18);
+  // Past its limit (a burst, or a gear too low) it strains: heat, fuel and wear.
+  const strain = on ? clamp((r / (TRUCK.limit * (1 + s[T.TUNE])) - 1.02) / 0.18, 0, 1.5) : 0;
   // It wants to run at 88; the fan does the rest when slow. A holed radiator loses almost all of that.
   const cool = (0.35 + 0.65 * wind) * (1 - 0.93 * s[T.RADIATOR]) * (1 + s[T.COOL]), open = clamp((s[T.TEMP] - 78) / 14, 0.08, 1);
-  s[T.TEMP] += ((on ? 0.55 + 3.1 * work * (1 + s[T.LOAD] / 4200) + strain * 1.3 + (ocOn ? 4.4 : 0) : 0) - cool * open * (s[T.TEMP] - 28) * 0.055 - (s[T.TEMP] - 28) * 0.0022) * DT;
+  s[T.TEMP] += ((on ? 0.55 + 3.1 * work * (1 + s[T.LOAD] / 4200) + strain * 1.3 + (ocOn ? 3.4 : 0) : 0) - cool * open * (s[T.TEMP] - 28) * 0.055 - (s[T.TEMP] - 28) * 0.0022) * DT;
   if (on) {
-    s[T.FUEL] = Math.max(0, s[T.FUEL] - ((0.00006 + 0.00038 * work + strain * 0.00028) * (ocOn ? 2 : 1) * DT) / (1 + s[T.SPARE]));
+    s[T.FUEL] = Math.max(0, s[T.FUEL] - ((0.0003 + 0.0021 * work + strain * 0.0012) * (ocOn ? 2 : 1) * DT) / (1 + s[T.SPARE]));
     s[T.OIL] = Math.max(0, s[T.OIL] - s[T.SUMP] * 0.015 * DT);
     if (strain > 0.25) s[T.ENGINE] = Math.min(1, s[T.ENGINE] + strain * 0.0012 * DT);
     if (r > TRUCK.breaks) s[T.ENGINE] = Math.min(1, s[T.ENGINE] + (r - TRUCK.breaks) * (ocOn ? 0.00018 : 0.00011) * DT);
     if (s[T.TEMP] > (ocOn ? 112 : 118)) s[T.ENGINE] = Math.min(1, s[T.ENGINE] + (s[T.TEMP] - (ocOn ? 112 : 118)) * 0.0018 * DT);
     if (s[T.OIL] < 0.25) s[T.ENGINE] = Math.min(1, s[T.ENGINE] + (0.25 - s[T.OIL]) * 0.1 * (r / 3000) * DT);
-    if (s[T.ENGINE] >= 1 || s[T.FUEL] <= 0) { s[T.STALL] = 1; s[T.CRANK] = 0; }
+    s[T.CHARGE] = Math.max(0, s[T.CHARGE] - DT / CHARGE_S);
+    if (s[T.ENGINE] >= 1) { s[T.STALL] = 1; s[T.CRANK] = 0; }
   }
   s[T.FUEL] = Math.max(0, s[T.FUEL] - (s[T.TANK] * 0.004 * DT) / (1 + s[T.SPARE]));
 }

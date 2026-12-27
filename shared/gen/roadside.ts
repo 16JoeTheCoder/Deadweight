@@ -3,11 +3,12 @@
 // home base gate, and out-of-date blocked forks). All solid, deterministic from the seed alone.
 import { DESERT, makeKit, makeRng, newOut, type Kit, type Tagged } from './kit.ts';
 import { bareTree, boulder, car, crates, jersey, palm, truck } from './props.ts';
-import { fuelStation, haulFurnish } from './haul-props.ts';
+import { fuelStation, haulFurnish, powerStation } from './haul-props.ts';
+import { HERO_Z, dressChunk, heroesOf, standArt } from './stream-art.ts';
 import { regionAt } from './regions.ts';
 import { CHUNK } from '../frame.ts';
 import type { Highway } from './highway.ts';
-import { networkOf, type RoadFork, type RoadStop } from './network.ts';
+import { POWER_Z, networkOf, type RoadFork, type RoadStop } from './network.ts';
 import {
   PLACE_BY_KIND, detourForChunk, pickDistinctBuilding, placeForChunk, trackRegionAt,
   type DetourSite, type PlaceKind, type TrackId,
@@ -285,12 +286,14 @@ function buildStop(
             const w2 = r.cm(8, 12), d2 = r.cm(10, 15), h2 = r.cm(4.0, 8.2);
             const x2 = side * (42 + w2 * 0.5), z2 = z + r.cm(-5, 5);
             const v2 = pickDistinctBuilding(seed, z0 + z2, slot++, 8);
-            distinctBuilding(at(x2, z2, Math.max(w2, d2) * 0.35), track, v2, w2, h2, d2);
+            // The power station has that ground to itself.
+            if (!(second && stop.power === side)) distinctBuilding(at(x2, z2, Math.max(w2, d2) * 0.35), track, v2, w2, h2, d2);
           }
           if (r.chance(0.55)) crates(at(side * 13.5, z + 10, 0.8), 0, 0, r.int(1, 3));
           if (r.chance(0.45)) car(at(side * 10.2, z - 8, 1.2), 0, 0, 'z', true);
         }
       }
+      if (second && stop.power) powerStation(at, stop.power, POWER_Z);
       if (second) {
         const g = at(0, 114, 1);
         g.put('metal', -9.2, 0, 0, 0.8, 6.4, 0.8);
@@ -430,6 +433,12 @@ export function furnish(road: Highway, index: number, cx: number): Tagged[] {
     else if (r.chance(0.12)) truck(at(side() * r.cm(8, 14), r.cm(16, CHUNK - 16), 1.4), 0, 0, 'z', r.chance(0.5));
     if (r.chance(0.14)) { const s = side(), z = r.cm(20, CHUNK - 20); for (let i = 0; i < 3; i++) if (r.chance(0.8)) jersey(at(s * (5.6 + i * 0.35), z + i * 3.1, 0.4), 0, 0, 'z'); }
     if (r.chance(0.12)) crates(at(side() * r.cm(8, 20), r.cm(10, CHUNK - 10), 0.8), 0, 0, r.int(1, 3));
+  }
+  // Models that are fetched on the way, from seeds of their own: a landmark every few kilometres, smaller things in between.
+  if (!road.haul) {
+    const hero = heroesOf(road).find((h) => h.chunk === index);
+    if (hero) standArt(at(hero.side * hero.off, HERO_Z, 3), hero.kind, hero.side < 0);
+    else if (!busy && !detour && !bfork) { const f = net.forkAt(z0 + 64); dressChunk(road, index, at, (off) => !f || Math.abs(off - f.offset) > 18); }
   }
   return out.brushes;
 }

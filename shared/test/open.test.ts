@@ -51,6 +51,8 @@ test('Gate 1: 30 km by vehicle with Pilot AI, two clients stream identical chunk
   w.fleet.enter(drv, v, Seat.DRIVER);
   let maxErr = 0;
   for (let t = 0; t < 60 * 1400 && v.s[T.Z] + w.originZ * CHUNK < 30_000; t++) {
+    // This is about the road: a tank lasts 11 km, and nobody here stops for more.
+    v.s[T.FUEL] = v.s[T.CHARGE] = 1;
     open.tick(); w.step();
     const gy = land.height(v.s[T.X], v.s[T.Z]);
     assert.ok(Number.isFinite(v.s[T.Y]) && v.s[T.Y] > gy - 0.1, `sank at ${v.s[T.Z] + w.originZ * CHUNK}`);
@@ -112,7 +114,7 @@ test('Stage 2: bot convoy driver follows lead truck and seated gunner shoots vis
   });
   w.fleet.enter(d1, lead, Seat.DRIVER); w.fleet.enter(d2, wing, Seat.DRIVER); w.fleet.enter(gunner, lead, Seat.GUNNER);
   const foeHp0 = foe.integrity[1];
-  for (let t = 0; t < 60 * 10; t++) { open.tick(); w.step(); }
+  for (let t = 0; t < 60 * 12; t++) { open.tick(); w.step(); }
   assert.ok(lead.s[T.Z] > 140 && wing.s[T.Z] > 100 && Math.abs(lead.s[T.Z] - wing.s[T.Z]) < 45, `convoy z: ${lead.s[T.Z].toFixed(0)} vs ${wing.s[T.Z].toFixed(0)}`);
   assert.ok(!foe.s.alive || foe.integrity[1] < foeHp0 || gunner.s.ammo0 < 100, `gunner fired: ammo ${gunner.s.ammo0}, foe hp ${foe.integrity[1]}`);
 });
@@ -135,12 +137,16 @@ test('Stage 4: road network stops & out-of-date forks, trucks per squad, checkpo
 
   // Drive to the first fuel station, take a dent along the way, save checkpoint, then wreck the only truck and verify resume!
   const v = w.fleet.list[0], fuelStop = net.stops.find((s) => s.kind === 'fuel')!;
-  const pilot = new Pilot(); pilot.road = open.stream.road; pilot.speed = 28;
-  const drv = w.add(0, { x: 0, y: 0, z: 40, yaw: 0 }, (p, world) => pilot.step(p, v, world, p.cmd));
+  const pilot = new Pilot(); pilot.road = open.stream.road;
+  // At the pumps it has to halt.
+  const drv = w.add(0, { x: 0, y: 0, z: 40, yaw: 0 }, (p, world) => { pilot.speed = Math.min(28, trip.errands.limit); pilot.role = trip.errands.limit <= 0 ? 'stop' : 'road'; pilot.step(p, v, world, p.cmd); });
   w.fleet.enter(drv, v, Seat.DRIVER);
   w.fleet.dent(v, 0.7, 0.2, 2.0, -1, 0, 0, 28_000);
-  v.s[T.FUEL] = 0.25;
-  for (let t = 0; t < 60 * 180 && trip.checkpoints < 1; t++) { open.tick(); w.step(); }
+  v.s[T.FUEL] = 0.55;
+  for (let t = 0; t < 60 * 480 && !(trip.checkpoints >= 1 && v.s[T.FUEL] > 0.95); t++) {
+    // Nobody is after them: this is about the pumps.
+    if (t % 30 === 0) (trip as unknown as { clearEnemies(): void }).clearEnemies();
+    open.tick(); w.step(); }
   assert.ok(trip.checkpoints >= 1, `reached checkpoint at fuel stop z=${fuelStop.z}`);
   assert.ok(v.s[T.FUEL] > 0.9, `refueled at fuel station: ${v.s[T.FUEL]}`);
   assert.ok(trip.checkpoint.trucks[0].dents.length >= 1, 'checkpoint preserved truck dents');

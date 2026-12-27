@@ -17,6 +17,8 @@ export interface Reading {
   engine: number; radiator: number; sump: number; tank: number; flat: ArrayLike<number>; bent: ArrayLike<number>; stall: boolean; hand: boolean; hull: number; km: number;
   /** Optional Slice 12 radio knob level (0=OFF, 1..3). */
   radio?: number;
+  /** What its battery holds, 0 to 1. */
+  charge?: number;
 }
 const LEAN = 0.26, A = 2.3, { sin, cos, PI, max, min } = Math;
 const dialState = new Float32Array(TRUCK_SIZE);
@@ -33,9 +35,11 @@ function readDials(r: Reading): { fuel: number; heat: number; hull: number } {
   return primary;
 }
 interface Dial { name: keyof typeof SHOWN; dx: number; y: number; r: number; at: [number, number, number] }
+/** Ends of the two big scales: the limit plus a thousand, and what a burst can reach plus a little. */
+const REVS = TRUCK.limit + 1000, KMH = 140;
 const SHOWN = {
-  revs: (r: Reading) => r.rpm / 7000,
-  speed: (r: Reading) => r.kmh / 260,
+  revs: (r: Reading) => r.rpm / REVS,
+  speed: (r: Reading) => r.kmh / KMH,
   fuel: () => primary.fuel,
   heat: () => primary.heat,
   hull: () => primary.hull,
@@ -60,8 +64,8 @@ function faces(g: CanvasRenderingContext2D): void {
     }
     g.fillStyle = '#b9b3a2'; g.font = `500 ${r * (s > 300 ? 0.1 : 0.2)}px sans-serif`; g.fillText(name, X, Y + r * (s > 300 ? 0.36 : 0.62));
   };
-  face(DIALS[0], 28, 4, [TRUCK.limit / 7000, 1], (i) => String(i), 'rpm x1000');
-  face(DIALS[1], 26, 2, [220 / 260, 1], (i) => String(i * 20), 'km/h');
+  face(DIALS[0], REVS / 200, 5, [TRUCK.limit / REVS, 1], (i) => String(i), 'rpm x1000');
+  face(DIALS[1], 14, 2, [(KMH - 20) / KMH, 1], (i) => String(i * 20), 'km/h');
   face(DIALS[2], 8, 4, [0, 0.13], (i) => ['E', '½', 'F'][i], ''); face(DIALS[3], 8, 4, [0.78, 1], (i) => ['C', '', 'H'][i], ''); face(DIALS[4], 8, 4, [0, 0.28], (i) => ['0', '', '1'][i], '');
   // What the three primary small dials stand for: fuel pump, thermometer, hull shield.
   g.strokeStyle = g.fillStyle = INK; g.lineWidth = 6; g.lineJoin = 'round';
@@ -93,6 +97,8 @@ function live(g: CanvasRenderingContext2D, r: Reading, leds: number, lamps: bool
   g.fillStyle = '#0d1614'; g.fillRect(X, Y, 256, 152); g.strokeStyle = '#2f4a44'; g.lineWidth = 2; g.strokeRect(X + 4, Y + 4, 248, 144);
   g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillStyle = r.stall ? '#ff4a36' : '#d9fff0'; g.font = '700 82px sans-serif'; g.fillText(gearName(r.gear), X + 52, Y + 56);
   g.font = '600 18px monospace'; g.fillStyle = '#7fae9f'; g.fillText(`${r.km.toFixed(1)}`, X + 52, Y + 104);
+  // The battery: how full, on a little one.
+  { const q = r.charge ?? 1, col = q < 0.2 ? RED : q < 0.45 ? AMBER : GREEN; g.strokeStyle = col; g.lineWidth = 2.5; g.strokeRect(X + 100, Y + 24, 20, 40); g.fillStyle = col; g.fillRect(X + 106, Y + 18, 8, 5); const h = 33 * max(0, min(1, q)); g.fillRect(X + 103.5, Y + 60.5 - h, 13, h); }
   const cx = X + 184, c = (v: number): void => { g.fillStyle = g.strokeStyle = PAINT[state(v)]; };
   g.strokeStyle = '#5d8478'; g.lineWidth = 3; g.beginPath(); g.moveTo(cx - 18, Y + 14); g.quadraticCurveTo(cx, Y + 8, cx + 18, Y + 14); g.lineTo(cx + 22, Y + 48); g.lineTo(cx + 22, Y + 112); g.lineTo(cx - 22, Y + 112); g.lineTo(cx - 22, Y + 48); g.closePath(); g.stroke(); g.beginPath(); g.moveTo(cx - 20, Y + 50); g.lineTo(cx + 20, Y + 50); g.moveTo(cx - 20, Y + 74); g.lineTo(cx + 20, Y + 74); g.stroke();
   for (let i = 0; i < 4; i++) { c(max(r.flat[i], min(1, Math.abs(r.bent[i]) * 6) * 0.7)); g.fillRect(cx + (i & 1 ? 26 : -38), Y + (i < 2 ? 22 : 84), 12, 24); }

@@ -7,7 +7,7 @@ import type { Highway } from './gen/highway.ts';
 import { clamp, wrapAngle } from './math.ts';
 import { ammoOf } from './player.ts';
 import { eyeX, eyeZ } from './poses.ts';
-import { Gear, PLACES, Seat, T, axesOf, fires, newAxes, onTruck, rpmOf, speedOf } from './truck.ts';
+import { TRUCK_SCALE, Gear, PLACES, Seat, T, axesOf, fires, newAxes, onTruck, rpmOf, speedOf } from './truck.ts';
 import { DT } from './tuning.ts';
 import type { Player, World } from './world.ts';
 
@@ -30,11 +30,13 @@ export class Pilot {
   /** Optional road spline; if null, steers straight towards target or +Z. */
   road: Highway | null = null;
   private stuck = 0;
+  /** Tries in a row that did not free it: each backs further. */
+  private tries = 0;
   private back = 0;
   private backSteer = 0;
   private wantGear: number = Gear.FIRST;
 
-  reset(): void { this.stuck = 0; this.back = 0; this.wantGear = Gear.FIRST; }
+  reset(): void { this.stuck = this.tries = 0; this.back = 0; this.wantGear = Gear.FIRST; }
 
   /** Fill driver command `c` for player `p` driving `v`. */
   step(p: Player, v: Vehicle, w: World, c: Cmd): void {
@@ -133,13 +135,13 @@ export class Pilot {
     if (!stopHere && wantSpeed > 3 && sp < 0.8) {
       this.stuck += DT;
       if (this.stuck > 1.5) {
-        this.stuck = 0; this.back = 1.25;
+        this.stuck = 0; this.back = Math.min(4.5, 1.8 + 0.9 * this.tries++);
         const err = wrapAngle(Math.atan2(aimX - s[T.X], aimZ - s[T.Z]) - have);
         this.backSteer = err >= 0 ? -0.8 : 0.8;
         c.mx = this.backSteer; c.mz = 0.75; c.drive = 16 | Gear.R;
         return;
       }
-    } else this.stuck = Math.max(0, this.stuck - DT * 2);
+    } else { this.stuck = Math.max(0, this.stuck - DT * 2); if (Math.hypot(s[T.VX], s[T.VZ]) > 7) this.tries = 0; }
 
     if (stopHere) {
       c.mx = 0; c.mz = fwd > 0.5 ? -1 : 0; c.drive = 16 | (sp < 2.5 ? 8 : 0) | Gear.N;
@@ -160,7 +162,7 @@ export class Pilot {
     if (g < Gear.FIRST || g === Gear.BACK) this.wantGear = Gear.FIRST;
     else if (s[T.SHIFT] <= 0) this.wantGear = gearFor(s, eager);
     const diff = wantSpeed - fwd;
-    if (diff > 1.2) c.mz = clamp(diff / 5, 0.25, 1);
+    if (diff > 1.2) c.mz = clamp(diff / 3, 0.35, 1);
     else if (diff < -2.2) c.mz = -clamp((-diff - 1.5) / 8, 0.2, 1);
     else c.mz = diff > 0 ? 0.15 : 0;
     // Don't lug in high gear at near-zero speed.
@@ -243,6 +245,14 @@ export function boardTruck(p: Player, v: Vehicle, w: World, c: Cmd): boolean {
   }
   if (seat < 0) return false;
   c.yaw = Math.atan2(gx - s.x, gz - s.z); c.pitch = 0;
+  // A door on the far side: round the nose or the tail, whichever is nearer, not into the flank.
+  const dx = s.x - v.s[T.X], dz = s.z - v.s[T.Z], a = v.axes, lx = dx * a[0] + dz * a[2], lz = dx * a[6] + dz * a[8], door = PLACES[seat].doorX;
+  if (best >= 1.8 && lx * door < 0 && Math.abs(lx) > 0.5) {
+    const end = 3.3 * TRUCK_SCALE, side = 1.5 * TRUCK_SCALE, z = lz + PLACES[seat].doorZ > 0 ? end : -end, past = Math.abs(lz) > end - 0.5;
+    onTruck(v.s, a, past ? Math.sign(door) * side : Math.sign(lx) * side, 0, past ? Math.sign(lz) * end : z, SPOT);
+    c.yaw = Math.atan2(SPOT.x - s.x, SPOT.z - s.z); c.mx = 0; c.mz = 1; c.buttons = 0;
+    return true;
+  }
   if (best < 1.8) { c.mx = 0; c.mz = 0; c.buttons = w.tick % 8 === 0 ? Btn.USE : 0; return true; }
   c.mx = 0; c.mz = 1; c.buttons = best > 4 ? Btn.SPRINT : 0;
   return true;

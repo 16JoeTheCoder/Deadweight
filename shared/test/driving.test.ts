@@ -40,7 +40,7 @@ test('reverse asked for at speed is refused, and the wish is dropped rather than
 });
 test('the automatic box runs through all gears and back without stalling', () => {
   const { s, h, run } = start();
-  h.down.add('gas'); run(32, true); assert.ok(s[T.GEAR] >= Gear.TOP - 1, `gear ${s[T.GEAR]}`); assert.ok(speedOf(s) > 30, `${speedOf(s)}`);
+  h.down.add('gas'); run(32, true); assert.ok(s[T.GEAR] >= Gear.TOP - 1, `gear ${s[T.GEAR]}`); assert.ok(speedOf(s) > 25, `${speedOf(s)}`);
   h.down.clear(); h.down.add('brake'); for (let i = 0; i < 20 && speedOf(s) > 3; i++) run(0.5, true);
   assert.ok(s[T.GEAR] <= Gear.FIRST + 1, `gear ${s[T.GEAR]}`); assert.equal(s[T.STALL], 0);
 });

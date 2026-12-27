@@ -286,3 +286,37 @@ Items 4 (reloads, jams, heat) and 5 (recoil, high-ready run) landed in one commi
 - **Sculta 3D dense surroundings**: Dedicated **Neon 4 High** (`Gemini Neon (High)`) agents sculpt modular roadside, city, gas station, power station, and biome props via Sculta 3D (`tools/sculta/`) and render them via thin-instancing / chunk batching within our high-FPS budget.
 
 
+
+# Decisions: Slice 16 Stages 2b to 4, and the car view, drifts and troubles (26 Dec 2026)
+
+## Slow truck (Stage 2b)
+- 98 km/h flat out, a 6 s burst to 116. The physics runs 4 sub-steps a tick instead of 5; that is enough at this speed. Trip lengths in km stay as they were, so trips take longer: about 70 km/h on average on the road.
+- Drag is mostly flat instead of growing with the square of speed, so that hills, a sick engine and riders who cling are felt at 60 as well as at 90.
+- A sick engine or an empty tank slows the truck down to a floor (limp, fumes) and never stops it for good.
+
+## Batteries, power stations, fuel (Stage 3)
+- Fuel stops lie 6 to 8 km apart. "Right!" answers "Left!" when two carry the battery. Headlamps draw on the battery. The battery's own model stays in the first download, since a run can start next to one.
+
+## Roadside models (Stage 4)
+- 27 Sculta models, streamed as versioned GLBs per track while driving, kept in Cache Storage (`deadweight-stream-v1`), drawn as thin instances of one shared material. A plain box stands in until a model is there, so nothing waits for the network. Bots and collision only ever know the boxes (`shared/gen/stream-art.ts`).
+- No cross-fade between the far outline of a landmark and its model. Both use the same boxes, the change happens at 640 m (Low) to 1.2 km (High) inside the haze, and a fade would need one more shader variant.
+- `client/public/assets/guns/parts.glb` stores its normals as bytes, to make room in the first download.
+
+## The truck from outside
+- The camera key (middle mouse) switches between seat and follow camera while riding; on foot it keeps its own setting. It works in every seat. Whoever aims looks along the barrel again, so shots never suffer from the camera standing elsewhere: `Btn.THIRD` is not sent from a seat.
+- The camera follows with a little lag and leans towards where the truck goes, not where it points, so a drift can be read. The mouse looks around freely; 1.3 s after it rests, the view returns behind the truck. A sweep keeps the camera out of walls and above the ground: in at once, out again slowly.
+- Its HUD is one dial: revs round the edge, gear and speed inside, fuel and charge below, the slide angle beside it, one icon for trouble above.
+
+## Drifts
+- Handbrake plus steering above 25 km/h lets the tail go. The throttle holds it, the wheel sets how far, lifting off or straightening ends it. `T.DRIFT` is truck state, so the server and the driver's prediction agree on it.
+- It is helped on purpose: a steering torque holds the angle at about 40 to 45 degrees and the rear keeps some push, or a 2 t pickup would spin or stop. Without the handbrake nothing in the old handling changes.
+- A held drift slowly fills the overclock charge. That is the only reward.
+
+## Troubles (brought forward from Slice 17)
+- One at a time, in truck state: `T.FAULT` (which), `T.WARN` (seconds until it lands), `T.LEFT` (seconds it has left). Countdowns instead of the tick number the Slice 17 plan names: `stepTruck` knows no tick, and replaying gives the same result either way.
+- Thirteen kinds: backfire, stall, bonnet, horn, gearbox, electrics, stuck throttle, loose wheel nuts, engine, coolant hose, oil, clutch, tyre. The last five do lasting damage; letting go of the throttle during the warning halves it.
+- **Seated `X`, tap:** the fault first, then get out. Hold: seat wheel, as before. The passenger reaches the bonnet, horn, gearbox, dash and pedal; the driver the horn, gearbox and dash. Bonnet and wheel nuts can also be done from outside at a standstill. A stall is never on `X`.
+- About one per 90 s at the wheel on Medium, 150 on Easy, 60 on Hard; faster with revs, heat and at night. None in the first 3 minutes, at a hold-out or a falling bridge. The same kind does not come back within four.
+- Lasting damage is left out for a truck already in a bad way. Without this rule a bot crew was stranded at 8.9 km (Open Road, Europe, seed 7).
+- A bot in the front hits what is stuck after 4 s, so a player gets the first chance.
+- Not saved: a resumed trip starts without trouble.

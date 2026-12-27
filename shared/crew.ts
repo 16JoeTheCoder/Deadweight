@@ -2,6 +2,7 @@
 import { isHead } from './arsenal.ts';
 import { Broke, Btn, Ev, LimbBit, placeOf, truckOf } from './contracts.ts';
 import { Pilot, boardTruck } from './driver.ts';
+import type { Errands } from './errands.ts';
 import type { Vehicle } from './fleet.ts';
 import type { Highway } from './gen/highway.ts';
 import { ZKind, ZState, type Horde } from './horde.ts';
@@ -17,6 +18,12 @@ export const person = (p: Player): boolean => p.team === 0 && !p.brain && !p.dum
 /** A person with a body to walk about in. */
 const walker = (p: Player): boolean => person(p) && p.s.alive === 1 && !p.s.seat && !isHead(p);
 
+/** Which of two trucks leads: the one somebody is in, then the one further on. An empty one that stands ahead leads nobody. */
+export function ahead(v: Vehicle, than: Vehicle | null): boolean {
+  if (!than) return true;
+  const a = v.seats.some((q) => q >= 0), b = than.seats.some((q) => q >= 0);
+  return a !== b ? a : v.s[T.Z] > than.s[T.Z];
+}
 /** Should a machine driving `v` hold still: a person is on foot beside it. */
 export function awaits(w: World, v: Vehicle): boolean {
   for (const p of w.players) if (walker(p) && Math.hypot(p.s.x - v.s[T.X], p.s.z - v.s[T.Z]) < WAIT) return true;
@@ -76,6 +83,7 @@ export class Crew {
   readonly bots: Mate[] = [];
   /** Set to stop where they are (a gate to hold). */
   hold = false;
+  errands: Errands | null = null;
   private readonly w: World; private readonly land: Land; private readonly road: Highway; private readonly horde: Horde; private readonly ids: number[];
   constructor(w: World, land: Land, road: Highway, horde: Horde, ids: number[]) { this.w = w; this.land = land; this.road = road; this.horde = horde; this.ids = ids; }
 
@@ -102,7 +110,7 @@ export class Crew {
   /** The furthest truck of ours still running. */
   lead(): Vehicle | null {
     let best: Vehicle | null = null;
-    for (const id of this.ids) { const v = this.w.fleet.list[id]; if (v && v.live && !v.s[T.DEAD] && (!best || v.s[T.Z] > best.s[T.Z])) best = v; }
+    for (const id of this.ids) { const v = this.w.fleet.list[id]; if (v && v.live && !v.s[T.DEAD] && ahead(v, best)) best = v; }
     return best;
   }
   tick(): void {
@@ -124,14 +132,15 @@ export class Crew {
       return;
     }
     if (p.s.pinned > 0) { if (w.tick % 10 === 0) cmd.buttons |= Btn.JUMP; return; }
+    if (w.batteries?.assist(p) || this.errands?.assist(p)) return;
     const v = p.s.seat ? w.fleet.of(p) : null;
     if (v && placeOf(p.s.seat) === Seat.DRIVER) {
       const lead = this.lead(), behind = lead && lead.id !== v.id;
-      b.pilot.role = behind ? 'convoy' : this.hold || awaits(w, v) ? 'stop' : 'road';
+      b.pilot.role = behind ? 'convoy' : this.hold || awaits(w, v) || (this.errands?.limit ?? 1) <= 0 ? 'stop' : 'road';
       if (behind) b.pilot.target = lead.id;
       // Into a pack with a worn radiator: slow enough that bodies cost it nothing.
       const worn = w.fleet.state(v, Broke.RADIATOR) > 0.5 && this.packAhead(v);
-      b.pilot.speed = behind ? 27 : worn ? 11.5 : 24;
+      b.pilot.speed = behind ? 27 : Math.min(worn ? 11.5 : 24, this.errands?.limit ?? 24);
       b.pilot.step(p, v, w, cmd);
       return;
     }

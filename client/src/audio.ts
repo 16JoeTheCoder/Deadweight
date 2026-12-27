@@ -58,6 +58,7 @@ export class Sound {
     const pulse = (t: number, sharp: number): number => { const c = t * fire, k = Math.floor(c) & 3, u = c - Math.floor(c); return uneven[k] * (Math.exp(-u * sharp) * Math.sin(TAU * u * 1.6) - 0.25 * Math.exp(-u * 3)); };
     put('engine', 0.96, (t) => { hiss += 0.12 * (Math.random() * 2 - 1 - hiss); low += 0.09 * (pulse(t, 5) + 0.18 * Math.sin(TAU * 25 * t) - low); return low * 1.9 + hiss * 0.16; });
     put('engine_load', 0.96, (t) => { hiss += 0.5 * (Math.random() * 2 - 1 - hiss); mid += 0.3 * (pulse(t, 11) - mid); return Math.tanh(mid * 3.2 + hiss * 0.22 * (0.5 + Math.abs(pulse(t, 6)))) * 0.62; });
+    put('horn_on', 1, (t) => Math.tanh(Math.sign(Math.sin(TAU * 392 * t)) * 0.4 + Math.sign(Math.sin(TAU * 311 * t)) * 0.4 + Math.sin(TAU * 784 * t) * 0.3) * 0.5);
     let a = 0, b = 0; put('tyres', 2, () => { a += 0.06 * (Math.random() * 2 - 1 - a); b += 0.25 * (Math.random() * 2 - 1 - b); return a * 2.4 + b * 0.25; });
     let p = 0, w = 0; put('skid', 1.5, (t) => { w += 0.02 * (Math.random() * 2 - 1 - w); p += (TAU * (760 + 900 * w)) / R; b += 0.4 * (Math.random() * 2 - 1 - b); return (Math.sin(p) * 0.35 + Math.sin(p * 1.51 + t) * 0.2) * (0.7 + b) + b * 0.4; });
   }
@@ -72,6 +73,7 @@ export class Sound {
     put('ult_beam', 0.9, (t, u) => { p += (TAU * (190 - 70 * u)) / R; q += (TAU * (761 - 260 * u + 30 * Math.sin(t * 190))) / R; return Math.tanh(((p % TAU) / Math.PI - 1) * 0.5 + Math.sin(q) * 0.4 + rough(0.5) * 0.9) * (1 - u) ** 1.2 * 0.7; });
     put('ult_fire', 1.7, (t, u) => (soft(0.05) * 5 + rough(0.35) * 0.5 * (0.6 + 0.4 * Math.sin(t * 61))) * Math.min(1, u * 9) * (1 - u) ** 1.5 * 0.8);
     put('beep', 0.09, (t, u) => Math.sin(TAU * 1480 * t) * Math.min(1, u * 20) * (1 - u) * 0.5);
+    put('buzz', 1, (t) => Math.tanh(Math.sin(TAU * 100 * t) * 1.6 + Math.sin(TAU * 200 * t) * 0.9 + Math.sin(TAU * 700 * t) * 0.35 * (Math.sin(TAU * 100 * t) > 0.3 ? 1 : 0)) * 0.3);
     put('horn', 0.7, (t, u) => Math.tanh((Math.sign(Math.sin(TAU * 392 * t)) * 0.4 + Math.sign(Math.sin(TAU * 311 * t)) * 0.4 + Math.sin(TAU * 784 * t) * 0.3)) * Math.min(1, u * 30, (1 - u) * 12) * 0.35);
     let gate = 0; put('ult_zap', 1.1, (_t, u) => { if (Math.random() < 90 / R) gate = 1; gate *= 1 - 260 / R; p += (TAU * 100) / R; return (noise() * gate * 0.9 + Math.sign(Math.sin(p)) * 0.14 * (1 - u)) * (1 - u); });
     put('ult_ice', 1.8, (t, u) => { let v = 0; for (let k = 0; k < 6; k++) v += Math.sin(TAU * t * (1310 + 517 * k + 60 * Math.sin(k * 7))) * Math.exp(-t * (2.2 + k)) * 0.16; return v + rough(0.6) * 0.5 * Math.exp(-t * 7) + soft(0.04) * 2 * (1 - u) ** 2; });

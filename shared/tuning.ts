@@ -257,3 +257,17 @@ export function dayCycle(seconds: number): { day: number; dusk: number; night: n
 export const NET = { snapshotEvery: 2, interpTicks: 4, maxRewindTicks: 12, maxQueuedCmds: 15, resendTicks: 24 };
 
 export const TUNING = { MOVE, SLIDE, WALL, MANTLE, GRAPPLE, GUN, COMBAT, MAGNET };
+
+/** The heavy battery (battery.ts, and `haulage` in player.ts). Metres, metres a second, seconds. */
+export const CARRY = {
+  /** From where one can take an end; how far apart two stand and how much that may vary; where the hold slips; how far behind one drags it. */
+  reach: 2.2, span: 1.9, slack: 0.3, lose: 5, arm: 1.05,
+  /** Speeds: alone, two of one mind. */
+  alone: 0.7, together: 4.3,
+  /** Shares of the full speed: beside somebody who stands still, against somebody. */
+  start: 0.34, against: 0.08,
+  /** How fast they fall into step and out of it, a second; how hard the battery pulls the two together. */
+  gather: 1.6, lapse: 2.4, tug: 1.8,
+  /** How near the truck it goes in; what the station throws in. */
+  load: 1.9, scrap: 18,
+} as const;

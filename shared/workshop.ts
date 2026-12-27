@@ -13,6 +13,8 @@ import type { Player, World } from './world.ts';
 export const CRATES = 12, MINES = 8, CLOUDS = 4;
 /** `Use.MEND` with this part: bolt the crate in hand onto the mount in `limb` (15 = install spare engine parts kit). */
 export const FIT = 14, PARTS_MOUNT = 15;
+/** `Use.MEND` with this part, on a tap: hit what is stuck. */
+export const THUMP = 15;
 export const WORKSHOP = {
   /** Seconds of holding the key; metres from which a crate is picked up. */
   fit: 1.2, reach: 2.4,
@@ -25,7 +27,11 @@ export const WORKSHOP = {
   loud: 3, draw: 0.13, more: 0.2,
 };
 /** What `Ev.RIG` tells of (`other` is the truck, `bits` this, `value` the mount or a size). */
-export const Rig = { FITTED: 0, TAKEN: 1, GUN: 2, FLAME: 3, HARPOON: 4, MINE: 5, BOOM: 6, MORTAR: 7, SAW: 8, SMOKE: 9, RADIO: 10, FOUND: 11 } as const;
+export const Rig = { FITTED: 0, TAKEN: 1, GUN: 2, FLAME: 3, HARPOON: 4, MINE: 5, BOOM: 6, MORTAR: 7, SAW: 8, SMOKE: 9, RADIO: 10, FOUND: 11,
+  /** The heavy battery: `value` hands on it now (`other` is its number); in the truck, `value` scrap with it. */
+  LIFTED: 12, POWERED: 13,
+  /** The truck's own troubles (faults.ts): a fist on it (`value` the fault, plus 16 if that did it), one lands, the exhaust bangs. */
+  THUMP: 14, FAULT: 15, BANG: 16 } as const;
 
 /** A part in a crate: on the ground, or in somebody's arms (`by`, else -1). `price`: what a garage wants for it. */
 export interface Crate { id: number; live: boolean; up: number; x: number; y: number; z: number; by: number; price: number; changed: number }
@@ -140,6 +146,7 @@ export class Workshop {
       s[T.TANK] = Math.max(0, s[T.TANK] - fix);
       s[T.OIL] = Math.min(1, s[T.OIL] + fix);
       s[T.TEMP] = Math.min(s[T.TEMP], 85);
+      s[T.FAULT] = s[T.WARN] = s[T.LEFT] = 0;
       if (s[T.STALL] && s[T.FUEL] > 0 && s[T.ENGINE] < 0.95) { s[T.STALL] = 0; s[T.REV] = Math.max(s[T.REV], 100); }
       for (let i = 0; i < 4; i++) {
         const o = W0 + i * WN;

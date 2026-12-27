@@ -4,6 +4,7 @@
 import { CHUNK } from '../frame.ts';
 import { makeRng } from './kit.ts';
 import type { Highway } from './highway.ts';
+import { placeForChunk } from './tracks.ts';
 
 export type TripLength = 'short' | 'long' | 'story' | 'haul';
 export type StopKind = 'fuel' | 'trader' | 'town' | 'wreck' | 'checkpoint' | 'camp' | 'home';
@@ -22,6 +23,8 @@ export interface RoadStop {
   side: -1 | 0 | 1;
   /** True for fuel stations, traders, and town exits (saves checkpoint). */
   checkpoint: boolean;
+  /** A town's power station, by the way out of it: which side of the road (see `powerSpot`). */
+  power?: -1 | 1;
   /** Scrap or fuel richness 1..3. */
   tier: number;
 }
@@ -83,6 +86,18 @@ const LAND_N: Record<Landmark['kind'], string[]> = {
 };
 const FORK_N = ['Old Freight Track', 'Bypass Spur', 'Quarry Road', 'Salt Track', 'Canyon Cut', 'Service Loop', 'Old Survey Line', 'Dry River Road'];
 
+/** Chunks: where the first pumps may stand, and the least from one station to the next (the stop after that is up to 14 further). */
+const FIRST_FUEL = 36, FUEL_EVERY = 47;
+/** Places big enough to be a city. */
+const CITIES: ReadonlySet<string> = new Set(['ruined-city', 'panel-town', 'harbour']);
+/** Metres into the second chunk of its town, and from the middle of the road, at which a power station's battery stands. */
+export const POWER_Z = 80, POWER_OFF = 40;
+/** Where that is in the world. */
+export function powerSpot(s: RoadStop, road: Highway): { x: number; z: number } {
+  const z = (s.chunk + 1) * CHUNK + POWER_Z, k = road.slope(z);
+  return { x: road.x(z) + (s.power ?? 1) * POWER_OFF * Math.sqrt(1 + k * k), z };
+}
+
 export class RoadNetwork {
   readonly seed: number;
   readonly length: TripLength;
@@ -112,17 +127,14 @@ export class RoadNetwork {
     const stops: RoadStop[] = [];
     // Place stops every 8..13 chunks (~1.0..1.7 km) along the highway, starting around chunk 8..10.
     // Pattern ensures regular fuel stations, towns, traders, wrecks, roadblocks and raider camps.
-    const cycle: StopKind[] = ['fuel', 'wreck', 'town', 'checkpoint', 'trader', 'camp', 'fuel', 'town', 'wreck', 'camp'];
-    let ci = r.int(0, 2);
+    const cycle: StopKind[] = ['wreck', 'town', 'checkpoint', 'trader', 'camp', 'town', 'wreck', 'camp'];
+    let ci = 0, fuelAt = FIRST_FUEL - FUEL_EVERY, towns = 0;
     let chunk = r.int(7, 10);
     while (chunk < this.totalChunks - 8) {
       let kind = cycle[ci % cycle.length];
-      // Guarantee early fuel + wreck + town + trader variety on every seed.
-      if (stops.length === 0) kind = 'wreck';
-      else if (stops.length === 1) kind = 'fuel';
-      else if (stops.length === 2) kind = 'town';
-      else if (stops.length === 3) kind = 'checkpoint';
-      else if (stops.length === 4) kind = 'trader';
+      // Pumps come by distance, 6 to 8 km apart; everything else takes its turn.
+      if (chunk - fuelAt >= FUEL_EVERY) { kind = 'fuel'; fuelAt = chunk; }
+      else ci++;
       const z = (chunk + 0.5) * CHUNK;
       const x = Math.round(road.x(z) * 10) / 10;
       const side: -1 | 0 | 1 = (kind === 'town' || kind === 'checkpoint') ? 0 : (r.chance(0.5) ? 1 : -1);
@@ -138,13 +150,17 @@ export class RoadNetwork {
         checkpoint: kind === 'fuel' || kind === 'trader' || kind === 'town',
         tier: chunk > this.totalChunks * 0.6 ? 3 : chunk > this.totalChunks * 0.3 ? 2 : 1,
       };
+      // Every second town has a power station, and every city.
+      if (kind === 'town' && (towns++ % 2 === 1 || CITIES.has(placeForChunk(road.track, this.seed, chunk).kind))) stop.power = Math.imul(this.seed ^ chunk, 0x9e3779b1) < 0 ? 1 : -1;
       stops.push(stop);
       this.byChunk.set(chunk, stop);
       // Towns span 2 chunks so you drive through a real desert settlement; its exit chunk is also linked.
       if (kind === 'town') this.byChunk.set(chunk + 1, stop);
-      ci++;
       chunk += kind === 'town' ? r.int(10, 14) : r.int(8, 12);
     }
+
+    // Never a road without one.
+    if (!stops.some((s) => s.power)) { const t = stops.filter((s) => s.kind === 'town').pop(); if (t) t.power = 1; }
 
     // Home Base Gate finale at the end of the road.
     const homeChunk = this.totalChunks - 2;

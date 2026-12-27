@@ -1,6 +1,6 @@
 // From keys to what the wheel, pedals and gear lever do. The gear is always sent as the one that is wanted, so a lost packet loses no shift.
 import type { Cmd } from './contracts.ts';
-import { Gear, T, TRUCK, rpmOf, speedOf, type TruckState } from './truck.ts';
+import { Gear, T, TRUCK, limitOf, rpmOf, speedOf, type TruckState } from './truck.ts';
 import { DT } from './tuning.ts';
 
 /** Keys of the driver's own table: they hold only behind the wheel and know nothing of the keys on foot. */
@@ -16,10 +16,12 @@ const BACK_AFTER = 0.5, GIVE_UP = 0.35;
 /** The gear a careful driver would be in now: up near the light, down before the engine lugs. */
 export function gearFor(s: TruckState, eager = false): number {
   const g = s[T.GEAR], rpm = rpmOf(s);
-  if (g < Gear.FIRST || g > Gear.TOP || s[T.SHIFT] > 0 || s[T.CLUTCH] < 0.9) return g;
-  if (rpm > (eager ? 5500 : 4400 + 850 * s[T.GAS]) && g < Gear.TOP && s[T.GAS] > 0.05) return g + 1;
-  // Down only if the lower gear will not scream.
-  if (g > Gear.FIRST) { const lower = (rpm * TRUCK.ratio[g - 1]) / TRUCK.ratio[g]; if (rpm < 1900 + 600 * s[T.GAS] && lower < 4700) return g - 1; }
+  if (g < Gear.FIRST || g > Gear.TOP || s[T.SHIFT] > 0) return g;
+  // A hurt engine runs out of revs sooner, so it is shifted sooner.
+  const top = limitOf(s);
+  if (s[T.CLUTCH] >= 0.9 && rpm > top * (eager ? 0.93 : 0.74 + 0.17 * s[T.GAS]) && g < Gear.TOP && s[T.GAS] > 0.05) return g + 1;
+  // Down by what the wheels ask of the engine, as braking to a stop leaves the clutch open; and only if the lower gear will not scream.
+  if (g > Gear.FIRST) { const road = (Math.max(0, speedOf(s)) / TRUCK.radius) * TRUCK.ratio[g] * (30 / Math.PI), lower = (road * TRUCK.ratio[g - 1]) / TRUCK.ratio[g]; if (road < top * (0.4 + 0.07 * s[T.GAS]) && lower < top * 0.86) return g - 1; }
   return g;
 }
 

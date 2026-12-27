@@ -26,6 +26,7 @@ async function main(): Promise<void> {
       trucks: Number(q.get('trucks') ?? 1),
       length: q.get('trip') === 'long' || q.get('length') === 'long' || q.has('haul') ? 'long' : 'short',
       trip: q.get('trip') !== '0',
+      track: q.get('track') === 'europe' ? 'europe' : 'desert',
       dead: q.get('dead') === '1' || q.get('dead') === 'true',
       haul: q.get('haul') === '1' || q.get('haul') === 'true',
     } : undefined,
