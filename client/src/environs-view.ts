@@ -43,23 +43,24 @@ export const LOOKS: Record<EnvKind, Look> = {
 export const coverOf = (e: Stretch | undefined): number => (e ? LOOKS[e.kind].cover : Kind.land);
 
 const c4: [number, number, number, number] = [0, 0, 0, 0];
-const FIELDS: readonly RGB[] = [[0.45, 0.47, 0.18], [0.7, 0.57, 0.25], [0.47, 0.35, 0.22], [0.57, 0.53, 0.22]];
+const TAR: readonly RGB[] = [[0.5, 0.44, 0.37], [0.37, 0.355, 0.33]];
+const FIELDS: readonly RGB[] = [[0.36, 0.43, 0.17], [0.7, 0.56, 0.27], [0.46, 0.31, 0.2], [0.56, 0.52, 0.25]];
 /** The colour of the earth at a point and how strong its cover is there; `t` metres from the middle of the road, `h` its height over it, `was` the region's own. */
-export function groundOf(e: Stretch, k: number, x: number, z: number, t: number, sd: number, h: number, road: number, was: RGB): readonly [number, number, number, number] {
+export function groundOf(e: Stretch, k: number, t: number, sd: number, h: number, road: number, was: RGB): readonly [number, number, number, number] {
   const look = LOOKS[e.kind]; let c = look.soil, a = k;
   switch (e.kind) {
-    case 'terraces': { const lvl = Math.round((h - road + 0.2) / (sd === e.side ? RISE : FALL)); c = t < 13 ? c : FIELDS[(((lvl * 5 + (sd > 0 ? 1 : 0)) % 4) + 4) % 4]; a = k * 0.4; break; }
+    case 'terraces': { const lvl = Math.round((h - road + 0.2) / (sd === e.side ? RISE : FALL)); const rim = sd === e.side ? 97 : 49; if (t > 13) c = mix(FIELDS[(((lvl * 5 + (sd > 0 ? 1 : 0)) % 4) + 4) % 4], c, ramp(t, rim, rim + 12)); a = k * 0.4; break; }
     case 'sunflowers': a = k * ramp(t, 11, 13.5); if (t > 12) c = mix(c, [0.58, 0.5, 0.12], ramp(t, 50, 110) * 0.8); break;
-    case 'dry-river': { const deep = Math.max(0, Math.min(1, (road - 1 - h) / 2.4)); c = mix(was, [0.83, 0.72, 0.56], deep * 0.95); a = k * 0.6; break; }
+    case 'dry-river': { const deep = Math.max(0, Math.min(1, (road - 1 - h) / 2.4)); c = mix([0.66, 0.46, 0.31], [0.88, 0.79, 0.64], ramp(deep, 0.45, 0.95)); a = k * 0.6; break; }
     case 'birch-bog': case 'causeway': case 'lake-shore': { const over = h - e.water; a = k * (1 - Math.max(0, Math.min(1, over / 1))); if (over > 0.9 && t > 12) c = mix(c, [0.3, 0.36, 0.14], Math.min(1, (over - 0.9) / 1.5)); break; }
     case 'pylon-line': a = k * (0.15 + 0.85 * ramp(t, 40, 54)); break;
     case 'orchard': a = k * 0.35; break;
     case 'quarry-edge': a = k * 0.8; if (sd !== e.side) c = mix(c, was, 0.5); break;
     default: break;
   }
-  // The tarmac keeps the region's colour: a green road looks like a mistake.
-  void x; void z; const q = k * (0.12 + 0.88 * ramp(t, 4.5, 11));
-  for (let i = 0; i < 3; i++) c4[i] = was[i] + (c[i] - was[i]) * q;
+  // The tarmac turns to plain grey, or to blown sand: a green road looks like a mistake.
+  const q = ramp(t, 4.5, 11), tar = e.kind === 'dunes' ? c : e.def.track === 'desert' ? TAR[0] : TAR[1];
+  for (let i = 0; i < 3; i++) c4[i] = was[i] + ((tar[i] + (c[i] - tar[i]) * q) - was[i]) * k * (0.75 + 0.25 * q);
   c4[3] = Math.max(0, Math.min(1, a));
   return c4;
 }

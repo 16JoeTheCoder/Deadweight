@@ -126,7 +126,7 @@ export function environsByChunk(road: Highway): readonly (Stretch | undefined)[]
 /** Four numbers a row of ground shares, so that they are worked out once: the edges of a wall left and right, or the river's place and slant. */
 export function rowOf(e: Stretch, z: number, out: Float64Array): void {
   if (e.kind === 'dry-river') {
-    const c = (v: number): number => e.side * (ramp(v, e.mid - 48, e.mid + 48) * 124 - 62) + 7 * line(e.seed ^ 31, v / 60) * (1 - ramp(v, e.mid - 60, e.mid - 40) + ramp(v, e.mid + 40, e.mid + 60)), s = (c(z + 1) - c(z - 1)) / 2;
+    const c = (v: number): number => e.side * (ramp(v, e.mid - 36, e.mid + 36) * 80 - 40) + 6 * line(e.seed ^ 31, v / 60) * (1 - ramp(v, e.mid - 56, e.mid - 36) + ramp(v, e.mid + 36, e.mid + 56)), s = (c(z + 1) - c(z - 1)) / 2;
     out[0] = c(z); out[1] = 1 / Math.sqrt(1 + s * s); return;
   }
   for (let i = 0; i < 2; i++) { const s = e.seed ^ (41 + i * 8); out[i * 2] = line(s, z / 46); out[i * 2 + 1] = line(s ^ 5, z / 15); }
@@ -207,8 +207,8 @@ export function shape(e: Stretch, k: number, x: number, z: number, t: number, sd
       break;
   }
   h += (to - h) * k * ramp(t, 7.4, 12);
-  // Where the water ends the land is above it.
-  if (e.def.wet && t > 9) h = Math.max(h, Math.min(e.water + 0.5, road - 0.15) - 2.6 * ramp(k, 0.4, 0.95));
+  // Where the water ends the land is above it, and it rises to that from the land outside.
+  if (e.def.wet && t > 9) h += Math.max(0, Math.min(e.water + 0.5, road - 0.15) - 2.6 * ramp(k, 0.4, 0.95) - h) * ramp(k, 0, 0.36);
   return h;
 }
 

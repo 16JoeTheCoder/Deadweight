@@ -187,7 +187,7 @@ export class Ground {
       const here = road.environAt(z), ek = here ? strength(here, z) : 0, ry = ek ? road.y(z) : 0;
       for (let i = 0; i < n; i++) {
         const x = x0 + xs[i], l = Math.max(0, i - 1), r = Math.min(n - 1, i + 1), gx = (H[o + r] - H[o + l]) / (xs[r] - xs[l]), gz = (H[o + w + i] - H[o - w + i]) / (2 * step), q = 1 / Math.sqrt(1 + gx * gx + gz * gz), off = (x - mid) * k, wild = road.wild(x, z) * (1 - ek * 0.75);
-        if (ek > 0) { const g = groundOf(here!, ek, x, z, Math.abs(off), off > 0 ? 1 : -1, H[o + i], ry, own); earth.blend = g[3]; s.paint([g[0], g[1], g[2]], L.sand, earth); }
+        if (ek > 0) { const g = groundOf(here!, ek, Math.abs(off), off > 0 ? 1 : -1, H[o + i], ry, own); earth.blend = g[3]; s.paint([g[0], g[1], g[2]], L.sand, earth); }
         s.v(xs[i], H[o + i] - drop, j * step, -gx * q, q, -gz * q, xs[i] + u0, j * step + v0, off, j * step, Math.max(0, Math.min(1, (wild - 0.3) * 4)), Math.max(0, Math.min(1, (-wild - 0.5) * 5)));
       }
     };
