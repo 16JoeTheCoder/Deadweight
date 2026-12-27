@@ -20,7 +20,7 @@ export type ToRoom =
   /** `build`: which page is speaking; `dev` for one that was never built. */
   | { t: 'make'; name: string; build?: string; blueprints?: number } | { t: 'join'; name: string; code: string; key?: string; build?: string; blueprints?: number }
   | { t: 'name'; name: string } | { t: 'ready'; on: boolean } | { t: 'mode'; mode: RoomMode } | { t: 'track'; track: TrackId } | { t: 'conditions'; conditions: RoadConditionId[] } | { t: 'difficulty'; difficulty: Difficulty } | { t: 'host-mode'; on: boolean } | { t: 'blueprints'; bits: number }
-  | { t: 'start'; save?: string; startLeg?: number; runLength?: 'short' | 'long' | 'story' | 'haul'; weekly?: boolean; track?: TrackId; conditions?: RoadConditionId[] }
+  | { t: 'start'; save?: string; sling?: boolean; startLeg?: number; runLength?: 'short' | 'long' | 'story' | 'haul'; weekly?: boolean; track?: TrackId; conditions?: RoadConditionId[] }
   | { t: 'host-who'; gen: number; bodies: number[] }
   | { t: 'host-checkpoint'; gen: number; cp: OpenCheckpoint }
   | { t: 'host-over'; gen: number; result: LegResult | null; won: boolean; wave: number; progress: number }

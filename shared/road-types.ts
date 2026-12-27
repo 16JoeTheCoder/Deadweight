@@ -23,8 +23,8 @@ export interface CrewBody {
 export type NodeKind = 'town' | 'wadi' | 'depot' | 'checkpoint' | 'radio' | 'ambush' | 'finale';
 export interface RouteNode { id: number; column: number; row: number; kind: NodeKind; act: 1 | 2; name: string; next: number[] }
 export interface RunStats { kills: number; limbsLost: number; limbsLent: number; headsCarried: number; spotted: number; legs: number; dronesDown: number; seconds: number }
-/** Current save format version (Slice 17: flares, lost parts mask, headlight health, plough position). */
-export const SAVE_VERSION = 7;
+/** Current save format version (Slice 18: shells of the Thumper, whose arm is on the socket). */
+export const SAVE_VERSION = 8;
 /** One truck saved at a checkpoint (fuel, wear, glass, dents, mounted belt, upgrades, looks, habits, trophies, radio). */
 export interface SavedTruck {
   live: boolean; kind: number; fuel: number; hull: number; belt: number; armOwner: number;
@@ -47,6 +47,9 @@ export interface SavedTruck {
   lost?: number;
   lamps?: [number, number];
   plough?: number;
+  /** Slice 18 (Save v8): shells in the Thumper's rack (0..4), the one in hand or in the breech among them; whose arm was on the socket (-1 nobody; on loading everybody has theirs again). */
+  shells?: number;
+  socketOwner?: number;
 }
 /** Persisted Open Road / Dead Road / Long Haul trip checkpoint (Save version 6). */
 export interface OpenCheckpoint {
@@ -80,7 +83,7 @@ export interface OpenCheckpoint {
   happened?: number[];
 }
 export interface RunState {
-  version: 7; seed: number; route: RouteNode[];
+  version: 8; seed: number; route: RouteNode[];
   /** Node just finished (-1 before the first), and those finished so far. */
   node: number; done: number[];
   /** 0 to 100; what is carried into the next leg. */

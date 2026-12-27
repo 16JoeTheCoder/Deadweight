@@ -5,10 +5,13 @@ import { Open } from '../open.ts';
 import { RoadPhase } from '../road-types.ts';
 import { CHUNK } from '../frame.ts';
 import type { TrackId } from '../gen/tracks.ts';
-import { T, truckSpeed } from '../truck.ts';
+import { Ev } from '../contracts.ts';
+import { Seat, T, truckSpeed } from '../truck.ts';
+import { Mount, Up, packUp } from '../upgrades.ts';
+import { Rig } from '../workshop.ts';
 import { World } from '../world.ts';
 
-export interface Trip { won: boolean; why: string; km: number; minutes: number; wall: number; fuel: number; power: number; parts: number; gaveUp: number; resumes: number; idle: number; tick: number; log: string[] }
+export interface Trip { won: boolean; why: string; km: number; minutes: number; wall: number; fuel: number; power: number; parts: number; /** Beats of the Thumper's loader and its shots; arms lent to the socket and taken back. */ beats: number; shots: number; lent: number; back: number; gaveUp: number; resumes: number; idle: number; tick: number; log: string[] }
 /** `limit`: minutes of game time; `idle` is the longest it stood still, in seconds, `tick` the mean cost of one in ms. */
 /** At Medium, as the game starts; on Hard raiders alone stop about one machine crew in four on the Open Road. */
 export function playTrip(dead: boolean, track: TrackId, seed: number, limit = 40, say: (s: string) => void = () => {}): Trip {
@@ -22,9 +25,28 @@ export function playTrip(dead: boolean, track: TrackId, seed: number, limit = 40
     return best;
   };
   const t0 = performance.now(), end = limit * 3600;
+  const crew = { beats: 0, shots: 0, lent: 0, back: 0 };
+  let heard = 0;
+  /** The truck carries the two parts that need hands; one of the bed lends an arm for a stretch of the road. */
+  const hands = (): void => {
+    const q = v(), shop = w.workshop!;
+    if (w.tick % 60 === 0 && q.kind < 4 && trip.friendlyIds.includes(q.id)) {
+      if ((q.kit[Mount.BED_FL] & 63) !== Up.THUMPER) { shop.set(q, Mount.BED_FL, packUp(Up.THUMPER, 1)); shop.set(q, Mount.BED_RR, packUp(Up.ARMSOCKET, 1)); }
+      const at = z() % 2000, own = q.socketOwner >= 0 ? w.byId(q.socketOwner) : undefined;
+      if (own ? at > 1400 && own.s.seat : at > 400 && at < 1300) for (const k of [Seat.LEFT, Seat.RIGHT, Seat.REAR]) {
+        const p = own ?? (q.seats[k] >= 0 ? w.byId(q.seats[k]) : undefined);
+        if (p && w.socket.pick(p, q)) break;
+      }
+    }
+    for (heard = Math.max(heard, w.eventCount - w.events.length); heard < w.eventCount; heard++) {
+      const e = w.events[heard % w.events.length];
+      if (e.type !== Ev.RIG) continue;
+      if (e.bits === Rig.LOADED) crew.beats++; else if (e.bits === Rig.SHOT) crew.shots++; else if (e.bits === Rig.PLUGGED) { if (e.value === 1) crew.lent++; else crew.back++; }
+    }
+  };
   let idle = 0, still = 0, far = 0, most = 0, resumed = 0, car = v().id, worn = false, why = 'time', was = '', since = 0;
   for (let t = 0; t < end; t++) {
-    open.tick(); w.step();
+    open.tick(); w.step(); hands();
     const s = v().s, job = trip.errands.job;
     // Something breaks on the way, and mends only with the box of parts lying ahead.
     if (!worn && z() > 900) { worn = true; s[T.RADIATOR] = Math.max(s[T.RADIATOR], 0.36); s[T.WEAR] = Math.max(s[T.WEAR], 0.4); note('worn'); }
@@ -39,5 +61,5 @@ export function playTrip(dead: boolean, track: TrackId, seed: number, limit = 40
     if (trip.view.phase < RoadPhase.HOLD && t - since > 60 * 240) { why = `stuck at ${(z() / 1000).toFixed(2)} km`; break; }
   }
   const wall = (performance.now() - t0) / 1000, c = trip.errands.count;
-  return { won: !why, why, km: most / 1000, minutes: w.tick / 3600, wall, fuel: c.fuel, power: c.power, parts: c.parts, gaveUp: c.gaveUp, resumes: trip.resumes, idle, tick: (wall * 1000) / w.tick, log };
+  return { won: !why, why, km: most / 1000, minutes: w.tick / 3600, wall, fuel: c.fuel, power: c.power, parts: c.parts, ...crew, gaveUp: c.gaveUp, resumes: trip.resumes, idle, tick: (wall * 1000) / w.tick, log };
 }

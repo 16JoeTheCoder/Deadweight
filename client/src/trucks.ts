@@ -13,7 +13,7 @@ import { Move, placeOf, truckOf } from '@shared/contracts';
 import { Spear } from '@shared/harpoon';
 import { clamp, lerp, wrapAngle } from '@shared/math';
 import { TRUCK_POSE as P, type ClientSession, type TruckView, type View } from '@shared/net';
-import { CRADLE, LEDGE, Gear, HANG, MODEL_Y, MODEL_Z, PLACES, Pane, PartBit, Seat, TRUCK, TRUCK_SCALE, newAxes, onTruck } from '@shared/truck';
+import { CRADLE, DOCK_SEAT, LEDGE, Gear, HANG, MODEL_Y, MODEL_Z, PLACES, Pane, PartBit, Seat, TRUCK, TRUCK_SCALE, newAxes, onTruck } from '@shared/truck';
 import type { Sound } from './audio';
 import { emitFaultWarningFx, emitShockCageBurstFx } from './bonnet-fx';
 import { CrumpleCage, DebrisPanels } from './crumple';
@@ -23,6 +23,10 @@ import { buildPickup, type Pickup } from './pickup';
 import { TruckRig } from './rig';
 import { LightPriority, movingLights } from './moving-lights';
 import { air } from './scenery-material';
+import { newCrewParams } from './crew-modules';
+import { socketAt, socketSpot } from '@shared/socket';
+import { Mount, Up } from '@shared/upgrades';
+import { BARREL, PIVOT, hasThumper } from '@shared/thumper';
 import type { Stage } from './stage';
 import type { ModulePreview, ModuleSyncParams } from './truck-modules';
 import { makeRng } from '@shared/gen/kit';
@@ -87,9 +91,9 @@ class Shown {
   /** Metres driven, for the counter on the screen. */
   km = 0; private hood = 0; private tyreAt = 0; private dustAt = 0; private smokeAt = 0; private leakAt = 0;
   private warnFxAt = 0; private knockAt = 0; private prevPlough = -1; private prevShockCd = 0;
-  shockArcT = 0;
   /** How far the harpoon's drum has turned. */
-  drum = 0; feet = false;
+  drum = 0;
+  shockArcT = 0; feet = false; readonly crew = newCrewParams();
   private farMode = false;
   kind: number;
   constructor(stage: Stage, kind: number, low: boolean) {
@@ -164,8 +168,21 @@ class Shown {
     g.noise = v.noise; g.lampL = v.lampL; g.lampR = v.lampR; g.fault = v.fault; g.warn = v.warn ? 1 : 0; g.flares = v.flares;
     this.dash.update(g, dt, v.charge < 0.02 || (v.fault === Fault.ELECTRICS && !v.warn && Math.sin(performance.now() * 0.013) + Math.sin(performance.now() * 0.031) > -0.2) ? 0 : air.night);
   }
+  /** What the modules worked by hand have to show: the Thumper follows its gunner, or rests a little up. */
+  work(v: TruckView, gunner: View | null, dt: number): void {
+    const c = this.crew, k = 1 - Math.exp(-dt * 3);
+    c.shot += dt; c.beat += dt; c.sockShot += dt; c.flung += dt;
+    c.shells = v.shells; c.breech = v.breech; c.armed = v.kick; c.sockArm = v.socketOwner >= 0;
+    if (c.sockShot > 2.5) { c.sockYaw += wrapAngle(Math.PI - c.sockYaw) * k; c.sockPitch += (0.05 - c.sockPitch) * k; }
+    if (gunner) { turnedTo(v.axes, gunner.yaw, gunner.pitch, turn); c.gunYaw = turn.yaw; c.gunPitch = turn.pitch; }
+    else { c.gunYaw += wrapAngle(-c.gunYaw) * k; c.gunPitch += (-0.12 - c.gunPitch) * k; }
+    this.thumper = hasThumper(v.kit) && this.rig.modules.readyFor(Up.THUMPER, Mount.BED_FL);
+  }
+  private thumper = false;
   /** The gun on the back looks where its gunner looks, or rests. */
   gun(gunner: View | null, dt: number): void {
+    // The Thumper stands in its place.
+    if (!this.farMode && this.look.parts.gun.isEnabled(false) === this.thumper) this.look.parts.gun.setEnabled(!this.thumper);
     const m = this.look.parts.gun.rotationQuaternion!;
     if (gunner) { Quaternion.RotationYawPitchRollToRef(gunner.yaw, gunner.pitch, 0, aim); Quaternion.InverseToRef(this.riding.q, back); back.multiplyToRef(aim, m); }
     else { Quaternion.RotationYawPitchRollToRef(0, -0.16, 0, aim); Quaternion.SlerpToRef(m, aim, 1 - Math.exp(-dt * 3), m); }
@@ -254,6 +271,15 @@ class Shown {
   }
   dispose(): void { this.rig.dispose(); this.dash.dispose(); this.look.dispose(); for (const h of this.hubs) h.dispose(); }
 }
+const turn = { yaw: 0, pitch: 0 };
+/** Feet a little behind the hinge, the back on the cradle; the head goes along the arm, the face up. */
+const LAY_AT = new Vector3(0, 0.16, -0.12), LAY_TURN = Quaternion.RotationAxis(Vector3.Right(), Math.PI / 2).multiply(Quaternion.RotationAxis(Vector3.Up(), Math.PI));
+const layM = new Matrix(), layW = new Matrix(), layQ = new Quaternion(), layP = new Vector3(), laySize = new Vector3();
+/** A look in the world as the truck itself sees it: turned from ahead, and down. */
+function turnedTo(a: ArrayLike<number>, yaw: number, pitch: number, out: { yaw: number; pitch: number }): void {
+  const c = Math.cos(pitch), x = Math.sin(yaw) * c, y = -Math.sin(pitch), z = Math.cos(yaw) * c;
+  out.yaw = Math.atan2(x * a[0] + y * a[1] + z * a[2], x * a[6] + y * a[7] + z * a[8]); out.pitch = -Math.asin(clamp(x * a[3] + y * a[4] + z * a[5], -1, 1));
+}
 const reading: Reading = { rpm: 0, kmh: 0, fuel: 1, temp: 70, oil: 1, gear: 1, wear: 0, engine: 0, radiator: 0, sump: 0, tank: 0, flat: [0, 0, 0, 0], bent: [0, 0, 0, 0], stall: false, hand: false, hull: 1, km: 0 };
 const aim = new Quaternion(), back = new Quaternion(), at = { x: 0, y: 0, z: 0 }, rearQ = Quaternion.RotationYawPitchRoll(Math.PI, 0.08, 0), slPos = new Vector3(), slDir = new Vector3();
 
@@ -338,10 +364,11 @@ export class Trucks {
       const reel = s.reels[v.id * 2]; mp.spearOut = !!reel && reel.phase !== Spear.READY;
       if (mp.spearOut && !held) t.drum = (t.drum + dt * (reel.phase === Spear.FLYING ? 40 : reel.phase === Spear.WINDING ? -22 : reel.pull > 0.02 ? -3 : 0)) % 6.2832;
       mp.drum = t.drum;
-      t.update(v, held ? 0 : dt, d, v.own && hand, this.glassMats, this.debris, allow, carryingUp, mp);
-      if (t.cage.active) crumpling++;
       let gunner: View | null = null;
       for (const q of [me, ...[...s.remotes.values()].map((r) => r.view)]) if ((q === me || q.present) && q.alive && q.move === Move.SEAT && q.seat && truckOf(q.seat) === v.id && placeOf(q.seat) === Seat.GUNNER) gunner = q;
+      t.work(v, gunner, held ? 0 : dt); mp.crew = t.crew;
+      t.update(v, held ? 0 : dt, d, v.own && hand, this.glassMats, this.debris, allow, carryingUp, mp);
+      if (t.cage.active) crumpling++;
       t.gun(gunner, dt);
       if (!held) t.effects(v, this.fx, this.sound, dt, d, this.soft, this.skids);
       if (mine && mirror && placeOf(me.seat) <= Seat.PASSENGER) cab = [t, v];
@@ -483,6 +510,40 @@ export class Trucks {
     out.z = best.now[2] + a[8] * 2.2 * TRUCK_SCALE;
     out.dx = a[6] / l; out.dz = a[8] / l;
     out.cosCone = 0.78; out.range = 55; out.night = air.night;
+    return true;
+  }
+  node(id: number, module: 'thumper' | 'armsocket' | 'sling', name: string) { return this.shown.get(id)?.rig.modules.node(module, name) ?? null; }
+  /** Somebody lies in the cradle of the man-sling: on the back along its arm, feet to the tail. False: not (yet) there to lie in. */
+  lay(v: View, root: TransformNode): boolean {
+    if (v.move !== Move.SEAT || placeOf(v.seat) !== DOCK_SEAT) return false;
+    const n = this.node(truckOf(v.seat), 'sling', 'arm'); if (!n) return false;
+    Matrix.FromArrayToRef(n.mats, n.at, layM); layM.multiplyToRef(n.root.computeWorldMatrix(true), layW);
+    layW.decompose(laySize, layQ, layP);
+    Vector3.TransformCoordinatesToRef(LAY_AT, layW, root.position);
+    layQ.multiplyToRef(LAY_TURN, root.rotationQuaternion!);
+    return true;
+  }
+  /** The latch has let go. */
+  fling(id: number): void { const t = this.shown.get(id); if (t) t.crew.flung = 0; }
+  ownArm(id: number, on: boolean): void { const t = this.shown.get(id); if (t) t.crew.sockOwn = on; }
+  /** The arm socket's gun has shot at `e`: it points there. Tells where the muzzle is and which way it points. */
+  socketShot(v: TruckView, e: { x: number; y: number; z: number }, to: { x: number; y: number; z: number; dx: number; dy: number; dz: number }): boolean {
+    const t = this.shown.get(v.id), m = socketAt(v.kit); if (!t || m < 0) return false;
+    socketSpot(v.now, v.axes, m, at);
+    const x = e.x - at.x, y = e.y - at.y, z = e.z - at.z, d = Math.hypot(x, y, z) || 1;
+    turnedTo(v.axes, Math.atan2(x, z), -Math.asin(y / d), turn);
+    t.crew.sockYaw = turn.yaw; t.crew.sockPitch = turn.pitch; t.crew.sockShot = 0;
+    to.dx = x / d; to.dy = y / d; to.dz = z / d; to.x = at.x + to.dx; to.y = at.y + to.dy; to.z = at.z + to.dz;
+    return true;
+  }
+  /** The Thumper of truck `id`: a beat of its loader, or the shot. Tells where the muzzle is and which way it points. */
+  thump(v: TruckView, shot: boolean, to: { x: number; y: number; z: number; dx: number; dy: number; dz: number }): boolean {
+    const t = this.shown.get(v.id); if (!t) return false;
+    const c = t.crew, a = v.axes; if (shot) c.shot = 0; else c.beat = 0;
+    const cp = Math.cos(c.gunPitch), x = Math.sin(c.gunYaw) * cp, y = -Math.sin(c.gunPitch), z = Math.cos(c.gunYaw) * cp, l = BARREL * TRUCK_SCALE;
+    to.dx = a[0] * x + a[3] * y + a[6] * z; to.dy = a[1] * x + a[4] * y + a[7] * z; to.dz = a[2] * x + a[5] * y + a[8] * z;
+    onTruck(v.now, a, PIVOT[0], PIVOT[1] * TRUCK_SCALE + MODEL_Y, PIVOT[2] * TRUCK_SCALE + MODEL_Z, at);
+    to.x = at.x + to.dx * l; to.y = at.y + to.dy * l; to.z = at.z + to.dz * l;
     return true;
   }
   /** Trigger visible shock-cage 3D arc flicker & particles on truck `id`. */

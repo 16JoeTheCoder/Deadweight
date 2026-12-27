@@ -4,7 +4,7 @@ import { SAVE_VERSION, type SavedTruck } from '../road-types.ts';
 import { load, newRun, save } from '../run.ts';
 
 test('Save v7 round-trips flares, lost parts, headlight health, and plough position, and migrates v6 cleanly', () => {
-  assert.equal(SAVE_VERSION, 7);
+  assert.ok(SAVE_VERSION >= 7);
   const run = newRun(1707, []);
   const truck: SavedTruck = {
     live: true, kind: 0, fuel: 0.72, hull: 0.88, belt: 100, armOwner: -1,
@@ -24,7 +24,7 @@ test('Save v7 round-trips flares, lost parts, headlight health, and plough posit
 
   const reloaded = load(save(run));
   assert.ok(reloaded?.open);
-  assert.equal(reloaded.version, 7);
+  assert.equal(reloaded.version, SAVE_VERSION);
   const t = reloaded.open.trucks[0];
   assert.equal(t.flares, 2);
   assert.equal(t.lost, 1 | 8 | 32);
@@ -40,7 +40,7 @@ test('Save v7 round-trips flares, lost parts, headlight health, and plough posit
   delete v6.open.trucks[0].plough;
   const migrated = load(JSON.stringify(v6));
   assert.ok(migrated?.open);
-  assert.equal(migrated.version, 7);
+  assert.equal(migrated.version, SAVE_VERSION);
   const mt = migrated.open.trucks[0];
   assert.equal(mt.flares, 4);
   assert.equal(mt.lost, 0);

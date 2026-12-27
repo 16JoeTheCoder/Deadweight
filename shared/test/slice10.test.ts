@@ -234,7 +234,7 @@ test('Long Haul: 8 regions, a road planned by place, < 120 s quiet, towns, The G
   r.open = haul.captureCheckpoint();
   r.open.crewUlts = [[0, Ult.ORBITAL_STRIKE, 45], [1, Ult.ARC_BLAST, 0]];
   const back = load(save(r))!;
-  assert.equal(back.version, 7);
+  assert.equal(back.version, 8);
   assert.equal(back.open?.region, haul.currentRegion.id);
   assert.equal(back.open?.giantSeen, true);
   assert.deepEqual(back.open?.crewUlts, [[0, Ult.ORBITAL_STRIKE, 45], [1, Ult.ARC_BLAST, 0]]);

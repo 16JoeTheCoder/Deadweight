@@ -30,6 +30,9 @@ const names = [
   'LOST', 'BONNET', 'LAMP_L', 'LAMP_R', 'PLOUGH', 'SEARCH', 'SYAW', 'SPITCH', 'SHOCK_CD', 'FLARES', 'NOISE',
   // Slice 18: what hangs on the line at the tow ring pulls with, newtons along the frame's x and z. Only the server changes it, and only slowly (rope.ts), so the driver's machine can count on it.
   'TOWX', 'TOWZ',
+  // Slice 18, the Thumper: shells in the rack, how far the loader is (0 nothing, 1 shell in hand, 2 rammed), and the shot on its way: seconds
+  // until it goes off, and the blow it gives the truck then, N s to the right and forward.
+  'SHELLS', 'BREECH', 'KICK', 'KICKX', 'KICKZ',
 ] as const;
 
 /** Body parts that can fall off as physical loose parts and be bolted back on (bitmask stored in `T.LOST`). */
@@ -137,7 +140,7 @@ export function newTruck(x = 0, y = 0, z = 0, yaw = 0): TruckState {
   const s = new Float32Array(TRUCK_SIZE);
   s[T.X] = x; s[T.Y] = y + TRUCK.stand; s[T.Z] = z; s[T.QY] = Math.sin(yaw / 2); s[T.QW] = Math.cos(yaw / 2);
   s[T.GEAR] = Gear.N; s[T.REV] = TRUCK.idle / RPM; s[T.TEMP] = 70; s[T.OIL] = 1; s[T.FUEL] = 1; s[T.CLUTCH] = 1; s[T.CHARGE] = 1;
-  s[T.LAMP_L] = 1; s[T.LAMP_R] = 1; s[T.FLARES] = 4;
+  s[T.LAMP_L] = 1; s[T.LAMP_R] = 1; s[T.FLARES] = 4; s[T.SHELLS] = 4;
   for (let i = 0; i < 4; i++) s[W0 + i * WN] = 0.13 * S;
   return s;
 }
@@ -197,6 +200,8 @@ export function stepTruck(s: TruckState, d: Drive, env: TruckEnv): void {
   else if (s[T.BONNET] === 1) s[T.BONNET] = 0;
   if (s[T.BONNET] === 2 && fast > 1.5) s[T.BONNET] = 0;
   if (s[T.SHOCK_CD] > 0) s[T.SHOCK_CD] = Math.max(0, s[T.SHOCK_CD] - DT);
+  // The Thumper goes off on the tick that was stamped: the blow comes at the same moment here and on the driver's own machine.
+  if (s[T.KICK] > 0 && --s[T.KICK] === 0) recoil(s);
   // The pedal sticks: a foot on the brake frees it sooner.
   if (live === Fault.THROTTLE && !dead && brake <= 0.1 && s[T.GEAR] >= Gear.FIRST && s[T.GEAR] <= Gear.TOP) gas = Math.max(gas, 0.8);
   s[T.GAS] += clamp(gas - s[T.GAS], -9 * DT, 6 * DT);
@@ -461,6 +466,13 @@ export function push(s: TruckState, rx: number, ry: number, rz: number, ix: numb
   s[T.VX] += ix * m; s[T.VY] += iy * m; s[T.VZ] += iz * m;
   twist(s, ry * iz - rz * iy, rz * ix - rx * iz, rx * iy - ry * ix);
 }
+/** The blow of the Thumper, a little above and behind the middle: it shoves the truck, turns it some and rocks it. */
+function recoil(s: TruckState): void {
+  axesOf(s, A);
+  const x = s[T.KICKX], z = s[T.KICKZ];
+  push(s, A[3] * 0.35 - A[6] * 0.8, A[4] * 0.35 - A[7] * 0.8, A[5] * 0.35 - A[8] * 0.8, A[0] * x + A[6] * z, A[1] * x + A[7] * z, A[2] * x + A[8] * z);
+  s[T.KICKX] = s[T.KICKZ] = 0;
+}
 /** Throw the truck back at a point (from its middle) off something moving at (ux, uy, uz) with 1/mass `other`. Returns the energy that went into metal. */
 export function strike(s: TruckState, rx: number, ry: number, rz: number, nx: number, ny: number, nz: number, ux: number, uy: number, uz: number, other: number, bounce: number, share = 1): number {
   axesOf(s, A);
@@ -601,7 +613,7 @@ export function onTruck(s: ArrayLike<number>, a: ArrayLike<number>, x: number, y
 }
 
 /** What the body of a rider needs to know of the seat: the eye, how fast it goes, which way the truck points, and the place. */
-export interface Ride { x: number; y: number; z: number; vx: number; vy: number; vz: number; yaw: number; place: number }
+export interface Ride { x: number; y: number; z: number; vx: number; vy: number; vz: number; yaw: number; place: number; /** The gunner holds the Thumper: the trigger is not that of a gun. */ heavy?: boolean }
 export const newRide = (): Ride => ({ x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, yaw: 0, place: 0 });
 /** Metres the gunner stands behind the mount, on whichever side of it. */
 export const BEHIND = 0.54;

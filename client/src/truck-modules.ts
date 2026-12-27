@@ -16,12 +16,13 @@ import { MODEL_Y, MODEL_Z, TRUCK_SCALE } from '@shared/truck';
 import { MOUNTS, MOUNT_AT, Mount, Up, tierAt, upAt } from '@shared/upgrades';
 import { readGlbTree, type GlbNode } from './assets';
 import { ModuleSolver, solveLink, type LinkSpec } from './module-links';
+import { CrewPose, type CrewModuleParams } from './crew-modules';
 import type { Stage } from './stage';
 
 export { ModuleSolver, solveLink, type LinkSpec };
 
 export type TruckModuleId = 'searchlight' | 'shockcage' | 'plow' | 'harpoon' | 'thumper' | 'armsocket' | 'sling';
-export type Stage4ModuleId = 'searchlight' | 'shockcage' | 'plow' | 'harpoon';
+export type Stage4ModuleId = 'searchlight' | 'shockcage' | 'plow' | 'harpoon' | 'thumper' | 'armsocket' | 'sling';
 
 export interface ModuleMountDef {
   id: TruckModuleId;
@@ -44,14 +45,14 @@ export const MODULE_MOUNTS: Readonly<Record<TruckModuleId, ModuleMountDef>> = {
   searchlight: { id: 'searchlight', up: Up.LIGHTS, mount: Mount.ROOF_F, at: MOUNT_AT[Mount.ROOF_F], offset: [0, 0, 0] },
   shockcage:   { id: 'shockcage',   up: Up.CAGES,  mount: Mount.CAB,    at: MOUNT_AT[Mount.CAB],    offset: [0, 0, 0] },
   plow:        { id: 'plow',        up: Up.PLOUGH, mount: Mount.BUMPER, at: MOUNT_AT[Mount.BUMPER], offset: [0, 0, 0] },
-  // Ready for Slice 18:
+  // Slice 18: the cannon stands on the gun's post, whatever mount its byte lies on; the arm socket also goes on the left (`turnFor`).
   harpoon:     { id: 'harpoon',     up: Up.HARPOON, mount: Mount.BUMPER, at: MOUNT_AT[Mount.BUMPER], offset: [0, 0, 0] },
-  thumper:     { id: 'thumper',     up: -1,         mount: -1,           at: [0, 0.74, -1.55],       offset: [0, 0, 0] },
-  armsocket:   { id: 'armsocket',   up: -1,         mount: Mount.BED_RR, at: MOUNT_AT[Mount.BED_RR], offset: [0, 0, 0] },
-  sling:       { id: 'sling',       up: -1,         mount: Mount.TAIL,   at: MOUNT_AT[Mount.TAIL],   offset: [0, 0, 0] },
+  thumper:     { id: 'thumper',     up: Up.THUMPER, mount: Mount.BED_FL, at: [0, 0.74, -1.55],       offset: [0, 0, 0] },
+  armsocket:   { id: 'armsocket',   up: Up.ARMSOCKET,       mount: Mount.BED_RR, at: MOUNT_AT[Mount.BED_RR], offset: [0, 0, 0] },
+  sling:       { id: 'sling',       up: Up.SLING,       mount: Mount.TAIL,   at: MOUNT_AT[Mount.TAIL],   offset: [0, 0, 0] },
 };
 
-export const STAGE4_MODULES: readonly Stage4ModuleId[] = ['searchlight', 'shockcage', 'plow', 'harpoon'];
+export const STAGE4_MODULES: readonly Stage4ModuleId[] = ['searchlight', 'shockcage', 'plow', 'harpoon', 'thumper', 'armsocket', 'sling'];
 
 /** Optional garage preview override: allows previewing any Stage 4 module at T1, T2, and damaged. */
 export interface ModulePreview {
@@ -78,6 +79,8 @@ export interface ModuleSyncParams {
   /** Slice 18: the harpoon's spear is out of its rail, and how far the drum has turned (radians). */
   spearOut?: boolean;
   drum?: number;
+  /** Slice 18: what is worked by hand (crew-modules.ts). */
+  crew?: CrewModuleParams;
   dt?: number;
   preview?: ModulePreview | null;
 }
@@ -344,6 +347,9 @@ class ModuleSlot {
   private prevB = Number.NaN;
   private clock = 0;
   private plowCur = 0;
+  private crew: CrewPose | null = null;
+  /** The arm socket on the left stands the other way round. */
+  private turned = 0;
 
   constructor(stage: Stage, parent: TransformNode, def: ModuleMountDef, physicsSpace: boolean) {
     this.stage = stage;
@@ -361,6 +367,14 @@ class ModuleSlot {
     this.root = r;
   }
 
+  /** Moves a module that fits more than one mount to the one it is on. */
+  place(mount: number): void {
+    if (this.def.id !== 'armsocket') return;
+    const turned = mount === Mount.BED_RL ? Math.PI : 0;
+    if (turned === this.turned) return;
+    this.turned = turned; this.root.rotation.y = turned; this.root.position.x = MOUNT_AT[mount][0] * TRUCK_SCALE;
+  }
+
   /** True once at least the near (or far) GLB for this slot is built and drawable. */
   get ready(): boolean { return this.builtNear || this.builtFar; }
 
@@ -376,6 +390,7 @@ class ModuleSlot {
       this.bladeIdx = solver.indexByName.get('blade') ?? -1;
       this.chargeIdx = solver.indexByName.get('charge') ?? -1;
       this.drumIdx = solver.indexByName.get('drum') ?? -1; this.spearIdx = solver.indexByName.get('spear') ?? -1; this.cableIdx = solver.indexByName.get('cable') ?? -1; this.barbIdx = solver.indexByName.get('t2_barbs') ?? -1;
+      if (this.def.id === 'thumper' || this.def.id === 'armsocket' || this.def.id === 'sling') this.crew = new CrewPose(this.def.id, solver);
 
       const skel = new Skeleton(`tmod-skel-${this.def.id}`, `tmod-skel-${this.def.id}`, this.stage.scene);
       for (let i = 0; i < nearNodes.length; i++) new Bone(nearNodes[i].name, skel, null, Matrix.Identity());
@@ -489,7 +504,8 @@ class ModuleSlot {
       if (this.fxMesh.isEnabled() !== wantFx) this.fxMesh.setEnabled(wantFx);
     }
 
-    const dirty = t2Flag !== this.prevTier
+    const worked = params?.crew && this.crew?.step(params.crew, dt, this.turned);
+    const dirty = worked || t2Flag !== this.prevTier
       || dmgFlag !== this.prevDmg
       || fxOn !== this.prevFx
       || Math.abs(aVal - this.prevA) > 1e-4
@@ -514,6 +530,7 @@ class ModuleSlot {
 
     // Apply live pose deltas (zero allocations).
     solver.resetPose();
+    if (params?.crew) this.crew?.write(params.crew, this.turned);
     if (this.def.id === 'searchlight') {
       if (this.yawIdx >= 0) solver.deltaRot[this.yawIdx * 3 + 1] = aVal;
       if (this.headIdx >= 0) solver.deltaRot[this.headIdx * 3] = bVal;
@@ -595,6 +612,9 @@ function moduleForMount(up: number, mount: number): Stage4ModuleId | null {
   if (up === Up.CAGES && mount === Mount.CAB) return 'shockcage';
   if (up === Up.PLOUGH && mount === Mount.BUMPER) return 'plow';
   if (up === Up.HARPOON && mount === Mount.BUMPER) return 'harpoon';
+  if (up === Up.THUMPER) return 'thumper';
+  if (up === Up.ARMSOCKET) return 'armsocket';
+  if (up === Up.SLING) return 'sling';
   return null;
 }
 
@@ -650,16 +670,15 @@ export class TruckModules {
     const isDamaged = preview?.damaged !== undefined ? preview.damaged : damaged;
 
     // Resolve desired tier (0 = absent, 1..3 = fitted) for each Stage 4 module.
-    this.activeTier[0] = 0;
-    this.activeTier[1] = 0;
-    this.activeTier[2] = this.activeTier[3] = 0;
+    this.activeTier.fill(0);
 
     for (let m = 0; m < MOUNTS; m++) {
       const up = upAt(kit, m);
       if (!up) continue;
       const id = moduleForMount(up, m);
       if (!id) continue;
-      const idx = id === 'searchlight' ? 0 : id === 'shockcage' ? 1 : id === 'plow' ? 2 : 3;
+      const idx = STAGE4_MODULES.indexOf(id);
+      if (id === 'armsocket') this.slotOf(id).place(m);
       const t = tierAt(kit, m);
       if (t > this.activeTier[idx]) this.activeTier[idx] = t;
     }
@@ -692,6 +711,12 @@ export class TruckModules {
     }
 
     if (becameReady) this.version++;
+  }
+
+  /** Where a node of a module is drawn (its matrix in the module, the module's root), or null while it is not there. */
+  node(id: TruckModuleId, name: string): { root: TransformNode; mats: Float32Array; at: number } | null {
+    const s = this.slots.get(id), i = s?.solver?.indexByName.get(name) ?? -1;
+    return s && s.drawCalls() && s.solidMesh?.isEnabled() && i >= 0 ? { root: s.root, mats: s.solver!.worldMats, at: i * 16 } : null;
   }
 
   /** World-space position & aim direction of the searchlight head (for moving-light cone). */
