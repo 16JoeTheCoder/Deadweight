@@ -222,8 +222,8 @@ export class Happenings implements Extra {
         if (Math.abs(along) < 105) { this.lane = s * 5; this.limit = 16; }
         return;
       case K.SMOKE: {
-        const f = this.at(h, 3.4, 0);
-        for (const id of this.host.friendlyIds) { const v = w.fleet.list[id]; if (v?.live && !v.s[T.DEAD] && Math.hypot(v.s[T.X] - f.x, v.s[T.Z] - f.z) < 3.6) w.fleet.weakenBy(v, 0.02 * DT); }
+        const f = this.at(h, 4.6, 0);
+        for (const id of this.host.friendlyIds) { const v = w.fleet.list[id]; if (v?.live && !v.s[T.DEAD] && Math.hypot(v.s[T.X] - f.x, v.s[T.Z] - f.z) < 3.5) w.fleet.weakenBy(v, 0.02 * DT); }
         // Whoever hunted them has lost them on the other side.
         if (!(bits[i] & 1) && along > 12) { bits[i] |= 1; this.host.lose?.(); }
         if (!over && this.work(i, h, 5, 1.5, 3, 11)) this.pay(PAY.SMOKE, i);
