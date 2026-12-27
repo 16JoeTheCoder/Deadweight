@@ -135,3 +135,13 @@ for (const [rtt, loss] of [[0.1, 0.05], [0.15, 0.03]]) test(`the kick puts the d
   assert.equal(bo.c.s.move, Move.SEAT); assert.ok(bo.c.worst < 0.5, `gunner put right by ${bo.c.worst}`);
   console.log(`rtt ${rtt}: ${kicks} kicks, ${side.toFixed(2)} m/s sideways, driver worst ${ann.c.truckWorst.toFixed(4)} m, fixes ${ann.c.truckFixes}`);
 });
+
+test('with the rack empty a machine leaves the Thumper for its own gun, and goes back when there are shells; a person stays', () => {
+  const { w, v, crew, step } = yard(Seat.GUNNER, Seat.RIGHT), [gun, load] = crew;
+  v.s[T.SHELLS] = 0; step(60);
+  assert.equal(placeOf(gun.p.s.seat), Seat.GUNNER, 'a person stays');
+  gun.p.brain = () => gun.c; load.p.brain = () => load.c; step(60);
+  assert.equal(v.seats[Seat.GUNNER], -1); assert.ok(gun.p.s.seat && load.p.s.seat, 'both still ride');
+  w.thumper.refill(v); step(90);
+  assert.ok(v.seats[Seat.GUNNER] >= 0 && v.seats[Seat.RIGHT] >= 0, `${v.seats}`);
+});

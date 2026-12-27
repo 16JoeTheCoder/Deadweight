@@ -5,6 +5,7 @@ import { Btn, Ev, LimbBit, placeOf } from './contracts.ts';
 import type { Vehicle } from './fleet.ts';
 import { ZKind, ZState, isAbom } from './horde.ts';
 import { MODEL_Y, MODEL_Z, Seat, T, TRUCK_SCALE, onTruck } from './truck.ts';
+import { seatBlocked } from './socket.ts';
 import { DT, TICK_HZ } from './tuning.ts';
 import { Mount, Up, tierAt, upAt } from './upgrades.ts';
 import { Rig } from './workshop.ts';
@@ -62,12 +63,12 @@ export class Thumper {
   fitted(v: Vehicle): void { v.s[T.SHELLS] = THUMPER.rack; v.s[T.BREECH] = v.s[T.KICK] = 0; this.posts[v.id].armed = false; }
   private told(v: Vehicle): void { v.changed = v.touched = v.moved = this.w.tick; }
 
-  /** Before somebody's own step: the trigger of the one who points it is the word to go. A machine that loads keeps its hands off its gun. */
+  /** Before somebody's own step: the trigger of the one who points it is the word to go. A machine that loads keeps its hands off its gun, but not while the shell in it waits for a mark. */
   before(p: Player, v: Vehicle, buttons: number): number {
     if (!hasThumper(v.kit)) return buttons;
     const seat = placeOf(p.s.seat);
     if (seat === Seat.GUNNER) { if (buttons & Btn.FIRE && (!p.brain || this.worth(p))) this.posts[v.id].pulled = this.w.tick; }
-    else if (seat === Seat.RIGHT && p.brain && beatOf(v.s[T.SHELLS], v.s[T.BREECH], v.s[T.KICK]) && v.seats[Seat.GUNNER] >= 0) return buttons & ~(Btn.FIRE | Btn.ADS);
+    else if (seat === Seat.RIGHT && p.brain && beatOf(v.s[T.SHELLS], v.s[T.BREECH], v.s[T.KICK]) % 3 && v.seats[Seat.GUNNER] >= 0) return buttons & ~(Btn.FIRE | Btn.ADS);
     return buttons;
   }
   /** A machine does not waste a shell: one of them stands along the barrel, far enough off. */
@@ -151,8 +152,17 @@ export class Thumper {
     }
     for (const q of this.shells) if (q.live) this.fly(q);
   }
-  /** Somebody points it and nobody loads: a machine of the crew climbs over. */
+  /** Somebody points it and nobody loads: a machine of the crew climbs over. With the last shell gone a machine leaves it for its own gun, and goes back once there are new ones. */
   private man(v: Vehicle): void {
+    const { s } = v, { w } = this, g = v.seats[Seat.GUNNER] >= 0 ? w.byId(v.seats[Seat.GUNNER]) : undefined;
+    if (s[T.SHELLS] + s[T.BREECH] + s[T.KICK] <= 0) {
+      if (g?.brain) for (const k of [Seat.LEFT, Seat.REAR, Seat.RIGHT, Seat.PASSENGER]) if (v.seats[k] < 0 && !seatBlocked(v.kit, k)) { w.fleet.swap(g, v, k); return; }
+      return;
+    }
+    if (!g) for (const k of [Seat.LEFT, Seat.REAR, Seat.PASSENGER, Seat.RIGHT]) {
+      const p = v.seats[k] >= 0 ? w.byId(v.seats[k]) : undefined;
+      if (p?.brain && p.s.alive && !p.s.pinned) { w.fleet.swap(p, v, Seat.GUNNER); return; }
+    }
     if (v.seats[Seat.GUNNER] < 0 || v.seats[Seat.RIGHT] >= 0) return;
     for (const k of [Seat.LEFT, Seat.REAR, Seat.PASSENGER]) {
       const p = v.seats[k] >= 0 ? this.w.byId(v.seats[k]) : undefined;
