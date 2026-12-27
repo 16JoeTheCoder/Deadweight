@@ -4,6 +4,7 @@ import { standing } from './arsenal.ts';
 import { Broke, Ev, LimbBit, Note, Op, Use, allied, placeOf, truckOf, useOf } from './contracts.ts';
 import type { Vehicle } from './fleet.ts';
 import { Harpoons } from './harpoon.ts';
+import { MagnetLoot } from './magnet-loot.ts';
 import { ZKind, ZState } from './horde.ts';
 import { clamp, nextSeed, rand } from './math.ts';
 import { Pane, PartBit, T, TRUCK_SCALE, TW, W0, WN, onTruck, push, speedOf } from './truck.ts';
@@ -38,7 +39,9 @@ export const Rig = { FITTED: 0, TAKEN: 1, GUN: 2, FLAME: 3, HARPOON: 4, MINE: 5,
   /** Clingers thrown off by a hard turn, and the dead knocked over by a part of ours that came off (`value` how many). */
   SHAKEN: 24, BOWLED: 25,
   /** The harpoon (harpoon.ts): a spear goes off, bites (`value` a `Catch`), what is dragged strikes something (`value` m/s), the line is cut, snaps, or comes free of a dead one; it hits nothing worth it. */
-  SPEAR: 30, HOOKED: 31, SMACK: 32, CUT: 33, SNAP: 34, LOOSE: 35, MISS: 36 } as const;
+  SPEAR: 30, HOOKED: 31, SMACK: 32, CUT: 33, SNAP: 34, LOOSE: 35, MISS: 36,
+  /** Something pulled in with the magnet is in the truck (`value` a `Pull`). */
+  PULLED: 37 } as const;
 
 /** A part in a crate: on the ground, or in somebody's arms (`by`, else -1). `price`: what a garage wants for it. */
 export interface Crate { id: number; live: boolean; up: number; x: number; y: number; z: number; by: number; price: number; changed: number }
@@ -56,6 +59,7 @@ export class Workshop {
   found = 0;
   readonly ids: readonly number[];
   readonly harpoons: Harpoons;
+  readonly loot: MagnetLoot;
   private readonly w: World; private readonly purse: { scrap: number }; private readonly ground: (x: number, z: number) => number;
   private seed: number; private had: number;
   private readonly next = new Map<number, number>();
@@ -63,15 +67,15 @@ export class Workshop {
   /** Kills counted towards the next bit of scrap of the magnet. */
   private pulled = 0;
   constructor(w: World, ids: readonly number[], purse: { scrap: number }, ground: (x: number, z: number) => number, seed: number) {
-    this.w = w; this.ids = ids; this.harpoons = new Harpoons(w, ids, ground); this.purse = purse; this.ground = ground; this.seed = nextSeed(seed ^ 0x574f524b); this.had = purse.scrap;
+    this.w = w; this.ids = ids; this.harpoons = new Harpoons(w, ids, ground); this.loot = new MagnetLoot(w, this, purse, ground, seed); this.purse = purse; this.ground = ground; this.seed = nextSeed(seed ^ 0x574f524b); this.had = purse.scrap;
   }
   private readonly rnd = (): number => { this.seed = nextSeed(this.seed); return rand(this.seed); };
   shift(dx: number, dz: number): void {
     for (const c of this.crates) { c.x += dx; c.z += dz; } for (const m of this.mines) { m.x += dx; m.z += dz; } for (const c of this.clouds) { c.x += dx; c.z += dz; }
-    this.harpoons.shift(dx, dz);
+    this.harpoons.shift(dx, dz); this.loot.shift(dx, dz);
     this.told.x += dx; this.told.z += dz;
   }
-  reset(): void { this.harpoons.reset(); for (const c of this.crates) { c.live = false; c.by = -1; c.changed = this.w.tick; } for (const m of this.mines) m.live = false; for (const c of this.clouds) c.t = 0; this.had = this.purse.scrap; }
+  reset(): void { this.harpoons.reset(); this.loot.reset(); for (const c of this.crates) { c.live = false; c.by = -1; c.changed = this.w.tick; } for (const m of this.mines) m.live = false; for (const c of this.clouds) c.t = 0; this.had = this.purse.scrap; }
 
   // ---------------------------------------------------------------- crates
 
@@ -115,6 +119,8 @@ export class Workshop {
     this.w.event(Ev.RIG, p.id, c.id, Rig.TAKEN, c.up, c.x, c.y + 0.4, c.z, 0, 0);
     return true;
   }
+  /** Into somebody's lap from afar: the crane's hook, or a magnet. */
+  hand(c: Crate, p: Player): void { c.by = p.id; c.changed = this.w.tick; this.found |= 1 << (c.up & 63); this.w.event(Ev.RIG, p.id, c.id, Rig.TAKEN, c.up, c.x, c.y + 0.4, c.z, 0, 0); }
   letGo(p: Player): void { const c = this.held(p); if (c) { c.by = -1; c.x = p.s.x + Math.sin(p.s.yaw) * 0.8; c.z = p.s.z + Math.cos(p.s.yaw) * 0.8; c.y = this.ground(c.x, c.z) + 0.02; c.changed = this.w.tick; } }
 
   // ---------------------------------------------------------------- mounts
@@ -378,6 +384,7 @@ export class Workshop {
 
   tick(): void {
     const { w, purse } = this;
+    this.loot.tick();
     for (const id of this.ids) {
       const v = w.fleet.list[id];
       if (!v?.live || v.s[T.DEAD]) continue;

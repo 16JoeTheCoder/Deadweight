@@ -134,6 +134,7 @@ export class Open {
       w.tally = new Tally(w);
       w.pods = new Pods(w, friendlyIds, purse, (x, z) => land.height(x, z), spec.seed);
       const ws = w.workshop = new Workshop(w, friendlyIds, purse, (x, z) => land.height(x, z), spec.seed);
+      ws.loot.road = (z) => this.stream.road.x(z);
       ws.seen = [...(spec.blueprints ?? [])];
       w.batteries = new Batteries(w, friendlyIds, purse, (x, z) => land.height(x, z));
       if (!spec.checkpoint) {

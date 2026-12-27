@@ -81,6 +81,7 @@ import { loadProfile, recordBlueprint } from './profile';
 import { MomentRecorder } from './clips';
 import { Spear, spearInHand, spears } from '@shared/harpoon';
 import { HarpoonView } from './harpoon-view';
+import { LootView } from './loot-view';
 import { BOLT_PART, FIT, PARTS_MOUNT, Rig, upName } from '@shared/workshop';
 import { Up, power as upPower } from '@shared/upgrades';
 import { dials } from '@shared/upgrades';
@@ -129,6 +130,7 @@ export class Game {
   readonly ultFx: UltFx;
   readonly crates: CrateView;
   readonly harpoons: HarpoonView;
+  readonly loot: LootView;
   readonly batteries: HeavyBatteries;
   readonly looseParts: LoosePartView;
   readonly flareView: FlareView;
@@ -235,7 +237,7 @@ export class Game {
     this.rockets = new RocketsView(this.fx, this.sound);
     this.pods = new PodsView(this.stage, this.fx, this.sound);
     this.trucks = new Trucks(stage, this.fx, this.sound);
-    this.crates = new CrateView(stage); this.harpoons = new HarpoonView(stage); this.batteries = new HeavyBatteries(stage);
+    this.crates = new CrateView(stage); this.harpoons = new HarpoonView(stage); this.loot = new LootView(stage); this.batteries = new HeavyBatteries(stage);
     this.looseParts = new LoosePartView(stage);
     this.flareView = new FlareView(stage, this.fx);
     this.garage = new GarageUI({
@@ -705,6 +707,7 @@ export class Game {
     this.trucks.beamFor(s, this.cam, beamBuf);
     this.crowd.setBeam(beamBuf.x, beamBuf.z, beamBuf.dx, beamBuf.dz, beamBuf.cosCone, beamBuf.range, beamBuf.night);
     this.crowd.update(s, dt, settings.graphics === 'low');
+    this.loot.update(s, this.fx, this.crates.turn, this.held && !this.online ? 0 : dt);
     this.harpoons.update(s, this.fx, this.trucks.floorAt, this.held && !this.online ? 0 : dt);
     const ride = this.trucks.riding(v);
     this.turnWith(v, ride, real);
@@ -1438,6 +1441,7 @@ export class Game {
         else if (e.bits === Rig.HOOKED) { snd.play(e.value === 2 ? 'impact_metal' : 'impact_body', 1, 0.6, e, 50); snd.play('impact_plate', 0.6, 0.6, e, 40); this.fx.puff(e.x, e.y, e.z, 0.3, 4); if (this.session.truck?.id === e.other) this.shake += 0.4; }
         else if (e.bits === Rig.SMACK) { const hard = clamp(e.value / 20, 0.2, 1); snd.play('impact_body', hard, 0.55, e, 50); snd.play('kick', hard, 0.5, e, 45); this.fx.puff(e.x, e.y, e.z, 0.3 + hard * 0.5, 5, 1); }
         else if (e.bits === Rig.SNAP) { snd.play('shotgun_mid', 0.7, 1.7, e, 70); snd.play('grapple_fire', 0.8, 1.3, e, 45); this.fx.spark(e.x, e.y, e.z, 10); if (this.session.truck?.id === e.other) { this.shake += 0.7; this.say('Line snapped'); } }
+        else if (e.bits === Rig.PULLED) { snd.play('impact_metal', 0.4, 1.5 + 0.2 * e.value, e, 25); if (this.session.truck?.id === e.other) { snd.play('switch', 0.35, 1.5, e, 20); this.fx.spark(e.x, e.y, e.z, 3); } }
         else if (e.bits === Rig.CUT || e.bits === Rig.LOOSE) snd.play('switch', 0.8, 0.7, e, 30);
         else if (e.bits === Rig.MISS) { snd.play('impact_metal', 0.6, 1.1, e, 40); this.fx.spark(e.x, e.y, e.z, 6); }
         else if (e.bits === Rig.MINE) { snd.play('impact_plate', 0.5, 1.3, e, 25); }
@@ -1531,6 +1535,7 @@ export class Game {
         out.push(line('hand', s.seat ? `Tap: ${jobLabel}` : jobLabel));
       }
     } else if (tap && (tap & 15) === Use.SEAT) out.push(s.seat ? line('exit', 'Tap: Get out') : line('road', SEAT_NAMES[seat] ?? 'Get in'));
+    if (this.loot.near) out.unshift(`<span><kbd>${safe(keyName(settings.binds.magnet))}</kbd>${icon('magnet')}<b>Pull</b></span>`);
     if (s.seat && placeOf(s.seat) < CRADLE && !this.session.job) out.push(line('move', 'Hold: choose seat'), `<span><kbd>${safe(keyName(settings.binds.camera))}</kbd>${icon('camera')}<b>${this.outside ? 'Inside' : 'Outside'}</b></span>`);
     else if (hold) out.push(what === Use.MEND ? (id === 10 ? line('arm', 'Hold: plug arm in engine', s.useT) : id === 11 ? line('arm', 'Hold: take arm back', s.useT) : id === OVERCLOCK ? line('power', 'Hold: overclock') : id === REBUILD ? line('head', hold >> 15 ? 'Hold: junk body' : `Hold: rebuild, ${(hold >> 10) * 5} scrap`, s.useT) : id === FIT ? line('repair', (hold >> 10) === PARTS_MOUNT ? 'Hold: install spare parts' : 'Hold: bolt part onto truck', s.useT) : line('repair', `Hold: repair ${(PARTS[id] ?? 'part').toLowerCase()}`)) : what === Use.SWAP ? line('move', `Hold: ${(SEAT_NAMES[id] ?? 'move over').toLowerCase()}`, s.useT) : line('road', 'Hold: heave it over'));
     return out.join('');

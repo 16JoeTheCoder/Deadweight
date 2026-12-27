@@ -1585,6 +1585,7 @@ export class Horde {
     if (isAbom(z.kind)) {
       if (this.w.pods) { const p = this.w.byId(by); if (p) this.w.pods.prize(p, z.kind); }
       if (this.w.workshop) {
+        this.w.workshop.loot.burst(z.x, z.z, 2);
         const trophy = Math.min(LOOK_MOST[Look.TROPHY], z.kind === ZKind.LANDSLIDE ? 3 : z.kind === ZKind.TRAWLER ? 2 : 1);
         for (const id of this.w.workshop.ids) { const v = this.w.fleet.list[id]; if (v?.live && trophy > v.looks[Look.TROPHY]) { v.looks[Look.TROPHY] = trophy; v.changed = this.w.tick; } }
       }
