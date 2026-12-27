@@ -76,6 +76,8 @@ import { CrateView } from './crate-view';
 import { FlareView, type FlareLike } from './flare-view';
 import { GarageUI } from './garage';
 import { LoosePartView } from './loose-view';
+import { SocketView } from './socket-view';
+import { SOCK_IN, SOCK_OUT, SOCK_PICK, seatBlocked, socketAt } from '@shared/socket';
 import { LightPriority, movingLights } from './moving-lights';
 import { air } from './scenery-material';
 import type { ModulePreview } from './truck-modules';
@@ -131,7 +133,7 @@ export class Game {
   readonly ultFx: UltFx;
   readonly crates: CrateView;
   readonly batteries: HeavyBatteries;
-  readonly looseParts: LoosePartView;
+  readonly looseParts: LoosePartView; private readonly socketView: SocketView;
   readonly flareView: FlareView;
   readonly garage: GarageUI;
   private garagePreview: ModulePreview | null = null;
@@ -238,7 +240,7 @@ export class Game {
     this.pods = new PodsView(this.stage, this.fx, this.sound);
     this.trucks = new Trucks(stage, this.fx, this.sound);
     this.crates = new CrateView(stage); this.batteries = new HeavyBatteries(stage);
-    this.looseParts = new LoosePartView(stage);
+    this.looseParts = new LoosePartView(stage); this.socketView = new SocketView(stage);
     this.flareView = new FlareView(stage, this.fx);
     this.garage = new GarageUI({
       onMove: (from, to) => this.input.op(Op.FIT_MOVE, from | (to << 4)),
@@ -351,7 +353,7 @@ export class Game {
     const slices: Slice[] = [];
     this.seatTargets = [];
     for (let k = 0; k < SEATS; k++) {
-      if (k === Seat.ROOF && !hasRoof) continue;
+      if ((k === Seat.ROOF && !hasRoof) || seatBlocked(truck.kit, k)) continue;
       let takenBy = '';
       for (const r of this.session.remotes.values()) {
         if (r.view.present && r.view.seat === s.seat - cur + k) { takenBy = nameOf(r.view.id, r.view.team); break; }
@@ -359,6 +361,12 @@ export class Game {
       const isMe = k === cur;
       slices.push({ icon: seatIcons[k] ?? 'road', text: isMe ? `${labels[k]} (you)` : takenBy ? `${labels[k]} · ${takenBy}` : labels[k], off: isMe });
       this.seatTargets.push({ op: Op.SEAT_PICK, arg: k, off: isMe });
+    }
+    // The arm socket, from the bed beside it: one's own arm goes in, or comes back.
+    if ((cur === Seat.LEFT || cur === Seat.RIGHT || cur === Seat.REAR) && socketAt(truck.kit) >= 0) {
+      const out = truck.socketOwner === this.session.id, off = !out && (truck.socketOwner >= 0 || !(s.mask & LimbBit.ARM_R));
+      slices.push({ icon: 'arm', text: out ? 'Take arm back' : 'Lend arm to gun', off });
+      this.seatTargets.push({ op: Op.SEAT_PICK, arg: SOCK_PICK, off });
     }
     // Stage 4: Road flare from any seat.
     slices.push({ icon: 'flare', text: `Flare (${truck.flares})`, off: truck.flares <= 0 });
@@ -485,7 +493,7 @@ export class Game {
     this.message = ''; this.known.fill(0);
     const { net } = this, leg = mode === 'road' ? trip?.leg ?? net.leg ?? { seed: 1, node: 0, kind: 'town' as const, act: 1 as const } : undefined, open = mode === 'open' ? trip?.open ?? net.open ?? { seed: 1 + Math.floor(Math.random() * 1e6), trucks: 1, length: 'short', trip: true } : undefined, level = levelOf(mode, leg, open);
     this.awards.length = 0; this.ended = 0; this.chatter.clear(); this.garage.close(); this.lastFound = 0; this.lastFlareSeq = 0; this.bayCam = 0;
-    this.looseParts.update(EMPTY_LOOSE); this.flareView.update(EMPTY_FLARES, 0);
+    this.socketView.clear(); this.looseParts.update(EMPTY_LOOSE); this.flareView.update(EMPTY_FLARES, 0);
     this.trucks.clear(); this.crowd.clear(); this.ultFx.clear(); this.haulView?.dispose(); this.haulView = null; this.ground?.dispose(); this.ground = null; this.land = null; this.stream = null; this.input.drive(null); this.roadmap.hide();
     if (level !== this.level) {
       this.view?.dispose();
@@ -767,6 +775,7 @@ export class Game {
     for (let i = this.hooksUsed; i < 8; i++) this.hooks[i].setEnabled(false);
     this.hooksUsed = 0;
     this.drawLoose(dt);
+    this.socketView.update(this.session.trucks, this.trucks, (id) => this.soldierOf(id));
     this.drawTracers(alpha);
     this.rockets.update(this.held ? 0 : dt);
     if (!this.lineup.on) this.pods.update(s, (id) => this.soldierOf(id), first, (q) => this.trucks.axesOf(q), this.cam, this.held ? 0 : dt);
@@ -1459,6 +1468,21 @@ export class Game {
             this.shake += this.session.truck?.id === e.other ? 1.1 : clamp(0.6 - near / 60, 0, 0.5);
           }
         }
+        else if (e.bits === Rig.SOCKET) {
+          const car = this.session.trucks.find((o) => o.id === e.other && o.present), m = w3way;
+          if (car && this.trucks.socketShot(car, e, m)) {
+            this.fx.muzzle(m.x, m.y, m.z, m.dx, m.dy, m.dz, 1, 1);
+            const d = Math.hypot(e.x - m.x, e.y - m.y, e.z - m.z);
+            if (d > 3) this.fx.spawn(Cell.STREAK, true, m.x, m.y, m.z, m.dx * 320, m.dy * 320, m.dz * 320, 0.02, 0, d / 320, 1, 0.78, 0.45, 0.8, 0, 0, 0.012);
+            if (!e.value && d < 80) this.fx.puff(e.x, e.y, e.z, 0.16, 2, 0.5);
+            snd.play('rifle_mid', 0.5, 1.06, m, 70);
+          }
+        }
+        else if (e.bits === Rig.PLUGGED) {
+          snd.play(e.value === 1 ? 'reload_in' : 'reload_out', 0.9, 0.7, e, 25); snd.play('impact_metal', 0.6, e.value === 2 ? 0.6 : 1.2, e, 25);
+          this.fx.spark(e.x, e.y, e.z, e.value === 2 ? 20 : 8);
+          if (body && e.who !== 255) body.shownMask |= LimbBit.ARM_R;
+        }
         else if (e.bits === Rig.DUD) { snd.play('impact_metal', 0.9, 0.5, e, 40); this.fx.puff(e.x, e.y, e.z, 0.4, 4, 0.8); }
         else if (e.bits === Rig.FLAME) { rig?.flameJet(this.fx, e.value); snd.play('whoosh', 0.5, 0.65, e, 35); }
         else if (e.bits === Rig.SMOKE) { rig?.smokeBurst(this.fx, 14); snd.play('whoosh', 0.7, 0.5, e, 40); }
@@ -1571,7 +1595,7 @@ export class Game {
     } else if (tap && (tap & 15) === Use.SEAT) out.push(s.seat ? line('exit', 'Tap: Get out') : line('road', SEAT_NAMES[seat] ?? 'Get in'));
     if (this.loadBeat()) out.length = 0;
     if (s.seat && placeOf(s.seat) < CRADLE && !this.session.job) out.push(this.loadBeat() ? line('shell', 'Hold: load') : line('move', 'Hold: choose seat'), `<span><kbd>${safe(keyName(settings.binds.camera))}</kbd>${icon('camera')}<b>${this.outside ? 'Inside' : 'Outside'}</b></span>`);
-    else if (hold) out.push(what === Use.MEND ? (id === 10 ? line('arm', 'Hold: plug arm in engine', s.useT) : id === 11 ? line('arm', 'Hold: take arm back', s.useT) : id === OVERCLOCK ? line('power', 'Hold: overclock') : id === REBUILD ? line('head', hold >> 15 ? 'Hold: junk body' : `Hold: rebuild, ${(hold >> 10) * 5} scrap`, s.useT) : id === FIT ? line('repair', (hold >> 10) === PARTS_MOUNT ? 'Hold: install spare parts' : 'Hold: bolt part onto truck', s.useT) : line('repair', `Hold: repair ${(PARTS[id] ?? 'part').toLowerCase()}`)) : what === Use.SWAP ? line('move', `Hold: ${(SEAT_NAMES[id] ?? 'move over').toLowerCase()}`, s.useT) : line('road', 'Hold: heave it over'));
+    else if (hold) out.push(what === Use.MEND ? (id === 10 ? line('arm', 'Hold: plug arm in engine', s.useT) : id === 11 || id === SOCK_OUT ? line('arm', 'Hold: take arm back', s.useT) : id === SOCK_IN ? line('arm', 'Hold: plug in arm', s.useT) : id === OVERCLOCK ? line('power', 'Hold: overclock') : id === REBUILD ? line('head', hold >> 15 ? 'Hold: junk body' : `Hold: rebuild, ${(hold >> 10) * 5} scrap`, s.useT) : id === FIT ? line('repair', (hold >> 10) === PARTS_MOUNT ? 'Hold: install spare parts' : 'Hold: bolt part onto truck', s.useT) : line('repair', `Hold: repair ${(PARTS[id] ?? 'part').toLowerCase()}`)) : what === Use.SWAP ? line('move', `Hold: ${(SEAT_NAMES[id] ?? 'move over').toLowerCase()}`, s.useT) : line('road', 'Hold: heave it over'));
     return out.join('');
   }
   private emote = 0;

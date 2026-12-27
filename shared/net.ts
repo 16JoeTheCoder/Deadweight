@@ -12,6 +12,7 @@ import { PARTS, newCmd, type Player, type World } from './world.ts';
 import { DENTS, TRUCKS, type Dent, type Vehicle } from './fleet.ts';
 import { MAX_PILES, ZKind, ZOMBIE_MIN, ZOMBIE_SLOTS, ZState, type Horde } from './horde.ts';
 import { POD, arc } from './pods.ts';
+import { leakWith } from './socket.ts';
 import { hasThumper } from './thumper.ts';
 import { REACH, SHELL, SPOTS, Seat, T, TRUCK, TRUCK_SIZE, TW, W0, WN, axesOf, driveOf, newAxes, newDrive, newRide, newTruck, onTruck, rideOf, rpmOf, shownAt, stepTruck, type Ride, type TruckEnv, type TruckState } from './truck.ts';
 import { HABITS, LOOKS, MOUNTS, habit } from './upgrades.ts';
@@ -1126,7 +1127,9 @@ export class ClientSession implements PlayerEnv {
   /** Ask the server for these guns. */
   request(l: Loadout): void { this.want = this.wished = l; this.ask = (this.ask % 255) + 1; }
   readonly rules: Rules = { shoot: false, hurt: true, jams: true, heat: true };
-  leakScale = 1;
+  private leaks = 1;
+  set leakScale(v: number) { this.leaks = v; }
+  get leakScale(): number { return leakWith(this.leaks, this.s, this.trucks.some((t) => t.present && t.socketOwner === this.id)); }
   kick(): void { /* the server deals the damage */ }
   sling(): void { /* and throws friends about */ }
   spear(): void { /* and tears the limbs */ }

@@ -23,6 +23,7 @@ import { TruckRig } from './rig';
 import { LightPriority, movingLights } from './moving-lights';
 import { air } from './scenery-material';
 import { newCrewParams } from './crew-modules';
+import { socketAt, socketSpot } from '@shared/socket';
 import { Mount, Up } from '@shared/upgrades';
 import { BARREL, PIVOT, hasThumper } from '@shared/thumper';
 import type { Stage } from './stage';
@@ -169,6 +170,7 @@ class Shown {
     const c = this.crew, k = 1 - Math.exp(-dt * 3);
     c.shot += dt; c.beat += dt; c.sockShot += dt; c.flung += dt;
     c.shells = v.shells; c.breech = v.breech; c.armed = v.kick; c.sockArm = v.socketOwner >= 0;
+    if (c.sockShot > 2.5) { c.sockYaw += wrapAngle(Math.PI - c.sockYaw) * k; c.sockPitch += (0.05 - c.sockPitch) * k; }
     if (gunner) { turnedTo(v.axes, gunner.yaw, gunner.pitch, turn); c.gunYaw = turn.yaw; c.gunPitch = turn.pitch; }
     else { c.gunYaw += wrapAngle(-c.gunYaw) * k; c.gunPitch += (-0.12 - c.gunPitch) * k; }
     this.thumper = hasThumper(v.kit) && this.rig.modules.readyFor(Up.THUMPER, Mount.BED_FL);
@@ -498,6 +500,18 @@ export class Trucks {
     out.z = best.now[2] + a[8] * 2.2 * TRUCK_SCALE;
     out.dx = a[6] / l; out.dz = a[8] / l;
     out.cosCone = 0.78; out.range = 55; out.night = air.night;
+    return true;
+  }
+  node(id: number, module: 'thumper' | 'armsocket' | 'sling', name: string) { return this.shown.get(id)?.rig.modules.node(module, name) ?? null; }
+  ownArm(id: number, on: boolean): void { const t = this.shown.get(id); if (t) t.crew.sockOwn = on; }
+  /** The arm socket's gun has shot at `e`: it points there. Tells where the muzzle is and which way it points. */
+  socketShot(v: TruckView, e: { x: number; y: number; z: number }, to: { x: number; y: number; z: number; dx: number; dy: number; dz: number }): boolean {
+    const t = this.shown.get(v.id), m = socketAt(v.kit); if (!t || m < 0) return false;
+    socketSpot(v.now, v.axes, m, at);
+    const x = e.x - at.x, y = e.y - at.y, z = e.z - at.z, d = Math.hypot(x, y, z) || 1;
+    turnedTo(v.axes, Math.atan2(x, z), -Math.asin(y / d), turn);
+    t.crew.sockYaw = turn.yaw; t.crew.sockPitch = turn.pitch; t.crew.sockShot = 0;
+    to.dx = x / d; to.dy = y / d; to.dz = z / d; to.x = at.x + to.dx; to.y = at.y + to.dy; to.z = at.z + to.dz;
     return true;
   }
   /** The Thumper of truck `id`: a beat of its loader, or the shot. Tells where the muzzle is and which way it points. */

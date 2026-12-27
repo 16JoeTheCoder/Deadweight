@@ -16,7 +16,7 @@ import { NO_EXHAUST_MULT, NoiseField, NoiseKind } from './noise.ts';
 import { POD, PODS, type Pods } from './pods.ts';
 import { Mechanics } from './mechanics.ts';
 import { Ultimates } from './ultimates.ts';
-import { ArmSocket } from './socket.ts';
+import { ArmSocket, leakWith } from './socket.ts';
 import { Thumper } from './thumper.ts';
 import { Rig, type Workshop } from './workshop.ts';
 import type { Batteries } from './battery.ts';
@@ -160,7 +160,7 @@ export class World implements PlayerEnv {
   readonly rules: Rules = { shoot: false, hurt: true, jams: true, heat: true };
   /** Combat difficulty: defaults to 'hard' (1×) for raw unit tests; matches pass the player's chosen difficulty. */
   difficulty: Difficulty = 'hard';
-  get leakScale(): number { return DIFFICULTY[this.difficulty].leak; }
+  get leakScale(): number { const l = DIFFICULTY[this.difficulty].leak, p = this.actor; return p ? leakWith(l, p.s, this.socket.owns(p.id)) : l; }
   /** In a mode with enemies, guns change only at a locker or a spawn. */
   freeGuns = true;
   /** Bodies come back by themselves; otherwise the mode decides. */

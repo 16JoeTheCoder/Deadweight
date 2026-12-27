@@ -7,7 +7,7 @@ import type { Vehicle } from './fleet.ts';
 import { ZKind, ZState } from './horde.ts';
 import { clamp, wrapAngle } from './math.ts';
 import { MODEL_Y, MODEL_Z, Seat, T, TRUCK_SCALE, onTruck } from './truck.ts';
-import { DT } from './tuning.ts';
+import { BODY, DT } from './tuning.ts';
 import { MOUNT_AT, Mount, Up, tierAt, upAt } from './upgrades.ts';
 import { Rig } from './workshop.ts';
 import type { Player, World } from './world.ts';
@@ -38,6 +38,15 @@ export function freeSeat(v: Vehicle): number { for (let k = 0; k < v.seats.lengt
 export function socketSpot(s: ArrayLike<number>, a: ArrayLike<number>, mount: number, out: { x: number; y: number; z: number }): void {
   const [x, y, z] = MOUNT_AT[mount];
   onTruck(s, a, (x + (x > 0 ? IN : -IN)) * TRUCK_SCALE, (y + HIGH) * TRUCK_SCALE + MODEL_Y, z * TRUCK_SCALE + MODEL_Z, out);
+}
+
+/** An arm that works in the socket is no wound: how fast a body leaks with that one hole left out. */
+export function leakWith(scale: number, s: { mask: number; parts: number }, plugged: boolean): number {
+  if (!plugged || s.mask & LimbBit.ARM_R) return scale;
+  const k = BODY.robot;
+  let rate = 0;
+  for (let i = 1; i < 6; i++) rate += !(s.mask & (1 << i)) ? k.gone : ((s.parts >>> (i * 2)) & 3) >= 2 ? (i === 1 ? k.torso : k.limb) : 0;
+  return (scale * (rate - k.gone)) / rate;
 }
 
 interface Post { yaw: number; pitch: number; cd: number; burst: number; rest: number; ammo: number; plate: boolean; seen: number }
@@ -107,6 +116,7 @@ export class ArmSocket {
       if (p) { if (to < 0) this.w.fleet.leave(p); else this.w.fleet.enter(p, v, to); }
     }
   }
+  owns(id: number): boolean { for (const v of this.w.fleet.list) if (v.live && v.socketOwner === id) return true; return false; }
   /** A blow in the metal at that place, of that many kilojoules; or a bullet. The arm pays for it. */
   struck(v: Vehicle, x: number, z: number, by: number, shot = false): void {
     const m = v.socketOwner >= 0 ? socketAt(v.kit) : -1;

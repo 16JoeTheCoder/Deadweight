@@ -7,11 +7,11 @@ export interface CrewModuleParams {
   gunYaw: number; gunPitch: number; shells: number; breech: number; armed: boolean;
   /** Seconds since the Thumper went off, and since the loader's last beat. */
   shot: number; beat: number;
-  sockYaw: number; sockPitch: number; sockArm: boolean; sockShot: number;
+  sockYaw: number; sockPitch: number; sockArm: boolean; sockShot: number; /** The owner's own arm is drawn there. */ sockOwn: boolean;
   /** Seconds since the latch of the man-sling was pulled. */
   flung: number;
 }
-export const newCrewParams = (): CrewModuleParams => ({ gunYaw: 0, gunPitch: -0.12, shells: 4, breech: 0, armed: false, shot: 99, beat: 99, sockYaw: Math.PI, sockPitch: 0.05, sockArm: false, sockShot: 99, flung: 99 });
+export const newCrewParams = (): CrewModuleParams => ({ gunYaw: 0, gunPitch: -0.12, shells: 4, breech: 0, armed: false, shot: 99, beat: 99, sockYaw: Math.PI, sockPitch: 0.05, sockArm: false, sockShot: 99, sockOwn: false, flung: 99 });
 
 const clamp = (v: number, a: number, b: number): number => Math.max(a, Math.min(b, v));
 const smooth = (v: number): number => { v = clamp(v, 0, 1); return v * v * (3 - 2 * v); };
@@ -38,7 +38,7 @@ export class CrewPose {
       key = p.gunYaw * 7919 + p.gunPitch * 104.7 + this.lever * 11.3 + this.recoil * 3.1 + p.shells * 1000 + p.breech * 77 + (p.breech === 1 ? Math.min(p.beat, 0.4) : 0);
     } else if (this.id === 'armsocket') {
       this.recoil = p.sockShot < 0.12 ? 1 - p.sockShot / 0.12 : 0;
-      key = p.sockYaw * 7919 + p.sockPitch * 104.7 + this.recoil * 3 + Number(p.sockArm) * 50 + turned;
+      key = p.sockYaw * 7919 + p.sockPitch * 104.7 + this.recoil * 3 + Number(p.sockArm) * 50 + Number(p.sockOwn) * 90 + turned;
     } else {
       // Over it goes in an eighth of a second; the winch brings it down again.
       this.arm = p.flung < 0.12 ? p.flung / 0.12 : 1 - smooth((p.flung - 0.5) / 1.6);
@@ -68,8 +68,8 @@ export class CrewPose {
     } else if (this.id === 'armsocket') {
       rot('yaw', 1, p.sockYaw - this.restYaw - turned); rot('gun', 0, p.sockPitch - 0.05 * this.recoil);
       s.deltaPos[at.gun * 3 + 2] = -0.05 * this.recoil;
-      // The arm itself is drawn apart, in its owner's paint.
-      if (at.fx_arm >= 0) s.visible[at.fx_arm] = 0;
+      // The arm itself is drawn apart, in its owner's paint (socket-view.ts); the model's own stands in until that is there.
+      if (at.fx_arm >= 0) s.visible[at.fx_arm] = Number(p.sockArm && !p.sockOwn);
       if (at.cables >= 0) s.visible[at.cables] = 1;
     } else { rot('arm', 0, -1.25 * this.arm); rot('latch', 2, -0.9 * this.arm); }
   }

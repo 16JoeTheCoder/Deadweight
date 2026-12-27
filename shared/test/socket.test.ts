@@ -94,3 +94,9 @@ test('death, leaving, a new body and the save are clean', () => {
     restoreTruck(v, saved, 0, 0, 0, 0, w.tick); assert.equal(v.socketOwner, -1); assert.equal(v.kit[Mount.BED_RR] & 63, Up.ARMSOCKET);
   }
 });
+
+test('an arm lent to the gun is no wound, another one still is', () => {
+  const { w, v, p, step } = yard(); w.socket.work(p, v, SOCK_IN); step(600);
+  assert.equal(p.s.fluid, 1);
+  p.s.mask &= ~LimbBit.ARM_L; step(600); assert.ok(p.s.fluid < 1 && p.s.fluid > 0.9);
+});
