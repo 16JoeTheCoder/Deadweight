@@ -132,7 +132,9 @@ export function rowOf(e: Stretch, z: number, out: Float64Array): void {
   for (let i = 0; i < 2; i++) { const s = e.seed ^ (41 + i * 8); out[i * 2] = line(s, z / 46); out[i * 2 + 1] = line(s ^ 5, z / 15); }
 }
 /** Lengths of a dune from crest to crest, and of a terrace. */
-const DUNE = 74, STEP = 13;
+const DUNE = 74, STEP = 12;
+/** Metres from one terrace up to the next, and down on the other side. */
+export const RISE = 3, FALL = -2;
 
 /** The height of the land `t` metres from the middle of the road, on the side `sd`, where the road is at `road` and it would otherwise be at `h`. */
 export function shape(e: Stretch, k: number, x: number, z: number, t: number, sd: number, road: number, h: number, row: Float64Array): number {
@@ -147,7 +149,7 @@ export function shape(e: Stretch, k: number, x: number, z: number, t: number, sd
     case 'dunes': {
       // A long windward slope and a short steep lee, bent by the wind.
       const p = (z + 0.55 * x) / DUNE + 1.25 * sheet(s ^ 6, x / 150, z / 150), f = p - Math.floor(p), tall = 0.62 + 0.38 * sheet(s ^ 7, x / 120, z / 120);
-      to = road - 0.2 + ramp(t, 9, 58) * (f < 0.74 ? ramp(f, -0.12, 0.74) : 1 - ramp(f, 0.74, 1.06)) * 10.5 * tall + ramp(t, 60, 220) * 5;
+      to = road - 0.2 + ramp(t, 8, 40) * (f < 0.74 ? ramp(f, -0.12, 0.74) : 1 - ramp(f, 0.74, 1.06)) * 12.5 * tall + ramp(t, 60, 220) * 6;
       break;
     }
     case 'dry-river': {
@@ -177,7 +179,7 @@ export function shape(e: Stretch, k: number, x: number, z: number, t: number, sd
     }
     case 'terraces': {
       const u = Math.max(0, (t - 13 - 2.5 * row[sd > 0 ? 0 : 2]) / STEP), i = Math.floor(u), up = Math.min(near ? 7 : 3, i + ramp(u - i, 0.68, 1));
-      to = road - 0.2 + (near ? 2.3 : -1.7) * up + 0.08 * sheet(s ^ 6, x / 12, z / 12) + (near ? ramp(t, 13 + STEP * 7, 220) * 14 : 0);
+      to = road - 0.2 + (near ? RISE : FALL) * up + 0.08 * sheet(s ^ 6, x / 12, z / 12) + (near ? ramp(t, 13 + STEP * 7, 220) * 14 : 0);
       break;
     }
     case 'pine-corridor': to = road + (h - road) * 0.4 + 2.4 * ramp(t, 11, 27) + ramp(t, 40, 170) * 7; break;
@@ -190,7 +192,7 @@ export function shape(e: Stretch, k: number, x: number, z: number, t: number, sd
       break;
     }
     case 'lake-shore':
-      to = near ? road - 0.25 + (e.water - road - 0.45 + 0.2 * sheet(s ^ 6, x / 14, z / 14) - 0.35 * ramp(t, 40, 90)) * ramp(t, 9, 25 + 5 * row[sd > 0 ? 0 : 2]) + 3.2 * ramp(sheet(s ^ 7, x / 55, z / 55), 0.58, 0.8) * ramp(t, 60, 80)
+      to = near ? road - 0.25 + (e.water - road - 0.45 + 0.2 * sheet(s ^ 6, x / 14, z / 14) - 0.35 * ramp(t, 40, 90)) * ramp(t, 8.5, 19 + 4 * row[sd > 0 ? 0 : 2]) + 3.2 * ramp(sheet(s ^ 7, x / 55, z / 55), 0.58, 0.8) * ramp(t, 60, 80)
         : road + (h - road) * 0.3 + ramp(t, 11, 60) * 9;
       break;
     case 'sunflowers': to = road - 0.15 + (h - road) * 0.42; break;
@@ -200,7 +202,7 @@ export function shape(e: Stretch, k: number, x: number, z: number, t: number, sd
       to = road + (h - road) * 0.35 + 0.95 * ramp(t, 7.6, 10.4) * (1 - ramp(t, 11.5, 15)) + (near ? 25 * ramp(t, 13, 66) + ramp(t, 20, 46) * 6 * sheet(s ^ 6, x / 21, z / 21) + ramp(t, 60, 200) * 26 : -8.5 * ramp(t, 14, 84));
       break;
     case 'quarry-edge':
-      to = near ? road - 0.2 + 1.5 * ramp(t, 11, 13.6) * (1 - ramp(t, 15, 19)) - 5 * ramp(t, 20, 25) - 5.5 * ramp(t, 35, 40) - 5.5 * ramp(t, 51, 56) + 17 * ramp(t, 150, 158) + 5 * ramp(t, 166, 172) + 0.4 * sheet(s ^ 6, x / 10, z / 10) * ramp(t, 24, 40)
+      to = near ? road - 0.2 + 0.7 * ramp(t, 10, 12.4) * (1 - ramp(t, 14, 17)) - 5.5 * ramp(t, 17, 21.5) - 5.5 * ramp(t, 30, 35) - 6 * ramp(t, 45, 50) + 11 * ramp(t, 122, 128) + 11 * ramp(t, 138, 144) + 9 * ramp(t, 154, 160) + 0.4 * sheet(s ^ 6, x / 10, z / 10) * ramp(t, 24, 40)
         : road + (h - road) * 0.5 + 6 * ramp(t, 17 + 3 * row[sd > 0 ? 0 : 2], 23 + 3 * row[sd > 0 ? 0 : 2]);
       break;
   }
@@ -240,13 +242,13 @@ export function dressStretch(road: Highway, e: Stretch, index: number, x0: numbe
   const height = (off: number, z: number): number => { const s = road.slope(z0 + z); return road.height(road.x(z0 + z) + off * Math.sqrt(1 + s * s), z0 + z); };
   const both = (f: (side: number) => void): void => { f(-1); f(1); };
   switch (e.kind) {
-    case 'pine-corridor': both((s) => { grove('pine', s, 13, 24, 5.2, 0.8, [11, 19]); grove('pine', s, 24, 58, 7.4, 0.62, [12, 21]); }); break;
+    case 'pine-corridor': both((s) => { grove('pine', s, 11.5, 24, 4.8, 0.86, [13, 21]); grove('pine', s, 24, 58, 7.4, 0.62, [12, 21]); }); break;
     case 'burnt-forest': both((s) => grove('snag', s, 13, 60, 7, 0.5, [6, 14])); break;
     case 'birch-bog': both((s) => grove('birch', s, 12.5, 58, 6.2, 0.36, [7, 12], 0.24)); break;
     case 'burnt-palms': both((s) => grove('burnt-palm', s, 14, 66, 8.4, 0.62, [6, 10])); break;
     case 'orchard': both((s) => {
       // Straight rows, with a tree gone here and there.
-      for (let off = 15; off < 72; off += 8) for (let z = 4; z < CHUNK; z += 8) { const p = r.f(), n = r.int(0, 999); if (p > 0.86 * power(z) || !free(s * off, z, 1.6)) continue; const k = at(s * off, z, 0.3), done = k.tag('env:apple', { h: 3.6, n, w: 0.36 }); k.put('wood', 0, 0, 0, 0.36, 2.2, 0.36); done(); }
+      for (let off = 15; off < 72; off += 8) for (let z = 4; z < CHUNK; z += 8) { const p = r.f(), n = r.int(0, 999); if (p > 0.86 * power(z) || !free(s * off, z, 1.6)) continue; const k = at(s * off, z, 0.3), done = k.tag('env:apple', { h: 4.6, n, w: 0.36 }); k.put('wood', 0, 0, 0, 0.36, 2.2, 0.36); done(); }
     }); break;
     case 'terraces': grove('olive', e.side, 14, 92, 13, 0.34, [3.4, 4.6], 0.4); grove('olive', -e.side, 14, 50, 13, 0.3, [3.4, 4.6], 0.4); break;
     case 'sunflowers': if (r.chance(0.7)) grove('poplar', r.chance(0.5) ? 1 : -1, 12.6, 13.6, 9, 0.8, [11, 15], 0.4); break;
@@ -273,8 +275,8 @@ export function dressStretch(road: Highway, e: Stretch, index: number, x0: numbe
     case 'pylon-line': both((s) => { if (power(64) > 0.12 && free(s * MAST, 64, 4)) standArt(at(s * MAST, 64, 2.6), 'pylon', s < 0); }); both((s) => grove('pine', s, 48, 76, 7.4, 0.6, [10, 17])); break;
     case 'quarry-edge': {
       // Blocks on the bank keep wheels out of the pit.
-      for (let z = 3; z < CHUNK - 1; z += 4.6) if (power(z) > 0.25) { const k = at(e.side * 13.8, z, 0.7); k.put('rubble', 0, -0.3, 0, r.cm(1.2, 1.6), r.cm(1.2, 1.7), r.cm(2.6, 3.3), { tint: r.cm(-0.12, 0.1) }); }
-      for (let i = r.int(2, 4); i > 0; i--) { const off = e.side * r.cm(64, 130), z = r.cm(8, 120); if (power(z) > 0.7 && free(off, z, 3)) boulder(at(off, z, 1), 0, 0, r.cm(1.6, 4)); }
+      for (let z = 3; z < CHUNK - 1; z += 4.6) if (power(z) > 0.25) { const k = at(e.side * 12.9, z, 0.7); k.put('rubble', 0, -0.3, 0, r.cm(1, 1.4), r.cm(1, 1.35), r.cm(2, 2.7), { tint: r.cm(-0.12, 0.1) }); }
+      for (let i = r.int(2, 4); i > 0; i--) { const off = e.side * r.cm(58, 112), z = r.cm(8, 120); if (power(z) > 0.7 && free(off, z, 3)) boulder(at(off, z, 1), 0, 0, r.cm(1.6, 4)); }
       if (index & 1 && power(64) > 0.8 && free(e.side * 80, 70, 6)) truck(at(e.side * 80, 70, 1.4), 0, 0, 'z', false);
       break;
     }
@@ -311,15 +313,16 @@ function arch(road: Highway, e: Stretch, index: number, x0: number, out: Out, at
     const s = road.slope(z0 + z), c = 1 / Math.sqrt(1 + s * s), X = road.x(z0 + z) - x0 + off * c, Z = z - off * s * c, N = 12, done = at(off, z, 0.1).tag('env:arch', { w: thick, d: deep, n: r.int(0, 999), h: high });
     // Both feet stand in the ground, however uneven.
     const foot = (q: number): number => road.height(x0 + X + q * c, z0 + Z - q * s * c), base = Math.min(foot(-half), foot(half), foot(0)) - 1.2;
+    const lean = r.chance(0.5) ? 1 : -1;
     let [px, py] = [half, 0];
     for (let i = 1; i <= N; i++) {
-      const [a, b] = turn(i * 4), nx = half * a, ny = (high + 1.2) * b, dx = nx - px, dy = ny - py, l = Math.sqrt(dx * dx + dy * dy), ux = dx / l, uy = dy / l, t = thick * (1.35 - 0.5 * b), mx = (nx + px) / 2, my = (ny + py) / 2;
+      const [a, b] = turn(i * 4), nx = half * a, ny = (high + 1.2) * b, dx = nx - px, dy = ny - py, l = Math.sqrt(dx * dx + dy * dy), ux = dx / l, uy = dy / l, t = thick * (1.5 - 0.75 * b + 0.22 * a * lean + 0.12 * ((i * 5) % 3 - 1)), mx = (nx + px) / 2, my = (ny + py) / 2;
       // Its x runs along the arch, its y out of it, its z along the road.
       out.brushes.push(axesBox('mud', cm(X + mx * c), cm(base + my), cm(Z - mx * s * c), cm(l + t * 0.28), cm(t), cm(deep * (1.25 - 0.4 * b)), [ux * c, uy, -ux * s * c, -uy * c, ux, uy * s * c, s * c, 0, c], true, -0.05));
       px = nx; py = ny;
     }
     done();
   };
-  if (over) span(0, Math.max(14, Math.min(CHUNK - 14, e.mid - z0)), 18.5, 14.5, 4.2, 7);
-  for (let i = 0; i < 2; i++) { const off = (i ? 1 : -1) * r.cm(34, 60), z = r.cm(16, 112), big = r.cm(8, 14); if (strength(e, z0 + z) > 0.8 && free(off, z, big + 2) && r.chance(0.7)) span(off, z, big, big * 1.15, r.cm(2.6, 3.8), r.cm(3.5, 6)); }
+  if (over) span(0, Math.max(14, Math.min(CHUNK - 14, e.mid - z0)), 21.5, 17, 6.2, 11);
+  for (let i = 0; i < 2; i++) { const off = (i ? 1 : -1) * r.cm(34, 60), z = r.cm(16, 112), big = r.cm(8, 14); if (strength(e, z0 + z) > 0.8 && free(off, z, big + 2) && r.chance(0.7)) span(off, z, big, big * 1.2, r.cm(3.6, 5), r.cm(5, 9)); }
 }

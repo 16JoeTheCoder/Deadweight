@@ -105,18 +105,18 @@ if(kind==1){
       // Beds of red and cream, with a dark line where one ends.
       if(fx==8){float y1=P.y*.21+n1.r*.55+n1.g*.25,bed=texture(noiseMap,vec2(floor(y1)*.137+.05,.7)).g,j=abs(fract(y1)-.5)*2.;rc2=mix(rc2,tint*e*mix(vec3(.72,.55,.47),vec3(1.32,1.24,1.1),bed)*mix(1.,.62,smoothstep(.86,.99,j)),vSurf.w);}
       col=mix(col,rc2,k);nm=mix(nm,mix(texture(bumpMap,vec3(rk1,13.)).rgb,texture(bumpMap,vec3(rk2,13.)).rgb,.42),k*(1.-rf*.7));}
-    if(fx>0&&vSurf.w>.004){float a=vSurf.w,off=1.-road;
+    if(fx>0&&vSurf.w>.004){float a=vSurf.w,off=smoothstep(4.1,5.4,o+(n2.g-.5)*.9);
       if(fx==1){float lies=smoothstep(.62,.84,N0.y+(n2.g-.5)*.22),blown=smoothstep(2.6,4.5,o+(n1.g-.5)*3.+(n2.b-.5)*1.6)+smoothstep(.75,.1,abs(o))*smoothstep(.45,.7,n1.b)*.7,c=clamp(a*1.15*lies*mix(1.,min(blown,1.),step(o,5.2)),0.,1.);
         col=mix(col,vec3(.8,.85,.93)*mix(.9,1.05,n1.r)*mix(.93,1.04,n2.b),c);nm=mix(nm,vec3(.5+(n2.r-.5)*.12,.5+(n2.g-.5)*.12,.86),c*.85);}
       else if(fx==2){float w=fwidth(o),q=abs(fract(o/.95)-.5)*2.,see=clamp(.22/max(w,.001),0.,1.),lane=smoothstep(.9+w,.5,abs(mod(o,15.)-7.5));col*=mix(1.,mix(.86,mix(.55,1.12,smoothstep(.2,.8,q)),see)*mix(1.,.72,lane),a*off);}
-      else if(fx==3){vec2 c=Q*.36+(n1.rg-.5)*.5,ci=floor(c),cf=fract(c);float d1=9.,d2=9.;for(int j=-1;j<=1;j++)for(int i=-1;i<=1;i++){vec2 g=vec2(i,j),h=fract(sin(vec2(dot(ci+g,vec2(127.1,311.7)),dot(ci+g,vec2(269.5,183.3))))*43758.5);float d=length(g+h-cf);if(d<d1){d2=d1;d1=d;}else d2=min(d2,d);}
-        float w=fwidth(d2-d1),rim=smoothstep(.13+w,.02,d2-d1)*clamp(.2/max(w,.001),0.,1.);vec3 pan=mix(vec3(.74,.72,.69),vec3(.95,.945,.93),n1.g)*mix(.93,1.03,n2.b);
-        col=mix(col,mix(pan,vec3(1.08),rim*.75),a*off);nm=mix(nm,vec3(.5,.5,.85+rim*.1),a*off*.8);col*=1.-.32*smoothstep(.05,.0,d2-d1)*rim*a*off;
+      else if(fx==3){vec2 c=Q*.52+(n1.rg-.5)*.6,ci=floor(c),cf=fract(c);float d1=9.,d2=9.;for(int j=-1;j<=1;j++)for(int i=-1;i<=1;i++){vec2 g=vec2(i,j),h=fract(sin(vec2(dot(ci+g,vec2(127.1,311.7)),dot(ci+g,vec2(269.5,183.3))))*43758.5);float d=length(g+h-cf);if(d<d1){d2=d1;d1=d;}else d2=min(d2,d);}
+        float w=fwidth(d2-d1),rim=smoothstep(.12+w,.02,d2-d1)*clamp(.09/max(w,.001),0.,1.);vec3 pan=mix(vec3(.74,.72,.69),vec3(.95,.945,.93),n1.g)*mix(.93,1.03,n2.b);
+        col=mix(col,mix(pan,vec3(1.04),rim*.5),a*off);nm=mix(nm,vec3(.5,.5,.85+rim*.1),a*off*.8);col*=1.-.3*smoothstep(.05,.0,d2-d1)*rim*a*off;
         // Far off the hot air shows the sky on the ground.
-        float far=length(vEyePosition.xyz-P),m=a*off*(1.-uZenith.w)*smoothstep(110.,260.,far)*smoothstep(.05,.022,abs(viewDirectionW.y))*smoothstep(.3,.62,n1.b*.75+.25*sin(Q.y*.09+uTime.x*2.3+n1.r*6.));glowing=skyAt(normalize(vec3(-viewDirectionW.x,.07+.02*sin(uTime.x*5.+Q.x*.4),-viewDirectionW.z)))*m*.9;col*=1.-m*.85;}
+        float far=length(vEyePosition.xyz-P),m=a*off*(1.-uZenith.w)*smoothstep(.992,.998,N0.y)*smoothstep(70.,170.,far)*smoothstep(.035,.016,abs(viewDirectionW.y))*smoothstep(.3,.62,n1.b*.75+.25*sin(Q.y*.09+uTime.x*2.3+n1.r*6.));glowing=skyAt(normalize(vec3(-viewDirectionW.x,.07+.02*sin(uTime.x*5.+Q.x*.4),-viewDirectionW.z)))*m*.9;col*=1.-m*.85;}
       else if(fx==4){float r=sin((Q.x*.55+Q.y+n1.r*5.+n1.g*3.)*7.),near=1.-smoothstep(14.,55.,length(vEyePosition.xyz-P));col*=1.+r*.055*near*a*off;nm.xy+=vec2(.3,.55)*r*.12*near*a*off;
-        float over=smoothstep(.5,.68,n1.b*.5+n2.r*.22+smoothstep(.6,4.8,o)*.36)*a*road;col=mix(col,tint*mix(.95,1.05,n2.b),over);nm=mix(nm,vec3(.5,.5,.8),over*.7);}
-      else if(fx==5){float c=smoothstep(.2,.55,n1.g*.6+n2.b*.4+a*.18);col=mix(col,mix(vec3(.075,.07,.068),vec3(.34,.33,.32),smoothstep(.62,.9,n2.a*.6+n1.r*.4))*mix(.75,1.2,n2.g),a*off*c*.9);}
+        float over=smoothstep(.56,.72,n1.b*.5+n2.r*.22+smoothstep(1.2,5.2,o)*.42-.06)*a*step(o,6.);col=mix(col,tint*mix(.95,1.05,n2.b),over);nm=mix(nm,vec3(.5,.5,.8),over*.7);}
+      else if(fx==5){float c=smoothstep(.2,.55,n1.g*.6+n2.b*.4+a*.18);col=mix(col,mix(vec3(.15,.135,.125),vec3(.46,.44,.42),smoothstep(.45,.8,n2.a*.6+n1.r*.4))*mix(.75,1.2,n2.g),a*off*c*.85);glowing=vec3(1.,.3,.05)*smoothstep(.9,.99,n2.r)*smoothstep(.55,.8,n1.a)*(.6+.4*sin(uTime.x*1.7+Q.x))*a*off*(.12+.9*uZenith.w);}
       else if(fx==6){col*=1.-.52*a*off;gl2=a*off;}
       else if(fx==7){col=mix(col,mix(vec3(.3,.19,.11),vec3(.2,.27,.1),smoothstep(.45,.75,n1.b*.7+n2.g*.3))*mix(.7,1.25,n2.b),a*off*.85);}}
     // Slow changes of colour over hundreds of metres.

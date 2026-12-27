@@ -408,7 +408,7 @@ export function furnish(road: Highway, index: number, cx: number): Tagged[] {
   // A stretch with a land shape of its own keeps such places out, and buildings from where the land rises, falls or is under water.
   const env = road.environIn(index), shut = !!env?.def.shut, build = (x: number, z: number): boolean => {
     if (!env || strength(env, z) < 0.12) return true;
-    if (env.kind === 'canyon' || env.kind === 'birch-bog' || env.kind === 'arches' || (env.kind === 'lake-shore' && (x > road.x(z) ? 1 : -1) === env.side)) return false;
+    if (env.kind === 'canyon' || env.kind === 'dunes' || env.kind === 'terraces' || env.kind === 'birch-bog' || env.kind === 'arches' || (env.kind === 'lake-shore' && (x > road.x(z) ? 1 : -1) === env.side)) return false;
     const y = road.height(x, z) - road.y(z); return env.kind === 'causeway' || (y > -1.6 && y < 9);
   };
   if (!stop && index >= 3 && index % 5 === 3 && !shut) {

@@ -4,6 +4,7 @@ import { Quaternion, Matrix, Vector3 } from '@babylonjs/core/Maths/math.vector';
 import type { Mesh } from '@babylonjs/core/Meshes/mesh';
 import '@babylonjs/core/Meshes/thinInstanceMesh';
 import { CHUNK } from '@shared/frame';
+import { MAST, strength } from '@shared/gen/environs';
 import { CELL, Highway } from '@shared/gen/highway';
 import { furnish } from '@shared/gen/roadside';
 import { regionMix } from '@shared/gen/regions';
@@ -11,11 +12,12 @@ import { PLACE_BY_KIND, placeForChunk, trackRegionMix } from '@shared/gen/tracks
 import type { Art } from '@shared/gen/kit';
 import { ART, HERO_Z, heroKinds, heroesOf, modelOf, type ArtName } from '@shared/gen/stream-art';
 import type { Land } from '@shared/land';
+import { breatheHere, coverOf, groundOf, Growth, litPane, LOOKS, SCRUB_LEFT, woods } from './environs-view';
 import { FarLayer, type FarLandmarkSpec } from './far-layer';
 import { RegionStreamer } from './region-stream';
 import { bush, horizon, SOIL, tuft } from './scenery-land';
 import { air, Kind, L, SPAN } from './scenery-material';
-import { Dice, dim, mix, Shape, type P3, type RGB } from './scenery-shape';
+import { Dice, dim, mix, seedOf, Shape, type P3, type RGB } from './scenery-shape';
 import { DARK, drawThing, scree, THINGS, type Place } from './scenery-things';
 import type { Stage } from './stage';
 import { StreamArt } from './stream-art';
@@ -42,6 +44,8 @@ export class Ground {
   readonly far: FarLayer;
   readonly streamer: RegionStreamer;
   readonly art: StreamArt;
+  /** What grows in the stretch around the eye. */
+  private readonly growth: Growth;
   /** What the models were last laid out for. */
   private laid = -1; private dirty = true;
   /** How loud the motel sign buzzes here, 0 to 1. */
@@ -55,7 +59,7 @@ export class Ground {
     const s = new Shape(); horizon(s, [], 1, 'open', 0, 0, road.seed);
     this.hills = s.mesh('hills', stage.scene)!; this.hills.material = stage.world; this.hills.unfreezeWorldMatrix(); this.hills.alwaysSelectAsActiveMesh = true; this.hills.applyFog = false;
     this.far = new FarLayer(stage);
-    this.art = new StreamArt(stage);
+    this.art = new StreamArt(stage); this.growth = new Growth(stage);
     // A country's own landmarks come and go with it; everything else is asked for by the tile it stands on.
     const kinds = (id: string): ArtName[] => { const all = heroKinds(id); return heroesOf(road).map((h) => h.kind).filter((k, i, l) => all.includes(k) && l.indexOf(k) === i); };
     this.streamer = new RegionStreamer(road.track, road.seed, low, {
@@ -82,7 +86,7 @@ export class Ground {
     const { land } = this, here = Math.floor(z / CHUNK) + land.originZ, far = low ? FAR.low : FAR.high;
     this.hills.position.set(x, y * 0.6, z);
     const wz = z + land.originZ * CHUNK;
-    this.streamer.update(wz, 2.0);
+    this.streamer.update(wz, 2.0); breatheHere(this.road, wz);
     if (!all) this.art.pump(1.6);
     const tm = trackRegionMix(this.road.track, this.road.seed, wz);
     const hz = mix(tm.a.haze, tm.b.haze, tm.k);
@@ -115,7 +119,7 @@ export class Ground {
     }
     if (this.dirty || this.laid !== this.art.version) this.layOut();
     this.live(x, y, z);
-    if (Math.hypot(x - this.px, z - this.pz) > PATCH / 2 || Number.isNaN(this.px) || low !== this.wasLow) { this.px = x; this.pz = z; this.wasLow = low; this.scatter(x, z, low ? SCRUB.low : SCRUB.high); }
+    if (Math.hypot(x - this.px, z - this.pz) > PATCH / 2 || Number.isNaN(this.px) || low !== this.wasLow) { this.px = x; this.pz = z; this.wasLow = low; this.scatter(x, z, low ? SCRUB.low : SCRUB.high); this.growth.scatter(this.road, x, z, land.originX * CHUNK, land.originZ * CHUNK, low); }
   }
   /** Every streamed model where the drawn tiles have it. */
   private layOut(): void {
@@ -163,9 +167,11 @@ export class Ground {
     const { road, stage } = this, z0 = index * CHUNK, cx = Math.round(road.x((index + 0.5) * CHUNK) / CHUNK), x0 = cx * CHUNK, step = fine ? CELL : COARSE, rows = CHUNK / step;
     const xs: number[] = [], mid0 = Math.round((road.x(z0 + CHUNK / 2) - x0) / COARSE) * COARSE;
     // Exactly the points the rules use where they have ground; coarse beyond.
-    for (let x = mid0 - WIDE; x <= mid0 + WIDE; x += fine && Math.abs(x + 0.1) < 320 ? CELL : COARSE) xs.push(x);
+    // Where the land has a shape of its own, more points near the road keep it from afar.
+    const env = road.environIn(index), dense = fine ? 320 : env ? 96 : 0;
+    for (let x = mid0 - WIDE; x <= mid0 + WIDE; x += Math.abs(x + 0.1) < dense ? (fine ? CELL : COARSE / 2) : COARSE) xs.push(x);
     const n = xs.length, w = n, H = new Float32Array((rows + 3) * n), s = new Shape();
-    const soil = SOIL[1]; s.paint(soil, L.sand, { kind: Kind.land, under: L.dirt });
+    const soil = SOIL[1], cover = coverOf(env), earth = { kind: cover, under: L.dirt, blend: 0 }; s.paint(soil, L.sand, earth);
     const u0 = (x0 / SPAN[L.sand]) % 1 * SPAN[L.sand], v0 = (z0 / SPAN[L.sand]) % 1 * SPAN[L.sand];
     for (let j = 0; j < rows + 3; j++) {
       const z = z0 + (j - 1) * step, mid = road.x(z), sl = road.slope(z), k = 1 / Math.sqrt(1 + sl * sl), y = road.y(z);
@@ -175,16 +181,26 @@ export class Ground {
     const base = s.count, row = (j: number, drop: number): void => {
       const z = z0 + j * step, mid = road.x(z), sl = road.slope(z), k = 1 / Math.sqrt(1 + sl * sl), o = (j + 1) * w;
       // Long Haul regions or Slice 13 track region kits colour the earth smoothly across boundaries.
-      if (road.haul) { const g = regionMix(road.seed, z, region); s.paint(mix(g.a.soil, g.b.soil, g.k), L.sand, { kind: Kind.land, under: L.dirt }); }
-      else { const g = trackRegionMix(road.track, road.seed, z); s.paint(mix(g.a.soil, g.b.soil, g.k), L.sand, { kind: Kind.land, under: L.dirt }); }
+      if (road.haul) { const g = regionMix(road.seed, z, region); own = mix(g.a.soil, g.b.soil, g.k); }
+      else { const g = trackRegionMix(road.track, road.seed, z); own = mix(g.a.soil, g.b.soil, g.k); }
+      earth.blend = 0; s.paint(own, L.sand, earth);
+      const here = road.environAt(z), ek = here ? strength(here, z) : 0, ry = ek ? road.y(z) : 0;
       for (let i = 0; i < n; i++) {
-        const x = x0 + xs[i], l = Math.max(0, i - 1), r = Math.min(n - 1, i + 1), gx = (H[o + r] - H[o + l]) / (xs[r] - xs[l]), gz = (H[o + w + i] - H[o - w + i]) / (2 * step), q = 1 / Math.sqrt(1 + gx * gx + gz * gz), off = (x - mid) * k, wild = road.wild(x, z);
+        const x = x0 + xs[i], l = Math.max(0, i - 1), r = Math.min(n - 1, i + 1), gx = (H[o + r] - H[o + l]) / (xs[r] - xs[l]), gz = (H[o + w + i] - H[o - w + i]) / (2 * step), q = 1 / Math.sqrt(1 + gx * gx + gz * gz), off = (x - mid) * k, wild = road.wild(x, z) * (1 - ek * 0.75);
+        if (ek > 0) { const g = groundOf(here!, ek, x, z, Math.abs(off), off > 0 ? 1 : -1, H[o + i], ry, own); earth.blend = g[3]; s.paint([g[0], g[1], g[2]], L.sand, earth); }
         s.v(xs[i], H[o + i] - drop, j * step, -gx * q, q, -gz * q, xs[i] + u0, j * step + v0, off, j * step, Math.max(0, Math.min(1, (wild - 0.3) * 4)), Math.max(0, Math.min(1, (-wild - 0.5) * 5)));
       }
     };
+    let own: RGB = soil;
     // A skirt at both ends hides the seam between fine and coarse.
     row(0, 4); for (let j = 0; j <= rows; j++) { row(j, 0); if (fine && j % 8 === 7) yield; } row(rows, 4);
     for (let j = 0; j < rows + 2; j++) for (let i = 0; i < n - 1; i++) { const a = base + j * n + i, b = a + 1, c = a + n, d = c + 1; s.tri(a, d, b); s.tri(a, c, d); }
+    // Water lies on the same points, only where the land is under it: no draw of its own, no seam.
+    if (env?.def.wet) {
+      const wet = env.water, ids = new Int32Array(n * (rows + 1)).fill(-1), look = LOOKS[env.kind].water!; s.paint(look, L.sand, { kind: Kind.water });
+      const at = (j: number, i: number): number => { const o = j * n + i; if (ids[o] < 0) ids[o] = s.v(xs[i], wet, j * step, 0, 1, 0, xs[i], j * step, wet - H[(j + 1) * w + i]); return ids[o]; };
+      for (let j = 0; j < rows; j++) { if (strength(env, z0 + j * step) < 0.38 || strength(env, z0 + (j + 1) * step) < 0.38) continue; for (let i = 0; i < n - 1; i++) { const o = (j + 1) * w + i; if (Math.min(H[o], H[o + 1], H[o + w], H[o + w + 1]) > wet) continue; const a = at(j, i), b = at(j, i + 1), c = at(j + 1, i), d = at(j + 1, i + 1); s.tri(a, d, b); s.tri(a, c, d); } }
+    }
     yield;
     const meshes: Mesh[] = [], small: Mesh[] = [], add = (shape: Shape, name: string): Mesh | null => {
       const m = shape.mesh(name, stage.scene); if (!m) return null;
@@ -192,14 +208,15 @@ export class Ground {
     };
     add(s, 'land');
     yield;
-    const stand = new Shape(), models: Tile['models'] = [], wait: ArtName[] = [], seen = new Set<Art>();
-    const main = new Shape(), little = new Shape(), p: Place = { act: 1, main, small: little, lamps: [], sparks: [], poles: [], stain: () => {} }, things = new Map<Art, ReturnType<typeof furnish>>();
+    const stand = new Shape(), models: Tile['models'] = [], wait: ArtName[] = [], seen = new Set<Art>(), lamps = new Set<Art>();
+    const main = new Shape(), little = new Shape(), p: Place = { act: 1, main, small: little, lamps: [], sparks: [], poles: [], stain: () => {}, far: !fine }, things = new Map<Art, ReturnType<typeof furnish>>();
     for (const b of furnish(road, index, cx)) {
       // What has no picture of its own is drawn as the boxes it is made of, turned as they are.
       if (b.art && THINGS[b.art.kind]) { const l = things.get(b.art); if (l) l.push(b); else things.set(b.art, [b]); continue; }
       const model = b.art && modelOf(b.art.kind);
       // Far off, only landmarks are worth their model; the rest is a few boxes.
       const come = model && (fine || ART[model].pack === 'heroes');
+      if (model && !lamps.has(b.art!)) { lamps.add(b.art!); const a = b.art!; litPane(main, model, a.x, a.y, a.z, a.q, seedOf(cx * CHUNK + a.x, index * CHUNK + a.z, 3), !fine); }
       if (come && !seen.has(b.art!)) { const a = b.art!; seen.add(a); models.push({ name: model, x: a.x, y: a.y, z: a.z, q: a.q }); if (!this.art.ready(model)) { this.art.want(model); if (!wait.includes(model)) wait.push(model); } }
       const to = come ? stand : main;
       const [c, lay] = matStyle[b.mat] ?? matStyle.concrete;
@@ -207,7 +224,14 @@ export class Ground {
       if (b.axes[0] > 0.999 && b.axes[4] > 0.999) to.box(b.x, b.y - b.hy, b.z, b.hx * 2, b.hy * 2, b.hz * 2);
       else to.pushAxes(b.x, b.y, b.z, b.axes).box(0, -b.hy, 0, b.hx * 2, b.hy * 2, b.hz * 2).pop();
     }
-    for (const [a, l] of things) { if (fine || a.kind === 'pole' || a.kind === 'boulder' || a.kind === 'truck') drawThing(p, a, l); if (fine) yield; }
+    let grown = 0;
+    for (const [a, l] of things) { const grows = a.kind.startsWith('env:'); if (fine || grows || a.kind === 'pole' || a.kind === 'boulder' || a.kind === 'truck') drawThing(p, a, l); if (grows ? ++grown % (fine ? 10 : 60) === 0 : fine) yield; }
+    if (env) {
+      yield* woods(main, road, env, index, x0, CHUNK);
+      // The wires of a line of masts, on to the next chunk.
+      if (env.kind === 'pylon-line' && fine) { main.paint(DARK, L.concrete); const mast = (c: number, sd: number): P3 | null => { const z = c * CHUNK + 64, e = road.environAt(z); if (!e || strength(e, z) <= 0.12) return null; const q = road.slope(z), x = road.x(z) + sd * MAST * Math.sqrt(1 + q * q); return [x - x0, road.height(x, z) - 0.06, z - z0]; };
+        for (const sd of [-1, 1]) { const a = mast(index, sd), b = mast(index + 1, sd); if (a && b) for (const [o, y] of [[-6.2, 18], [6.2, 18], [-4.2, 22], [4.2, 22]]) main.cable([a[0] + o, a[1] + y, a[2]], [b[0] + o, b[1] + y, b[2]], 4.5, 0.035, 12); } }
+    }
     // Wires run on into the next chunk, whose first pole follows from the seed as well.
     if (fine) {
       const next = Math.round(road.x((index + 1.5) * CHUNK) / CHUNK), more: Place = { ...p, main: new Shape(), small: new Shape(), poles: [] };
@@ -238,7 +262,8 @@ export class Ground {
       let h = Math.imul(i, 73856093) ^ Math.imul(j, 19349663); h = Math.imul(h ^ (h >>> 13), 0x5bd1e995); h = (h ^ (h >>> 15)) >>> 0;
       const wx = (i + 0.2 + 0.6 * ((h & 255) / 255)) * PATCH, wz = (j + 0.2 + 0.6 * (((h >> 8) & 255) / 255)) * PATCH, far = Math.hypot(wx - ax - x, wz - az - z);
       if (far > reach) continue;
-      const off = road.off(wx, wz), wild = road.wild(wx, wz), dice = ((h >> 16) & 255) / 255;
+      const off = road.off(wx, wz), wild = road.wild(wx, wz), e = road.environAt(wz), dice = ((h >> 16) & 255) / 255;
+      if (e) { const k = strength(e, wz); if (((h >>> 5) & 255) / 255 > 1 - k * (1 - SCRUB_LEFT[e.kind]) || (e.def.wet && k > 0.4 && road.height(wx, wz) < e.water)) continue; }
       // Thick along the ditch, where water runs off the tarmac; thin on gravel, stones on rock.
       if (off < 9.6 || dice > (off < 17 ? 0.85 : wild < -0.4 ? 0.7 : 0.5 - wild * 0.35)) continue;
       const kind = wild < -0.5 ? 4 + (h % 3) : wild > 0.45 ? [1, 5, 6, 2][h % 4] : [0, 1, 2, 3, 0, 4][h % 6], p = this.patches[kind];
@@ -287,7 +312,7 @@ export class Ground {
     this.far.dispose();
     this.streamer.dispose();
     for (const m of this.shading) this.stage.shadows.removeShadowCaster(m, false);
-    this.art.dispose();
+    this.art.dispose(); this.growth.dispose();
     for (const p of this.patches) p.mesh.dispose();
     air.moved = [0, 0]; air.hills = 0;
   }
