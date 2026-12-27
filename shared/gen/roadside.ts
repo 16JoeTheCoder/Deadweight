@@ -475,8 +475,9 @@ export function furnish(road: Highway, index: number, cx: number): Tagged[] {
         for (const b of was) { const w = Math.max(b.hx, b.hz); if (Math.abs(b.x - (x - x0)) < hx + w && Math.abs(b.z - z) < hz + w) return false; }
         return true;
       };
+      let homes: readonly { off: number; z: number; hx: number; hz: number }[] = [];
       if (index > 1) {
-        const placed = houseChunk(road, index, at, clear);
+        const placed = homes = houseChunk(road, index, at, clear);
         yardChunk(road, index, placed, at, clear, {
           crates: (off, z, n) => crates(at(off, z, 0.8), 0, 0, n),
           car: (off, z, axis) => car(at(off, z, 1.2), 0, 0, axis, true),
@@ -486,7 +487,7 @@ export function furnish(road: Highway, index: number, cx: number): Tagged[] {
         });
         midChunk(road, index, at, clear, placed.map((h) => h.kind), false);
       }
-      if (!shut && !hap) dressChunk(road, index, (off, z, size) => at(off, z, size), free, (off, z, hx = 4, hz = 6) => { const [x] = spot(off, z); for (let i = 0; i < out.brushes.length; i++) { const b = out.brushes[i]; if ((b.hy > 0.4 || (b.art && b.solid)) && Math.abs(b.x - (x - x0)) < b.hx + hx + 0.5 && Math.abs(b.z - z) < b.hz + hz + 0.5) return false; } return true; });
+      if (!shut && !hap) dressChunk(road, index, (off, z, size) => at(off, z, size), free, (off, z, hx = 4, hz = 6) => { const [x] = spot(off, z); if (homes.some((h) => Math.abs(h.off - off) < h.hx + hx + 0.5 && Math.abs(h.z - z) < h.hz + hz + 0.5)) return false; for (let i = 0; i < out.brushes.length; i++) { const b = out.brushes[i]; if ((b.hy > 0.4 || (b.art && b.solid)) && Math.abs(b.x - (x - x0)) < b.hx + hx + 0.5 && Math.abs(b.z - z) < b.hz + hz + 0.5) return false; } return true; });
     } else if (!stop && !planned && !detour && !bfork && index > 1) {
       // Special-place chunks still get outer middle-distance silhouettes (68-125 m) so the horizon stays rich.
       const f = net.forkAt(z0 + 64);
