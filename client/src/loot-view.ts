@@ -70,7 +70,7 @@ export class LootView {
       if (Math.hypot(q.x - cam.x, q.z - cam.z) > 90) continue;
       // Now and then a glint runs over it.
       const g = Math.max(0, Math.sin(this.time * 2.1 + i * 1.7) - 0.9) * 10;
-      this.put(this.shapes[q.kind], q.x, q.y, q.z, i * 2.4, 1.35, 1 + g * 1.3, 1 + g * 1.2, 1 + g);
+      this.put(this.shapes[q.kind], q.x, q.y, q.z, i * 2.4, 1.35, 1 + g * 0.6, 1 + g * 0.55, 1 + g * 0.45);
       if (slow && inReach(me.x, ey, me.z, me.yaw, me.pitch, q.x, q.y, q.z)) this.rim(this.rims[q.kind], q.x, q.y, q.z, i * 2.4, 1.35, q.kind === Pull.AMMO ? 0.13 : 0.16, 0.12);
     }
     if (slow) for (let i = 0; i < c.crates.length; i++) { const q = c.crates[i]; if (q.live && q.by < 0 && !q.price && (q.up & 63) === Up.PARTS && inReach(me.x, ey, me.z, me.yaw, me.pitch, q.x, q.y, q.z)) this.rim(this.rims[2], q.x, q.y, q.z, turn(i), 1, 0.05, 0.2); }

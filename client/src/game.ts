@@ -924,6 +924,8 @@ export class Game {
     c.z = eyeZ(v);
     const t = ride && this.session.truck;
     if (ride) this.seatCamera(v, ride, dt);
+    // With the spear in hand the gunner looks over the gun: what is on the line is low behind the truck, just where the gun would hide it.
+    this.overGun += (Number(!!t && spearInHand(t.kit, placeOf(v.seat), this.input.slot)) - this.overGun) * ease(8, dt); c.y += 0.42 * this.overGun;
     // Whoever takes aim looks along the barrel again.
     const out = t ? this.chase.update(this.outside && v.alive === 1 && v.ads < 0.3 && !this.session.job, dt, t.now[0], t.now[1], t.now[2], t.now[TRUCK_POSE.VX], t.now[TRUCK_POSE.VX + 2], ride.axes, v.yaw, v.pitch, c, this.col, truckOf(v.seat), (x, z) => (this.land ? this.land.height(x, z) : -1e9)) : (this.chase.k = 0);
     if (ride) this.boom = Math.max(this.boom, out);
@@ -1540,7 +1542,7 @@ export class Game {
     else if (hold) out.push(what === Use.MEND ? (id === 10 ? line('arm', 'Hold: plug arm in engine', s.useT) : id === 11 ? line('arm', 'Hold: take arm back', s.useT) : id === OVERCLOCK ? line('power', 'Hold: overclock') : id === REBUILD ? line('head', hold >> 15 ? 'Hold: junk body' : `Hold: rebuild, ${(hold >> 10) * 5} scrap`, s.useT) : id === FIT ? line('repair', (hold >> 10) === PARTS_MOUNT ? 'Hold: install spare parts' : 'Hold: bolt part onto truck', s.useT) : line('repair', `Hold: repair ${(PARTS[id] ?? 'part').toLowerCase()}`)) : what === Use.SWAP ? line('move', `Hold: ${(SEAT_NAMES[id] ?? 'move over').toLowerCase()}`, s.useT) : line('road', 'Hold: heave it over'));
     return out.join('');
   }
-  private emote = 0;
+  private emote = 0; private overGun = 0;
   private readonly spot = newSpot(); private spotted = false; private spotAt = 0;
   private get drowned(): boolean { const v = this.session.self; for (const r of this.session.remotes.values()) if (r.view.present && r.view.alive && r.view.gear & Kit.JAMMER && !allied(r.view.team, this.session.team) && Math.hypot(r.view.x - v.x, r.view.z - v.z) < FOES.jam) return true; return false; }
   private waveSeen = 0;
