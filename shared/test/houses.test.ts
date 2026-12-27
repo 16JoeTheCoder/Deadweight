@@ -12,7 +12,7 @@ const KINDS = new Set(['mud-house', 'cafe', 'shell-house', 'shop-row', 'depot', 
 
 test('the open road is never bare for long, and its houses keep off it', () => {
   for (const track of ['desert', 'europe'] as TrackId[]) for (const seed of [3, 7, 9, 13]) {
-    const road = new Highway(seed, 'short', false, track), chunks = networkOf(road, 'short').totalChunks, near: number[] = [], seen = new Set<string>();
+    const road = new Highway(seed, 'short', false, track), net = networkOf(road, 'short'), chunks = net.totalChunks, near: number[] = [], seen = new Set<string>();
     let last: string[] = [], houses = 0;
     for (let i = 0; i < chunks; i++) {
       const cx = Math.round(road.x((i + 0.5) * CHUNK) / CHUNK), arts = new Set<object>(), here: string[] = [];
@@ -24,6 +24,8 @@ test('the open road is never bare for long, and its houses keep off it', () => {
         if (!arts.has(b.art!)) { arts.add(b.art!); here.push(kind); seen.add(kind); houses++; }
       }
       assert.equal(new Set(here).size, here.length, `${track} ${seed}: twice the same in chunk ${i}`);
+      // Town streets show all six.
+      if (net.stopAt(i)) { last = []; continue; }
       assert.ok(!here.some((k) => last.includes(k)), `${track} ${seed}: the same again in chunk ${i}, next to its twin`);
       last = here;
     }

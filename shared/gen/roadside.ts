@@ -4,7 +4,7 @@
 import { DESERT, makeKit, makeRng, newOut, type Kit, type Tagged } from './kit.ts';
 import { bareTree, boulder, car, crates, jersey, palm, truck } from './props.ts';
 import { fuelStation, haulFurnish, powerStation } from './haul-props.ts';
-import { HERO_Z, dressChunk, heroesOf, houseChunk, standArt } from './stream-art.ts';
+import { HERO_Z, dressChunk, heroesOf, houseChunk, standArt, townHouse } from './stream-art.ts';
 import { regionAt } from './regions.ts';
 import { CHUNK } from '../frame.ts';
 import type { Highway } from './highway.ts';
@@ -73,11 +73,14 @@ function buildSpecialPlace(
   z0: number,
   at: (off: number, z: number, size: number) => Kit,
   r: ReturnType<typeof makeRng>,
+  /** Its plain houses too; a town has a main street of its own. */
+  rows = true,
 ): void {
   const s = (layout & 1) ? -1 : 1;
   const spec = PLACE_BY_KIND[kind];
   let slot = 0;
   const putRow = (side: number, z: number, w: number, h: number, d: number): void => {
+    if (!rows) return;
     const x = side * (22 + w * 0.5);
     const v = pickDistinctBuilding(seed, z0 + z, slot++, 8);
     distinctBuilding(at(x, z, Math.max(w, d) * 0.35), track, v, w, h, d);
@@ -247,6 +250,8 @@ function buildStop(
   seed: number,
   at: (off: number, z: number, size: number) => Kit,
   r: ReturnType<typeof makeRng>,
+  /** Is there room for something this large? */
+  room: (off: number, z: number, halfX: number, halfZ: number) => boolean,
 ): void {
   const s = stop.side || 1;
   const z0 = index * CHUNK;
@@ -272,16 +277,15 @@ function buildStop(
       const second = index > stop.chunk;
       const placed = placeForChunk(track, seed, stop.chunk, false);
       if (!second && placed.kind !== 'market-town' && placed.kind !== 'panel-town') {
-        buildSpecialPlace(placed.kind, placed.layout, track, seed, z0, at, r);
+        buildSpecialPlace(placed.kind, placed.layout, track, seed, z0, at, r, false);
       }
       let slot = 0;
       for (const side of [-1, 1]) {
         for (let row = 0; row < 3; row++) {
           const z = 20 + row * 40 + r.cm(-4, 4);
-          const w = r.cm(9, 14), d = r.cm(11, 17), h = r.cm(3.6, second ? 7.2 : 6.0);
-          const x = side * (21 + w * 0.5);
-          const v = pickDistinctBuilding(seed, z0 + z, slot++, 8);
-          distinctBuilding(at(x, z, Math.max(w, d) * 0.35), track, v, w, h, d);
+          // The main street: all six kinds in each half, in another order across the road.
+          townHouse(track, seed + stop.chunk + (second ? 3 : 0) + row + (side > 0 ? 3 : 0), side, 19.5, z, at, room);
+          slot++;
           if (r.chance(0.65)) {
             const w2 = r.cm(8, 12), d2 = r.cm(10, 15), h2 = r.cm(4.0, 8.2);
             const x2 = side * (42 + w2 * 0.5), z2 = z + r.cm(-5, 5);
@@ -387,7 +391,10 @@ export function furnish(road: Highway, index: number, cx: number): Tagged[] {
   const track = road.track;
   const net = networkOf(road, road.length);
   const stop = net.stopAt(index);
-  if (stop) buildStop(stop, index, track, road.seed, at, r);
+  if (stop) buildStop(stop, index, track, road.seed, at, r, (off, z, hx, hz) => {
+    const s = road.slope(z0 + z), x = road.x(z0 + z) + off * Math.sqrt(1 + s * s) - x0;
+    return !out.brushes.some((b) => { const wx = Math.max(b.hx, b.hz), flat = b.hy < 0.4; return !flat && Math.abs(b.x - x) < hx + wx && Math.abs(b.z - z) < hz + wx; });
+  });
   const bfork = net.blockedForkAt(index);
   if (bfork) buildForkBlock(bfork, road, z0, at);
 
