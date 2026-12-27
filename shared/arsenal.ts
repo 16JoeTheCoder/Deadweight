@@ -23,8 +23,8 @@ export const isHead = (p: Player): boolean => p.s.move === Move.HEAD || ((p.s.mo
 export const standing = (p: Player): boolean => p.s.alive === 1 && !isHead(p) && p.s.move !== Move.CARRIED && !(machine(p.team) && (isDown(p.s) || !(p.s.mask & LimbBit.HEAD)));
 const carrierOf = (p: Player): number => (p.s.on > 0 && p.s.on < 256 ? (p.s.on & 63) - 1 : -1);
 
-/** What the interact key says for a power core at your feet, and for pouring battery into a friend's next ultimate (`Use.WAKE`, with a limb). */
-const CORE = useOf(Use.TAKE, 1), FEED = Use.WAKE + 100;
+/** What the interact key says for a power core at your feet, a crate of parts, and for pouring battery into a friend's next ultimate (`Use.WAKE`, with a limb). */
+const CORE = useOf(Use.TAKE, 1), CRATE = useOf(Use.TAKE, 2), FEED = Use.WAKE + 100;
 const isFeed = (use: number): boolean => use > 0 && (use & 15) === Use.WAKE && use >> 10 === 1;
 
 export class Arsenal {
@@ -113,7 +113,7 @@ export class Arsenal {
   }
   setDown(o: Player): void { this.release(o); }
   /** Put down everything: the hands are gone, or needed. */
-  letGo(p: Player): void { for (const o of this.cargo(p)) this.release(o); }
+  letGo(p: Player): void { this.w.workshop?.letGo(p); for (const o of this.cargo(p)) this.release(o); }
 
   // ---------------------------------------------------------------- limbs
 
@@ -212,6 +212,7 @@ export class Arsenal {
 
   mark(p: Player, o: Player): void {
     o.marked = this.w.tick; o.markedBy = p.team;
+    this.w.workshop?.pointed(o.s.x, o.s.y + o.s.height, o.s.z);
     this.w.event(Ev.MARK, p.id, o.id, 1, 0, o.s.x, o.s.y + o.s.height, o.s.z, 0, 0);
   }
   private ping(p: Player): void {
@@ -225,7 +226,7 @@ export class Arsenal {
     s.x = x; s.y = y; s.z = z;
     const o = aim.who >= 0 ? w.byId(aim.who) : undefined;
     if (o && !allied(o.team, p.team)) this.mark(p, o);
-    else w.event(Ev.MARK, p.id, 255, 0, 0, aim.x, aim.y, aim.z, 0, 0);
+    else { w.workshop?.pointed(aim.x, aim.y, aim.z); w.event(Ev.MARK, p.id, 255, 0, 0, aim.x, aim.y, aim.z, 0, 0); }
   }
   /** Where this player is looking from: their eyes, their head across the yard, or a camera on a wall. */
   private readonly view = { x: 0, y: 0, z: 0 };
@@ -262,6 +263,8 @@ export class Arsenal {
     if (!standing(p)) return 0;
     const load = this.cargo(p), core = w.ultimates?.coreBy(p);
     if (core) return useOf(Use.TAKE, 1);
+    if (w.workshop?.held(p)) return useOf(Use.DROP, 0);
+    if (w.workshop?.near(p)) return CRATE;
     if (station) { const h = load.find(isHead); if (h) return useOf(Use.PLUG, h.id); }
     let found = 0, best = 9;
     for (const o of w.players) {
@@ -282,13 +285,14 @@ export class Arsenal {
     switch (kind) {
       case Use.HEAD: case Use.BODY: if (o) this.lift(p, o); break;
       case Use.DROP: {
+        if (w.workshop?.held(p)) { w.workshop.letGo(p); break; }
         // A friend goes flying; the last one picked up first.
         const o = w.pods ? this.cargo(p).pop() : undefined;
         if (!o) { this.letGo(p); break; }
         this.release(o); w.pods!.throwOff(p, o);
         break;
       }
-      case Use.TAKE: if (use === CORE) { w.ultimates?.takeCore(p); break; } w.extra?.use(p, 1); break;
+      case Use.TAKE: if (use === CORE) { w.ultimates?.takeCore(p); break; } if (use === CRATE) { w.workshop?.take(p); break; } w.extra?.use(p, 1); break;
       case Use.THROW: case Use.DRESS: w.extra?.use(p, kind - Use.TAKE + 1); break;
       case Use.LEND: if (o) this.lend(p, o, 1 << (use >> 10)); break;
       case Use.CAMERA: p.s.on = 256 + id; break;

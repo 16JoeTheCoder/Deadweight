@@ -17,6 +17,7 @@ import { RoadPhase, newRoadView, type OpenCheckpoint, type RoadView } from './ro
 import { DT } from './tuning.ts';
 import { T, TRUCK, speedOf } from './truck.ts';
 import { Ultimates } from './ultimates.ts';
+import { Look } from './upgrades.ts';
 import type { World } from './world.ts';
 import type { Vehicle } from './fleet.ts';
 
@@ -43,6 +44,10 @@ export interface GiantState {
 
 /** Seconds of standing still that fill the tank. */
 export const PUMP_S = 25;
+/** Difficulty climbs until 60 km, holds level 60–100 km, and triggers the Last Base holdout at 100 km. */
+export const HAUL_PLATEAU_M = 60_000, HAUL_CAP_M = 100_000, HAUL_HOLD_S = 60;
+/** Normalized Long Haul difficulty 0..1: climbs linearly to 60 km and plateaus thereafter. */
+export const haulDifficulty = (distanceM: number): number => clamp(distanceM / HAUL_PLATEAU_M, 0, 1);
 const TRIGGER_M = 150, CHECKPOINT_M = 2500;
 
 export class LongHaul implements Boss {
@@ -59,6 +64,10 @@ export class LongHaul implements Boss {
   bestDistanceM = 40;
   seconds = 0;
   scrap = 35;
+  /** True once the 100 km Last Base final holdout is completed. */
+  ended = false;
+  readonly weekly: boolean;
+  private holdElapsed = 0;
   currentRegion: RegionDef;
   readonly giant: GiantState = { active: false, beaten: false, approachS: 0, x: 0, z: 0, side: 1, legLHp: GIANT.hp, legRHp: GIANT.hp, fall: 0, shedCd: 0 };
   onCheckpoint: (cp: OpenCheckpoint) => void = () => {};
@@ -78,11 +87,12 @@ export class LongHaul implements Boss {
   private pump = 0;
   private legHit = 0;
 
-  constructor(w: World, land: Land, road: Highway, friendlyIds: number[], checkpoint?: OpenCheckpoint, bots = true) {
+  constructor(w: World, land: Land, road: Highway, friendlyIds: number[], checkpoint?: OpenCheckpoint, bots = true, weekly = false) {
     this.w = w;
     this.land = land;
     this.road = road;
     this.friendlyIds = [...friendlyIds];
+    this.weekly = Boolean(weekly || checkpoint?.weekly);
     this.horde = w.horde ?? (w.horde = new Horde(w, road.seed));
     this.horde.longTrip = true;
     this.horde.boss = this;
@@ -187,6 +197,7 @@ export class LongHaul implements Boss {
     this.scrap += 120;
     const lead = this.w.fleet.list[this.friendlyIds[0]];
     if (lead) this.ultimates.dropCore(lead.s[T.X] + 3, lead.s[T.Y], lead.s[T.Z] + 6, 0);
+    for (const id of this.friendlyIds) { const v = this.w.fleet.list[id]; if (v?.live) { v.looks[Look.TROPHY] = 3; v.changed = this.w.tick; } }
     this.note(Note.WON, 1);
     return true;
   }
@@ -194,8 +205,12 @@ export class LongHaul implements Boss {
   captureCheckpoint(): OpenCheckpoint {
     const trucks = this.friendlyIds.map((id) => this.w.fleet.list[id]).filter(Boolean).map(saveTruck);
     const crewUlts = this.w.players.filter((p) => p.team === 0).map((p) => [p.id, p.s.powerId, Math.round(p.s.powerCd)] as [number, number, number]);
-    return {
-      length: 'long',
+    const seats: [number, number][] = this.w.players.filter((p) => p.team === 0).slice(0, 6).map((p) => [p.s.powerId, Math.round(p.s.powerCd)]);
+    const cp: OpenCheckpoint = {
+      length: 'haul',
+      runLength: 'haul',
+      track: 'haul',
+      leg: Math.floor(this.distanceM / 5000),
       distance: Math.round(this.distanceM),
       chunk: Math.floor(this.distanceM / CHUNK),
       stop: 0,
@@ -208,7 +223,11 @@ export class LongHaul implements Boss {
       bestDistance: Math.round(this.bestDistanceM),
       giantSeen: this.giant.active || this.giant.beaten,
       crewUlts,
+      seats,
+      fusion: this.horde.nestsBurned,
     };
+    if (this.weekly) cp.weekly = true;
+    return cp;
   }
 
   tick(): void {
@@ -238,9 +257,40 @@ export class LongHaul implements Boss {
     this.currentRegion = regionAt(this.road.seed, this.distanceM);
     this.walk(lead);
 
+    if (this.distanceM >= HAUL_CAP_M && this.view.phase !== RoadPhase.HOLD) {
+      this.view.phase = RoadPhase.HOLD;
+      this.holdElapsed = 0;
+      this.note(Note.HOLD, 1);
+    }
+    if (this.view.phase === RoadPhase.HOLD) {
+      this.crew.hold = true;
+      this.holdElapsed += DT;
+      this.horde.intensity = 1;
+      this.horde.phase = 'peak';
+      if (this.w.tick % 90 === 0 && lead) {
+        const z = this.distanceM + 55, x = this.road.x(z) + (this.w.tick & 1 ? 6 : -6);
+        this.horde.spawn(x - this.ox, this.floor(x, z), z - this.oz, this.w.tick % 360 === 0 ? ZKind.LEAPER : ZKind.RUNNER, Math.PI);
+      }
+      this.view.heat = 100;
+      this.view.left = this.horde.aliveCount;
+      this.view.progress = clamp(this.holdElapsed / HAUL_HOLD_S, 0, 1);
+      this.view.timer = Math.max(0, Math.ceil(HAUL_HOLD_S - this.holdElapsed));
+      this.view.wave = Math.floor(this.distanceM / 1000);
+      this.view.loot = Math.floor(this.bestDistanceM / 100);
+      if (this.holdElapsed >= HAUL_HOLD_S) {
+        this.view.phase = RoadPhase.WON;
+        this.ended = true;
+        this.view.progress = 1;
+        this.view.timer = 0;
+        this.horde.clear();
+        this.note(Note.WON, 2);
+      }
+      return;
+    }
+
     if (this.distanceM >= this.checkpointM) {
       this.checkpointM = this.distanceM + CHECKPOINT_M;
-      this.onCheckpoint(this.captureCheckpoint());
+      if (!this.weekly) this.onCheckpoint(this.captureCheckpoint());
       w.pods?.checkpoint();
     }
 
@@ -279,8 +329,13 @@ export class LongHaul implements Boss {
     this.rnd = makeRng(e.seed);
     this.from = e;
     const d = e.def;
-    // More of them the further out.
-    this.owed = d.dead && d.dead !== 'big' ? d.n + Math.min(12, 2 * Math.floor(e.z / 8000)) : 0;
+    // More of them the further out, plateauing at 60 km.
+    const diffZ = Math.min(e.z, HAUL_PLATEAU_M);
+    this.owed = d.dead && d.dead !== 'big' ? d.n + Math.min(14, 2 * Math.floor(diffZ / 8000)) : 0;
+    if (this.w.workshop && (d.loot === 'fuel' || d.id === 'scrapyard' || d.id === 'supply-flare' || d.id === 'market-town' || d.id === 'city')) {
+      const s = spotOf(e), z = e.z + s.dz, x = this.beside(z, s.off);
+      this.w.workshop.lay(x - this.ox, z - this.oz, e.i, Math.floor(diffZ / 5000), d.loot === 'fuel' ? 2 : 1, d.id === 'scrapyard');
+    }
     if (d.loot === 'core') {
       const s = spotOf(e), z = e.z + s.dz, x = this.beside(z, s.off);
       if (d.dead !== 'big') this.ultimates.dropCore(x - this.ox, this.floor(x, z), z - this.oz, 0);
@@ -309,7 +364,7 @@ export class LongHaul implements Boss {
       case 'town': z += r.cm(0, e.def.len); off = side * r.cm(10, 30); break;
       default: z += r.cm(-35, 35); off = side * r.cm(12, 28);
     }
-    const x = this.beside(z, off), km = e.z / 1000, n = this.owed;
+    const x = this.beside(z, off), km = Math.min(e.z, HAUL_PLATEAU_M) / 1000, n = this.owed;
     const kind = km >= 18 && n === 2 ? ZKind.TRAWLER : km >= 10 && n === 1 ? ZKind.YOKE : km >= 3 && r.chance(Math.min(0.3, km / 60) + (e.def.id === 'lighthouse' ? 0.6 : 0)) ? ZKind.LEAPER : ZKind.RUNNER;
     if (this.horde.spawn(x - this.ox, this.floor(x, z), z - this.oz, kind, off > 0 ? -Math.PI / 2 : Math.PI / 2)) this.owed--;
   }
@@ -334,6 +389,11 @@ export class LongHaul implements Boss {
     if (!loot || loot === 'core' || this.taken.has(e.i)) return;
     const s = spotOf(e), z = e.z + s.dz, x = this.beside(z, s.off) - this.ox, lz = z - this.oz;
     const still = Math.abs(speedOf(v.s)) < 1.5, away = Math.hypot(v.s[T.X] - x, v.s[T.Z] - lz);
+    const ws = this.w.workshop;
+    if (ws) {
+      if (loot === 'fuel' && still && away < 26) ws.open.add(v.id);
+      else ws.open.delete(v.id);
+    }
     if (loot === 'fuel') {
       // Machines at the wheel pull up when the tank is low.
       if (v.s[T.FUEL] < 0.6 && z - wz > -8 && z - wz < 48) this.crew.hold = true;
@@ -348,7 +408,7 @@ export class LongHaul implements Boss {
       v.s[T.FUEL] = 1; v.changed = this.w.tick;
       this.taken.add(e.i);
       this.note(Note.FUEL, 1);
-      this.onCheckpoint(this.captureCheckpoint());
+      if (!this.weekly) this.onCheckpoint(this.captureCheckpoint());
       return;
     }
     let got = still && away < (loot === 'battery' ? 24 : 17);

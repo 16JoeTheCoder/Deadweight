@@ -2,9 +2,10 @@
 import type { LegSpec } from './match.ts';
 import type { OpenSpec } from './open.ts';
 import type { LegResult, RoadSetup, RunState } from './road-types.ts';
+import type { SaveEnvelope } from './saves.ts';
 
 export const ROOM = { most: 6, fill: 5, code: 6, name: 14, letters: 'ABCDEFGHJKMNPQRSTUVWXYZ23456789' } as const;
-export const ROOM_MODES = ['haul', 'dead', 'dead-long', 'open', 'open-long', 'road', 'extract', 'holdout', 'skirmish'] as const;
+export const ROOM_MODES = ['haul', 'dead', 'dead-long', 'dead-story', 'open', 'open-long', 'open-story', 'weekly', 'road', 'extract', 'holdout', 'skirmish'] as const;
 export type RoomMode = (typeof ROOM_MODES)[number];
 /** `here`: connected now. An empty seat is null; the number of a seat is the number of the machine in the crew. */
 export interface Seat { name: string; ready: boolean; here: boolean }
@@ -14,8 +15,10 @@ export interface Start { gen: number; mode: 'open' | 'road' | 'skirmish'; seed: 
 
 export type ToRoom =
   /** `build`: which page is speaking; `dev` for one that was never built. */
-  | { t: 'make'; name: string; build?: string } | { t: 'join'; name: string; code: string; key?: string; build?: string }
-  | { t: 'name'; name: string } | { t: 'ready'; on: boolean } | { t: 'mode'; mode: RoomMode } | { t: 'start'; save?: string }
+  | { t: 'make'; name: string; build?: string; blueprints?: number } | { t: 'join'; name: string; code: string; key?: string; build?: string; blueprints?: number }
+  | { t: 'name'; name: string } | { t: 'ready'; on: boolean } | { t: 'mode'; mode: RoomMode } | { t: 'blueprints'; bits: number }
+  | { t: 'start'; save?: string; startLeg?: number; runLength?: 'short' | 'long' | 'story' | 'haul'; weekly?: boolean }
+  | { t: 'save-get' }
   | { t: 'truck'; op: string; args: unknown[] } | { t: 'drive'; node: number } | { t: 'answer'; node: number; choice: number }
   | { t: 'lobby' } | { t: 'leave' } | { t: 'say'; text: string } | /** `fixes`: times this screen had to be put right since the last one. */
   { t: 'ping'; at: number; fixes?: number };
@@ -23,6 +26,8 @@ export type FromRoom =
   | { t: 'seat'; seat: number; key: string; code: string } | { t: 'room'; room: RoomState } | { t: 'start'; start: Start }
   /** Which body each seat drives, by number; -1 for none. */
   | { t: 'who'; bodies: number[] } | { t: 'say'; seat: number; text: string }
+  | { t: 'save'; envelope: SaveEnvelope | null; weekly?: boolean }
+  | { t: 'save-status'; verified: boolean; kid: string | null }
   | { t: 'over'; result: LegResult | null; won: boolean; wave: number; progress: number }
   /** The server goes down for a moment, and comes back with the same rooms. */
   | { t: 'restart'; seconds: number }

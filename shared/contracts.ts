@@ -113,6 +113,8 @@ export const Op = {
   ORDER_ATTACK: 30, ORDER_FETCH: 31,
   /** Slice 10: Ultimates (key 4), battery feeding, repair/overclock quiz answers, and ultimate cores. */
   POWER_AIM: 32, POWER_FIRE: 33, POWER_CANCEL: 34, REPAIR_ANSWER: 35, FEED: 36, OVERCLOCK_JOB: 37, TAKE_CORE: 38,
+  /** Slice 12: truck radio knob, garage mount moves, show-off looks, and docking a friend onto a truck mount. */
+  RADIO: 39, FIT_MOVE: 40, LOOK: 41, DOCK: 42,
 } as const;
 
 /** Battery floor below which ultimates, feeding, and overclock drain refuse to go (robot shuts down at 0). */
@@ -164,6 +166,8 @@ export const Ev = {
   ULT: 47,
   /** The dead, sent small: a round went in (`other` is the slot, 80 and up a pile; `bits` the limb's index, plus 8 for a weak point); one fell (`bits` the limb's index, plus its kind from bit 4; `value` how hard it is thrown, m/s, along `yaw`). `who` did it, 255 for nobody. */
   ZHIT: 48, ZDIE: 49,
+  /** Slice 12: truck upgrades & workshop (`other` is truck or crate, `bits` is `Rig`, `value` is mount/tier/level). */
+  RIG: 50,
 } as const;
 export const Broke = { ENGINE: 0, RADIATOR: 1, SUMP: 2, CLUTCH: 3, TANK: 4, TYRE: 5, WRECK: 9, MENDED: 16 } as const;
 export const Note = {

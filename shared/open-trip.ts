@@ -14,6 +14,7 @@ import { clamp, nextSeed, rand } from './math.ts';
 import { newRoadView, RoadPhase, type OpenCheckpoint, type RoadView, type SavedTruck } from './road-types.ts';
 import { DT } from './tuning.ts';
 import { Seat, T, TW, W0, WN, axesOf, newTruck, speedOf } from './truck.ts';
+import { HABITS, LOOKS, Look, MOUNTS, soundUp, tune } from './upgrades.ts';
 import type { Vehicle } from './fleet.ts';
 import type { Player, World } from './world.ts';
 
@@ -26,7 +27,7 @@ export function trucksFor(players: number, force?: number): number {
   return players >= 5 ? 2 : 1;
 }
 
-/** Serialize one truck (including fuel, all 9 part wears, 6 glass panes, and up to 32 dents) for Save v3 checkpoints. */
+/** Serialize one truck (including fuel, all 9 part wears, 6 glass panes, up to 32 dents, and Slice 12 kit/looks/habits/trophies/radio). */
 export function saveTruck(v: Vehicle): SavedTruck {
   const s = v.s;
   return {
@@ -42,10 +43,15 @@ export function saveTruck(v: Vehicle): SavedTruck {
     ],
     glass: Array.from(v.glass),
     dents: v.dents.slice(0, 32).map((d) => [+d.x.toFixed(3), +d.y.toFixed(3), +d.z.toFixed(3), +d.nx.toFixed(3), +d.ny.toFixed(3), +d.nz.toFixed(3), +d.e.toFixed(2)]),
+    kit: Array.from(v.kit),
+    looks: Array.from(v.looks),
+    habits: Array.from(v.habits, (h) => +h.toFixed(2)),
+    trophies: v.looks[Look.TROPHY],
+    radio: v.radio & 3,
   };
 }
 
-/** Restore a truck's state, wear, glass, and dents from a saved checkpoint (preserving late-join & replay dent sync). */
+/** Restore a truck's state, wear, glass, dents, upgrades, looks, habits, trophies, and radio from a saved checkpoint. */
 export function restoreTruck(v: Vehicle, saved: SavedTruck, x: number, y: number, z: number, yaw: number, tick: number): void {
   v.live = saved.live;
   v.kind = saved.kind;
@@ -65,6 +71,13 @@ export function restoreTruck(v: Vehicle, saved: SavedTruck, x: number, y: number
   v.armOwner = -1;
   v.dents.length = 0;
   for (const d of saved.dents) v.dents.push({ x: d[0], y: d[1], z: d[2], nx: d[3], ny: d[4], nz: d[5], e: d[6], at: tick });
+  for (let m = 0; m < MOUNTS; m++) v.kit[m] = saved.kit ? soundUp(saved.kit[m], m) : 0;
+  for (let k = 0; k < LOOKS; k++) v.looks[k] = saved.looks ? (saved.looks[k] ?? 0) : 0;
+  if (saved.trophies !== undefined) v.looks[Look.TROPHY] = saved.trophies;
+  for (let h = 0; h < HABITS; h++) v.habits[h] = saved.habits ? (saved.habits[h] ?? 0) : 0;
+  v.radio = (saved.radio ?? 0) & 3;
+  v.docked = -1; v.dockMount = -1;
+  tune(v.s, v.kit, v.habits);
   v.changed = v.touched = v.moved = tick;
   axesOf(v.s, v.axes);
 }
@@ -131,6 +144,8 @@ export class OpenTrip {
   private readonly startTrucks: number;
   private readonly botsOn: boolean;
   private readonly threatsOn: boolean;
+  readonly weekly: boolean;
+  private readonly crateStops = new Set<number>();
 
   constructor(
     w: World,
@@ -138,7 +153,7 @@ export class OpenTrip {
     road: Highway,
     length: TripLength,
     friendlyIds: number[],
-    opts: { bots?: boolean; threats?: boolean; checkpoint?: OpenCheckpoint; startScrap?: number } = {},
+    opts: { bots?: boolean; threats?: boolean; checkpoint?: OpenCheckpoint; startScrap?: number; weekly?: boolean } = {},
   ) {
     this.w = w;
     this.land = land;
@@ -149,9 +164,10 @@ export class OpenTrip {
     this.startTrucks = friendlyIds.length;
     this.botsOn = opts.bots ?? true;
     this.threatsOn = opts.threats ?? true;
+    this.weekly = Boolean(opts.weekly ?? opts.checkpoint?.weekly);
     this.seed = nextSeed(road.seed ^ 0x4f70656e);
     this.scrap = opts.startScrap ?? 25;
-    this.holdDuration = length === 'long' ? 95 : 70;
+    this.holdDuration = length === 'story' ? 110 : length === 'long' ? 95 : 70;
 
     // Wire field repair scrap cost to Open Road scrap pool.
     w.fleet.pay = (p: Player) => {
@@ -308,8 +324,12 @@ export class OpenTrip {
       const v = this.w.fleet.list[id];
       if (v) trucks.push(saveTruck(v));
     }
-    return {
+    const seats: [number, number][] = this.w.players.filter((p) => p.team === 0).slice(0, 6).map((p) => [p.s.powerId, Math.round(p.s.powerCd)]);
+    const cp: OpenCheckpoint = {
       length: this.length,
+      runLength: this.length,
+      track: 'open',
+      leg: Math.max(0, Math.floor((worldZ / Math.max(1, this.network.totalM)) * (this.length === 'story' ? 12 : this.length === 'long' ? 6 : 3))),
       distance: Math.max(0, Math.round(worldZ)),
       chunk: Math.max(0, chunk),
       stop: stopId,
@@ -317,7 +337,11 @@ export class OpenTrip {
       heat: Math.round(this.heat),
       seconds: Math.round(this.seconds),
       trucks,
+      mode: 'open',
+      seats,
     };
+    if (this.weekly) cp.weekly = true;
+    return cp;
   }
 
   /** Restore the world, trucks, and crew to a saved checkpoint (used on server restart or losing the last truck). */
@@ -454,11 +478,23 @@ export class OpenTrip {
 
   private checkStops(refX: number, refZ: number, lead: Vehicle | null): void {
     const speed = lead ? Math.abs(speedOf(lead.s)) : 0;
+    const ws = this.w.workshop;
+    if (ws) ws.open.clear();
     for (let i = 0; i < this.network.stops.length; i++) {
       const stop = this.network.stops[i];
       const dz = stop.z - refZ;
       if (dz > 260) break;
       if (dz < -220) continue;
+
+      if (ws && !this.crateStops.has(stop.id) && dz < 200 && dz > -40 && (stop.kind === 'trader' || stop.kind === 'wreck' || stop.kind === 'town')) {
+        this.crateStops.add(stop.id);
+        const side = stop.side || 1, wx = stop.x + side * 8, lx = wx - this.land.originX * CHUNK, lz = stop.z - this.land.originZ * CHUNK;
+        const leg = Math.max(0, Math.floor((stop.z / Math.max(1, this.network.totalM)) * (this.length === 'story' ? 12 : this.length === 'long' ? 6 : 3)));
+        ws.lay(lx, lz, stop.id, leg, stop.kind === 'trader' ? 3 : 2, stop.kind === 'trader');
+      }
+      if (ws && stop.kind === 'trader' && Math.abs(dz) < 55 && Math.abs(refX - stop.x) < 60 && speed < 2.5) {
+        for (const id of this.friendlyIds) { const v = this.w.fleet.list[id]; if (v?.live && !v.s[T.DEAD]) ws.open.add(v.id); }
+      }
 
       // Spawn stop defenders as convoy approaches within 210 m.
       if (this.threatsOn && !this.spawnedStops.has(stop.id) && dz < 210 && dz > -40) {
@@ -532,7 +568,7 @@ export class OpenTrip {
   private saveHere(worldZ: number, chunk: number, stopId: number): void {
     this.checkpoints++;
     this.checkpoint = this.captureCheckpoint(worldZ, chunk, stopId);
-    this.onCheckpoint(this.checkpoint);
+    if (!this.weekly) this.onCheckpoint(this.checkpoint);
     this.w.pods?.checkpoint();
     this.note(Note.GO, stopId + 1);
   }

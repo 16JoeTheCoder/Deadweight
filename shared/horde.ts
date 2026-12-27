@@ -6,6 +6,7 @@ import { isHead } from './arsenal.ts';
 import type { Brush, Collider } from './collide.ts';
 import { newTrace } from './collide.ts';
 import { Broke, Btn, Ev, LimbBit, Move, Note, PartMode, bitIndex, onFoot } from './contracts.ts';
+import { LOOK_MOST, Look } from './upgrades.ts';
 import { clamp, nextSeed, rand, segSeg, wrapAngle } from './math.ts';
 import { DT } from './tuning.ts';
 import { Pane, Seat, T, TRUCK_SCALE, onTruck, push, speedOf } from './truck.ts';
@@ -726,6 +727,10 @@ export class Horde {
     let targetPlayer = this.prey[z.slot], targetTruck = this.wheels[z.slot];
     if (think || targetPlayer === undefined || (targetPlayer && (!targetPlayer.s.alive || targetPlayer.s.move === Move.SEAT))) targetPlayer = this.prey[z.slot] = this.nearestFriendly(z.x, z.z);
     if (think || targetTruck === undefined || (targetTruck && (!targetTruck.live || targetTruck.s[T.DEAD]))) targetTruck = this.wheels[z.slot] = this.nearestFriendlyTruck(z.x, z.z);
+    if (w.workshop) {
+      if (targetTruck && w.workshop.hidden(z.x, z.z, targetTruck.s[T.X], targetTruck.s[T.Z])) targetTruck = null;
+      if (targetPlayer && w.workshop.hidden(z.x, z.z, targetPlayer.s.x, targetPlayer.s.z)) targetPlayer = null;
+    }
     const dPlayer = targetPlayer ? Math.hypot(targetPlayer.s.x - z.x, targetPlayer.s.z - z.z) : 1e9;
     const dTruck = targetTruck ? Math.hypot(targetTruck.s[T.X] - z.x, targetTruck.s[T.Z] - z.z) : 1e9;
     const near = Math.min(dPlayer, dTruck) < 42;
@@ -1269,7 +1274,14 @@ export class Horde {
     z.live = false; z.state = ZState.DEAD; z.pinTarget = -1; z.clingTruck = -1; z.haulHead = -1; z.haulPart = -1;
     z.changed = this.w.tick;
     this.totalKilled++;
-    if (z.kind >= ZKind.YOKE && this.w.pods) { const p = this.w.byId(by); if (p) this.w.pods.prize(p, z.kind); }
+    this.w.workshop?.fell(z.x, z.z);
+    if (z.kind >= ZKind.YOKE) {
+      if (this.w.pods) { const p = this.w.byId(by); if (p) this.w.pods.prize(p, z.kind); }
+      if (this.w.workshop) {
+        const trophy = Math.min(LOOK_MOST[Look.TROPHY], z.kind === ZKind.LANDSLIDE ? 3 : z.kind === ZKind.TRAWLER ? 2 : 1);
+        for (const id of this.w.workshop.ids) { const v = this.w.fleet.list[id]; if (v?.live && trophy > v.looks[Look.TROPHY]) { v.looks[Look.TROPHY] = trophy; v.changed = this.w.tick; } }
+      }
+    }
     if (this.killMarks.length < 24) this.killMarks.push({ x: z.x, z: z.z, t: this.runSeconds });
     const back = this.blowForce ? this.blowYaw : z.yaw + Math.PI;
     this.w.event(Ev.ZDIE, by < 0 ? 255 : by, z.id - ZOMBIE_MIN, this.lastPart | (z.kind << 4), this.blowForce, z.x, z.y, z.z, back, 0);

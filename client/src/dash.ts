@@ -6,7 +6,8 @@ import { Color3 } from '@babylonjs/core/Maths/math.color';
 import { Quaternion } from '@babylonjs/core/Maths/math.vector';
 import type { Mesh } from '@babylonjs/core/Meshes/mesh';
 import { TransformNode } from '@babylonjs/core/Meshes/transformNode';
-import { TRUCK, TRUCK_SCALE, gearName } from '@shared/truck';
+import { T, TRUCK, TRUCK_SCALE, TRUCK_SIZE, gearName } from '@shared/truck';
+import { dials } from '@shared/upgrades';
 import { DARK, Forge } from './forge';
 import { toMesh, type Stage } from './stage';
 
@@ -14,16 +15,35 @@ import { toMesh, type Stage } from './stage';
 export interface Reading {
   rpm: number; kmh: number; fuel: number; temp: number; oil: number; gear: number; wear: number;
   engine: number; radiator: number; sump: number; tank: number; flat: ArrayLike<number>; bent: ArrayLike<number>; stall: boolean; hand: boolean; hull: number; km: number;
+  /** Optional Slice 12 radio knob level (0=OFF, 1..3). */
+  radio?: number;
 }
 const LEAN = 0.26, A = 2.3, { sin, cos, PI, max, min } = Math;
+const dialState = new Float32Array(TRUCK_SIZE);
+let primary = { fuel: 1, heat: 0, hull: 1 };
+function readDials(r: Reading): { fuel: number; heat: number; hull: number } {
+  dialState[T.FUEL] = r.fuel;
+  dialState[T.TEMP] = r.temp;
+  dialState[T.ENGINE] = r.engine;
+  dialState[T.RADIATOR] = r.radiator;
+  dialState[T.SUMP] = r.sump;
+  dialState[T.TANK] = r.tank;
+  dialState[T.WEAR] = r.wear;
+  primary = dials(dialState, r.hull);
+  return primary;
+}
 interface Dial { name: keyof typeof SHOWN; dx: number; y: number; r: number; at: [number, number, number] }
 const SHOWN = {
-  revs: (r: Reading) => r.rpm / 6000, speed: (r: Reading) => r.kmh / 160, fuel: (r: Reading) => r.fuel, heat: (r: Reading) => (r.temp - 50) / 80, oil: (r: Reading) => (r.rpm < 300 ? 0 : r.oil * (0.35 + 0.4 * min(1, r.rpm / 3000))),
+  revs: (r: Reading) => r.rpm / 6000,
+  speed: (r: Reading) => r.kmh / 160,
+  fuel: () => primary.fuel,
+  heat: () => primary.heat,
+  hull: () => primary.hull,
 };
 /** Place in the cab (sideways from the driver's middle, height), size, and where the face lies in the picture. */
 const DIALS: Dial[] = [
   { name: 'revs', dx: -0.127, y: 1.062, r: 0.069, at: [0, 0, 512] }, { name: 'speed', dx: 0.127, y: 1.062, r: 0.069, at: [512, 0, 512] },
-  { name: 'fuel', dx: 0, y: 1.1, r: 0.031, at: [0, 512, 256] }, { name: 'heat', dx: -0.033, y: 1.033, r: 0.028, at: [256, 512, 256] }, { name: 'oil', dx: 0.033, y: 1.033, r: 0.028, at: [512, 512, 256] },
+  { name: 'fuel', dx: 0, y: 1.1, r: 0.031, at: [0, 512, 256] }, { name: 'heat', dx: -0.033, y: 1.033, r: 0.028, at: [256, 512, 256] }, { name: 'hull', dx: 0.033, y: 1.033, r: 0.028, at: [512, 512, 256] },
 ];
 const INK = '#f0ead8', RED = '#e0402c', AMBER = '#ff9d2e', GREEN = '#6fdc6a';
 
@@ -42,13 +62,13 @@ function faces(g: CanvasRenderingContext2D): void {
   };
   face(DIALS[0], 24, 4, [TRUCK.limit / 6000, 1], (i) => String(i), 'rpm x1000');
   face(DIALS[1], 32, 4, [2, 2], (i) => String(i * 20), 'km/h');
-  face(DIALS[2], 8, 4, [0, 0.13], (i) => ['E', '½', 'F'][i], ''); face(DIALS[3], 8, 4, [0.78, 1], (i) => ['C', '', 'H'][i], ''); face(DIALS[4], 8, 4, [0, 0.16], (i) => ['0', '', '5'][i], '');
-  // What the three small ones stand for: a pump, a thermometer, an oil can.
+  face(DIALS[2], 8, 4, [0, 0.13], (i) => ['E', '½', 'F'][i], ''); face(DIALS[3], 8, 4, [0.78, 1], (i) => ['C', '', 'H'][i], ''); face(DIALS[4], 8, 4, [0, 0.28], (i) => ['0', '', '1'][i], '');
+  // What the three primary small dials stand for: fuel pump, thermometer, hull shield.
   g.strokeStyle = g.fillStyle = INK; g.lineWidth = 6; g.lineJoin = 'round';
   const at = (d: Dial): [number, number] => [d.at[0] + 128, d.at[1] + 196];
   { const [x, y] = at(DIALS[2]); g.strokeRect(x - 15, y - 20, 22, 38); g.fillRect(x - 10, y - 14, 12, 10); g.beginPath(); g.moveTo(x + 8, y - 4); g.lineTo(x + 18, y - 4); g.lineTo(x + 18, y + 14); g.stroke(); }
   { const [x, y] = at(DIALS[3]); g.beginPath(); g.moveTo(x, y - 24); g.lineTo(x, y + 6); g.stroke(); g.beginPath(); g.arc(x, y + 10, 9, 0, 7); g.fill(); for (const q of [-18, -8]) { g.beginPath(); g.moveTo(x + 3, y + q); g.lineTo(x + 13, y + q); g.stroke(); } }
-  { const [x, y] = at(DIALS[4]); g.strokeRect(x - 18, y - 6, 26, 18); g.beginPath(); g.moveTo(x + 8, y - 2); g.lineTo(x + 26, y - 14); g.moveTo(x - 5, y - 7); g.lineTo(x - 5, y - 16); g.moveTo(x - 13, y - 16); g.lineTo(x + 3, y - 16); g.stroke(); }
+  { const [x, y] = at(DIALS[4]); g.beginPath(); g.moveTo(x, y - 22); g.lineTo(x + 17, y - 14); g.lineTo(x + 14, y + 6); g.lineTo(x, y + 20); g.lineTo(x - 14, y + 6); g.lineTo(x - 17, y - 14); g.closePath(); g.stroke(); }
 }
 
 const state = (d: number): number => (d > 0.66 ? 3 : d > 0.33 ? 2 : d > 0.05 ? 1 : 0), PAINT = ['#cfe6da', '#ffd36a', '#ff9a3a', '#ff4a36'];
@@ -68,15 +88,32 @@ function live(g: CanvasRenderingContext2D, r: Reading, leds: number, lamps: bool
     else { g.moveTo(x + 14, y); g.arc(x, y, 14, 0, 7); g.moveTo(x, y - 6); g.lineTo(x, y + 2); g.moveTo(x, y + 7); g.lineTo(x, y + 7.5); g.moveTo(x - 16, y - 12); g.arc(x, y, 20, 3.8, 2.5, true); }
     g.stroke();
   });
-  // The screen: gear, and the machine from above with what is hurt.
-  const X = 0, Y = 104; g.fillStyle = '#0d1614'; g.fillRect(X, Y, 256, 152); g.strokeStyle = '#2f4a44'; g.lineWidth = 2; g.strokeRect(X + 4, Y + 4, 248, 144);
-  g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillStyle = r.stall ? '#ff4a36' : '#d9fff0'; g.font = '700 92px sans-serif'; g.fillText(gearName(r.gear), X + 58, Y + 66);
-  g.font = '600 20px monospace'; g.fillStyle = '#7fae9f'; g.fillText(`${r.km.toFixed(1)}`, X + 58, Y + 128);
-  const cx = X + 180, c = (d: number): void => { g.fillStyle = g.strokeStyle = PAINT[state(d)]; };
-  g.strokeStyle = '#5d8478'; g.lineWidth = 3; g.beginPath(); g.moveTo(cx - 22, Y + 16); g.quadraticCurveTo(cx, Y + 8, cx + 22, Y + 16); g.lineTo(cx + 26, Y + 60); g.lineTo(cx + 26, Y + 138); g.lineTo(cx - 26, Y + 138); g.lineTo(cx - 26, Y + 60); g.closePath(); g.stroke(); g.beginPath(); g.moveTo(cx - 24, Y + 62); g.lineTo(cx + 24, Y + 62); g.moveTo(cx - 24, Y + 92); g.lineTo(cx + 24, Y + 92); g.stroke();
-  for (let i = 0; i < 4; i++) { c(max(r.flat[i], min(1, Math.abs(r.bent[i]) * 6) * 0.7)); g.fillRect(cx + (i & 1 ? 32 : -46), Y + (i < 2 ? 26 : 106), 14, 28); }
-  c(r.radiator); g.fillRect(cx - 17, Y + 19, 34, 6); c(max(r.engine, 1 - r.hull)); g.fillRect(cx - 12, Y + 29, 24, 19); c(max(r.sump, r.oil < 0.35 ? 0.8 : 0)); g.beginPath(); g.arc(cx, Y + 56, 4.5, 0, 7); g.fill();
-  c(r.wear); g.beginPath(); g.arc(cx, Y + 74, 8, 0, 7); g.lineWidth = 4; g.stroke(); c(max(r.tank, r.fuel < 0.13 ? 0.5 : 0)); g.fillRect(cx - 20, Y + 98, 17, 26);
+  // The screen: gear, km, chassis plan, plus Slice 12 three primary dial bars & radio knob indicator.
+  const X = 0, Y = 104, d = readDials(r), radio = Math.max(0, Math.min(3, r.radio ?? 0));
+  g.fillStyle = '#0d1614'; g.fillRect(X, Y, 256, 152); g.strokeStyle = '#2f4a44'; g.lineWidth = 2; g.strokeRect(X + 4, Y + 4, 248, 144);
+  g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillStyle = r.stall ? '#ff4a36' : '#d9fff0'; g.font = '700 82px sans-serif'; g.fillText(gearName(r.gear), X + 52, Y + 56);
+  g.font = '600 18px monospace'; g.fillStyle = '#7fae9f'; g.fillText(`${r.km.toFixed(1)}`, X + 52, Y + 104);
+  const cx = X + 184, c = (v: number): void => { g.fillStyle = g.strokeStyle = PAINT[state(v)]; };
+  g.strokeStyle = '#5d8478'; g.lineWidth = 3; g.beginPath(); g.moveTo(cx - 18, Y + 14); g.quadraticCurveTo(cx, Y + 8, cx + 18, Y + 14); g.lineTo(cx + 22, Y + 48); g.lineTo(cx + 22, Y + 112); g.lineTo(cx - 22, Y + 112); g.lineTo(cx - 22, Y + 48); g.closePath(); g.stroke(); g.beginPath(); g.moveTo(cx - 20, Y + 50); g.lineTo(cx + 20, Y + 50); g.moveTo(cx - 20, Y + 74); g.lineTo(cx + 20, Y + 74); g.stroke();
+  for (let i = 0; i < 4; i++) { c(max(r.flat[i], min(1, Math.abs(r.bent[i]) * 6) * 0.7)); g.fillRect(cx + (i & 1 ? 26 : -38), Y + (i < 2 ? 22 : 84), 12, 24); }
+  c(r.radiator); g.fillRect(cx - 14, Y + 17, 28, 5); c(max(r.engine, 1 - r.hull)); g.fillRect(cx - 10, Y + 25, 20, 15); c(max(r.sump, r.oil < 0.35 ? 0.8 : 0)); g.beginPath(); g.arc(cx, Y + 46, 4, 0, 7); g.fill();
+  c(r.wear); g.beginPath(); g.arc(cx, Y + 61, 6.5, 0, 7); g.lineWidth = 3; g.stroke(); c(max(r.tank, r.fuel < 0.13 ? 0.5 : 0)); g.fillRect(cx - 16, Y + 80, 14, 21);
+  // Bottom strip: Fuel / Heat / Hull bars and Radio knob pill (OFF / 1 / 2 / 3).
+  g.fillStyle = '#09100e'; g.fillRect(X + 6, Y + 120, 244, 26);
+  const miniBar = (bx: number, label: string, val: number, col: string): void => {
+    g.fillStyle = '#7fae9f'; g.font = '700 10px monospace'; g.textAlign = 'left'; g.fillText(label, bx, Y + 128);
+    g.fillStyle = '#1b2b27'; g.fillRect(bx, Y + 135, 48, 6);
+    g.fillStyle = col; g.fillRect(bx, Y + 135, 48 * max(0, min(1, val)), 6);
+  };
+  miniBar(X + 12, 'FUEL', d.fuel, d.fuel < 0.18 ? RED : AMBER);
+  miniBar(X + 68, 'HEAT', d.heat, d.heat > 0.78 ? RED : '#f97316');
+  miniBar(X + 124, 'HULL', d.hull, d.hull < 0.32 ? RED : GREEN);
+  // Radio knob readout.
+  const rx = X + 182;
+  g.fillStyle = radio ? '#2b1e0a' : '#141c1a'; g.fillRect(rx, Y + 122, 64, 22);
+  g.strokeStyle = radio ? AMBER : '#334641'; g.lineWidth = 1.5; g.strokeRect(rx, Y + 122, 64, 22);
+  g.fillStyle = radio ? AMBER : '#5d7a72'; g.font = '700 11px monospace'; g.textAlign = 'center';
+  g.fillText(radio ? `RAD ${radio}` : 'RAD OFF', rx + 32, Y + 133);
 }
 
 export class Dash {
@@ -120,9 +157,10 @@ export class Dash {
   set visible(on: boolean) { for (const m of this.meshes) if (m.isEnabled() !== on) m.setEnabled(on); }
   update(r: Reading, dt: number, night: number): void {
     this.blink = (this.blink + dt) % 0.24;
+    const d = readDials(r), radio = Math.max(0, Math.min(3, r.radio ?? 0));
     for (const n of this.needles) { n.at += (max(-0.02, min(1.03, n.show(r))) - n.at) * min(1, dt * 14); n.mesh.rotationQuaternion = Quaternion.RotationYawPitchRollToRef(0, LEAN, -(-A + 2 * A * n.at), n.mesh.rotationQuaternion!); }
     const past = (r.rpm - (TRUCK.light - 900)) / 900, leds = r.rpm > TRUCK.light ? (this.blink < 0.12 ? 10 : 0) : max(0, min(9, Math.ceil(past * 9))), lamps = [r.stall, r.oil < 0.3 || r.sump > 0.66, r.temp > 108, r.wear > 0.5, r.hand];
-    const key = `${leds}${lamps}${r.gear}${r.km.toFixed(1)}${[r.engine, 1 - r.hull, r.radiator, r.sump, r.wear, r.tank, r.flat[0], r.flat[1], r.flat[2], r.flat[3], r.bent[0] * 4, r.bent[1] * 4].map(state)}${r.fuel < 0.13}`;
+    const key = `${leds}${lamps}${r.gear}${radio}${r.km.toFixed(1)}${Math.round(d.fuel * 20)},${Math.round(d.heat * 20)},${Math.round(d.hull * 20)}${[r.engine, 1 - r.hull, r.radiator, r.sump, r.wear, r.tank, r.flat[0], r.flat[1], r.flat[2], r.flat[3], r.bent[0] * 4, r.bent[1] * 4].map(state)}`;
     this.still.level = 0.82 - 0.2 * night; this.tex.level = 1 - 0.15 * night;
     if (key === this.key) return;
     this.key = key; live(this.tex.getContext() as unknown as CanvasRenderingContext2D, r, leds, lamps); this.tex.update(true);

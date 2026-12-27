@@ -13,6 +13,8 @@ import { DENTS, TRUCKS, type Dent, type Vehicle } from './fleet.ts';
 import { MAX_PILES, ZOMBIE_MIN, ZOMBIE_SLOTS, ZState, type Horde } from './horde.ts';
 import { POD, arc } from './pods.ts';
 import { REACH, SHELL, SPOTS, Seat, T, TRUCK, TRUCK_SIZE, TW, W0, WN, axesOf, driveOf, newAxes, newDrive, newRide, newTruck, onTruck, rideOf, rpmOf, stepTruck, type Ride, type TruckEnv, type TruckState } from './truck.ts';
+import { HABITS, LOOKS, MOUNTS, habit } from './upgrades.ts';
+import { CRATES, MINES, type Workshop } from './workshop.ts';
 import { newSocket, socket } from './poses.ts';
 import { CODE_MAX, STOCK_LOADOUT, loadout, type Loadout } from './gunsmith.ts';
 import { BODY, COMBAT, DT, MOVE, NET, TICK_HZ, type WeaponDef } from './tuning.ts';
@@ -387,6 +389,39 @@ export class ServerHost {
       b.bytes[flags] |= 4;
       b.u32(g.z * 10); b.i16(g.x * 10); b.u8((g.legLHp / GIANT.hp) * 255); b.u8((g.legRHp / GIANT.hp) * 255); b.u8(g.fall * 25);
     }
+    const ws = this.world.workshop;
+    if (ws && b.at < MAX_SNAPSHOT - 20) {
+      b.bytes[flags] |= 8;
+      this.writeWorkshop(b, ws);
+    }
+  }
+
+  private writeWorkshop(b: Buf, ws: Workshop): void {
+    b.u32(ws.found);
+    const cMaskAt = b.at;
+    b.u16(0);
+    let cMask = 0;
+    for (let i = 0; i < CRATES; i++) {
+      const c = ws.crates[i];
+      if (!c.live || b.at > MAX_SNAPSHOT - 18) continue;
+      cMask |= 1 << i;
+      b.u8(c.up);
+      b.spot(c.x, c.y, c.z);
+      b.u8(c.by < 0 ? 255 : c.by);
+      b.u8(Math.min(255, c.price));
+    }
+    b.view.setUint16(cMaskAt, cMask);
+    const mMaskAt = b.at;
+    b.u8(0);
+    let mMask = 0;
+    for (let i = 0; i < MINES; i++) {
+      const m = ws.mines[i];
+      if (!m.live || b.at > MAX_SNAPSHOT - 12) continue;
+      mMask |= 1 << i;
+      b.spot(m.x, m.y, m.z);
+      b.u8(Math.min(255, Math.round(m.falls * 50)));
+    }
+    b.bytes[mMaskAt] = mMask;
   }
 
   /** Compact zombie & pile section (~6 B per zombie, ~10 B per pile; near at 15 Hz on alternating beats, far at 5 Hz). */
@@ -452,7 +487,7 @@ export class ServerHost {
     for (const v of fleet.list) {
       if (!v.live || Math.hypot(v.s[T.X] - me.x, v.s[T.Z] - me.z) > 500) continue;
       // News of its parts goes out for a while after each change, and now and then in any case.
-      writeTruck(b, v, w.tick - v.changed < 8 || (w.tick / NET.snapshotEvery + v.id * 2) % 12 === 0);
+      writeTruck(b, v, w.tick - v.changed < 8 || (w.tick / NET.snapshotEvery + v.id * 2) % 12 === 0, !!w.workshop?.open.has(v.id));
       b.bytes[count]++;
     }
     const dents = b.at;
@@ -492,7 +527,7 @@ const newPileView = (id: number): PileView => ({ id, live: false, x: 0, y: 0, z:
 const POSE = 21;
 const P = { X: 0, QX: 3, VX: 7, STEER: 10, REV: 11, GAS: 12, SPRING: 13, SLIP: 17 } as const;
 const axes = newAxes();
-function writeTruck(b: Buf, v: Vehicle, news: boolean): void {
+function writeTruck(b: Buf, v: Vehicle, news: boolean, garageOpen = false): void {
   const { s } = v;
   b.u8(v.id | (v.kind << 3) | (news ? 128 : 0));
   b.u8(s[T.GEAR] | (s[T.DEAD] ? 8 : 0) | (v.fire > 0 ? 16 : 0) | (s[T.STALL] ? 32 : 0) | (v.drive.brake > 0.1 || v.drive.hand ? 64 : 0) | (s[T.CRANK] > 0 ? 128 : 0));
@@ -511,6 +546,11 @@ function writeTruck(b: Buf, v: Vehicle, news: boolean): void {
   let glass = 0;
   for (let i = 0; i < 6; i++) glass |= v.glass[i] << (i * 2);
   b.u16(glass);
+  for (let i = 0; i < MOUNTS; i++) b.u8(v.kit[i]);
+  for (let i = 0; i < LOOKS; i++) b.u8(v.looks[i]);
+  for (let i = 0; i < HABITS; i++) b.u8(habit(v.habits, i));
+  b.u8((v.radio & 3) | (garageOpen ? 4 : 0) | (v.docked >= 0 ? 8 : 0));
+  if (v.docked >= 0) { b.u8(v.docked); b.u8(v.dockMount >= 0 ? v.dockMount : 0); }
 }
 const SHARES = [T.OIL, T.FUEL, T.WEAR, T.ENGINE, T.RADIATOR, T.SUMP, T.TANK] as const;
 function writeDent(b: Buf, d: Dent): void { b.i8(d.x * 40); b.i8(d.y * 40); b.i8(d.z * 40); b.i8(d.nx * 127); b.i8(d.ny * 127); b.i8(d.nz * 127); b.u16(d.e * 60); }
@@ -729,14 +769,19 @@ export interface TruckView {
   temp: number; hull: number; belt: number; oil: number; fuel: number; wear: number; engine: number; radiator: number; sump: number; tank: number;
   flat: Float64Array; bent: Float64Array; sprung: Float64Array; glass: Uint8Array;
   dents: Dent[]; /** Goes up with every new or changed dent. */ marks: number;
+  /** Slice 12: fitted upgrade bytes, show-off looks, habit levels (0..3), radio level (0..3), docked player, garage open. */
+  kit: Uint8Array; looks: Uint8Array; habits: Uint8Array; radio: number; docked: number; dockMount: number; garageOpen: boolean;
   /** Driven by the player here. */
   own: boolean;
   readonly snaps: Float64Array[]; readonly ticks: Float64Array; head: number;
 }
+export interface CrateView { id: number; live: boolean; up: number; x: number; y: number; z: number; by: number; price: number }
+export interface MineView { live: boolean; x: number; y: number; z: number; falls: number }
 export const TRUCK_POSE = P;
 const newTruckView = (id: number): TruckView => ({
   id, kind: 0, present: false, now: new Float64Array(POSE), axes: newAxes(), gear: 1, dead: false, fire: false, stall: false, braking: false, cranking: false,
-  temp: 70, hull: 1, belt: 0, oil: 1, fuel: 1, wear: 0, engine: 0, radiator: 0, sump: 0, tank: 0, flat: new Float64Array(4), bent: new Float64Array(4), sprung: new Float64Array(4), glass: new Uint8Array(6), dents: [], marks: 0, own: false,
+  temp: 70, hull: 1, belt: 0, oil: 1, fuel: 1, wear: 0, engine: 0, radiator: 0, sump: 0, tank: 0, flat: new Float64Array(4), bent: new Float64Array(4), sprung: new Float64Array(4), glass: new Uint8Array(6), dents: [], marks: 0,
+  kit: new Uint8Array(MOUNTS), looks: new Uint8Array(LOOKS), habits: new Uint8Array(HABITS), radio: 0, docked: -1, dockMount: -1, garageOpen: false, own: false,
   snaps: Array.from({ length: RING }, () => new Float64Array(POSE)), ticks: new Float64Array(RING).fill(-1), head: -1,
 });
 /** A truck at time `t` between what the server sent; carried on for a moment where that ends. */
@@ -894,6 +939,11 @@ export class ClientSession implements PlayerEnv {
   job: JobView | null = null;
   /** The Giant as last heard of, or null when there is none about. */
   giant: { z: number; x: number; legL: number; legR: number; fall: number } | null = null;
+  /** Slice 12: upgrade crates, dropped mines / falling mortar shells, and newly found blueprint bitmask. */
+  readonly crates: CrateView[] = Array.from({ length: CRATES }, (_, id) => ({ id, live: false, up: 0, x: 0, y: 0, z: 0, by: -1, price: 0 }));
+  readonly mines: MineView[] = Array.from({ length: MINES }, () => ({ live: false, x: 0, y: 0, z: 0, falls: 0 }));
+  found = 0;
+  get garageOpen(): boolean { return this.trucks.some((t) => t.present && t.garageOpen); }
   readonly zombies: ZombieView[] = Array.from({ length: ZOMBIE_SLOTS }, (_, i) => newZombieView(i));
   readonly piles: PileView[] = Array.from({ length: MAX_PILES }, (_, i) => newPileView(i));
   /** The machine this player drives, as predicted: now, a tick ago, and after each of the last commands. */
@@ -1171,6 +1221,29 @@ export class ClientSession implements PlayerEnv {
     const job = f & 2 ? this.readJob(b) : null;
     this.job = job;
     this.giant = f & 4 ? { z: b.ru32() / 10, x: b.ri16() / 10, legL: b.ru8() / 255, legR: b.ru8() / 255, fall: b.ru8() / 25 } : null;
+    if (f & 8) this.readWorkshop(b);
+  }
+  private readWorkshop(b: Buf): void {
+    this.found = b.ru32();
+    const cMask = b.ru16();
+    for (let i = 0; i < CRATES; i++) {
+      const c = this.crates[i];
+      if (!(cMask & (1 << i))) { c.live = false; c.by = -1; continue; }
+      c.live = true;
+      c.up = b.ru8();
+      b.rspot(c);
+      const by = b.ru8();
+      c.by = by === 255 ? -1 : by;
+      c.price = b.ru8();
+    }
+    const mMask = b.ru8();
+    for (let i = 0; i < MINES; i++) {
+      const m = this.mines[i];
+      if (!(mMask & (1 << i))) { m.live = false; continue; }
+      m.live = true;
+      b.rspot(m);
+      m.falls = b.ru8() / 50;
+    }
   }
   private readJob(b: Buf): JobView {
     const what = b.ru8();
@@ -1220,6 +1293,8 @@ export class ClientSession implements PlayerEnv {
     for (const z of this.zombies) if (z.present) { z.x += dx; z.z += dz; z.tx += dx; z.tz += dz; }
     for (const p of this.piles) if (p.live) { p.x += dx; p.z += dz; }
     for (const k of this.cores) shiftSpot(k, dx, dz);
+    for (const c of this.crates) if (c.live) shiftSpot(c, dx, dz);
+    for (const m of this.mines) if (m.live) shiftSpot(m, dx, dz);
     shiftState(this.s, dx, dz); shiftState(this.prev, dx, dz);
     for (const p of this.seen) { p[0] += dx; p[2] += dz; }
     for (const r of this.remotes.values()) for (const v of [r.view, ...r.snaps]) { shiftSpot(v, dx, dz); v.rx += dx; v.rz += dz; }
@@ -1255,6 +1330,13 @@ export class ClientSession implements PlayerEnv {
       for (let i = 0; i < 4; i++) { v.flat[i] = b.ru8() / 255; v.bent[i] = b.ri8() / 800; v.sprung[i] = b.ru8() / 255; }
       const glass = b.ru16();
       for (let i = 0; i < 6; i++) v.glass[i] = (glass >> (i * 2)) & 3;
+      for (let i = 0; i < MOUNTS; i++) v.kit[i] = b.ru8();
+      for (let i = 0; i < LOOKS; i++) v.looks[i] = b.ru8();
+      for (let i = 0; i < HABITS; i++) v.habits[i] = b.ru8();
+      const rf = b.ru8();
+      v.radio = rf & 3;
+      v.garageOpen = !!(rf & 4);
+      if (rf & 8) { v.docked = b.ru8(); v.dockMount = b.ru8(); } else { v.docked = -1; v.dockMount = -1; }
     }
     for (const v of this.trucks) if (!((here >> v.id) & 1)) { v.present = false; v.dents.length = 0; }
     for (let n = b.ru8(); n > 0; n--) { const k = b.ru8(), v = this.trucks[k >> 5]; v.dents[k & 31] = readDent(b); v.marks++; }

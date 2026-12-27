@@ -16,6 +16,8 @@ const names = [
   'ENGINE', 'RADIATOR', 'SUMP', 'TANK',
   // Hands on the back (Slice 9); 1 when wrecked; overclock charge 0..1 (Slice 10).
   'CLING', 'DEAD', 'OC',
+  // What is bolted on (Slice 12, see upgrades.ts): kilograms, more pull, cooling, clutch, tread, overclock store, how the frame pulls, and more fuel.
+  'LOAD', 'BOOST', 'COOL', 'PLATE', 'TREAD', 'BANK', 'PULLS', 'SPARE',
 ] as const;
 const WHEEL = [
   // How far up the spring is pressed and how fast, spin, how far the tyre is wrung lengthways and sideways.
@@ -148,7 +150,7 @@ export function stepTruck(s: TruckState, d: Drive, env: TruckEnv): void {
   // At speed the wheel gives no more than the tyres can use, and turns into a slide by itself, a little.
   const side = s[T.VX] * A[0] + s[T.VY] * A[1] + s[T.VZ] * A[2], most = Math.min(K.lock, Math.atan(((K.front - K.rear) * K.pull) / Math.max(1, ahead * ahead)) + 0.045);
   const askew = Math.hypot(side, ahead) > 4 ? Math.abs(Math.atan2(side, ahead)) : 0;
-  const slip = ahead > 4 ? Math.atan2(side, ahead) : 0, want = clamp(d.steer * most + slip * 0.45, -K.lock, K.lock), quick = (Math.abs(want) < Math.abs(s[T.STEER]) ? 2.6 : 1.5) / (1 + fast * 0.02);
+  const slip = ahead > 4 ? Math.atan2(side, ahead) : 0, want = clamp(d.steer * most + slip * 0.45 + s[T.PULLS] * Math.min(1, fast / 8), -K.lock, K.lock), quick = (Math.abs(want) < Math.abs(s[T.STEER]) ? 2.6 : 1.5) / (1 + fast * 0.02);
   s[T.STEER] += clamp(want - s[T.STEER], -quick * DT, quick * DT);
 
   // ---- engine: starting, clutch
@@ -178,13 +180,15 @@ export function stepTruck(s: TruckState, d: Drive, env: TruckEnv): void {
     GP[o] = px - A[3] * reach * tr.t; GP[o + 1] = py - A[4] * reach * tr.t; GP[o + 2] = pz - A[5] * reach * tr.t;
     GN[o] = tr.nx; GN[o + 1] = tr.ny; GN[o + 2] = tr.nz;
     const m = GROUND[col.mat(tr.brush, GP[o], GP[o + 2])];
-    GRIP[i] = m[0] * (m[0] > 0.9 ? env.wet : 1); DRAG[i] = m[1];
+    // A coarse tread takes back part of what soft ground takes away.
+    const bites = Math.min(0.7, s[T.TREAD]);
+    GRIP[i] = (m[0] > 0.9 ? env.wet : 1) * (m[0] + (1 - m[0]) * bites); DRAG[i] = m[1] - (m[1] - 1) * bites * 0.7;
   }
   for (let i = 0; i < HULL.length; i++) at(s, A, HULL[i], OLD, i * 3);
 
-  const mass = K.mass + 75 * s[T.CLING], soft = (1 + s[T.CLING] * 0.12);
+  const mass = K.mass + s[T.LOAD] + 75 * s[T.CLING], soft = (1 + s[T.CLING] * 0.12);
   const ocOn = Boolean(d.oc) && s[T.OC] > 0 && !dead && !s[T.STALL] && s[T.FUEL] > 0;
-  if (ocOn) s[T.OC] = Math.max(0, s[T.OC] - 0.14 * DT);
+  if (ocOn) s[T.OC] = Math.max(0, s[T.OC] - (0.14 / (1 + s[T.BANK])) * DT);
   const ocBoost = ocOn ? 1.35 : 1;
   for (let n = 0; n < SUB; n++) {
     axesOf(s, A);
@@ -195,14 +199,14 @@ export function stepTruck(s: TruckState, d: Drive, env: TruckEnv): void {
     if (!s[T.STALL]) {
       const r = w * RPM, run = s[T.FUEL] > 0 && !dead && s[T.ENGINE] < 1;
       const feed = run ? Math.max(s[T.SHIFT] > 0 ? 0 : s[T.GAS], clamp((K.idle - r) / 260, 0, 0.55)) : 0;
-      push = (r > K.limit * ocBoost ? 0 : torque(r / ocBoost) * ocBoost * feed * (0.35 + 0.65 * health)) - (19 + 0.018 * r) * (run ? 1 : 2.5);
+      push = (r > K.limit * ocBoost ? 0 : torque(r / ocBoost) * ocBoost * (1 + s[T.BOOST]) * feed * (0.35 + 0.65 * health)) - (19 + 0.018 * r) * (run ? 1 : 2.5);
     }
     let through = 0;
     if (ratio && s[T.CLUTCH] > 0) {
-      const hold = K.clutch * s[T.CLUTCH] * (1 - 0.72 * s[T.WEAR]), heavy = (K.spin * 4) / (ratio * ratio);
+      const hold = K.clutch * (1 + s[T.PLATE]) * s[T.CLUTCH] * (1 - 0.72 * s[T.WEAR]), heavy = (K.spin * 4) / (ratio * ratio);
       // As much as would bring both sides to one speed within this step, if the plates can hold it.
       through = clamp((w - shaft) / (H * (1 / K.flywheel + 1 / Math.max(0.02, heavy))), -hold, hold);
-      s[T.WEAR] = Math.min(1, s[T.WEAR] + Math.abs(through * (w - shaft)) * H * WEARS);
+      s[T.WEAR] = Math.min(1, s[T.WEAR] + Math.abs(through * (w - shaft)) * H * WEARS / (1 + s[T.PLATE]));
     }
     if (!s[T.STALL]) {
       s[T.REV] = Math.max(0, w + ((push - through) / K.flywheel) * H);
@@ -366,7 +370,8 @@ const hitBack = new Float64Array(3);
 /** A push (kg m/s) at a point, from its middle. */
 export function push(s: TruckState, rx: number, ry: number, rz: number, ix: number, iy: number, iz: number): void {
   axesOf(s, A);
-  s[T.VX] += ix / TRUCK.mass; s[T.VY] += iy / TRUCK.mass; s[T.VZ] += iz / TRUCK.mass;
+  const m = 1 / (TRUCK.mass + s[T.LOAD]);
+  s[T.VX] += ix * m; s[T.VY] += iy * m; s[T.VZ] += iz * m;
   twist(s, ry * iz - rz * iy, rz * ix - rx * iz, rx * iy - ry * ix);
 }
 /** Throw the truck back at a point (from its middle) off something moving at (ux, uy, uz) with 1/mass `other`. Returns the energy that went into metal. */
@@ -374,7 +379,7 @@ export function strike(s: TruckState, rx: number, ry: number, rz: number, nx: nu
   axesOf(s, A);
   const vx = s[T.VX] + s[T.WY] * rz - s[T.WZ] * ry - ux, vy = s[T.VY] + s[T.WZ] * rx - s[T.WX] * rz - uy, vz = s[T.VZ] + s[T.WX] * ry - s[T.WY] * rx - uz, into = vx * nx + vy * ny + vz * nz;
   if (into >= 0) return 0;
-  const m = 1 / TRUCK.mass, give = (x: number, y: number, z: number): number => {
+  const m = 1 / (TRUCK.mass + s[T.LOAD]), give = (x: number, y: number, z: number): number => {
     // How easily this point of it moves that way.
     const cx = ry * z - rz * y, cy = rz * x - rx * z, cz = rx * y - ry * x, I = TRUCK.inertia, a = cx * A[0] + cy * A[1] + cz * A[2], b = cx * A[3] + cy * A[4] + cz * A[5], c = cx * A[6] + cy * A[7] + cz * A[8];
     return m + other + (a * a) / I[0] + (b * b) / I[1] + (c * c) / I[2];
@@ -396,25 +401,25 @@ export function strike(s: TruckState, rx: number, ry: number, rz: number, nx: nu
 function wearAndTear(s: TruckState, dead: boolean, ocOn = false): void {
   const r = rpmOf(s), on = !s[T.STALL] && !dead, work = on ? s[T.GAS] * (r / 4000) : 0, wind = Math.min(1, Math.hypot(s[T.VX], s[T.VZ]) / 18);
   // It wants to run at 88; the fan does the rest when slow. A holed radiator loses almost all of that.
-  const cool = (0.35 + 0.65 * wind) * (1 - 0.93 * s[T.RADIATOR]), open = clamp((s[T.TEMP] - 78) / 14, 0.08, 1);
-  s[T.TEMP] += ((on ? 0.55 + 3.1 * work + (ocOn ? 4.4 : 0) : 0) - cool * open * (s[T.TEMP] - 28) * 0.055 - (s[T.TEMP] - 28) * 0.0022) * DT;
+  const cool = (0.35 + 0.65 * wind) * (1 - 0.93 * s[T.RADIATOR]) * (1 + s[T.COOL]), open = clamp((s[T.TEMP] - 78) / 14, 0.08, 1);
+  s[T.TEMP] += ((on ? 0.55 + 3.1 * work * (1 + s[T.LOAD] / 4200) + (ocOn ? 4.4 : 0) : 0) - cool * open * (s[T.TEMP] - 28) * 0.055 - (s[T.TEMP] - 28) * 0.0022) * DT;
   if (on) {
-    s[T.FUEL] = Math.max(0, s[T.FUEL] - (0.00006 + 0.00038 * work) * (ocOn ? 2 : 1) * DT);
+    s[T.FUEL] = Math.max(0, s[T.FUEL] - ((0.00006 + 0.00038 * work) * (ocOn ? 2 : 1) * DT) / (1 + s[T.SPARE]));
     s[T.OIL] = Math.max(0, s[T.OIL] - s[T.SUMP] * 0.012 * DT);
     if (r > TRUCK.breaks) s[T.ENGINE] = Math.min(1, s[T.ENGINE] + (r - TRUCK.breaks) * (ocOn ? 0.00018 : 0.00011) * DT);
     if (s[T.TEMP] > (ocOn ? 114 : 122)) s[T.ENGINE] = Math.min(1, s[T.ENGINE] + (s[T.TEMP] - (ocOn ? 114 : 122)) * 0.0014 * DT);
     if (s[T.OIL] < 0.25) s[T.ENGINE] = Math.min(1, s[T.ENGINE] + (0.25 - s[T.OIL]) * 0.09 * (r / 3000) * DT);
     if (s[T.ENGINE] >= 1 || s[T.FUEL] <= 0) { s[T.STALL] = 1; s[T.CRANK] = 0; }
   }
-  s[T.FUEL] = Math.max(0, s[T.FUEL] - s[T.TANK] * 0.004 * DT);
+  s[T.FUEL] = Math.max(0, s[T.FUEL] - (s[T.TANK] * 0.004 * DT) / (1 + s[T.SPARE]));
 }
 
 // ---------------------------------------------------------------- who sits where, and what a shot goes through
 
 /** The model's own measures start on the ground under the middle of the wheels' box; the machine's at its middle of mass. */
 export const MODEL_Y = -TRUCK.stand, MODEL_Z = TRUCK.front - 1.7 * S;
-export const Seat = { DRIVER: 0, PASSENGER: 1, GUNNER: 2, LEFT: 3, RIGHT: 4, REAR: 5 } as const;
-export const SEATS = 6;
+export const Seat = { DRIVER: 0, PASSENGER: 1, GUNNER: 2, LEFT: 3, RIGHT: 4, REAR: 5, ROOF: 6 } as const;
+export const SEATS = 7;
 /** Eye, from the middle of mass; feet to eye and to crown; which way it fires, how far to each side, how far up and down; where one gets in. */
 export interface Place { x: number; y: number; z: number; eye: number; height: number; arc: number; half: number; up: number; down: number; doorX: number; doorZ: number }
 const place = (x: number, y: number, z: number, arc: number, half: number, down: number, doorX: number, doorZ: number, stands = false): Place =>
@@ -427,11 +432,13 @@ export const PLACES: readonly Place[] = [
   place(0.52 * S, 1.97, -1.2 * S, Math.PI / 2, 1.4, 0.7, 1.35 * S, -1.2 * S),
   place(0.46 * S, 1.97, -2.28 * S, Math.PI, 1.3, 0.7, 0.4 * S, -3.1 * S),
 ];
-/** Heads ride in cradles on the dashboard: seats 7 to 12, one for each robot. (6 is kept for one on the roof.) */
-export const CRADLE = 7, CRADLES = 6;
+/** Heads ride in cradles on the dashboard: seats 7 to 12, one for each robot. (6 is the roof platform seat; 13 is docked onto a mount.) */
+export const CRADLE = 7, CRADLES = 6, DOCK_SEAT = 13;
+const ROOF_PLACE = place(0, 2.58, -0.58 * S, 0, 9, 0.5, 0, -1.9 * S, true);
+const DOCK_PLACE = place(0, 2.2, 0.2 * S, 0, 9, 0.9, -1.35 * S, 0.2 * S, true);
 const cradle = (x: number): Place => ({ x: x * S, y: 1.42 + MODEL_Y, z: 0.42 * S + MODEL_Z, eye: 0.2, height: 0.3, arc: 0, half: 9, up: 1.2, down: 1.2, doorX: (x < 0 ? -1.35 : 1.35) * S, doorZ: 0.2 * S + MODEL_Z });
-/** Every seat by its number, cradles and all. The one on the wheel's side is the last to fill. */
-export const SPOTS: readonly Place[] = [...PLACES, PLACES[2], cradle(0.56), cradle(0.34), cradle(0.12), cradle(-0.1), cradle(-0.62), cradle(-0.38)];
+/** Every seat by its number, roof platform, cradles and docked mount spot. The one on the wheel's side is the last to fill. */
+export const SPOTS: readonly Place[] = [...PLACES, ROOF_PLACE, cradle(0.56), cradle(0.34), cradle(0.12), cradle(-0.1), cradle(-0.62), cradle(-0.38), DOCK_PLACE];
 export const Pane = { WIND: 0, LEFT: 1, RIGHT: 2, BACK: 3, LAMP_L: 4, LAMP_R: 5 } as const;
 /** What a box of the shell is: plain metal, a part (`Broke`), a tyre from 5 on, or a pane from 16 on. */
 export const METAL = 15, PANE = 16;
@@ -486,6 +493,8 @@ export function rideOf(s: ArrayLike<number>, a: ArrayLike<number>, seat: number,
 }
 /** Whether this seat can point a gun that way: turned from ahead, and down. */
 export function fires(seat: number, turn: number, pitch: number): boolean {
-  const p = SPOTS[seat], d = turn - p.arc;
-  return seat !== Seat.DRIVER && seat < CRADLE && Math.abs(Math.atan2(Math.sin(d), Math.cos(d))) <= p.half && pitch <= p.down && pitch >= -p.up;
+  const p = SPOTS[seat];
+  if (!p) return false;
+  const d = turn - p.arc;
+  return seat !== Seat.DRIVER && (seat < CRADLE || seat === DOCK_SEAT) && Math.abs(Math.atan2(Math.sin(d), Math.cos(d))) <= p.half && pitch <= p.down && pitch >= -p.up;
 }

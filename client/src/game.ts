@@ -64,6 +64,11 @@ import { propsOf } from './props';
 import { RocketsView } from './rockets';
 import { PODS } from '@shared/pods';
 import { PodsView, junkVeil } from './pods';
+import { CrateView } from './crate-view';
+import { GarageUI } from './garage';
+import { loadProfile, recordBlueprint } from './profile';
+import { FIT, Rig, upName } from '@shared/workshop';
+import { dials } from '@shared/upgrades';
 import { LevelView, useDrawList, type Stage, type Time, type Weather } from './stage';
 
 export interface NetOptions { rttMs: number; lossPct: number; bots: number; wave?: number; leg?: LegSpec; open?: OpenSpec }
@@ -99,6 +104,9 @@ export class Game {
   readonly trucks: Trucks;
   readonly crowd: Crowd;
   readonly ultFx: UltFx;
+  readonly crates: CrateView;
+  readonly garage: GarageUI;
+  private lastFound = 0;
   private col!: Collider;
   /** Third person when true. */
   third = false;
@@ -185,6 +193,12 @@ export class Game {
     this.rockets = new RocketsView(this.fx, this.sound);
     this.pods = new PodsView(this.stage, this.fx, this.sound);
     this.trucks = new Trucks(stage, this.fx, this.sound);
+    this.crates = new CrateView(stage);
+    this.garage = new GarageUI({
+      onMove: (from, to) => this.input.op(Op.FIT_MOVE, from | (to << 4)),
+      onLook: (kind, val) => this.input.op(Op.LOOK, kind | (val << 3)),
+      onClose: () => { this.input.active = true; },
+    });
     this.crowd = new Crowd(stage, this.fx, this.gore, this.sound);
     this.ultFx = new UltFx(stage, this.fx, this.sound);
     this.ultFx.floor = (x, y, z) => (this.land ? this.land.height(x, z) : this.floorAt(x, y, z)); this.ultFx.body = (id) => this.viewOf(id) ?? null;
@@ -237,22 +251,41 @@ export class Game {
   private askAt = 0;
   private closeWheels(): void { this.askAt = 0; this.wheel.close(); this.squad.close(); this.input.onMove = this.input.onScroll = null; }
   private bodyWheel(): void {
-    const s = this.session.s, d = this.session.guns[s.weapon];
+    const s = this.session.s, d = this.session.guns[s.weapon], riding = !!this.session.truck;
     if (this.bare || !machine(this.session.team)) return;
-    this.wheel.show([
-      { icon: 'turret', text: s.mask & LimbBit.ARM_R ? 'Plant turret' : 'Turret is out' }, { icon: 'light', text: d.laser || d.light ? 'Light' : 'No light', off: !d.laser && !d.light },
-      { icon: 'hand', text: 'Gestures', more: [{ icon: 'five', text: 'High five' }, { icon: 'salute', text: 'Salute' }, { icon: 'hand', text: 'Wave' }, { icon: 'shrug', text: 'Shrug' }] }, { icon: 'head', text: s.mask & LimbBit.HEAD ? 'Throw head' : 'Head is out' },
-    ], 'Body');
+    const slices = [
+      { icon: 'turret' as Icon, text: s.mask & LimbBit.ARM_R ? 'Plant turret' : 'Turret is out' },
+      { icon: 'light' as Icon, text: riding ? `Radio (${this.session.truck!.radio ? this.session.truck!.radio : 'off'})` : (d.laser || d.light ? 'Light' : 'No light'), off: !riding && !d.laser && !d.light },
+      { icon: 'hand' as Icon, text: 'Gestures', more: [{ icon: 'five' as Icon, text: 'High five' }, { icon: 'salute' as Icon, text: 'Salute' }, { icon: 'hand' as Icon, text: 'Wave' }, { icon: 'shrug' as Icon, text: 'Shrug' }] },
+      { icon: 'head' as Icon, text: this.session.garageOpen ? 'Garage' : riding ? 'Dock on truck' : s.mask & LimbBit.HEAD ? 'Throw head' : 'Head is out' },
+    ];
+    this.wheel.show(slices, riding ? 'Truck / Body' : 'Body');
     this.input.onMove = (x, y) => this.wheel.point(x, y); this.input.onScroll = (by) => this.wheel.cycle(by);
   }
   /** One slice of that ring, or of the gestures inside it. */
   private bodyDo(inner: number, pick: number): void {
-    const { input } = this, s = this.session.s, back = `Hold ${keyName(settings.binds.magnet)} to call it back`;
+    const { input } = this, s = this.session.s, back = `Hold ${keyName(settings.binds.magnet)} to call it back`, riding = !!this.session.truck;
     if (pick < 0) return;
     if (inner >= 0 || pick === 2) { input.op(Op.EMOTE_1 + (inner >= 0 ? this.emote = pick : this.emote)); this.boomFor = 1.9; }
     else if (pick === 0) { if (s.mask & LimbBit.ARM_R) input.op(Op.SENTRY); else this.say(back); }
-    else if (pick === 3) { if (s.mask & LimbBit.HEAD) input.op(Op.THROW_HEAD); else this.say(back); }
+    else if (pick === 3) {
+      if (this.session.garageOpen) { this.openGarage(); }
+      else if (riding) { input.op(Op.DOCK, 0); }
+      else if (s.mask & LimbBit.HEAD) input.op(Op.THROW_HEAD); else this.say(back);
+    } else if (riding) { input.op(Op.RADIO); }
     else { const d = this.session.guns[s.weapon]; if (d.laser || d.light) { input.op(Op.LIGHT); this.sound.play('dry_fire', 0.3, 1.5); } }
+  }
+  private openGarage(): void {
+    const t = this.session.truck ?? this.session.trucks.find((q) => q.present && q.garageOpen);
+    if (!t) return;
+    this.input.active = false; this.input.clear();
+    if (document.pointerLockElement) document.exitPointerLock();
+    this.garage.open();
+    this.syncGarage(t);
+  }
+  private syncGarage(t: (typeof this.session.trucks)[number]): void {
+    const d = dials({ [0]: 0, 21: t.temp, 23: t.fuel, 24: t.wear, 25: t.engine, 26: t.radiator, 27: t.sump, 28: t.tank } as unknown as Float32Array, t.hull);
+    this.garage.update(t.kit, t.looks, t.habits, this.session.road?.loot ?? 0, d);
   }
   /** Only the head is left: holding interact, with nothing to use, ends it. */
   private giveUp = 0;
@@ -277,7 +310,7 @@ export class Game {
     this.acc = 0;
     this.message = '';
     const { net } = this, leg = mode === 'road' ? trip?.leg ?? net.leg ?? { seed: 1, node: 0, kind: 'town' as const, act: 1 as const } : undefined, open = mode === 'open' ? trip?.open ?? net.open ?? { seed: 1 + Math.floor(Math.random() * 1e6), trucks: 1, length: 'short', trip: true } : undefined, level = levelOf(mode, leg, open);
-    this.awards.length = 0; this.ended = 0; this.chatter.clear();
+    this.awards.length = 0; this.ended = 0; this.chatter.clear(); this.garage.close(); this.lastFound = 0;
     this.trucks.clear(); this.crowd.clear(); this.ultFx.clear(); this.haulView?.dispose(); this.haulView = null; this.ground?.dispose(); this.ground = null; this.land = null; this.stream = null; this.input.drive(null); this.roadmap.hide();
     if (level !== this.level) {
       this.view?.dispose();
@@ -305,7 +338,10 @@ export class Game {
     this.road.reset(made ?? null, trip?.road?.mode ?? 'road', this.col);
     nameFriends(new Map());
     ropeFor(!trip?.online && mode === 'yard');
-    if (!trip?.online) this.link.start({ mode, rttMs: net.rttMs, lossPct: net.lossPct, bots: net.bots, wave: net.wave, leg, open, road: trip?.road, seed: Math.floor(Math.random() * 1e9), rules: this.rules, tuning: { GRAPPLE: { ...GRAPPLE } } });
+    if (!trip?.online) {
+      const openWithBp = open ? { ...open, blueprints: open.blueprints ?? [loadProfile().blueprints] } : undefined;
+      this.link.start({ mode, rttMs: net.rttMs, lossPct: net.lossPct, bots: net.bots, wave: net.wave, leg, open: openWithBp, road: trip?.road, seed: Math.floor(Math.random() * 1e9), rules: this.rules, tuning: { GRAPPLE: { ...GRAPPLE } } });
+    }
     this.session = new ClientSession(level, this.col, trip?.online ?? this.link);
     this.hold();
     this.session.onEvent = (e) => this.event(e);
@@ -439,7 +475,15 @@ export class Game {
     v.pitch = away ? 0 : this.input.pitch;
     this.trucks.floorAt = (x, z) => (this.land ? this.land.height(x, z) : 0);
     this.crowd.col = this.col;
-    this.trucks.update(s, this.cam, v, (this.cmd.drive & 8) !== 0, dt, this.held && !this.online, settings.graphics === 'high' && !this.third && !this.orbit && !this.fly, settings.graphics === 'low');
+    const heldCrate = s.crates.find((c) => c.live && c.by === s.id);
+    this.trucks.update(s, this.cam, v, (this.cmd.drive & 8) !== 0, dt, this.held && !this.online, settings.graphics === 'high' && !this.third && !this.orbit && !this.fly, settings.graphics === 'low', heldCrate?.up ?? 0);
+    this.crates.update(s.crates, s.mines, this.held && !this.online ? 0 : dt);
+    if (s.found !== this.lastFound) { this.lastFound = s.found; if (s.found) recordBlueprint(s.found); }
+    if (this.garage.isOpen) {
+      const gt = s.truck ?? s.trucks.find((q) => q.present && q.garageOpen);
+      if (!s.garageOpen || !gt) { this.garage.close(); this.input.active = true; }
+      else this.syncGarage(gt);
+    }
     this.crowd.update(s, dt, settings.graphics === 'low');
     const ride = this.trucks.riding(v);
     this.turnWith(v, ride);
@@ -1057,7 +1101,20 @@ export class Game {
         if (e.bits & 4) { snd.play('ult_ice', 0.6, 1.4, at, 25); this.fx.spark(e.x, e.y, e.z, 14); if (mine) this.say(ULT_DEFS[e.other]?.name ?? ''); }
         else { this.ultFx.event(e, this.session.id, this.session.driving); if (mine && !(e.bits & 1)) this.ultFx.aiming = false; }
         break;
-      case Ev.ZHIT: if (e.value) this.ultFx.arc(this.lastHit.x, this.lastHit.y, this.lastHit.z, e.x, e.y, e.z); else { this.lastHit.x = e.x; this.lastHit.y = e.y; this.lastHit.z = e.z; }
+      case Ev.ZHIT: if (e.value) this.ultFx.arc(this.lastHit.x, this.lastHit.y, this.lastHit.z, e.x, e.y, e.z); else { this.lastHit.x = e.x; this.lastHit.y = e.y; this.lastHit.z = e.z; } break;
+      case Ev.RIG: {
+        const rig = this.trucks.rigOf(e.other);
+        if (e.bits === Rig.FITTED) { rig?.flash(e.value); rig?.weldSparks(e.value, this.fx); snd.play('impact_metal', 0.85, 0.7, e, 35); snd.play('reload_in', 0.7, 0.8, e, 25); if (mine) this.say('Part bolted on'); }
+        else if (e.bits === Rig.TAKEN) { snd.play('switch', 0.6, 0.9, e, 18); if (mine) { recordBlueprint(1 << (e.value & 63)); this.say(`Carrying ${upName(e.value)}`); } }
+        else if (e.bits === Rig.BOOM) { this.fx.puff(e.x, e.y + 0.5, e.z, Math.max(1.2, e.value * 0.35), 14, 2.5); this.fx.spark(e.x, e.y + 0.5, e.z, 18); snd.play('shotgun_mid', 1, 0.38, e, 90); snd.play('kick', 0.9, 0.4, e, 90); }
+        else if (e.bits === Rig.FLAME) { rig?.flameJet(this.fx, e.value); snd.play('whoosh', 0.5, 0.65, e, 35); }
+        else if (e.bits === Rig.SMOKE) { rig?.smokeBurst(this.fx, 14); snd.play('whoosh', 0.7, 0.5, e, 40); }
+        else if (e.bits === Rig.GUN) { snd.play('rifle_mid', 0.55, 0.95, e, 55); this.fx.spark(e.x, e.y, e.z, 4); }
+        else if (e.bits === Rig.HARPOON) { snd.play('grapple_fire', 0.8, 0.65, e, 45); }
+        else if (e.bits === Rig.MINE) { snd.play('impact_plate', 0.5, 1.3, e, 25); }
+        else if (e.bits === Rig.RADIO) { snd.play('switch', 0.5, 1.1 + e.value * 0.15, e, 18); if (mine) this.say(e.value ? `Radio volume ${e.value}` : 'Radio off'); }
+        break;
+      }
         if (mine) { this.hud.hit(false); snd.play('hitmarker', e.bits & 8 ? 0.6 : 0.35, e.bits & 8 ? 0.8 : 1); } break;
       case Ev.ZDIE: if (mine) { this.hud.hit(true); snd.play('hitmarker', 0.6, 0.75); } break;
     }
@@ -1098,10 +1155,12 @@ export class Game {
       case Use.LEAVE: return line('camera', 'Leave');
       case Use.DROP: return line('drop', this.level.open ? 'Throw' : 'Put down');
       case Use.TAKE: {
+        if (id === 2) return line('repair', 'Take crate', true);
         if (id !== 1) return line('cell', 'Take');
         const core = this.session.cores.find((k) => Math.hypot(k.x - s.x, k.z - s.z) < 3);
         return line(ULT_ICONS[core?.ultId ?? 0] ?? 'cell', 'Take core', true);
       }
+      case Use.DROP: return line('repair', 'Drop crate');
       case Use.THROW: return line('cell', 'Throw');
       case Use.DRESS: return line('uniform', 'Wear');
       default: return '';
@@ -1113,7 +1172,7 @@ export class Game {
     const line = (i: Icon, text: string, u = -1): string => `<span>${key}${icon(i)}<b>${safe(text)}</b>${u >= 0 ? `<i class="hold" style="--v:${u.toFixed(2)}"></i>` : ''}</span>`;
     const out: string[] = [];
     if (tap && (tap & 15) === Use.SEAT) out.push(s.seat ? line('exit', 'Get out') : line('road', SEAT_NAMES[seat] ?? 'Get in'));
-    if (hold) out.push(what === Use.MEND ? (id === 10 ? line('arm', 'Hold: plug arm in engine', s.useT) : id === 11 ? line('arm', 'Hold: take arm back', s.useT) : id === OVERCLOCK ? line('power', 'Hold: overclock') : id === REBUILD ? line('head', hold >> 15 ? 'Hold: junk body' : `Hold: rebuild, ${(hold >> 10) * 5} scrap`, s.useT) : line('repair', `Hold: repair ${(PARTS[id] ?? 'part').toLowerCase()}`)) : what === Use.SWAP ? line('move', `Hold: ${(SEAT_NAMES[id] ?? 'move over').toLowerCase()}`, s.useT) : line('road', 'Hold: heave it over'));
+    if (hold) out.push(what === Use.MEND ? (id === 10 ? line('arm', 'Hold: plug arm in engine', s.useT) : id === 11 ? line('arm', 'Hold: take arm back', s.useT) : id === OVERCLOCK ? line('power', 'Hold: overclock') : id === REBUILD ? line('head', hold >> 15 ? 'Hold: junk body' : `Hold: rebuild, ${(hold >> 10) * 5} scrap`, s.useT) : id === FIT ? line('repair', 'Hold: bolt part onto truck', s.useT) : line('repair', `Hold: repair ${(PARTS[id] ?? 'part').toLowerCase()}`)) : what === Use.SWAP ? line('move', `Hold: ${(SEAT_NAMES[id] ?? 'move over').toLowerCase()}`, s.useT) : line('road', 'Hold: heave it over'));
     return out.join('');
   }
   private emote = 0;

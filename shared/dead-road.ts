@@ -65,10 +65,12 @@ export class DeadRoad {
   readonly crew: Crew;
   private readonly visited = new Set<number>();
   private readonly setPieceTriggered = new Set<number>();
+  private readonly crateStops = new Set<number>();
   private readonly tankerHits = new Map<number, number>();
   private holdElapsed = 0;
   private readonly holdDuration: number;
   private resumeTimer = -1;
+  readonly weekly: boolean;
 
   constructor(
     w: World,
@@ -76,7 +78,7 @@ export class DeadRoad {
     road: Highway,
     length: TripLength,
     friendlyIds: number[],
-    opts: { bots?: boolean; checkpoint?: OpenCheckpoint } = {},
+    opts: { bots?: boolean; checkpoint?: OpenCheckpoint; weekly?: boolean } = {},
   ) {
     this.w = w;
     this.land = land;
@@ -84,10 +86,11 @@ export class DeadRoad {
     this.length = length;
     this.network = networkOf(road, length);
     this.friendlyIds = [...friendlyIds];
-    this.holdDuration = length === 'long' ? 95 : 70;
+    this.weekly = Boolean(opts.weekly ?? opts.checkpoint?.weekly);
+    this.holdDuration = length === 'story' ? 110 : length === 'long' ? 95 : 70;
 
     this.horde = w.horde = new Horde(w, road.seed);
-    this.horde.longTrip = length === 'long';
+    this.horde.longTrip = length !== 'short';
     this.setPieces = planSetPieces(road, length);
 
     w.fleet.pay = (p: Player) => {
@@ -155,8 +158,12 @@ export class DeadRoad {
       const v = this.w.fleet.list[id];
       if (v) trucks.push(saveTruck(v));
     }
-    return {
+    const seats: [number, number][] = this.w.players.filter((p) => p.team === 0).slice(0, 6).map((p) => [p.s.powerId, Math.round(p.s.powerCd)]);
+    const cp: OpenCheckpoint = {
       length: this.length,
+      runLength: this.length,
+      track: 'dead',
+      leg: Math.max(0, Math.floor((worldZ / Math.max(1, this.network.totalM)) * (this.length === 'story' ? 12 : this.length === 'long' ? 6 : 3))),
       distance: Math.max(0, Math.round(worldZ)),
       chunk: Math.max(0, chunk),
       stop: stopId,
@@ -168,7 +175,11 @@ export class DeadRoad {
       setPiecesUsed: this.setPieces.filter((s) => s.used).map((s) => s.id),
       truckUpgrades: this.upgrades,
       nestsBurned: this.nestsBurned,
+      fusion: this.horde.nestsBurned,
+      seats,
     };
+    if (this.weekly) cp.weekly = true;
+    return cp;
   }
 
   applyCheckpoint(cp: OpenCheckpoint): void {
@@ -275,7 +286,8 @@ export class DeadRoad {
   private checkStops(refX: number, refZ: number, lead: Vehicle | null): void {
     const speed = lead ? Math.abs(speedOf(lead.s)) : 0;
     // A stop is something to stop at: nothing is filled, mended, found or burned from a truck going by.
-    const halted = !!lead && speed < 2.5;
+    const halted = !!lead && speed < 2.5, ws = this.w.workshop;
+    if (ws) ws.open.clear();
     let pumpingNow = false, burning = false;
     this.thirsty = false;
     for (let i = 0; i < this.network.stops.length; i++) {
@@ -283,6 +295,16 @@ export class DeadRoad {
       const dz = stop.z - refZ;
       if (dz > 220) break;
       if (dz < -200) continue;
+
+      if (ws && !this.crateStops.has(stop.id) && dz < 200 && dz > -40 && (stop.kind === 'trader' || stop.kind === 'wreck' || stop.kind === 'town')) {
+        this.crateStops.add(stop.id);
+        const side = stop.side || 1, wx = stop.x + side * 8, lx = wx - this.land.originX * CHUNK, lz = stop.z - this.land.originZ * CHUNK;
+        const leg = Math.max(0, Math.floor((stop.z / Math.max(1, this.network.totalM)) * (this.length === 'story' ? 12 : this.length === 'long' ? 6 : 3)));
+        ws.lay(lx, lz, stop.id, leg, stop.kind === 'trader' ? 3 : 2, stop.kind === 'trader');
+      }
+      if (ws && stop.kind === 'trader' && halted && Math.abs(dz) < 55 && Math.abs(refX - stop.x) < 60) {
+        for (const id of this.friendlyIds) { const v = this.w.fleet.list[id]; if (v?.live && !v.s[T.DEAD]) ws.open.add(v.id); }
+      }
 
       if (stop.kind === 'home' && refZ >= stop.z - 85 && this.view.phase !== RoadPhase.HOLD) {
         this.view.phase = RoadPhase.HOLD; this.view.wave = 1; this.holdElapsed = 0;
@@ -408,7 +430,7 @@ export class DeadRoad {
   private saveHere(worldZ: number, chunk: number, stopId: number): void {
     this.checkpoints++;
     this.checkpoint = this.captureCheckpoint(worldZ, chunk, stopId);
-    this.onCheckpoint(this.checkpoint);
+    if (!this.weekly) this.onCheckpoint(this.checkpoint);
     this.w.pods?.checkpoint();
     this.note(Note.GO, stopId + 1);
   }

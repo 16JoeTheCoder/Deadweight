@@ -12,7 +12,8 @@ import { setJunk, strength } from './junk.ts';
 import { POD, PODS, type Pods } from './pods.ts';
 import { Mechanics } from './mechanics.ts';
 import { Ultimates } from './ultimates.ts';
-import type { Ride } from './truck.ts';
+import type { Workshop } from './workshop.ts';
+import { T, type Ride } from './truck.ts';
 import { Collider, newTrace, type Level } from './collide.ts';
 import { Targets, bodyHit, castBody } from './aim.ts';
 import { Bullets } from './bullets.ts';
@@ -175,6 +176,8 @@ export class World implements PlayerEnv {
   tally: Tally | null = null;
   /** Slice 10: 2-mechanic quick-fire repair & overclock quiz jobs. */
   mechanics: Mechanics | null = null;
+  /** Slice 12: truck upgrades, crates, mines, smoke, radio, and habits. */
+  workshop: Workshop | null = null;
   private actor!: Player;
   private rewind = 0;
   /** The same without a limit: only for the seat a player sits in, which is nobody else's business. */
@@ -209,6 +212,7 @@ export class World implements PlayerEnv {
     this.fleet.shift(dx, dz);
     this.horde?.shift(dx, dz);
     this.ultimates?.shift(dx, dz);
+    this.workshop?.shift(dx, dz);
     this.seenFor = -1;
     for (const f of this.onShift) f(dx, dz);
   }
@@ -592,6 +596,7 @@ export class World implements PlayerEnv {
     s.alive = 0; s.on = 0;
     p.fell = this.tick;
     s.respawnT = COMBAT.respawn;
+    if (!allied(p.team, 0)) this.workshop?.fell(s.x, s.z);
     this.event(Ev.DEATH, p.id, by, 0, 0, s.x, s.y, s.z, s.yaw, 0);
   }
 
@@ -795,6 +800,11 @@ export class World implements PlayerEnv {
       else if (cmd.op === Op.REBUILD) p.wantParts = cmd.opArg;
       else if (cmd.op === Op.REPAIR_ANSWER) this.mechanics?.answer(p, cmd.opArg, this.tick, this.behind, 0);
       else if (cmd.op === Op.OVERCLOCK_JOB) { const v = this.fleet.of(p); if (v) this.mechanics?.start(p, v, 'overclock', 0, this.tick); }
+      else if (cmd.op === Op.DOCK) {
+        const v = this.fleet.of(p) ?? this.fleet.list.find((q) => q.live && !q.s[T.DEAD] && Math.hypot(q.s[T.X] - p.s.x, q.s[T.Z] - p.s.z) < 8);
+        if (v) this.fleet.dock(p, v, cmd.opArg === 255 ? -1 : cmd.opArg - 1);
+      }
+      else if (this.workshop?.request(p, cmd.op, cmd.opArg)) { /* handled */ }
       else this.onOp?.(p, cmd.op, cmd.opArg);
     }
     this.arsenal.use(p, cmd);
@@ -835,6 +845,7 @@ export class World implements PlayerEnv {
     this.pods?.tick();
     this.ultimates?.tick();
     this.mechanics?.tick();
+    this.workshop?.tick();
     this.record();
     this.tick++;
   }

@@ -54,8 +54,8 @@ export function bridgeSpanSolid(b: BridgeCollapse, span: number, tick: number): 
 /** Plan non-repeating set pieces along a Dead Road trip, respecting 3 km spacing & 2 km end margins. */
 export function planSetPieces(road: Highway, length: TripLength): SetPiece[] {
   const totalM = TRIP_CHUNKS[length] * CHUNK;
-  const r = makeRng((road.seed ^ 0x53455450 ^ (length === 'long' ? 99 : 33)) >>> 0);
-  const want = length === 'long' ? 5 : 3;
+  const r = makeRng((road.seed ^ 0x53455450 ^ (length === 'story' ? 199 : length === 'long' ? 99 : 33)) >>> 0);
+  const want = length === 'story' || length === 'long' ? 5 : 3;
   const pool = r.shuffle([...ALL_KINDS]);
   // Guarantee bridge-collapse is included in every Dead Road trip (Gate 2 requirement!).
   if (!pool.slice(0, want).includes('bridge-collapse')) {
