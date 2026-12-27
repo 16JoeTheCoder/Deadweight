@@ -27,6 +27,8 @@ const defaults = () => ({
   drive: Object.fromEntries(DRIVE_LIST.map((k) => [k, DRIVE_KEYS[k][1]])) as Record<DriveKey, string>,
   /** The gears change by themselves. */
   autoGears: false,
+  /** The tips of the first road have been had, or skipped (first-drive.ts). */
+  firstDrive: false,
   /** Slice 9 accessibility: show driver fatigue heat on HUD only (no view ghosting). */
   hudOnlyHeat: false,
   /** Slice 10 accessibility: dim bright ultimate impact flashes. */

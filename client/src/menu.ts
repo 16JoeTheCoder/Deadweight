@@ -444,6 +444,7 @@ export class Menu {
       else if (this.leg >= 0) list.append(pick('', 'road', 'Back to the truck', '', () => this.toTruck()));
       else list.append(pick('', 'again', 'Restart', '', () => { if (game.trip?.road) this.single(game.trip.road.mode); else this.play(game.mode!); }));
       if (game.mode !== 'road' && game.mode !== 'skirmish' && !game.online) list.append(pick('', 'back', 'Back to start', '', () => { game.toStart(); this.play(); }));
+      if (game.coach && !game.coach.over) list.append(pick('', 'play', 'Skip the tips', '', () => { game.coach!.skip(); this.play(); }));
       if (game.mode !== 'road') list.append(pick('', 'guns', 'Guns', '', () => this.smith()));
       list.append(pick('', 'settings', 'Settings', '', () => this.show('settings')), game.online ? pick('', 'leave', 'Leave room', '', () => { this.online.leave(); this.home2(); }) : pick('', 'leave', 'Menu', '', leave));
       box.append(list);
@@ -627,6 +628,7 @@ export class Menu {
       toggle('Damage to you', settings.hurt, (v) => { settings.hurt = v; save(); this.game.applySettings(); }),
       toggle('Gun jams', settings.jams, (v) => { settings.jams = v; save(); this.game.applySettings(); }),
       toggle('Barrel overheating', settings.heat, (v) => { settings.heat = v; save(); this.game.applySettings(); }),
+      toggle('Tips on the next road', !settings.firstDrive, (v) => { settings.firstDrive = !v; save(); }),
       toggle('Automatic gears', settings.autoGears, (v) => { settings.autoGears = v; save(); }),
       button('Back', () => this.back(), 'big'),
     );

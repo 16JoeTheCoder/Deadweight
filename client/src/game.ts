@@ -30,6 +30,7 @@ import { CRADLE, Gear, MODEL_Y, MODEL_Z, Pane, PartBit, SEATS, SPOTS, Seat, T, T
 import { OVERCLOCK, REBUILD } from '@shared/fleet';
 import { Ground } from './ground';
 import { HaulView } from './haul-view';
+import { Coach } from './first-drive';
 import { HappeningsView } from './happenings-view';
 import { Crowd } from './crowd';
 import { AIMED, ULT_DEFS } from '@shared/ultimates';
@@ -476,7 +477,7 @@ export class Game {
     const { net } = this, leg = mode === 'road' ? trip?.leg ?? net.leg ?? { seed: 1, node: 0, kind: 'town' as const, act: 1 as const } : undefined, open = mode === 'open' ? trip?.open ?? net.open ?? { seed: 1 + Math.floor(Math.random() * 1e6), trucks: 1, length: 'short', trip: true } : undefined, level = levelOf(mode, leg, open);
     this.awards.length = 0; this.ended = 0; this.chatter.clear(); this.garage.close(); this.lastFound = 0; this.lastFlareSeq = 0; this.bayCam = 0;
     this.looseParts.update(EMPTY_LOOSE); this.flareView.update(EMPTY_FLARES, 0);
-    this.trucks.clear(); this.crowd.clear(); this.ultFx.clear(); this.haulView?.dispose(); this.haulView = null; this.happenings?.dispose(); this.happenings = null; this.ground?.dispose(); this.ground = null; this.land = null; this.stream = null; this.input.drive(null); this.roadmap.hide();
+    this.trucks.clear(); this.crowd.clear(); this.ultFx.clear(); this.coach?.dispose(); this.coach = null; this.haulView?.dispose(); this.haulView = null; this.happenings?.dispose(); this.happenings = null; this.ground?.dispose(); this.ground = null; this.land = null; this.stream = null; this.input.drive(null); this.roadmap.hide();
     if (level !== this.level) {
       this.view?.dispose();
       this.view = open ? null : new LevelView(this.stage, [...level.brushes, ...propsOf(level)]);
@@ -502,7 +503,8 @@ export class Game {
       this.land = new Land(); this.stream = new Stream(open.seed, this.land, 3, 2, open.length ?? 'short', open.haul, track, open.dead); this.stream.step(0, START);
       this.ground = new Ground(this.stage, this.stream.road, this.land, settings.graphics === 'low'); this.ground.update(0, 2, START, settings.graphics === 'low', true);
       if (open.haul) { this.haulView = new HaulView(this.stage, this.stream.road, this.land, (t, s) => this.say(t, s)); this.haulView.onOver = (km, best) => this.onHaulOver(km, best); }
-      else this.happenings = new HappeningsView(this.stage, this.stream.road, this.land, document.querySelector('#hud')!, this.sound, this.submitFlare);
+      if (!open.haul && !settings.firstDrive) this.coach = new Coach(document.querySelector('#hud')!, this.stream.road);
+      if (!open.haul) this.happenings = new HappeningsView(this.stage, this.stream.road, this.land, document.querySelector('#hud')!, this.sound, this.submitFlare);
     }
     this.col = this.gore.col = Ragdoll.col = this.land ?? new Collider(level.brushes);
     const crew = trip?.road?.crew ?? (leg ? newRun(leg.seed, []).crew : []);
@@ -1567,6 +1569,8 @@ export class Game {
   private askKey = ''; private askT = 0;
   say(text: string, seconds = 3): void { this.message = text; this.messageT = seconds; }
 
+  /** The tips of somebody's first road; null for whoever has had them. */
+  coach: Coach | null = null;
   private drawHud(v: View, dt: number): void {
     const s = this.session.s, c = this.session, cam = this.stage.camera, e = this.stage.engine;
     this.messageT -= dt;
@@ -1641,6 +1645,7 @@ export class Game {
       lamps: [...trouble, ...(car.temp > 108 || car.radiator > 0.33 ? [['heat', 'bad']] : []), ...(car.oil < 0.3 || car.sump > 0.33 ? [['oil', 'bad']] : []), ...(car.engine > 0.33 || car.hull < 0.45 ? [['repair', 'bad']] : []), ...(carLamp ? [['lamp', carLamp === 2 ? 'bad' : 'warn']] : []), ...(car.flat.some((f) => f > 0.33) ? [['tyre', 'warn']] : [])] as [Icon, string][],
     } : null);
     this.hud.outside = !!car;
+    this.coach?.update(c, this.wheel.open, air.night, dt);
     this.hud.update(dt, {
       parts: v.parts, body: this.condition(v), worn: v.alive ? Math.min(1, Math.max(faint(s), s.torsoHurt * 0.7, partState(v.parts, 0) / 3)) : 0, charge: s.charge, mask: v.mask, ammo: ammoOf(s), gun: w, scope: first && w.zoom < 0.6 && v.ads > 0.86, dot: first && w.zoom >= 0.6 && v.ads > 0.8 && this.arms.gun.glass.some((m) => m.isEnabled()), busy: v.act ? (v.act >= Act.CLEAR ? 'Clearing jam' : 'Reloading') : v.jam ? 'Jammed' : s.hot & (1 << v.weapon) ? 'Overheated' : v.heat > 0.7 ? 'Barrel hot' : '', gap: clamp(spread * px * 0.75, 3, 80),
       aiming: (v.ads > 0.6 && this.boom < 0.35) || !v.alive || !!drive, message: this.messageT > 0 ? this.message : '',
