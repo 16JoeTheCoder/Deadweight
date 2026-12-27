@@ -380,12 +380,15 @@ export class Crowd {
     if (fresh) { w.gx = 1e9; p.h = -1e9; }
     if (!z.high && Math.abs(z.x - w.gx) + Math.abs(z.z - w.gz) > 0.3 && (fresh || this.looks < GROUND_BUDGET)) {
       this.looks++;
-      const base = p.h > -1e8 ? p.h : this.col instanceof Land ? this.col.height(z.x, z.z) : z.ty;
+      let base = p.h > -1e8 ? p.h : this.col instanceof Land ? this.col.height(z.x, z.z) : z.ty;
+      // Further off than the ground that is loaded: no height there yet, and an infinite one would never come right again.
+      const bare = !Number.isFinite(base);
+      if (bare) base = fresh || !Number.isFinite(z.y) ? z.ty : z.y;
       this.ground(z.x, z.z, base + 1.2, p);
       if (p.h < -1e8) { p.h = base; p.gx = p.gz = 0; }
-      w.gx = z.x; w.gz = z.z;
+      if (bare) p.h = -1e9; else { w.gx = z.x; w.gz = z.z; }
     }
-    const floor = z.high ? ty : p.h + p.gx * (z.x - w.gx) + p.gz * (z.z - w.gz);
+    const floor = z.high ? ty : p.h < -1e8 ? (fresh || !Number.isFinite(z.y) ? z.ty : z.y) : p.h + p.gx * (z.x - w.gx) + p.gz * (z.z - w.gz);
     z.y = fresh ? floor : z.y + (floor - z.y) * (held ? 1 - Math.exp(-14 * (w.since + dt)) : smooth);
     if (z.high) { p.h = floor; w.gx = z.x; w.gz = z.z; p.gx = p.gz = 0; }
 

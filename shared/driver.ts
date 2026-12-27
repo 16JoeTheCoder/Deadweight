@@ -20,13 +20,14 @@ const AX = newAxes();
 const SPOT = { x: 0, y: 0, z: 0 };
 const TR = newTrace();
 
-/** Sweep a single forward/rear obstacle feeler ray, ignoring terrain and other vehicles. Returns fraction 0..1 (1 = clear). */
+/** Sweep a single forward/rear obstacle feeler ray, ignoring terrain and driven vehicles; one left empty is as good as a rock. Returns fraction 0..1 (1 = clear). */
 function feelStatic(w: World, skipId: number, px: number, py: number, pz: number, dx: number, dy: number, dz: number, r: number, hh: number): number {
   const prev = w.col.skip;
   w.col.skip = skipId;
   w.col.sweep(px, py, pz, dx, dy, dz, r, hh, TR);
   w.col.skip = prev;
-  if (TR.brush < 0 || TR.brush === GROUND || TR.brush >= MOVER) return 1;
+  if (TR.brush < 0 || TR.brush === GROUND) return 1;
+  if (TR.brush >= MOVER) { const o = w.fleet.list[(TR.brush - MOVER) >> 8]; if (!o || w.fleet.driver(o)) return 1; }
   if (TR.ny > 0.85) return 1;
   return TR.stuck ? 0.05 : TR.t;
 }

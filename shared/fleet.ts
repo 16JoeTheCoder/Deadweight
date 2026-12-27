@@ -54,6 +54,8 @@ export interface Vehicle {
   drive: Drive;
   /** Tick its driver last moved it, and when it last did anything at all. */
   driven: number; moved: number;
+  /** Tick another truck last pushed against it. */
+  shoved: number;
   /** Tick a head on the dashboard last held the wheel. */
   steered: number;
   /** 0 whole, 1 cracked, 2 holed, 3 gone. */
@@ -101,7 +103,7 @@ export class Fleet implements TruckEnv {
     let v = this.list.find((o) => !o.live);
     if (!v) {
       if (this.list.length >= TRUCKS) throw new Error('Too many trucks');
-      v = { id: this.list.length, live: true, kind, s: newTruck(), axes: newAxes(), seats: new Int16Array(SEATS).fill(-1), drive: newDrive(), driven: -99, moved: 0, steered: -999, glass: new Uint8Array(6), paneHurt: new Float64Array(6), dents: [], hull: 1, fire: 0, belt: MOUNT.guns[0].mag, heat: 0, put: null, changed: 0, touched: 0, hist: Array.from({ length: HN }, () => new Float64Array(HF)), armOwner: -1, fixing: -1, kit: new Uint8Array(MOUNTS), looks: new Uint8Array(LOOKS), habits: new Float32Array(HABITS), radio: 0, docked: -1, dockMount: -1, hurtAt: -99, hurt: 0 };
+      v = { id: this.list.length, live: true, kind, s: newTruck(), axes: newAxes(), seats: new Int16Array(SEATS).fill(-1), drive: newDrive(), driven: -99, moved: 0, shoved: -999, steered: -999, glass: new Uint8Array(6), paneHurt: new Float64Array(6), dents: [], hull: 1, fire: 0, belt: MOUNT.guns[0].mag, heat: 0, put: null, changed: 0, touched: 0, hist: Array.from({ length: HN }, () => new Float64Array(HF)), armOwner: -1, fixing: -1, kit: new Uint8Array(MOUNTS), looks: new Uint8Array(LOOKS), habits: new Float32Array(HABITS), radio: 0, docked: -1, dockMount: -1, hurtAt: -99, hurt: 0 };
       this.list.push(v);
       this.movers.push({ on: true, x: 0, y: 0, z: 0, axes: newAxes(), col: SHELL, reach: REACH });
     }
@@ -197,7 +199,7 @@ export class Fleet implements TruckEnv {
   other(brush: number): TruckState | null {
     const o = this.list[(brush - MOVER) >> 8];
     if (!o) return null;
-    o.touched = o.moved = this.w.tick;
+    o.touched = o.moved = o.shoved = this.w.tick;
     this.mate = o;
     return o.s;
   }
@@ -214,7 +216,7 @@ export class Fleet implements TruckEnv {
       else if (!d || (!d.brain && w.tick - v.driven > 15) || (d.brain && v.driven !== w.tick)) {
         v.drive.gas = v.drive.steer = 0; v.drive.brake = s[T.GEAR] === Gear.N ? 0 : 0.28; v.drive.gear = s[T.GEAR] === Gear.N ? Gear.N : s[T.GEAR]; v.drive.hand = 0;
         const slow = Math.abs(speedOf(s)) < 3;
-        if (slow) { v.drive.gear = Gear.N; v.drive.hand = v.drive.brake = this.leanedOn(v) ? 0.04 : 1; }
+        if (slow) { v.drive.gear = Gear.N; v.drive.hand = v.drive.brake = this.leanedOn(v) || (!d && v.kind >= 4 && w.tick - v.shoved < 20) ? 0.04 : 1; } // Left empty by raiders: it rolls aside when a truck leans on it.
         const speed = Math.hypot(s[T.VX], s[T.VY], s[T.VZ]) + Math.hypot(s[T.WX], s[T.WY], s[T.WZ]);
         if (speed > 0.02) v.moved = w.tick;
         // At rest it sleeps until something touches it.
