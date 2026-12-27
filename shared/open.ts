@@ -96,7 +96,7 @@ export class Open {
     this.weeklyWrecks = spec.wrecks ? [...spec.wrecks] : [];
     const length: TripLength = spec.haul ? 'haul' : spec.length ?? 'short';
     this.director = new StoryDirector(spec.seed, length, !!spec.weekly);
-    this.stream = new Stream(spec.seed, land, 2, 2, length, spec.haul, this.track);
+    this.stream = new Stream(spec.seed, land, 2, 2, length, spec.haul, this.track, spec.dead);
     this.faults = new Faults(w, spec.seed);
     if (this.conditions.includes('melee-only')) w.rules.shoot = false;
     const startLeg = !spec.checkpoint && spec.startLeg && spec.startLeg > 0 ? spec.startLeg : 0;

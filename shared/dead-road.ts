@@ -13,6 +13,7 @@ import {
   BRIDGE_SPANS, TELEGRAPH_TICKS, bridgeSpanSolid, planBridgeCollapse, planSetPieces,
   type BridgeCollapse, type SetPiece,
 } from './gen/setpieces.ts';
+import { Happenings, type HapHost } from './happenings.ts';
 import { Horde, ZKind, ZState, tagWalls } from './horde.ts';
 import type { Land } from './land.ts';
 import { clamp } from './math.ts';
@@ -36,7 +37,7 @@ export const CAN = 0.3;
 /** Seconds to set a nest alight. */
 export const NEST_S = 6;
 
-export class DeadRoad {
+export class DeadRoad implements HapHost {
   readonly w: World;
   readonly land: Land;
   readonly road: Highway;
@@ -67,6 +68,8 @@ export class DeadRoad {
 
   readonly crew: Crew;
   readonly errands: Errands;
+  /** What lies between the stops. */
+  readonly happenings: Happenings;
   private readonly visited = new Set<number>();
   private readonly setPieceTriggered = new Set<number>();
   private readonly crateStops = new Set<number>();
@@ -96,6 +99,7 @@ export class DeadRoad {
     this.horde = w.horde = new Horde(w, road.seed);
     this.horde.longTrip = length !== 'short';
     this.setPieces = planSetPieces(road, length);
+    this.happenings = new Happenings(w, land, road, this);
 
     w.fleet.pay = (p: Player) => {
       if (p.team !== 0) return true;
@@ -113,6 +117,7 @@ export class DeadRoad {
 
     this.crew = new Crew(w, land, road, this.horde, this.friendlyIds);
     this.errands = this.crew.errands = new Errands(w, land, road, this.network);
+    this.crew.happenings = this.happenings;
     if (opts.bots !== false) this.crew.fill();
     this.view.phase = RoadPhase.SNEAK;
   }
@@ -182,6 +187,7 @@ export class DeadRoad {
       nestsBurned: this.nestsBurned,
       fusion: this.horde.nestsBurned,
       seats,
+      happened: this.happenings.saved(),
     };
     if (this.weekly) cp.weekly = true;
     return cp;
@@ -233,6 +239,7 @@ export class DeadRoad {
     this.holdElapsed = 0;
     this.resumeTimer = -1;
     this.view.phase = RoadPhase.SNEAK;
+    this.happenings.restore(cp.happened);
     w.pods?.reset(); this.errands?.reset(); w.flares.reset(); w.noiseField.reset(); w.looseParts.reset();
   }
 
@@ -271,6 +278,7 @@ export class DeadRoad {
     this.horde.inSetPiece = Boolean(this.bridge || this.view.phase === RoadPhase.HOLD);
     this.crew.tick();
     if (this.view.phase < RoadPhase.HOLD) this.errands.tick(lead, this.crew.bots, refZ, !!lead && w.tick % 15 === 0 && this.horde.list.some((q) => q.live && Math.hypot(q.x - lead.s[T.X], q.z - lead.s[T.Z]) < 30)); else this.errands.limit = Infinity;
+    if (this.view.phase < RoadPhase.HOLD) { this.happenings.tick(lead, refZ); this.errands.limit = Math.min(this.errands.limit, this.happenings.limit); }
 
     // 3. Stops (loud 25 s fuel pumping, shops/garages, flesh nests, town checkpoints, Home Gate finale).
     if (this.view.phase < RoadPhase.WON) this.checkStops(refX, refZ, lead);

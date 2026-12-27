@@ -253,6 +253,7 @@ function cleanOpen(o: unknown): OpenCheckpoint | undefined {
   const out: OpenCheckpoint = { length: c.length, distance: c.distance, chunk: Math.floor(c.chunk), stop: Math.floor(c.stop), scrap: c.scrap, heat: c.heat, seconds: c.seconds, trucks: trucks as SavedTruck[] };
   if (c.mode === 'open' || c.mode === 'dead' || c.mode === 'haul') out.mode = c.mode;
   if (Array.isArray(c.setPiecesUsed) && c.setPiecesUsed.length <= 16 && c.setPiecesUsed.every((n) => num(n, 0, 64) && Number.isInteger(n))) out.setPiecesUsed = [...c.setPiecesUsed];
+  if (Array.isArray(c.happened) && c.happened.length <= 128 && c.happened.every((n) => num(n, 0, 255) && Number.isInteger(n))) out.happened = [...c.happened];
   if (num(c.truckUpgrades, 0, 0xffff) && Number.isInteger(c.truckUpgrades)) out.truckUpgrades = c.truckUpgrades;
   if (num(c.nestsBurned, 0, 200) && Number.isInteger(c.nestsBurned)) out.nestsBurned = c.nestsBurned;
   if (typeof c.region === 'string' && c.region.length <= 24) out.region = c.region;

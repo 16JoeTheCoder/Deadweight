@@ -37,7 +37,10 @@ export class Highway {
   readonly track: TrackId;
   /** The Long Haul's plan: no network stops then, but its own things at their own places. */
   readonly haul: HaulPlan | null;
-  constructor(seed: number, length: TripLength = 'long', haul = false, track: TrackId = 'desert') {
+  /** Overrun by the dead, not by raiders: which happenings it has. */
+  readonly dead: boolean;
+  constructor(seed: number, length: TripLength = 'long', haul = false, track: TrackId = 'desert', dead = false) {
+    this.dead = dead;
     this.seed = seed >>> 0; this.length = length; this.track = track; this.haul = haul ? new HaulPlan(this.seed) : null;
   }
   /** Distance to secondary fork spur centreline, or Infinity if none at z. */

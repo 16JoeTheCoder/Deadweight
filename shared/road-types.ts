@@ -76,6 +76,8 @@ export interface OpenCheckpoint {
   fusion?: number;
   seats?: [number, number][];
   weekly?: boolean;
+  /** Which happenings are over (shared/happenings.ts); older saves have none. */
+  happened?: number[];
 }
 export interface RunState {
   version: 7; seed: number; route: RouteNode[];

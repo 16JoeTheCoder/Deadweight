@@ -2,6 +2,7 @@
 // plus seeded stops (towns with no rim so trucks drive right through, fuel stations, traders, roadblocks, raider camps, wrecks,
 // home base gate, and out-of-date blocked forks). All solid, deterministic from the seed alone.
 import { DESERT, makeKit, makeRng, newOut, type Kit, type Tagged } from './kit.ts';
+import { buildHappening, happeningIn } from './happening-plan.ts';
 import { bareTree, boulder, car, crates, jersey, palm, truck } from './props.ts';
 import { fuelStation, haulFurnish, powerStation } from './haul-props.ts';
 import { HERO_Z, dressChunk, heroesOf, houseChunk, midChunk, standArt, townHouse, yardChunk } from './stream-art.ts';
@@ -424,7 +425,10 @@ export function furnish(road: Highway, index: number, cx: number): Tagged[] {
   }
 
   const side = (): number => (r.chance(0.5) ? 1 : -1);
-  const busy = !!stop || planned || hasSpecial;
+  // What the crew runs into here (shared/happenings.ts): houses keep their distance from it.
+  const hap = happeningIn(road, index);
+  if (hap) buildHappening(hap, at);
+  const busy = !!stop || planned || hasSpecial || !!hap;
   const minOff = busy ? 80 : 17;
   for (let n = Math.round(r.int(2, busy ? 3 : 5) * stones); n > 0; n--) {
     const off = side() * r.cm(minOff, 170), z = r.cm(6, CHUNK - 6), big = r.cm(1.2, 3.4);
@@ -445,11 +449,12 @@ export function furnish(road: Highway, index: number, cx: number): Tagged[] {
   if (!road.haul) {
     const hero = heroesOf(road).find((h) => h.chunk === index);
     if (hero) standArt(at(hero.side * hero.off, HERO_Z, 3), hero.kind, hero.side < 0);
-    else if (!busy && !detour && !bfork) {
+    else if ((!busy || hap) && !detour && !bfork) {
       const f = net.forkAt(z0 + 64), free = (off: number): boolean => !f || Math.abs(off - f.offset) > 18;
       const spot = (off: number, z: number): [number, number] => { const s = road.slope(z0 + z); return [road.x(z0 + z) + off * Math.sqrt(1 + s * s), z0 + z]; };
       const clear = (off: number, z: number, hx: number, hz: number, maxSlope = 1.2): boolean => {
         if (z < hz + 2 || z > CHUNK - hz - 2) return false;
+        if (hap && Math.abs(z0 + z - hap.z) < 34 + hz && Math.abs(off) < 36 + hx) return false;
         const [x, wz] = spot(off, z), was = out.brushes;
         // The road bends: both ends of the house/prop have to keep off it.
         for (const e of [-hz, 0, hz]) if (Math.abs(x - road.x(wz + e)) < hx + 9.5) return false;
@@ -472,7 +477,7 @@ export function furnish(road: Highway, index: number, cx: number): Tagged[] {
         });
         midChunk(road, index, at, clear, placed.map((h) => h.kind), false);
       }
-      dressChunk(road, index, (off, z, size) => at(off, z, size), free, (off, z, hx = 4, hz = 6) => { const [x] = spot(off, z); for (let i = 0; i < out.brushes.length; i++) { const b = out.brushes[i]; if (b.hy > 0.4 && Math.abs(b.x - (x - x0)) < b.hx + hx + 0.5 && Math.abs(b.z - z) < b.hz + hz + 0.5) return false; } return true; });
+      if (!hap) dressChunk(road, index, (off, z, size) => at(off, z, size), free, (off, z, hx = 4, hz = 6) => { const [x] = spot(off, z); for (let i = 0; i < out.brushes.length; i++) { const b = out.brushes[i]; if (b.hy > 0.4 && Math.abs(b.x - (x - x0)) < b.hx + hx + 0.5 && Math.abs(b.z - z) < b.hz + hz + 0.5) return false; } return true; });
     } else if (!stop && !planned && !detour && !bfork && index > 1) {
       // Special-place chunks still get outer middle-distance silhouettes (68-125 m) so the horizon stays rich.
       const f = net.forkAt(z0 + 64);
