@@ -24,13 +24,22 @@ export class Armoury {
   private readonly lib = new Map<string, MeshData>();
   private readonly made = new Map<string, GunShape>();
   private readonly scene: Scene;
-  constructor(scene: Scene, parts: MeshData[]) {
+  /** Goes up when more parts have come: whatever was built from stand-ins is then built again. */
+  version = 0;
+  constructor(scene: Scene, parts: MeshData[], more: Promise<MeshData[]>, onMore?: () => void) {
     this.scene = scene;
     for (const m of parts) this.lib.set(m.name, m);
+    void more.then((late) => {
+      for (const m of late) this.lib.set(m.name, m);
+      for (const s of this.made.values()) for (const m of [...Object.values(s.full), ...Object.values(s.far)]) m.dispose();
+      this.made.clear(); this.version++;
+      onMore?.();
+    });
   }
   /** Add one model to a pile, moved to its mount. `glass`: only the see-through faces, or only the rest; undefined takes all. */
   private add(o: Soup, model: string, x: number, y: number, z: number, over: boolean, glass?: boolean): void {
-    const m = this.lib.get(model)!, k = over ? -1 : 1, map = new Map<number, number>();
+    // A near part that has not come yet is drawn with its far one.
+    const m = this.lib.get(model) ?? this.lib.get(`${model}.far`)!, k = over ? -1 : 1, map = new Map<number, number>();
     for (let i = 0; i < m.indices.length; i += 3) {
       if (glass !== undefined && isGlass(m.colors[m.indices[i] * 4 + 3]) !== glass) continue;
       for (let c = 0; c < 3; c++) {

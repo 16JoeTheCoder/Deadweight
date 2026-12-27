@@ -6,6 +6,7 @@ from pathlib import Path
 import numpy as np
 from kokoro_onnx import Kokoro
 
+# After a run: node tools/late.mjs, which moves the files to where the game fetches them.
 OUT = Path(__file__).resolve().parents[2] / 'client/public/assets/voice'
 R = 24000
 SYNC, GAP, LONGEST = 0.05, 0.12, 1.55

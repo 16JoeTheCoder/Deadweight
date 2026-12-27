@@ -31,11 +31,12 @@ const TINTS: [number, number, number][] = [
   [0.78, 0.84, 0.82], [1.16, 1.02, 0.9], [1.02, 0.92, 0.84], [0.86, 0.82, 0.92],
 ];
 /** Who is what: model files, the size that fills its hitboxes, and its weak sacs (mesh range; where it is shot, in the game's metres). */
-const ABOMS = [
+interface AbomDef { kind: number; key: 'yoke' | 'trawler' | 'landslide'; high: string; low: string; scale: number; cap: number; shadow: number }
+const ABOMS: readonly AbomDef[] = [
   { kind: ZKind.YOKE, key: 'yoke', high: 'yoke-mid.glb', low: 'yoke-far.glb', scale: 1.06, cap: 16, shadow: 0.75 },
   { kind: ZKind.TRAWLER, key: 'trawler', high: 'trawler-far.glb', low: 'trawler-far.glb', scale: 1.3, cap: 5, shadow: 1.6 },
   { kind: ZKind.LANDSLIDE, key: 'landslide', high: 'landslide-far.glb', low: 'landslide-far.glb', scale: 1.08, cap: 4, shadow: 1.5 },
-] as const;
+];
 /** For each weak sac: where it should sit (game metres ahead of and above the feet) and how big, or null to leave it on its limb. */
 const SACS: Record<string, ([number, number, number, number] | null)[]> = {
   yoke: [[0, ABOM_DEFS[ZKind.YOKE].weakY, ABOM_DEFS[ZKind.YOKE].weakZ, 0.19]],
@@ -74,7 +75,9 @@ interface Death {
 }
 const death = (): Death => ({ on: false, x: 0, y: 0, z: 0, toward: 0, value: 0, headless: false, hadHead: true, m: new Float32Array(16), rows: new Float32Array(3), mask: 63, tint: 0, scale: 1, vx: 0, vz: 0, yaw: 0, mid: false, away: 0 });
 interface Fell { on: boolean; kind: number; x: number; y: number; z: number; yaw: number; pitch: number; roll: number; t: number; scale: number; tint: number }
-interface Abom { high: Batch; low: Batch; baked: Baked; poses: Poses; def: typeof ABOMS[number] }
+interface Abom { high: Batch; low: Batch; baked: Baked; poses: Poses; def: AbomDef }
+/** Sizes of the near fused one that stands in for the big ones until their own models have come. */
+const STAND_IN = [1, 1.7, 2.1];
 /** What a pile was, so that its bodies can be thrown down when it goes. */
 interface Heap { live: boolean; x: number; y: number; z: number; nx: number; nz: number; height: number }
 
@@ -182,35 +185,59 @@ export class Crowd {
 
   private async load(): Promise<void> {
     const stage = this.stage, scene = stage.scene;
-    const [far, mid, file, bin] = await Promise.all([loadModel('zombie-far.glb'), loadModel('zombie-mid.glb'),
+    // Only the far meshes come with the first download: they stand in until the finer and bigger ones are here (upgrade).
+    const [far, yoke, file, bin] = await Promise.all([loadModel('zombie-far.glb'), loadModel('yoke-far.glb'),
       fetched('zombie-clips.json').then((r) => r.json() as Promise<ClipFile>), fetched('zombie-clips.bin').then((r) => r.arrayBuffer())]);
     const baked = bakeRunner(far.skel, file, new Int16Array(bin)), skin = skinned(far, false);
     this.clips = baked.clips;
     this.poses = new Poses(scene, baked.data, far.skel.names.length, SPARE + FALLS);
     const flesh = deadMaterial(stage, this.poses, 'deadFlesh');
     this.far = new Batch(stage, 'deadFar', far, skin, flesh, ZOMBIE_SLOTS + MAX_PILES * PILE_HIGH + 64);
-    this.mid = new Batch(stage, 'deadMid', mid, skinned(mid, false), flesh, LIVE_MID + DEAD_MID);
+    this.mid = new Batch(stage, 'deadMid', far, skin, flesh, LIVE_MID + DEAD_MID);
     this.fallen = new Fallen(far, skin.part, this.poses, baked.rows, this.ground);
     this.fallen.wall = this.wall;
     const stand = new Float32Array(3);
     rowsAt(this.clips.idle, 0, stand);
     await this.fallen.record(stand, () => new Promise((r) => setTimeout(r)));
-    for (const def of ABOMS) {
-      // A breath between them: posing the big ones takes a moment.
+    for (let i = 0; i < ABOMS.length; i++) {
       await new Promise((r) => setTimeout(r));
-      const high = await loadModel(def.high), low = def.low === def.high ? high : await loadModel(def.low);
-      const motion = bakeAbom(high.skel, def.key);
-      seatSacs(high, motion, def.key, def.scale);
-      if (low !== high) seatSacs(low, motion, def.key, def.scale);
-      const poses = new Poses(scene, motion.data, high.skel.names.length, 0), material = deadMaterial(stage, poses, `dead-${def.key}`);
-      const batch = new Batch(stage, `dead-${def.key}`, high, skinned(high, true), material, def.cap);
-      this.aboms.push({ def, baked: motion, poses, high: batch, low: low === high ? batch : new Batch(stage, `dead-${def.key}-low`, low, skinned(low, true), material, def.cap) });
+      const d = ABOMS[i];
+      this.aboms.push(this.abom({ ...d, key: 'yoke', high: 'yoke-far.glb', low: 'yoke-far.glb', scale: ABOMS[0].scale * STAND_IN[i] }, yoke, yoke));
     }
     const all = [this.far, this.mid, ...this.aboms.flatMap((a) => [a.high, a.low])];
     await Promise.all(all.map((b) => b.mesh.material!.forceCompilationAsync(b.mesh, { useInstances: true })));
     await this.shade.material!.forceCompilationAsync(this.shade, { useInstances: true });
     this.ready = true;
     this.warm();
+    void this.upgrade(flesh);
+  }
+
+  private abom(def: AbomDef, high: Model, low: Model): Abom {
+    const stage = this.stage, motion = bakeAbom(high.skel, def.key);
+    seatSacs(high, motion, def.key, def.scale);
+    if (low !== high) seatSacs(low, motion, def.key, def.scale);
+    const poses = new Poses(stage.scene, motion.data, high.skel.names.length, 0), material = deadMaterial(stage, poses, `dead-${def.key}`);
+    const batch = new Batch(stage, `dead-${def.key}`, high, skinned(high, true), material, def.cap);
+    return { def, baked: motion, poses, high: batch, low: low === high ? batch : new Batch(stage, `dead-${def.key}-low`, low, skinned(low, true), material, def.cap) };
+  }
+
+  /** The finer and bigger models, one at a time as they come, each made ready out of sight and then swapped in. */
+  private async upgrade(flesh: StandardMaterial): Promise<void> {
+    const stage = this.stage, compiled = (b: Batch) => b.mesh.material!.forceCompilationAsync(b.mesh, { useInstances: true });
+    void loadModel('zombie-mid.glb').then(async (model) => {
+      const batch = new Batch(stage, 'deadMid', model, skinned(model, false), flesh, LIVE_MID + DEAD_MID), was = this.mid;
+      await compiled(batch);
+      this.mid = batch; was.mesh.dispose();
+    });
+    for (let i = 0; i < ABOMS.length; i++) {
+      const def = ABOMS[i], high = await loadModel(def.high), low = def.low === def.high ? high : await loadModel(def.low);
+      await new Promise((r) => setTimeout(r));
+      const next = this.abom(def, high, low), was = this.aboms[i];
+      await Promise.all([compiled(next.high), compiled(next.low)]);
+      this.aboms[i] = next;
+      for (const w of this.walkers) if (w.kind === def.kind) { w.range = null; w.fade = 0; }
+      was.high.dispose(); was.poses.tex.dispose();
+    }
   }
 
   /**
