@@ -887,7 +887,7 @@ function truckAt(v: TruckView, t: number, out: Float64Array): boolean {
   for (let i = 3; i < 7; i++) out[i] *= n;
   // Between two snapshots a truck speeds up or slows down: the speeds at both ends bend the line.
   if (span > 0) { const w = u * (1 - u) * (span / TICK_HZ); for (let i = 0; i < 3; i++) { const m = ((B[i] - A[i]) / span) * TICK_HZ; out[i] += w * ((A[7 + i] - m) * (1 - u) - (B[7 + i] - m) * u); } }
-  if (v.ticks[hi] < t) { const k = Math.min(9, t - v.ticks[hi]) / TICK_HZ; for (let i = 0; i < 3; i++) out[i] += B[7 + i] * k; }
+  if (v.ticks[hi] < t) { const k = Math.min(AHEAD, t - v.ticks[hi]) / TICK_HZ; for (let i = 0; i < 3; i++) out[i] += B[7 + i] * k; }
   return true;
 }
 interface Remote { view: View; snaps: View[]; ticks: Float64Array; head: number }

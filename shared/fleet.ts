@@ -29,6 +29,8 @@ export const ARM_IN = 10, ARM_OUT = 11;
 export const TRUCKS = 8, DENTS = 32;
 /** Past poses kept: place and turn. More than for bodies, so that a rider far away on a slow line still shoots from their own seat. */
 const HN = 64, HF = 7;
+/** Ticks a driver's words may be late before the truck is left to roll out: a lost packet on a slow line holds them up for some 12. */
+const LATE = 24;
 /** Below this a door opens (15 km/h); standing still for all that needs quiet hands. */
 const SLOW = 15 / 3.6, STILL = 0.8;
 /** How much each part takes: points of bullet damage from whole to ruined. */
@@ -213,11 +215,11 @@ export class Fleet implements TruckEnv {
     for (const v of this.list) {
       if (!v.live) continue;
       const d = this.driver(v), { s } = v;
-      // One tick more owed, and those driven taken off; what is left over from lost words fades.
-      v.owes = d && !d.brain && w.tick - v.driven <= 15 ? clamp((v.owes + 1) * (v.driven === w.tick ? 0.98 : 1), 0, 12) : v.owes > 0.1 ? v.owes * 0.8 : 0;
+      // One tick more owed, and those driven taken off; what is left over from lost words fades. Below zero: a driver who had long been a little behind caught up at once, and the truck is shown easing after.
+      v.owes = d && !d.brain && w.tick - v.driven <= LATE ? clamp((v.owes + 1) * (v.driven === w.tick ? 0.98 : 1), -8, LATE) : Math.abs(v.owes) > 0.1 ? v.owes * 0.8 : 0;
       // A driver whose words are late catches up later; one who is gone lets it roll out.
       if (!d && w.tick - v.steered < 15) { v.moved = w.tick; this.run(v); }
-      else if (!d || (!d.brain && w.tick - v.driven > 15) || (d.brain && v.driven !== w.tick)) {
+      else if (!d || (!d.brain && w.tick - v.driven > LATE) || (d.brain && v.driven !== w.tick)) {
         v.drive.gas = v.drive.steer = 0; v.drive.brake = s[T.GEAR] === Gear.N ? 0 : 0.28; v.drive.gear = s[T.GEAR] === Gear.N ? Gear.N : s[T.GEAR]; v.drive.hand = 0;
         const slow = Math.abs(speedOf(s)) < 3;
         if (slow) { v.drive.gear = Gear.N; v.drive.hand = v.drive.brake = this.leanedOn(v) || (!d && v.kind >= 4 && w.tick - v.shoved < 20) ? 0.04 : 1; } // Left empty by raiders: it rolls aside when a truck leans on it.

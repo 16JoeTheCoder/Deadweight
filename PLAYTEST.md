@@ -4,6 +4,10 @@ Newest first. Copy the block, fill in what you remember, leave the rest empty. E
 
 Before playing, everybody opens the game once with `?perf=1` behind the address and sends the line it shows.
 
+## 2026-12-27, Quality pass 17, by script
+- **Found & fixed:** riders on a slow line saw the truck leap up to 1.5 m; a machine crew that ran dry stood still for good; the use prompt showed through an open wheel.
+- **Josef:** wants way more buildings, environments and things to meet on the road. Built next, before Slice 18.
+
 ## 2026-12-26, Quality pass 16, by script
 - **Found & fixed:** the truck leapt up to 1.4 m ahead for whoever took the wheel while it rolled; the desert heat rule never did anything.
 - **Josef:** the road still feels too empty; more buildings and more types, good models. First thing in Slice 17 (`SLICE-17-PROMPT.md`, Stage 0).
