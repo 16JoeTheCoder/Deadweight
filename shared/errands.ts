@@ -67,7 +67,8 @@ export class Errands {
     const j = this.job;
     if (!j) return;
     const d = j.z - z, speed = truckSpeed(v.s);
-    if (d < -25) { this.end(true); return; }
+    // Rammed past the place while braking for it: two can carry a battery that much further.
+    if (d < (j.kind === 'power' ? -45 : -25)) { this.end(true); return; }
     this.limit = d < 1.5 || (d < 6 && speed < 0.5) ? 0 : Math.max(2.5, Math.sqrt(4.4 * d));
     if (speed > 0.8 || d > 6) return;
     if ((j.t += DT) > PATIENCE) { this.count.gaveUp++; this.end(true); return; }

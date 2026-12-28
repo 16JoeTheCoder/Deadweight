@@ -10,6 +10,8 @@ export const FLARE_START_COUNT = 4;
 export const FLARE_TTL = 45;
 export const FLARE_LIGHT_RADIUS = 18;
 export const FLARE_LURE_RADIUS = 25;
+/** A later flare within this many metres takes the pack over after so many seconds. */
+const CHAIN_R = 34, CHAIN_SECS = 5;
 
 export interface Flare {
   id: number;
@@ -126,6 +128,15 @@ export class Flares {
     }
   }
 
+  /** A chain: a flare lets go of its pack once a later one near it has burnt for a moment, so two thrown along a ditch lead them down it. */
+  private spent(f: Flare, tx: number, tz: number, minT2: number): boolean {
+    for (let k = 0; k < MAX_FLARES; k++) {
+      const g = this.list[k];
+      if (g.live && g.seq > f.seq && g.ttl < FLARE_TTL - CHAIN_SECS && (g.x - f.x) ** 2 + (g.z - f.z) ** 2 < CHAIN_R * CHAIN_R && (g.x - tx) ** 2 + (g.z - tz) ** 2 >= minT2) return true;
+    }
+    return false;
+  }
+
   /**
    * Find the nearest burning flare within `maxR` (25 m) of `(x, z)` that is at least `minFromTruck` metres
    * away from the truck `(tx, tz)`, so Runners steer toward a lit flare away from the truck (Stage 3 item 10c).
@@ -139,7 +150,7 @@ export class Flares {
       if (!f.live) continue;
       // Ignore flares lying right inside/under the truck itself.
       const ftx = f.x - tx, ftz = f.z - tz;
-      if (ftx * ftx + ftz * ftz < minT2) continue;
+      if (ftx * ftx + ftz * ftz < minT2 || this.spent(f, tx, tz, minT2)) continue;
       const dx = f.x - x, dz = f.z - z;
       const d = Math.hypot(dx, dz);
       if (d < out.dist) {

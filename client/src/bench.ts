@@ -168,7 +168,7 @@ export class Bench {
     this.lit = gunMaterial(scene, 'chosen');
     this.lit.emissiveColor = new Color3(0.17, 0.11, 0.035);
     this.glass = glassMaterial(scene);
-    this.armoury = new Armoury(scene, this.game.assets.parts);
+    this.armoury = new Armoury(scene, this.game.assets.parts, this.game.assets.moreParts, () => { for (const p of [...this.pieces]) this.drop(p); this.sync(false); });
     this.rig = new TransformNode('gun', scene);
     this.shop = buildWorkshop(scene, this.metal);
     this.clamp = buildClamp(scene, this.metal);

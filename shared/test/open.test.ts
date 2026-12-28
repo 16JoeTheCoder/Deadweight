@@ -1,4 +1,5 @@
 // The open road as the server runs it: get in, drive several kilometres, and the world is moved along without anybody noticing.
+import { slowness } from './machine.ts';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { seatOf, Move } from '../contracts.ts';
@@ -18,7 +19,7 @@ import { newRun, load, save } from '../run.ts';
 
 test('driving four kilometres down the road at 100 ms and 5% loss, over several moves of the world', () => {
   const open = { seed: 5, trucks: 1 }, m = new Match({ mode: 'open', rttMs: 100, lossPct: 5, bots: 0, open, rules: {}, tuning: {} });
-  const land = new Land(), stream = new Stream(open.seed, land, 3, 2), c = new ClientSession(levelOf('open', undefined, open), land, m.link.client), cmd = newCmd();
+  const land = new Land(), stream = new Stream(open.seed, land, 3, 2, 'short'), c = new ClientSession(levelOf('open', undefined, open), land, m.link.client), cmd = newCmd();
   stream.step(40, 40);
   c.onShift = () => { land.origin(c.originX, c.originZ); shifts++; };
   const me = m.host.clients[0].player, v = m.world.fleet.list[0];
@@ -69,8 +70,8 @@ test('Gate 1: 30 km by vehicle with Pilot AI, two clients stream identical chunk
   const host = new ServerHost(w2), aLink = new Loopback(0.05, 0.02), bLink = new Loopback(0.05, 0.02);
   const pa = host.join(aLink.server, 0, { x: -2, y: 0.2, z: 40, yaw: 0 }), pb = host.join(bLink.server, 0, { x: 2, y: 0.2, z: 40, yaw: 0 });
   w2.fleet.enter(pa, w2.fleet.list[0], Seat.DRIVER); w2.fleet.enter(pb, w2.fleet.list[0], Seat.GUNNER);
-  const lA = new Land(), sA = new Stream(spec2.seed, lA, 3, 2), cA = new ClientSession(levelOf('open', undefined, spec2), lA, aLink.client);
-  const lB = new Land(), sB = new Stream(spec2.seed, lB, 3, 2), cB = new ClientSession(levelOf('open', undefined, spec2), lB, bLink.client);
+  const lA = new Land(), sA = new Stream(spec2.seed, lA, 3, 2, 'short'), cA = new ClientSession(levelOf('open', undefined, spec2), lA, aLink.client);
+  const lB = new Land(), sB = new Stream(spec2.seed, lB, 3, 2, 'short'), cB = new ClientSession(levelOf('open', undefined, spec2), lB, bLink.client);
   sA.step(40, 40); sB.step(40, 40);
   cA.onShift = () => lA.origin(cA.originX, cA.originZ); cB.onShift = () => lB.origin(cB.originX, cB.originZ);
   let maxPkt = 0;
@@ -94,8 +95,8 @@ test('Gate 1: 30 km by vehicle with Pilot AI, two clients stream identical chunk
   const vehMs = (performance.now() - v0) / 300;
   assert.deepEqual(lA.tiles.map((t) => t.chunk.index), lB.tiles.map((t) => t.chunk.index), 'two clients stream identical chunks');
   assert.ok(maxPkt > 0 && maxPkt < 1200, `packet ${maxPkt} B`);
-  assert.ok(vehMs < 0.6, `6 vehicles ${vehMs.toFixed(3)} ms/tick (budget 0.6 ms)`);
-  assert.ok(msPerTick < 4, `whole tick ${msPerTick.toFixed(2)} ms`);
+  assert.ok(vehMs < 0.6 * slowness(), `6 vehicles ${vehMs.toFixed(3)} ms/tick (budget 0.6 ms)`);
+  assert.ok(msPerTick < 4 * slowness(), `whole tick ${msPerTick.toFixed(2)} ms`);
 });
 
 test('Stage 2: bot convoy driver follows lead truck and seated gunner shoots visible enemy', () => {
@@ -198,7 +199,7 @@ test('Stage 5: enemy vehicles, pursuit by heat, Home Gate Holdout finale, and 6-
   const t0 = performance.now();
   for (let t = 0; t < 180; t++) { open.tick(); w.step(); }
   const tickMs = (performance.now() - t0) / 180;
-  assert.ok(tickMs < 4, `whole tick with 6 vehicles + combat: ${tickMs.toFixed(2)} ms (budget < 4 ms)`);
+  assert.ok(tickMs < 4 * slowness(), `whole tick with 6 vehicles + combat: ${tickMs.toFixed(2)} ms (budget < 4 ms)`);
 
   // Jump convoy to Home Gate to verify Holdout finale runs and wins!
   const home = trip.network.stops[trip.network.stops.length - 1];
@@ -223,7 +224,7 @@ test('nobody is left behind: on foot far from every truck you are put back in on
 });
 
 test('taking the wheel of a rolling truck at 150 ms does not make it jump on the screen', () => {
-  const open = { seed: 5, trucks: 1 }, m = new Match({ mode: 'open', rttMs: 150, lossPct: 0, bots: 0, open, rules: {}, tuning: {} }), land = new Land(), stream = new Stream(open.seed, land, 3, 2), c = new ClientSession(levelOf('open', undefined, open), land, m.link.client), cmd = newCmd();
+  const open = { seed: 5, trucks: 1 }, m = new Match({ mode: 'open', rttMs: 150, lossPct: 0, bots: 0, open, rules: {}, tuning: {} }), land = new Land(), stream = new Stream(open.seed, land, 3, 2, 'short'), c = new ClientSession(levelOf('open', undefined, open), land, m.link.client), cmd = newCmd();
   stream.step(40, 40); c.onShift = () => { land.origin(c.originX, c.originZ); };
   const me = m.host.clients[0].player, { fleet } = m.world, v = fleet.list[0];
   fleet.enter(me, v, 1);

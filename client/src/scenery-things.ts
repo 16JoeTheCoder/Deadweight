@@ -10,6 +10,8 @@ export interface Place {
   act: 1 | 2;
   /** Big things and small ones; small ones are left out far away. */
   main: Shape; small: Shape;
+  /** Seen from far off: a simpler picture will do. */
+  far?: boolean;
   lamps: Lamp[]; sparks: Spark[];
   /** Ends for wires, in the world. */
   poles: P3[];

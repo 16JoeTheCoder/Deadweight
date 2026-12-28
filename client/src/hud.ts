@@ -34,7 +34,7 @@ export class Hud {
       <div class="vitals">${figure()}
       <div><div class="body"></div><div class="bar pull"><div></div></div></div></div>
       <div class="power" hidden><div class="tile"><span class="pico"></span><i class="wipe"></i><b class="secs"></b><span class="flat">${icon('battery')}</span></div><div class="cap"><kbd></kbd><span></span></div></div>
-      <div class="msg"></div><div class="note"></div><div class="ask"></div><div class="info"></div><div class="help" hidden></div>`;
+      <div class="wayback" hidden></div><div class="msg"></div><div class="note"></div><div class="ask"></div><div class="info"></div><div class="help" hidden></div>`;
     for (const c of ['scope', 'dot', 'hurt', 'from', 'cross', 'mark', 'hook', 'spot', 'blocked', 'yard', 'ammo', 'drive', 'lamps', 'gear', 'spd', 'fuel', 'msg', 'note', 'ask', 'info', 'help', 'body', 'worn', 'pull', 'auto', 'shift', 'power', 'tile', 'pico', 'secs', 'cap']) this.el[c] = root.querySelector(`.${c}`)!;
     this.limbs = [...root.querySelectorAll<SVGPathElement>('.vitals path')];
     for (let i = 0; i < CORE_PINS; i++) { const pin = Object.assign(document.createElement('div'), { className: 'core', hidden: true }); root.append(pin); this.pins.push(pin); }
@@ -78,6 +78,17 @@ export class Hud {
     this.set('secs', cd > 0 ? String(Math.ceil(cd)) : '', (v) => { this.el.secs.textContent = v; });
     this.set('feed', Math.min(1, feed * 2).toFixed(2), (v) => { this.el.tile.style.setProperty('--feed', v); });
   }
+  /** Which way the truck is, in radians to the right of where one looks, and how far; 0 metres hides it. */
+  home(turn: number, far: number): void {
+    const e = this.homeEl ??= document.querySelector<HTMLElement>('#hud .wayback')!;
+    if (e.hidden === far > 0) e.hidden = !far;
+    if (!far) return;
+    this.set('homeFar', String(far), () => { e.innerHTML = `<i></i>${icon('road')}<b>${far} m</b>`; });
+    const r = Math.min(innerWidth, innerHeight) * 0.36, x = Math.sin(turn) * r, y = -Math.cos(turn) * r * 0.8;
+    this.set('homeAt', `translate(${x.toFixed(0)}px,${y.toFixed(0)}px)`, (v) => { e.style.transform = `${v} translate(-50%,-50%)`; });
+    this.set('homeTurn', `${turn.toFixed(2)}rad`, (v) => { e.style.setProperty('--turn', v); });
+  }
+  private homeEl?: HTMLElement;
   /** A power core lying about, `far` metres off; `on` false hides the pin. */
   core(i: number, on: boolean, x = 0, y = 0, ult = 0, far = 0): void {
     const k = `core${i}`;

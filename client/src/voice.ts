@@ -1,4 +1,5 @@
 // The robots' voices: one mp3 sprite each (made by tools/voice/build.py), fetched the first time that robot speaks.
+import { isLate, late } from './late';
 type At = { x: number; y: number; z: number };
 type Ear = At & { yaw: number };
 interface Table { sync: number; voices: { file: string; keys: Record<string, [number, number][]> }[] }
@@ -68,7 +69,7 @@ export class Voices {
       this.table ??= get('voices.json').then((r) => r.json() as Promise<Table>);
       const table = await this.table, v = table.voices[voice];
       if (!v) return;
-      const buf = await ctx.decodeAudioData(await (await get(v.file)).arrayBuffer()), d = buf.getChannelData(0);
+      const buf = await ctx.decodeAudioData(isLate(`voice/${v.file}`) ? await late(`voice/${v.file}`) : await (await get(v.file)).arrayBuffer()), d = buf.getChannelData(0);
       // Decoders differ in how much silence they leave in front of an mp3, so the file starts with a mark.
       let first = 0;
       while (first < d.length && Math.abs(d[first]) < 0.2) first++;

@@ -72,7 +72,7 @@ export class Models {
     this.brass = tube('brass', 0.0055, 0.042, [0.85, 0.62, 0.22, 1]);
     this.barrel = tube('barrel', 0.0125, 1, [1, 0.32, 0.06, 1]);
     this.light = tube('light', 0.0026, 1, [1, 1, 1, 1]);
-    this.armoury = new Armoury(stage.scene, assets.parts);
+    this.armoury = new Armoury(stage.scene, assets.parts, assets.moreParts);
     stage.scene.onBeforeRenderObservable.add(() => {
       const dt = Math.min(0.1, stage.engine.getDeltaTime() / 1000), { position, fov } = stage.camera, low = settings.graphics === 'low';
       // A scope brings things closer, and then they need their detail.
@@ -134,10 +134,13 @@ export class GunRig {
     this.node.rotationQuaternion = Quaternion.Identity();
     this.equip(STOCK_LOADOUT);
   }
+  private built = 0;
+  /** Better parts have come since these meshes were made. */
+  get stale(): boolean { return this.built !== this.models.armoury.version; }
   /** Swap the meshes for another set of guns. */
   equip(l: Loadout): void {
-    if (l === this.load) return;
-    this.load = l;
+    if (l === this.load && !this.stale) return;
+    this.load = l; this.built = this.models.armoury.version;
     for (const c of this.slots) for (const m of Object.values(c.meshes)) m.dispose();
     this.slots.length = 0;
     this.allCache.length = 0;
@@ -597,7 +600,7 @@ export class Soldier {
     return (this.meshCache ??= [this.skin.mesh, ...this.gun.all, ...this.gun.glass, ...(this.launcher ? [this.launcher.mesh] : []), ...this.gear.all]);
   }
   equip(l: Loadout): void {
-    if (l === this.gun.load) return;
+    if (l === this.gun.load && !this.gun.stale) return;
     const { shadows } = this.stage;
     for (const m of this.gun.all) shadows.removeShadowCaster(m);
     this.gun.equip(l);

@@ -1,5 +1,6 @@
 // Small WebAudio mixer: decoded one-shots with distance and direction, plus a few loops.
 import type { Mat } from '@shared/collide';
+import { isLate, late } from './late';
 
 export const surfaceSound = (m: Mat): string => (m === 'metal' || m === 'dark' ? 'impact_metal' : m === 'wood' ? 'impact_wood' : 'impact_stone');
 
@@ -36,7 +37,10 @@ export class Sound {
     const base = `${import.meta.env.BASE_URL}assets/sfx/`;
     const list: Record<string, string[]> = await (await fetch(`${base}sfx.json`)).json();
     await Promise.all(Object.entries(list).map(async ([name, files]) => {
-      this.bank.set(name, await Promise.all(files.map(async (f) => this.ctx!.decodeAudioData(await (await fetch(base + f)).arrayBuffer()))));
+      const put = async (get: (f: string) => Promise<ArrayBuffer>): Promise<void> => { this.bank.set(name, await Promise.all(files.map(async (f) => this.ctx!.decodeAudioData(await get(f))))); };
+      // The wind is not waited for: it joins when it has come.
+      if (files.every((f) => isLate(`sfx/${f}`))) void put((f) => late(`sfx/${f}`)).then(() => this.air(this.weather));
+      else await put(async (f) => (await fetch(base + f)).arrayBuffer());
     }));
     // Rain is noise with the top taken off, so it needs no file.
     const n = this.ctx.sampleRate * 2, rain = this.ctx.createBuffer(1, n, this.ctx.sampleRate), d = rain.getChannelData(0);

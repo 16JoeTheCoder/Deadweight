@@ -199,6 +199,8 @@ export function createStage(canvas: HTMLCanvasElement): Stage {
       sun.intensity = mix(d.sun, u.sun, n.sun) * w.sun; sun.diffuse.set(light[0], light[1], light[2]);
       air.haze = grey(haze, 0); air.zenith = grey(zenith, w.veil); air.glow = [glow[0] * w.sun, glow[1] * w.sun, glow[2] * w.sun]; air.dust = dust; air.night = nightVal;
       air.density = Math.max(fogVal, w.fog); air.clouds = w.clouds; air.wind = w.wind;
+      for (let i = 0; i < 3; i++) { air.haze[i] *= local.haze[i]; air.zenith[i] *= local.zenith[i]; }
+      sun.intensity *= local.sun; air.density += local.fog; air.clouds = Math.min(1, Math.max(0, air.clouds + local.clouds)); air.wind += local.wind;
       air.lamp = [1.5 * nightVal, 0.86 * nightVal, 0.4 * nightVal]; air.cool = [0.62 * (0.35 + nightVal), 0.86 * (0.35 + nightVal), 1.05 * (0.35 + nightVal)];
       scene.fogColor.set(air.haze[0], air.haze[1], air.haze[2]); scene.clearColor.set(air.haze[0], air.haze[1], air.haze[2], 1);
       scene.fogDensity = air.density * 0.95;
@@ -217,6 +219,8 @@ export function createStage(canvas: HTMLCanvasElement): Stage {
   };
 }
 
+/** What the stretch of road around the eye does to light and air: written by the ground, 1 and 0 where it does nothing. */
+export const local = { haze: [1, 1, 1] as RGB, zenith: [1, 1, 1] as RGB, fog: 0, sun: 1, clouds: 0, wind: 0 };
 type RGB = [number, number, number];
 /** The light and the air of a time of day. Night stays readable: moonlight, not blackness. */
 const MOODS: Record<Time, { sky: number; up: RGB; down: RGB; sun: number; light: RGB; haze: RGB; zenith: RGB; glow: RGB; dust: RGB; night: number; fog: number; exposure: number; contrast: number }> = {
