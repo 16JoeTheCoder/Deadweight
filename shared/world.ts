@@ -6,20 +6,25 @@ import {
 } from './contracts.ts';
 import { Arsenal, isHead } from './arsenal.ts';
 import { Foes } from './foes.ts';
-import { Fleet } from './fleet.ts';
+import { Fleet, type Vehicle } from './fleet.ts';
+import { Flares } from './flares.ts';
+import { Fault } from './fault-kinds.ts';
 import { Horde } from './horde.ts';
 import { setJunk, strength } from './junk.ts';
+import { LooseParts } from './loose-parts.ts';
+import { NO_EXHAUST_MULT, NoiseField, NoiseKind } from './noise.ts';
 import { POD, PODS, type Pods } from './pods.ts';
 import { Mechanics } from './mechanics.ts';
 import { Ultimates } from './ultimates.ts';
-import type { Workshop } from './workshop.ts';
+import { Rig, type Workshop } from './workshop.ts';
 import type { Batteries } from './battery.ts';
-import { T, type Ride } from './truck.ts';
+import { PartBit, Seat, T, limitOf, rpmOf, type Ride } from './truck.ts';
+import { Up, power } from './upgrades.ts';
 import { Collider, newTrace, type Level } from './collide.ts';
 import { Targets, bodyHit, castBody, muzzleOrigin } from './aim.ts';
 import { Bullets } from './bullets.ts';
 import { CHUNK, shiftSpot, shiftState } from './frame.ts';
-import { lerp, segSeg } from './math.ts';
+import { clamp, lerp, segSeg } from './math.ts';
 import { copyState, isDown, newPlayerState, stepPlayer, type PlayerEnv, type PlayerState, type Rules } from './player.ts';
 import { CAPS, newCapsules, poseCapsules } from './poses.ts';
 import { STOCK_LOADOUT, type Loadout } from './gunsmith.ts';
@@ -171,6 +176,12 @@ export class World implements PlayerEnv {
   readonly paths = new PathDesk();
   readonly foes = new Foes(this);
   readonly fleet: Fleet;
+  /** Slice 17: truck body parts that fall off and bolt back on. */
+  readonly looseParts: LooseParts;
+  /** Slice 17 Stage 3: deterministic room noise field for the dead and dash noise bar. */
+  readonly noiseField = new NoiseField();
+  /** Slice 17 Stages 3 & 4: thrown road flares (45 s burn, 25 m Runner lure, max 4 moving lights). */
+  readonly flares = new Flares();
   /** Slice 9: zombie & abomination crowd simulation (active in Dead Road & zombie mixer modes). */
   horde: Horde | null = null;
   /** Slice 10: 12 Ultimates, cores, battery feeding, and damage/nav volumes. */
@@ -216,6 +227,9 @@ export class World implements PlayerEnv {
     for (const n of this.noises) shiftSpot(n, dx, dz);
     for (const r of this.foes.rockets) shiftSpot(r, dx, dz);
     this.fleet.shift(dx, dz);
+    this.looseParts.shift(dx, dz);
+    this.noiseField.shift(dx, dz);
+    this.flares.shift(dx, dz);
     this.horde?.shift(dx, dz);
     this.ultimates?.shift(dx, dz);
     this.workshop?.shift(dx, dz); this.batteries?.shift(dx, dz);
@@ -227,6 +241,7 @@ export class World implements PlayerEnv {
     this.level = level;
     this.col = col;
     this.fleet = new Fleet(this);
+    this.looseParts = new LooseParts(this);
     for (let id = 0; id < PARTS; id++) {
       this.parts.push({ id, live: false, owner: 0, origin: 0, bit: 0, mode: 0, by: -1, x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, t: 0, power: 0, hp: 0, hitLo: 0, hitHi: 0, changed: 0, gear: 0, yaw: 0, pitch: 0, aimYaw: 0, aimPitch: 0, weapon: 0, ammo: 0, wait: 0, seen: -1, seed: 0 });
     }
@@ -348,6 +363,7 @@ export class World implements PlayerEnv {
   noise(x: number, y: number, z: number, range: number, who: number, dx = 0, dy = 0, dz = 0): void {
     const n = this.noises[this.noiseCount++ % this.noises.length];
     n.x = x; n.y = y; n.z = z; n.range = range; n.who = who; n.team = this.byId(who)?.team ?? -1; n.dx = dx; n.dy = dy; n.dz = dz;
+    this.noiseField.fromWorldNoise(x, z, range);
   }
 
   fire(s: PlayerState, seed: number, yaw: number, pitch: number, spread: number): void {
@@ -806,7 +822,24 @@ export class World implements PlayerEnv {
       fleet.pose(p.s.seat && placeOf(p.s.seat) === 0 ? 0 : this.rewind);
     }
     if (p.s.haul) { if (this.batteries) this.batteries.before(p, cmd); else p.s.haul = 0; }
+    // Slice 17 Stage 4: passenger searchlight aim + weapon lock, and cab F shock-cage trigger.
+    let restoreButtons = cmd.buttons;
+    if (p.s.alive && p.s.seat) {
+      const seat = placeOf(p.s.seat), v = fleet.of(p);
+      if (v && v.live && !v.s[T.DEAD]) {
+        if (seat === Seat.PASSENGER && v.s[T.SEARCH] > 0) {
+          v.s[T.SYAW] = Math.fround(cmd.yaw);
+          v.s[T.SPITCH] = Math.fround(clamp(cmd.pitch, -0.7, 0.7));
+          cmd.buttons &= ~Btn.FIRE;
+        }
+        if (seat <= Seat.PASSENGER && (cmd.buttons & Btn.MAGNET) && !(p.s.prev & Btn.MAGNET)) {
+          this.fireShockCage(p, v);
+          cmd.buttons &= ~Btn.MAGNET;
+        }
+      }
+    }
     stepPlayer(p.s, cmd, this);
+    cmd.buttons = restoreButtons;
     this.col.skip = -1;
     if (this.rewind) fleet.pose(0);
     if (cmd.op) {
@@ -821,6 +854,10 @@ export class World implements PlayerEnv {
         if (v) this.fleet.dock(p, v, cmd.opArg === 255 ? -1 : cmd.opArg - 1);
       }
       else if (cmd.op === Op.SEAT_PICK) this.fleet.pickSeat(p, cmd.opArg);
+      else if (cmd.op === Op.FLARE) this.throwFlare(p);
+      else if (cmd.op === Op.SEARCHLIGHT) this.toggleSearchlight(p);
+      else if (cmd.op === Op.PLOUGH_POS) this.setPloughPos(p, cmd.opArg);
+      else if (cmd.op === Op.SHOCK_CAGE) { const v = this.fleet.of(p); if (v && placeOf(p.s.seat) <= Seat.PASSENGER) this.fireShockCage(p, v); }
       else if (this.workshop?.request(p, cmd.op, cmd.opArg)) { /* handled */ }
       else this.onOp?.(p, cmd.op, cmd.opArg);
     }
@@ -864,8 +901,108 @@ export class World implements PlayerEnv {
     this.mechanics?.tick();
     this.workshop?.tick();
     this.batteries?.tick();
+    this.looseParts.tick();
+    this.flares.step(this.col, this.tick);
+    this.stepNoise();
     this.record();
     this.tick++;
+  }
+
+  /** Slice 17 Stage 3: feed live truck noise sources into the room noise field and sync `T.NOISE` for the HUD bar. */
+  private stepNoise(): void {
+    const list = this.fleet.list;
+    for (let i = 0; i < list.length; i++) {
+      const v = list[i];
+      if (!v.live || v.s[T.DEAD]) continue;
+      const s = v.s;
+      const exMult = (s[T.LOST] & PartBit.EXHAUST) !== 0 ? NO_EXHAUST_MULT : 1;
+      if (!s[T.STALL] && rpmOf(s) > limitOf(s) * 0.8) {
+        this.noiseField.emit(s[T.X], s[T.Z], NoiseKind.ENGINE_HIGH, exMult, v.id);
+      }
+      if (s[T.STALL] > 0 && s[T.CRANK] > 0) {
+        this.noiseField.emit(s[T.X], s[T.Z], NoiseKind.CRANK, exMult, v.id);
+      }
+      if (s[T.FAULT] === Fault.HORN && s[T.WARN] <= 0) {
+        this.noiseField.emit(s[T.X], s[T.Z], NoiseKind.STUCK_HORN, 1, v.id);
+      }
+      if (s[T.SEARCH] > 0) {
+        this.noiseField.emit(s[T.X], s[T.Z], NoiseKind.SEARCHLIGHT, 1, v.id);
+      }
+    }
+    this.noiseField.step(DT);
+    for (let i = 0; i < list.length; i++) {
+      const v = list[i];
+      if (!v.live) continue;
+      v.s[T.NOISE] = Math.fround(this.noiseField.truckLevel[v.id]);
+    }
+  }
+
+  /** Stage 4 item 11: Throw a burning road flare from any seat or on foot (draws from cab flare stash). */
+  throwFlare(p: Player): boolean {
+    if (!p.s.alive) return false;
+    let v: Vehicle | null = this.fleet.of(p);
+    if (!v) {
+      let best: Vehicle | null = null, bd = 30;
+      for (const q of this.fleet.list) {
+        if (!q.live || q.s[T.DEAD] || q.kind >= 4 || q.s[T.FLARES] < 1) continue;
+        const d = Math.hypot(q.s[T.X] - p.s.x, q.s[T.Z] - p.s.z);
+        if (d < bd) { bd = d; best = q; }
+      }
+      v = best ?? this.fleet.list.find((q) => q.live && !q.s[T.DEAD] && q.kind < 4 && q.s[T.FLARES] >= 1) ?? null;
+    }
+    if (!v || v.s[T.FLARES] < 1) return false;
+    v.s[T.FLARES] = Math.max(0, Math.floor(v.s[T.FLARES]) - 1);
+    v.changed = v.touched = this.tick;
+    const yaw = p.s.yaw, pitch = clamp(p.s.pitch, -0.8, 0.6), cp = Math.cos(pitch);
+    const fx = Math.sin(yaw) * cp, fy = -Math.sin(pitch), fz = Math.cos(yaw) * cp;
+    const sx = p.s.x + fx * 0.8, sy = p.s.y + p.s.eye - 0.15, sz = p.s.z + fz * 0.8;
+    const f = this.flares.throw(sx, sy, sz, fx * 15 + p.s.vx, fy * 15 + 4.5, fz * 15 + p.s.vz, this.tick);
+    this.noiseField.emit(f.x, f.z, NoiseKind.FLARE, 1, -1);
+    this.event(Ev.RIG, p.id, v.id, Rig.FLARE, f.id, sx, sy, sz, yaw, pitch);
+    return true;
+  }
+
+  /** Stage 4 item 12: Passenger toggles roof searchlight (`Up.LIGHTS`). */
+  toggleSearchlight(p: Player): boolean {
+    const v = this.fleet.of(p);
+    if (!p.s.alive || !v || !v.live || v.s[T.DEAD] || placeOf(p.s.seat) !== Seat.PASSENGER) return false;
+    if (power(v.kit, Up.LIGHTS) <= 0) return false;
+    if (v.s[T.SEARCH] > 0) {
+      v.s[T.SEARCH] = 0;
+    } else {
+      if (v.s[T.CHARGE] <= 0.02) return false;
+      v.s[T.SEARCH] = 1;
+      v.s[T.SYAW] = Math.fround(p.s.yaw);
+      v.s[T.SPITCH] = Math.fround(clamp(p.s.pitch, -0.7, 0.7));
+    }
+    v.changed = v.touched = this.tick;
+    this.event(Ev.RIG, p.id, v.id, Rig.SEARCH, v.s[T.SEARCH], v.s[T.X], v.s[T.Y] + 1.4, v.s[T.Z], v.s[T.SYAW], v.s[T.SPITCH]);
+    return true;
+  }
+
+  /** Stage 4 item 14: Driver sets ram plough blade height (`0` mid, `1` low scoop, `2` high shield; `255` cycles). */
+  setPloughPos(p: Player, arg: number): boolean {
+    const v = this.fleet.of(p);
+    if (!p.s.alive || !v || !v.live || v.s[T.DEAD] || placeOf(p.s.seat) !== Seat.DRIVER) return false;
+    if (power(v.kit, Up.PLOUGH) <= 0) return false;
+    const pos = arg === 255 ? (Math.round(v.s[T.PLOUGH]) + 1) % 3 : clamp(arg, 0, 2) | 0;
+    v.s[T.PLOUGH] = pos;
+    v.changed = v.touched = this.tick;
+    this.event(Ev.RIG, p.id, v.id, Rig.PLOUGH, pos, v.s[T.X], v.s[T.Y] + 0.5, v.s[T.Z], 0, 0);
+    return true;
+  }
+
+  /** Stage 4 item 13: Cab shock cage discharge (`Up.CAGES`, costs 0.14 battery, 8 s cooldown, throws all clingers 3–5 m). */
+  fireShockCage(p: Player, v: Vehicle): boolean {
+    if (!p.s.alive || !v.live || v.s[T.DEAD] || power(v.kit, Up.CAGES) <= 0) return false;
+    if (v.s[T.SHOCK_CD] > 0 || v.s[T.CHARGE] < 0.14) return false;
+    v.s[T.CHARGE] = Math.max(0, v.s[T.CHARGE] - 0.14);
+    v.s[T.SHOCK_CD] = 8.0;
+    v.changed = v.touched = this.tick;
+    const thrown = this.horde ? this.horde.shockTruck(v) : 0;
+    this.noiseField.emit(v.s[T.X], v.s[T.Z], NoiseKind.SHOCK_CAGE, 1, v.id);
+    this.event(Ev.RIG, p.id, v.id, Rig.SHOCK, thrown, v.s[T.X], v.s[T.Y] + 1.0, v.s[T.Z], 0, 0);
+    return true;
   }
 
   private record(): void {

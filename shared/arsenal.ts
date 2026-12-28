@@ -113,7 +113,7 @@ export class Arsenal {
   }
   setDown(o: Player): void { this.release(o); }
   /** Put down everything: the hands are gone, or needed. */
-  letGo(p: Player): void { if (p.s.haul) this.w.batteries?.letGo(p); this.w.workshop?.letGo(p); for (const o of this.cargo(p)) this.release(o); }
+  letGo(p: Player): void { if (p.s.haul) this.w.batteries?.letGo(p); this.w.workshop?.letGo(p); this.w.looseParts.letGo(p); for (const o of this.cargo(p)) this.release(o); }
 
   // ---------------------------------------------------------------- limbs
 
@@ -314,6 +314,7 @@ export class Arsenal {
     if (cmd.op) this.request(p, cmd.op);
     if (s.gear & Kit.HUNTER) { if (held) w.foes.grab(p); return; }
     if (w.batteries?.use(p, held)) return;
+    if ((!p.brain || w.looseParts.active(p)) && w.looseParts.use(p, held)) return;
     if (w.fleet.use(p, held)) return;
     if (p.using > 1 << 19) p.using = 0;
     if (p.using === 0) {

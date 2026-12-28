@@ -7,7 +7,7 @@ import '@babylonjs/core/Meshes/instancedMesh';
 import { TransformNode } from '@babylonjs/core/Meshes/transformNode';
 import { StandardMaterial } from '@babylonjs/core/Materials/standardMaterial';
 import { Color3 } from '@babylonjs/core/Maths/math.color';
-import { TRUCK_SCALE } from '@shared/truck';
+import { PartBit, TRUCK_SCALE } from '@shared/truck';
 import { BARE, DARK, Forge, mix, mul, type V } from './forge';
 import { toMesh, type Stage } from './stage';
 
@@ -32,9 +32,24 @@ export const GUN_Y = 2.27;
 /** How far ahead the wheel sits (scaled). */
 export const WHEEL_Z = 0.36 * TRUCK_SCALE;
 
-export interface Pickup { root: TransformNode; body: Mesh; far: Mesh; parts: Record<string, Mesh>; wheels: (Mesh | InstancedMesh)[]; glass: Mesh[]; mirror: StandardMaterial; triangles: number; farTriangles: number; dispose(): void }
+export interface Pickup {
+  root: TransformNode;
+  body: Mesh;
+  far: Mesh;
+  parts: Record<string, Mesh>;
+  wheels: (Mesh | InstancedMesh)[];
+  glass: Mesh[];
+  mirror: StandardMaterial;
+  triangles: number;
+  farTriangles: number;
+  /** Hinge the bonnet cleanly about the rear cowl seam (`0` = closed, `~0.95` = popped, `~0.78` = propped). */
+  setBonnet(angleRad: number): void;
+  /** Hide/restore removable body bits (`PartBit` bitmask) with zero extra draw calls in normal play. */
+  setLost(mask: number, isFar?: boolean, torn?: ArrayLike<number>): void;
+  dispose(): void;
+}
 
-function wheel(): Forge {
+function wheel(): { f: Forge; capIdxStart: number } {
   const f = new Forge(), w = m('tread') / 2, n = 26, r = m('rim') / 2;
   const lathe = (prof: [number, number][], col: V | ((p: V) => V), out: V): void => f.sheet(prof.map(([x, q]) => steps(0, PI * 2, n).map((a): V => [x, cos(a) * q, sin(a) * q])), col, out);
   const wall = (p: V): V => mix(RUBBER, DUST, 0.12 + 0.3 * max(0, (Math.hypot(p[1], p[2]) - 0.27) / 0.11));
@@ -57,9 +72,11 @@ function wheel(): Forge {
   lathe([[w * 0.2, r - 0.04], [w * 0.36, 0.12], [w * 0.42, 0.075], [w * 0.4, 0.001]], rim, [1, 0, 0]);
   lathe([[-w * 0.8, r], [-w * 0.5, r - 0.03], [-w * 0.45, 0.001]], mul(TRIM, 0.7), [-1, 0, 0]);
   for (let i = 0; i < 8; i++) { const a = (i / 8) * PI * 2, y: V = [0, cos(a), sin(a)], t: V = [0, -sin(a), cos(a)]; f.block([w * 0.27, y[1] * 0.143, y[2] * 0.143], [0.004, 0, 0], mul(y, 0.011), mul(t, 0.022), [0.03, 0.03, 0.03]); }
+  // Center hubcap & chrome lug nuts emitted last so subMesh trim cleanly hides a lost hubcap.
+  const capIdxStart = f.p.length / 3;
   f.tube([w * 0.38, 0, 0], [w * 0.66, 0, 0], 0.038, 0.032, 12, BARE);
   for (let i = 0; i < 6; i++) { const a = (i / 6) * PI * 2, y = cos(a) * 0.066, z = sin(a) * 0.066; f.tube([w * 0.4, y, z], [w * 0.53, y, z], 0.0105, 0.0105, 6, BARE); }
-  return f;
+  return { f, capIdxStart };
 }
 
 export function buildPickup(stage: Stage, tint: V = [0.29, 0.41, 0.4]): Pickup {
@@ -116,16 +133,13 @@ export function buildPickup(stage: Stage, tint: V = [0.29, 0.41, 0.4]): Pickup {
   f.box([0, 0.46, 0.08], [1.74, 0.05, 1.88], [0.13, 0.125, 0.12]); f.box([0, 0.78, COWL + 0.01], [1.74, 0.7, 0.06], [0.12, 0.12, 0.12]); f.box([0, 0.56, 0.12], [0.24, 0.16, 1.5], [0.15, 0.145, 0.14], 0, 0, 0.5);
   for (const s of S) f.box([s * 0.84, 0.78, 0.94], [0.06, 0.66, 0.18], [0.13, 0.125, 0.12]);
   f.box([0, top(COWL) + 0.012, COWL + 0.035], [1.56, 0.03, 0.12], TRIM); for (const x of [-0.42, 0.12]) { f.tube([x, 1.15, 0.965], [x + 0.36, 1.2, 0.915], 0.006, 0.005, 5, RUBBER); f.tube([x, 1.13, 0.98], [x, 1.155, 0.96], 0.012, 0.012, 6, RUBBER); }
-  // Nose: radiator behind plain bars, lamps, and a steel bumper with a hoop.
+  // Nose: radiator behind plain bars and lamps (front steel bumper emitted last for zero-draw PartBit.BUMPER trim).
   f.box([0, 0.8, NOSE - 0.09], [1.3, 0.42, 0.05], [0.05, 0.05, 0.05]); f.box([0, 1.015, NOSE - 0.025], [1.5, 0.05, 0.07], tint); f.box([0, 0.615, NOSE - 0.03], [1.5, 0.05, 0.08], tint);
   for (const y of [0.68, 0.74, 0.8, 0.86, 0.92]) f.box([0, y, NOSE - 0.035], [0.92, 0.022, 0.035], TRIM);
   for (const s of S) {
     f.box([s * 0.6, 0.815, NOSE - 0.045], [0.3, 0.36, 0.07], TRIM); f.tube([s * 0.6, 0.85, NOSE - 0.03], [s * 0.6, 0.85, NOSE + 0.004], 0.1, 0.108, 18, BARE, 0, [0.12, 0.12, 0.12]); f.tube([s * 0.6, 0.85, NOSE + 0.002], [s * 0.6, 0.85, NOSE + 0.014], 0.09, 0.07, 18, [1.15, 1.1, 0.92]);
     f.box([s * 0.6, 0.69, NOSE - 0.008], [0.2, 0.05, 0.02], [0.75, 0.5, 0.16]);
-    f.box([s * 0.43, 0.44, NOSE - 0.1], [0.09, 0.12, 0.4], TRIM); f.tube([s * 0.36, 0.52, NOSE + 0.13], [s * 0.36, 1.0, NOSE + 0.09], 0.026, 0.026, 9, STEEL); f.tube([s * 0.42, 0.42, NOSE + 0.13], [s * 0.42, 0.42, NOSE + 0.2], 0.022, 0.022, 8, RUST);
-    f.sheet(steps(0, 1, 4).map((k) => [0.36, 0.48, 0.6].map((y): V => [s * (0.72 + 0.17 * k), y, NOSE + 0.14 - 0.24 * k * k])), mix(TRIM, DUST, 0.25), [s * 0.5, 0, 1]);
   }
-  f.box([0, 0.48, NOSE + 0.1], [1.46, 0.24, 0.09], mix(TRIM, DUST, 0.2)); f.tube([-0.36, 1.0, NOSE + 0.09], [0.36, 1.0, NOSE + 0.09], 0.026, 0.026, 9, STEEL); f.tube([-0.36, 0.76, NOSE + 0.11], [0.36, 0.76, NOSE + 0.11], 0.02, 0.02, 8, STEEL);
   // Bed: ribbed floor, inner walls, rails, and boxes over the wheels.
   f.box([0, FLOOR - 0.02, (BED + TAIL) / 2], [1.64, 0.035, BED - TAIL - 0.02], mix(TRIM, DUST, 0.45)); for (const x of steps(-0.72, 0.72, 10)) f.block([x, FLOOR + 0.004, (BED + TAIL) / 2], [0.022, 0, 0], [0, 0.007, 0], [0, 0, (BED - TAIL) / 2 - 0.02], mix(STEEL, DUST, 0.5));
   f.sheet([FLOOR, 0.94, BELT].map((y) => [-0.83, 0, 0.83].map((x): V => [x, y, BED - 0.05])), inner, [0, 0, -1]); f.sheet([0.6, 0.9, BELT].map((y) => [-0.86, 0, 0.86].map((x): V => [x, y, BED - 0.012])), body, [0, 0, 1]); f.box([0, BELT + 0.005, BED - 0.03], [1.74, 0.03, 0.05], TRIM);
@@ -138,6 +152,14 @@ export function buildPickup(stage: Stage, tint: V = [0.29, 0.41, 0.4]): Pickup {
   }
   f.tube([-0.68, 1.84, BED - 0.09], [0.68, 1.84, BED - 0.09], 0.032, 0.032, 10, TRIM); for (const x of [-0.42, -0.14, 0.14, 0.42]) { f.tube([x, 1.93, BED - 0.13], [x, 1.93, BED - 0.05], 0.06, 0.072, 14, TRIM, 0, [0.95, 0.92, 0.8]); f.box([x, 1.865, BED - 0.09], [0.03, 0.04, 0.03], TRIM); }
   f.box([0, 0.5, TAIL - 0.04], [1.6, 0.14, 0.12], mix(TRIM, DUST, 0.3)); f.box([0, 0.575, TAIL - 0.045], [0.6, 0.012, 0.11], BARE); f.tube([0, 0.47, TAIL - 0.1], [0, 0.47, TAIL - 0.19], 0.022, 0.022, 8, RUST); f.tube([0, 0.47, TAIL - 0.18], [0, 0.53, TAIL - 0.18], 0.026, 0.026, 10, BARE);
+  // Removable front steel bumper & bull-bar hoop (subMesh range trimmed when PartBit.BUMPER is lost).
+  const bumperIdxStart = f.p.length / 3;
+  for (const s of S) {
+    f.box([s * 0.43, 0.44, NOSE - 0.1], [0.09, 0.12, 0.4], TRIM); f.tube([s * 0.36, 0.52, NOSE + 0.13], [s * 0.36, 1.0, NOSE + 0.09], 0.026, 0.026, 9, STEEL); f.tube([s * 0.42, 0.42, NOSE + 0.13], [s * 0.42, 0.42, NOSE + 0.2], 0.022, 0.022, 8, RUST);
+    f.sheet(steps(0, 1, 4).map((k) => [0.36, 0.48, 0.6].map((y): V => [s * (0.72 + 0.17 * k), y, NOSE + 0.14 - 0.24 * k * k])), mix(TRIM, DUST, 0.25), [s * 0.5, 0, 1]);
+  }
+  f.box([0, 0.48, NOSE + 0.1], [1.46, 0.24, 0.09], mix(TRIM, DUST, 0.2)); f.tube([-0.36, 1.0, NOSE + 0.09], [0.36, 1.0, NOSE + 0.09], 0.026, 0.026, 9, STEEL); f.tube([-0.36, 0.76, NOSE + 0.11], [0.36, 0.76, NOSE + 0.11], 0.02, 0.02, 8, STEEL);
+  const bumperIdxFull = f.p.length / 3;
   done('body', f);
 
   // ------------------------------------------------ underneath: frame, axles, springs, shaft, tank, exhaust
@@ -152,22 +174,34 @@ export function buildPickup(stage: Stage, tint: V = [0.29, 0.41, 0.4]): Pickup {
   for (const z of [2.2, 1.05, -0.3, -0.95, -2.35]) u.box([0, 0.42, z], [0.84, 0.09, 0.08], IRON);
   u.tube([-0.66, R, REAR], [0.66, R, REAR], 0.045, 0.045, 10, IRON); u.tube([0, R, REAR - 0.13], [0, R, REAR + 0.15], 0.13, 0.09, 14, IRON); u.tube([0, R, REAR + 0.15], [0, 0.45, 0.62], 0.035, 0.035, 9, STEEL);
   u.box([0, 0.5, 0.75], [0.3, 0.26, 0.5], IRON, 0, 0, 0.4); u.box([0, 0.6, 1.5], [0.52, 0.46, 0.75], STEEL, 0, 0, 0.2); u.box([0, 0.88, 1.5], [0.3, 0.12, 0.66], TRIM, 0, 0, 0.4); u.tube([-0.3, 0.9, 1.75], [-0.3, 0.99, 1.75], 0.13, 0.13, 14, TRIM); u.box([0.5, 0.86, 1.15], [0.22, 0.2, 0.18], DARK); for (const x of [0.44, 0.56]) u.tube([x, 0.96, 1.15], [x, 0.985, 1.15], 0.012, 0.012, 6, BARE);
-  u.box([-0.62, 0.42, -0.45], [0.3, 0.2, 0.72], IRON, 0, 0, 0.4); u.tube([0.3, 0.33, 0.7], [0.3, 0.33, -1.95], 0.032, 0.032, 9, RUST); u.tube([0.3, 0.33, -0.45], [0.3, 0.33, -0.95], 0.085, 0.085, 12, RUST); u.tube([0.3, 0.33, -1.95], [0.62, 0.36, TAIL + 0.02], 0.032, 0.034, 9, RUST, 0, [0.02, 0.02, 0.02]);
+  u.box([-0.62, 0.42, -0.45], [0.3, 0.2, 0.72], IRON, 0, 0, 0.4);
+  // Removable exhaust pipe & muffler emitted last for zero-draw PartBit.EXHAUST trim.
+  const exhaustIdxStart = u.p.length / 3;
+  u.tube([0.3, 0.33, 0.7], [0.3, 0.33, -1.95], 0.032, 0.032, 9, RUST); u.tube([0.3, 0.33, -0.45], [0.3, 0.33, -0.95], 0.085, 0.085, 12, RUST); u.tube([0.3, 0.33, -1.95], [0.62, 0.36, TAIL + 0.02], 0.032, 0.034, 9, RUST, 0, [0.02, 0.02, 0.02]);
+  const exhaustIdxFull = u.p.length / 3;
   done('frame', u);
 
   // ------------------------------------------------ what opens: bonnet, doors, tailgate
   const h = new Forge(), hoodZ = steps(COWL + 0.095, NOSE - 0.005, 13);
   h.sheet(hoodZ.map((z) => steps(-1, 1, 14).map((k): V => { const wide = 0.782 - 0.09 * max(0, (z - 1.95) / 0.53) ** 2, x = k * wide, rib = max(0, 1 - max(0, abs(x) - 0.3) / 0.07); return [x, top(z) + 0.014 + 0.028 * (1 - k * k) + 0.02 * min(1, rib) * min(1, (NOSE - z) / 0.25) - 0.05 * max(0, (z - 2.36) / 0.115) ** 2, z]; })), body, [0, 1, 0]);
+  // Dark stamped underside + cross-ribs so a popped or propped bonnet looks solid from cab and engine bay.
+  const hoodUnderZ = steps(COWL + 0.105, NOSE - 0.03, 5);
+  h.sheet(hoodUnderZ.map((z) => steps(-1, 1, 6).map((k): V => { const wide = 0.76 - 0.09 * max(0, (z - 1.95) / 0.53) ** 2, x = k * wide; return [x, top(z) - 0.004 + 0.02 * (1 - k * k), z]; })), [0.13, 0.13, 0.125], [0, -1, 0]);
+  for (const rz of [1.45, 2.05]) h.box([0, top(rz) - 0.012, rz], [1.32, 0.026, 0.05], DARK);
   for (const s of S) for (let i = 0; i < 5; i++) h.block([s * 0.2, top(1.3 + i * 0.05) + 0.066, 1.3 + i * 0.05], [0.07, 0, 0], [0, 0.003, 0], [0, 0, 0.012], [0.04, 0.04, 0.04]);
   done('bonnet', h);
+  let mirrorLIdxStart = 0, mirrorLIdxFull = 0, mirrorRIdxStart = 0, mirrorRIdxFull = 0;
   for (const s of S) {
     const d = new Forge(), z0 = -0.432, z1 = COWL; flank(d, s, z0, z1, s < 0 ? body : paint(PRIMER)); edge(d, s, z0, -1); edge(d, s, z1, 1); // One door came off another truck.
     d.sheet([0.5, 0.72, 0.9, BELT].map((y) => [z0 + 0.02, 0.2, z1 - 0.02].map((z): V => [s * (0.83 - 0.02 * (y > 0.8 ? 1 : 0)), y, z])), [0.2, 0.19, 0.17], [-s, 0, 0]); d.box([s * 0.83, BELT + 0.004, (z0 + z1) / 2], [0.09, 0.022, z1 - z0 - 0.02], TRIM);
     d.box([s * 0.79, 0.86, 0.12], [0.07, 0.05, 0.4], TRIM, 0, 0, 0.4); d.tube([s * 0.805, 0.74, 0.45], [s * 0.775, 0.74, 0.45], 0.02, 0.02, 9, TRIM); d.tube([s * 0.775, 0.74, 0.45], [s * 0.77, 0.8, 0.41], 0.008, 0.008, 6, BARE); d.box([s * 0.8, 0.95, 0.6], [0.03, 0.03, 0.11], BARE);
     d.box([s * (side(0.99, -0.3) + 0.012), 0.99, -0.3], [0.03, 0.03, 0.15], TRIM); d.box([s * (side(0.99, -0.3) + 0.002), 0.99, -0.3], [0.014, 0.055, 0.18], mul(TRIM, 0.6));
     const W: V[] = [[s * 0.835, BELT, 0.86], [s * 0.665, 1.715, 0.3], [s * 0.67, 1.715, -0.425], [s * 0.85, BELT, -0.425]]; for (let i = 0; i < 3; i++) d.tube(W[i], W[i + 1], 0.017, 0.017, 7, TRIM);
-    // Mirror on two arms.
+    // Mirror on two arms (emitted last so PartBit.MIRROR_L/R trims cleanly with zero extra draws).
+    const mStart = d.p.length / 3;
     d.tube([s * 0.87, 1.09, 0.8], [s * 1.05, 1.16, 0.83], 0.011, 0.011, 7, TRIM); d.tube([s * 0.85, 1.19, 0.79], [s * 1.05, 1.31, 0.83], 0.011, 0.011, 7, TRIM); d.box([s * 1.07, 1.25, 0.83], [0.17, 0.25, 0.06], TRIM, 0, 0, 0.5); d.box([s * 1.07, 1.25, 0.798], [0.145, 0.22, 0.006], [0.5, 0.56, 0.62]);
+    const mFull = d.p.length / 3;
+    if (s < 0) { mirrorLIdxStart = mStart; mirrorLIdxFull = mFull; } else { mirrorRIdxStart = mStart; mirrorRIdxFull = mFull; }
     done(s < 0 ? 'doorL' : 'doorR', d);
     const gl = toMesh(s < 0 ? 'glassL' : 'glassR', stage.scene, [W[0][0] * K, W[0][1] * K, W[0][2] * K, W[1][0] * K, W[1][1] * K, W[1][2] * K, W[2][0] * K, W[2][1] * K, W[2][2] * K, W[3][0] * K, W[3][1] * K, W[3][2] * K], [s, 0.3, 0, s, 0.3, 0, s, 0.3, 0, s, 0.3, 0], null, s > 0 ? [0, 1, 2, 0, 2, 3] : [0, 2, 1, 0, 3, 2], [0, 0, 0, 1, 1, 1, 1, 0]);
     gl.parent = root; parts[s < 0 ? 'glassL' : 'glassR'] = gl; tris += 2;
@@ -209,7 +243,7 @@ export function buildPickup(stage: Stage, tint: V = [0.29, 0.41, 0.4]): Pickup {
   for (const s of [-1, 1]) {
     const at = (x: number, y: number): V => [s * x * K, y * K, 0.7935 * K], q = [at(1.139, 1.144), at(1.139, 1.356), at(1.001, 1.356), at(1.001, 1.144)], u = 0.5 - s * 0.31, w = 0.5 - s * 0.145;
     const g = toMesh(s < 0 ? 'mirrorL' : 'mirrorR', stage.scene, q.flat(), [0, 0, -1, 0, 0, -1, 0, 0, -1, 0, 0, -1], null, s < 0 ? [0, 2, 1, 0, 3, 2] : [0, 1, 2, 0, 2, 3], [u, 0, u, 1, w, 1, w, 0]);
-    g.material = mirrorMat; g.parent = parts[s < 0 ? 'doorL' : 'doorR']; g.applyFog = false; g.layerMask = 0x2; tris += 2;
+    g.material = mirrorMat; g.parent = parts[s < 0 ? 'doorL' : 'doorR']; g.applyFog = false; g.layerMask = 0x2; parts[s < 0 ? 'mirrorL' : 'mirrorR'] = g; tris += 2;
   }
   // Pedals, gear lever and handbrake swing about their own feet.
   const lever = (name: string, at: V, f: Forge): void => { done(name, f).position.set(at[0] * K, at[1] * K, at[2] * K); };
@@ -236,12 +270,67 @@ export function buildPickup(stage: Stage, tint: V = [0.29, 0.41, 0.4]): Pickup {
   const mg = done('gun', g, false); mg.position.set(0, GUN_Y, -1.55 * K);
 
   // ------------------------------------------------ wheels: one shape, five times
-  const wheels: (Mesh | InstancedMesh)[] = [], w0 = wheel(); for (let i = 0; i < w0.p.length; i++) w0.p[i] *= K;
+  const wheels: (Mesh | InstancedMesh)[] = [], { f: w0, capIdxStart } = wheel(); for (let i = 0; i < w0.p.length; i++) w0.p[i] *= K;
   const W0 = w0.mesh(stage, 'wheel', root), half = (m('track') / 2) * K; tris += (w0.p.length / 9) * 5;
   [[-half, R * K, FRONT * K], [half, R * K, FRONT * K], [-half, R * K, REAR * K], [half, R * K, REAR * K], [-0.32 * K, 1.3 * K, (BED - 0.2) * K]].forEach(([x, y, z], i) => {
     const k = i ? W0.createInstance(`wheel${i}`) : W0; if (i) { k.parent = root; stage.shadows.addShadowCaster(k); }
     k.position.set(x, y, z); k.rotationQuaternion = i === 4 ? Quaternion.RotationYawPitchRoll(PI / 2, 0, 0) : Quaternion.RotationYawPitchRoll(x < 0 ? PI : 0, i * 1.1, 0); wheels.push(k);
   });
+  // Lazily created bare-hub wheel copy for front-right wheel ONLY when PartBit.HUBCAP is lost (0 extra draws normally).
+  let bareWheel: Mesh | null = null;
+  let lastLost = -1;
+  let lastLostFar = false;
+
+  const setBonnet = (angleRad: number): void => {
+    const bm = parts.bonnet;
+    const y0 = 1.12 * K, z0 = 1.045 * K;
+    const c = cos(angleRad), s = sin(angleRad);
+    bm.rotationQuaternion = Quaternion.RotationYawPitchRollToRef(0, -angleRad, 0, bm.rotationQuaternion ?? new Quaternion());
+    bm.position.set(0, y0 - (y0 * c + z0 * s), z0 - (z0 * c - y0 * s));
+  };
+
+  const setLost = (mask: number, isFar = false, torn?: ArrayLike<number>): void => {
+    const clean = mask & 0xff;
+    if (clean === lastLost && isFar === lastLostFar) return;
+    lastLost = clean;
+    lastLostFar = isFar;
+    // SubMesh indexCount trims: 0 extra draw calls, immune to CrumpleCage position updates.
+    if (parts.body.subMeshes.length) parts.body.subMeshes[0].indexCount = (clean & PartBit.BUMPER) ? bumperIdxStart : bumperIdxFull;
+    if (parts.frame.subMeshes.length) parts.frame.subMeshes[0].indexCount = (clean & PartBit.EXHAUST) ? exhaustIdxStart : exhaustIdxFull;
+    if (parts.doorL.subMeshes.length) parts.doorL.subMeshes[0].indexCount = (clean & PartBit.MIRROR_L) ? mirrorLIdxStart : mirrorLIdxFull;
+    if (parts.doorR.subMeshes.length) parts.doorR.subMeshes[0].indexCount = (clean & PartBit.MIRROR_R) ? mirrorRIdxStart : mirrorRIdxFull;
+
+    const noDoorL = Boolean(clean & PartBit.DOOR_L) || Boolean(torn && torn[1]);
+    const noDoorR = Boolean(clean & PartBit.DOOR_R) || Boolean(torn && torn[2]);
+    const noTail = Boolean(clean & PartBit.TAILGATE) || Boolean(torn && torn[3]);
+
+    if (!isFar) {
+      parts.doorL.setEnabled(!noDoorL);
+      parts.doorR.setEnabled(!noDoorR);
+      parts.tailgate.setEnabled(!noTail);
+      parts.mirrorL.setEnabled(!noDoorL && !(clean & PartBit.MIRROR_L));
+      parts.mirrorR.setEnabled(!noDoorR && !(clean & PartBit.MIRROR_R));
+    }
+
+    const lostCap = Boolean(clean & PartBit.HUBCAP);
+    if (lostCap && !bareWheel && !isFar) {
+      bareWheel = W0.clone('wheel1-nocap', wheels[1].parent, true);
+      bareWheel.position.setAll(0);
+      // Share wheels[1]'s rotationQuaternion reference so in-place spin updates rotate bareWheel automatically.
+      bareWheel.rotationQuaternion = wheels[1].rotationQuaternion ?? Quaternion.Identity();
+      if (bareWheel.subMeshes.length) bareWheel.subMeshes[0].indexCount = capIdxStart;
+      stage.shadows.addShadowCaster(bareWheel);
+    }
+    if (bareWheel) {
+      const showBare = lostCap && !isFar;
+      bareWheel.parent = wheels[1].parent;
+      bareWheel.setEnabled(showBare);
+      if (wheels[1].rotationQuaternion && bareWheel.rotationQuaternion !== wheels[1].rotationQuaternion) {
+        bareWheel.rotationQuaternion = wheels[1].rotationQuaternion;
+      }
+      wheels[1].setEnabled(!isFar && !showBare);
+    }
+  };
   // ------------------------------------------------ far LOD (< 3k tris, 1 draw call past 65 m)
   const lf = new Forge();
   lf.box([0, 0.78, 0.0], [1.82, 0.68, 5.1], tint);
@@ -258,5 +347,13 @@ export function buildPickup(stage: Stage, tint: V = [0.29, 0.41, 0.4]): Pickup {
   const farTriangles = lf.p.length / 9, far = lf.mesh(stage, 'pickup-far', root);
   far.setEnabled(false);
 
-  return { root, body: parts.body, far, parts, wheels, glass, mirror: mirrorMat, triangles: tris, farTriangles, dispose: () => { for (const k of [...Object.values(parts), ...wheels, far]) stage.shadows.removeShadowCaster(k); mirrorMat.dispose(); root.dispose(false, false); } };
+  return {
+    root, body: parts.body, far, parts, wheels, glass, mirror: mirrorMat, triangles: tris, farTriangles,
+    setBonnet, setLost,
+    dispose: () => {
+      if (bareWheel) { stage.shadows.removeShadowCaster(bareWheel); bareWheel.dispose(); bareWheel = null; }
+      for (const k of [...Object.values(parts), ...wheels, far]) stage.shadows.removeShadowCaster(k);
+      mirrorMat.dispose(); root.dispose(false, false);
+    },
+  };
 }

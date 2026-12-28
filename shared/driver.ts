@@ -1,9 +1,11 @@
 // AI drivers and seated gunners: acts strictly through Cmd, zero allocations per tick.
 import { Btn, Move, allied, placeOf, type Cmd } from './contracts.ts';
+import { MOVER, newTrace } from './collide.ts';
 import { gearFor } from './driving.ts';
 import type { Vehicle } from './fleet.ts';
 import { CHUNK } from './frame.ts';
 import type { Highway } from './gen/highway.ts';
+import { GROUND } from './land.ts';
 import { clamp, wrapAngle } from './math.ts';
 import { ammoOf } from './player.ts';
 import { eyeX, eyeZ } from './poses.ts';
@@ -16,6 +18,19 @@ export type DriveRole = PilotRole;
 
 const AX = newAxes();
 const SPOT = { x: 0, y: 0, z: 0 };
+const TR = newTrace();
+
+/** Sweep a single forward/rear obstacle feeler ray, ignoring terrain and driven vehicles; one left empty is as good as a rock. Returns fraction 0..1 (1 = clear). */
+function feelStatic(w: World, skipId: number, px: number, py: number, pz: number, dx: number, dy: number, dz: number, r: number, hh: number): number {
+  const prev = w.col.skip;
+  w.col.skip = skipId;
+  w.col.sweep(px, py, pz, dx, dy, dz, r, hh, TR);
+  w.col.skip = prev;
+  if (TR.brush < 0 || TR.brush === GROUND) return 1;
+  if (TR.brush >= MOVER) { const o = w.fleet.list[(TR.brush - MOVER) >> 8]; if (!o || w.fleet.driver(o)) return 1; }
+  if (TR.ny > 0.85) return 1;
+  return TR.stuck ? 0.05 : TR.t;
+}
 
 /** One AI driver's stateful controller: steers along a road, follows a convoy, or pursues a target truck. */
 export class Pilot {
@@ -33,10 +48,14 @@ export class Pilot {
   /** Tries in a row that did not free it: each backs further. */
   private tries = 0;
   private back = 0;
+  private backSpent = 0;
   private backSteer = 0;
+  /** Smooth lateral obstacle-avoidance shift (m, positive = truck right). */
+  private avoid = 0;
+  private avoidHold = 0;
   private wantGear: number = Gear.FIRST;
 
-  reset(): void { this.stuck = this.tries = 0; this.back = 0; this.wantGear = Gear.FIRST; }
+  reset(): void { this.stuck = this.tries = 0; this.back = this.backSpent = 0; this.avoid = this.avoidHold = 0; this.wantGear = Gear.FIRST; }
 
   /** Fill driver command `c` for player `p` driving `v`. */
   step(p: Player, v: Vehicle, w: World, c: Cmd): void {
@@ -51,15 +70,24 @@ export class Pilot {
       return;
     }
 
-    // Stalled: hold throttle in neutral/first to crank the engine.
+    const ox = w.originX * CHUNK, oz = w.originZ * CHUNK;
+    const wz = s[T.Z] + oz;
+    const xOff = this.road ? s[T.X] + ox - this.road.x(wz) : 0;
+
+    // Stalled: keep steering towards the road while coasting and cranking so the truck never wanders off into boulders.
     if (s[T.STALL] > 0) {
-      c.mx = 0; c.mz = 1; c.drive = 16 | Gear.N;
+      if (this.road) {
+        const gz = wz + clamp(10 + sp * 0.5, 10, 22);
+        const ax = this.road.x(gz) + this.lane - ox, az = gz - oz;
+        c.mx = clamp(wrapAngle(Math.atan2(ax - s[T.X], az - s[T.Z]) - have) * 2.4, -1, 1);
+      } else {
+        c.mx = 0;
+      }
+      c.mz = 1; c.drive = 16 | Gear.N;
       this.wantGear = Gear.FIRST;
       return;
     }
 
-    const ox = w.originX * CHUNK, oz = w.originZ * CHUNK;
-    const wz = s[T.Z] + oz;
     let aimX = s[T.X] + a[6] * 25, aimZ = s[T.Z] + a[8] * 25;
     let wantSpeed = this.speed, stopHere = false, eager = this.role === 'chase' || this.role === 'ram' || this.role === 'flank';
     const other = this.target >= 0 ? w.fleet.list[this.target] : undefined;
@@ -67,14 +95,16 @@ export class Pilot {
     if (this.role === 'convoy' && other?.live) {
       const dz = other.s[T.Z] - s[T.Z], dx = other.s[T.X] - s[T.X], dist = Math.hypot(dx, dz);
       const otherSp = Math.max(0, speedOf(other.s));
-      const look = clamp(12 + sp * 0.75, 12, 34);
+      const farOff = this.road && Math.abs(xOff) > 14;
+      const look = farOff ? clamp(10 + sp * 0.35, 10, 18) : clamp(12 + sp * 0.75, 12, 34);
       if (this.road) {
         const gz = wz + look;
-        aimX = this.road.x(gz) + this.lane - ox; aimZ = gz - oz;
+        aimX = this.road.x(gz) + (farOff ? 0 : this.lane) - ox; aimZ = gz - oz;
       } else { aimX = other.s[T.X]; aimZ = other.s[T.Z]; }
       if (dist < 16 || (dz < 14 && otherSp < 2)) { stopHere = true; wantSpeed = 0; }
       else if (dist < 26) wantSpeed = Math.min(this.speed, otherSp * (0.7 + (dist - 16) * 0.04));
       else wantSpeed = Math.min(34, Math.max(this.speed, otherSp + 6));
+      if (farOff) wantSpeed = Math.min(wantSpeed, 14);
     } else if ((this.role === 'chase' || this.role === 'flank' || this.role === 'ram' || this.role === 'block') && other?.live) {
       const tx = other.s[T.X], tz = other.s[T.Z], tvx = other.s[T.VX], tvz = other.s[T.VZ];
       const dist = Math.hypot(tx - s[T.X], tz - s[T.Z]), osp = Math.hypot(tvx, tvz);
@@ -104,9 +134,11 @@ export class Pilot {
         wantSpeed = dist < 14 ? Math.max(6, osp) : Math.min(35, Math.max(this.speed, osp + 7));
       }
     } else if (this.road) {
-      const look = clamp(12 + sp * 0.75, 12, 36);
+      const farOff = Math.abs(xOff) > 14;
+      const look = farOff ? clamp(10 + sp * 0.35, 10, 18) : clamp(12 + sp * 0.75, 12, 36);
       const gz = wz + look;
-      aimX = this.road.x(gz) + this.lane - ox; aimZ = gz - oz;
+      aimX = this.road.x(gz) + (farOff ? 0 : this.lane) - ox; aimZ = gz - oz;
+      if (farOff) wantSpeed = Math.min(wantSpeed, 14);
       // Slow for sharp road bends ahead.
       const s1 = this.road.slope(wz + 12), s2 = this.road.slope(wz + 48), bend = Math.abs(s2 - s1);
       if (bend > 0.22) wantSpeed = Math.min(wantSpeed, clamp(28 - bend * 28, 12, wantSpeed));
@@ -125,20 +157,76 @@ export class Pilot {
       }
     }
 
-    // Stuck detection: if trying to move forward but barely creeping, reverse out briefly.
+    // Forward 3-ray static-obstacle feelers when cruising along a road/convoy.
+    let hitC = 1, hitL = 1, hitR = 1;
+    const feelerOn = (this.role === 'road' || this.role === 'convoy') && !stopHere && this.back <= 0;
+    if (feelerOn) {
+      const feel = clamp(14 + sp * 0.45, 14, 24), sideFeel = feel * 0.9;
+      const baseX = s[T.X] + a[6] * 1.2, baseY = s[T.Y] + 0.35, baseZ = s[T.Z] + a[8] * 1.2;
+      hitC = feelStatic(w, v.id, baseX, baseY, baseZ, a[6] * feel, a[7] * feel, a[8] * feel, 0.55, 0.25);
+      hitL = feelStatic(w, v.id, baseX - a[0] * 1.05, baseY, baseZ - a[2] * 1.05, (a[6] - a[0] * 0.16) * sideFeel, a[7] * sideFeel, (a[8] - a[2] * 0.16) * sideFeel, 0.35, 0.25);
+      hitR = feelStatic(w, v.id, baseX + a[0] * 1.05, baseY, baseZ + a[2] * 1.05, (a[6] + a[0] * 0.16) * sideFeel, a[7] * sideFeel, (a[8] + a[2] * 0.16) * sideFeel, 0.35, 0.25);
+      const minT = Math.min(hitC, hitL, hitR);
+      if (minT < 1) {
+        let dir = 0;
+        if (hitL < hitR - 0.06) dir = 1;
+        else if (hitR < hitL - 0.06) dir = -1;
+        else if (this.road && Math.abs(xOff) > 1.5) dir = xOff > 0 ? -1 : 1;
+        else if (Math.abs(this.avoid) > 0.5) dir = this.avoid > 0 ? 1 : -1;
+        else dir = this.lane >= 0 ? -1 : 1;
+        const u = clamp(1 - minT, 0.15, 1);
+        const targetAvoid = dir * clamp(3.5 + u * 4.8, 3.5, 8.3);
+        this.avoid += clamp(targetAvoid - this.avoid, -22 * DT, 22 * DT);
+        this.avoidHold = Math.max(this.avoidHold, 0.45);
+        wantSpeed = Math.min(wantSpeed, clamp(7 + minT * 14, 7, wantSpeed));
+      } else if (this.avoidHold > 0) {
+        this.avoidHold = Math.max(0, this.avoidHold - DT);
+      } else if (Math.abs(this.avoid) > 0.05) {
+        this.avoid *= Math.max(0, 1 - 1.8 * DT);
+        if (Math.abs(this.avoid) < 0.08) this.avoid = 0;
+      }
+      if (this.avoid !== 0) {
+        aimX += a[0] * this.avoid;
+        aimZ += a[2] * this.avoid;
+      }
+    }
+
+    // Stuck detection: if trying to move forward but barely creeping, reverse out briefly with a rear feeler.
     if (this.back > 0) {
       this.back -= DT;
-      c.mx = this.backSteer; c.mz = 0.75; c.drive = 16 | Gear.R;
-      this.wantGear = Gear.R;
-      return;
+      this.backSpent += DT;
+      const rearHit = feelStatic(w, v.id, s[T.X] - a[6] * 1.5, s[T.Y] + 0.35, s[T.Z] - a[8] * 1.5, -a[6] * 4.5, -a[7] * 4.5, -a[8] * 4.5, 0.55, 0.25);
+      const rearBlocked = rearHit < 0.35 || (this.backSpent > 1.35 && sp < 0.3);
+      if (this.back <= 0 || rearBlocked) {
+        this.back = 0;
+        this.backSpent = 0;
+        // Hold lateral avoidance around the side the nose swung toward so we clear the obstacle cleanly.
+        const passDir = this.backSteer >= 0 ? -1 : 1;
+        this.avoid = passDir * 6.5;
+        this.avoidHold = 2.5;
+      } else {
+        c.mx = this.backSteer; c.mz = 1; c.drive = 16 | Gear.R;
+        this.wantGear = Gear.R;
+        return;
+      }
     }
     if (!stopHere && wantSpeed > 3 && sp < 0.8) {
       this.stuck += DT;
       if (this.stuck > 1.5) {
-        this.stuck = 0; this.back = Math.min(4.5, 1.8 + 0.9 * this.tries++);
-        const err = wrapAngle(Math.atan2(aimX - s[T.X], aimZ - s[T.Z]) - have);
-        this.backSteer = err >= 0 ? -0.8 : 0.8;
-        c.mx = this.backSteer; c.mz = 0.75; c.drive = 16 | Gear.R;
+        this.stuck = 0;
+        this.back = Math.min(2.4, 1.8 + 0.3 * this.tries);
+        this.backSpent = 0;
+        if (this.tries === 0) {
+          const err = wrapAngle(Math.atan2(aimX - s[T.X], aimZ - s[T.Z]) - have);
+          if (this.road && Math.abs(xOff) > 8) this.backSteer = xOff > 0 ? 0.85 : -0.85;
+          else if (hitL > hitR + 0.05) this.backSteer = 0.85;
+          else if (hitR > hitL + 0.05) this.backSteer = -0.85;
+          else this.backSteer = err >= 0 ? -0.85 : 0.85;
+        } else {
+          this.backSteer = this.backSteer >= 0 ? -0.85 : 0.85;
+        }
+        this.tries++;
+        c.mx = this.backSteer; c.mz = 1; c.drive = 16 | Gear.R;
         return;
       }
     } else { this.stuck = Math.max(0, this.stuck - DT * 2); if (Math.hypot(s[T.VX], s[T.VZ]) > 7) this.tries = 0; }

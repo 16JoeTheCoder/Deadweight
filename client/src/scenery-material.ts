@@ -8,6 +8,7 @@ import type { Scene } from '@babylonjs/core/scene';
 import type { BaseTexture } from '@babylonjs/core/Materials/Textures/baseTexture';
 import { Constants } from '@babylonjs/core/Engines/constants';
 import { Color3 } from '@babylonjs/core/Maths/math.color';
+import { movingLights } from './moving-lights';
 import type { Textures } from './scenery-textures';
 
 /** Layers, in the order of the files in `SURFACES`. */
@@ -42,11 +43,20 @@ vec4 airAt(vec3 p,vec3 n){return texture(airMap,(p+n*.6-uAt.xyz)*uSize.xyz);}
 `;
 /** Set by hand on the effect: these stand outside the block of the material. */
 const DECLARE = 'uniform vec4 uHaze;uniform vec4 uZenith;uniform vec4 uGlow;uniform vec3 uSun;uniform vec4 uAt;uniform vec4 uSize;uniform vec4 uLamp;uniform vec4 uCool;uniform vec4 uMap;uniform vec3 uRoad;uniform vec3 uDust;uniform vec4 uTime;';
+const DECLARE_ML = `
+uniform vec4 uMLPos[8];uniform vec4 uMLDir[8];uniform vec4 uMLCol[8];uniform int uMLCount;
+#ifdef SCENERYSLIM
+#define ML_MAX 4
+#else
+#define ML_MAX 8
+#endif
+`;
+const MOVING_LIGHTS = `for(int mlI=0;mlI<ML_MAX;mlI++){if(mlI>=uMLCount)break;vec4 mlP=uMLPos[mlI];vec3 mlTo=mlP.xyz-vPositionW;float mlD2=dot(mlTo,mlTo);float mlU2=mlD2*mlP.w*mlP.w;if(mlU2>=1.)continue;vec3 mlL=mlTo*inversesqrt(max(mlD2,1e-4));float mlAtt=1.-mlU2;mlAtt*=mlAtt;vec4 mlD=uMLDir[mlI],mlC=uMLCol[mlI];float mlCone=1.;if(mlD.w>-1.){float mlCos=dot(-mlL,mlD.xyz);if(mlCos<=mlD.w)continue;mlCone=smoothstep(mlD.w,min(.999,mlD.w+max(mlC.w,.02)),mlCos);}diffuseBase+=mlC.rgb*(mlAtt*mlCone*clamp((dot(normalW,mlL)+.32)/1.32,0.,1.));}`;
 /** Under cover the sky no longer lights a surface, and the sun does not reach it where no shadow is drawn. */
 const LIT = {
   '!info=computeHemisphericLighting\\((.*?)\\);': 'info=computeHemisphericLighting($1);info.diffuse*=airSky;',
   '!info=computeDirectionalLighting\\((.*?)\\);': 'info=computeDirectionalLighting($1);info.diffuse*=airSun;info.specular*=airSun;',
-  '!aggShadow=aggShadow/numLights;': 'aggShadow=aggShadow/numLights;diffuseBase+=uLamp.rgb*airHere.b*airHere.b*1.5+uCool.rgb*airHere.a*airHere.a*1.5;',
+  '!aggShadow=aggShadow/numLights;': `aggShadow=aggShadow/numLights;diffuseBase+=uLamp.rgb*airHere.b*airHere.b*1.5+uCool.rgb*airHere.a*airHere.a*1.5;${MOVING_LIGHTS}`,
 };
 const SAMPLE_AIR = 'vec4 airHere=airAt(vPositionW,normalW);float airOpen=mix(.55,1.,airHere.r)*mix(.7,1.,airHere.g);vec3 airSky=vec3(airOpen);float airSun=mix(smoothstep(.25,.7,airHere.g),1.,uSize.w);';
 
@@ -156,6 +166,7 @@ class AirPlugin extends MaterialPluginBase {
   override getActiveTextures(l: BaseTexture[]): void { const t = this.tex; l.push(t.air, t.noise); }
   override getUniforms() {
     const names = ['uHaze', 'uZenith', 'uGlow', 'uSun', 'uAt', 'uSize', 'uLamp', 'uCool', 'uMap', 'uRoad', 'uDust', 'uTime'];
+    if (this.mode === 'world' || this.mode === 'body') names.push('uMLPos', 'uMLDir', 'uMLCol', 'uMLCount');
     return { externalUniforms: names };
   }
   override bindForSubMesh(_u: unknown, _s: Scene, _e: unknown, sub: SubMesh): void {
@@ -164,6 +175,14 @@ class AirPlugin extends MaterialPluginBase {
     four('uHaze', air.haze, air.density); four('uZenith', air.zenith, air.night); four('uGlow', air.glow, air.clouds); e.setFloat3('uSun', air.sun[0], air.sun[1], air.sun[2]);
     four('uAt', air.at, air.hills); four('uSize', air.size, air.shade); four('uLamp', air.lamp, 0); four('uCool', air.cool, 0); e.setFloat4('uTime', air.time, air.wind, air.moved[0], air.moved[1]);
     e.setTexture('airMap', t.air);
+    if (this.mode === 'world' || this.mode === 'body') {
+      e.setInt('uMLCount', movingLights.count);
+      if (movingLights.count > 0) {
+        e.setArray4('uMLPos', movingLights.posRad as unknown as number[]);
+        e.setArray4('uMLDir', movingLights.dirCone as unknown as number[]);
+        e.setArray4('uMLCol', movingLights.colPow as unknown as number[]);
+      }
+    }
     if (this.mode !== 'body') { e.setTexture('noiseMap', t.noise); e.setFloat3('uDust', air.dust[0], air.dust[1], air.dust[2]); }
     if (this.mode === 'world') { four('uMap', air.map, air.wind); e.setFloat3('uRoad', air.road[0], air.road[1], air.road[2]); e.setTexture('surfMap', t.colour); e.setTexture('bumpMap', t.bump); e.setTexture('splatMap', t.splat); }
   }
@@ -186,7 +205,7 @@ worldPos.xyz+=(right*q.x+up*q.y)*big;`,
       };
       return null;
     }
-    if (this.mode === 'body') return { CUSTOM_FRAGMENT_DEFINITIONS: DECLARE + AIR, CUSTOM_FRAGMENT_BEFORE_LIGHTS: SAMPLE_AIR, ...LIT };
+    if (this.mode === 'body') return { CUSTOM_FRAGMENT_DEFINITIONS: DECLARE + DECLARE_ML + AIR, CUSTOM_FRAGMENT_BEFORE_LIGHTS: SAMPLE_AIR, ...LIT };
     if (this.mode === 'sky') return {
       CUSTOM_FRAGMENT_DEFINITIONS: `${DECLARE}uniform sampler2D noiseMap;${SKY}`,
       CUSTOM_FRAGMENT_BEFORE_FOG: `vec3 d=normalize(vPositionW-vEyePosition.xyz);vec3 c=skyAt(d);float s=max(dot(d,uSun),0.);
@@ -205,7 +224,7 @@ else if(k==4){float a=smoothstep(1.,.1,r)*vFade*.5;color=vec4(uDust*a*mix(.25,1.
 else{float n=texture(noiseMap,vTuv*vec2(.22,.1)+vSurf.zw-uTime.x*.02).b;float a=smoothstep(1.,.1,r+(n-.5)*.8)*vFade*.16;color=vec4(uHaze.rgb*a,a);}`,
     };
     return {
-      CUSTOM_FRAGMENT_DEFINITIONS: `${DECLARE}uniform highp sampler2DArray surfMap;uniform highp sampler2DArray bumpMap;uniform sampler2D noiseMap;uniform sampler2D splatMap;varying vec4 vSurf;varying vec4 vEdge;varying vec2 vTuv;
+      CUSTOM_FRAGMENT_DEFINITIONS: `${DECLARE}${DECLARE_ML}uniform highp sampler2DArray surfMap;uniform highp sampler2DArray bumpMap;uniform sampler2D noiseMap;uniform sampler2D splatMap;varying vec4 vSurf;varying vec4 vEdge;varying vec2 vTuv;
 const float BITE[18]=float[18](.32,.27,.75,.9,.8,.75,.75,.9,.85,.9,.8,1.,.85,.9,.9,.85,.9,.38);
 const vec3 NATURE[18]=vec3[18](${NATURE.map((c) => `vec3(${c.map((v) => (v / 255).toFixed(3)).join()})`).join()});${AIR}${SKY}`,
       CUSTOM_FRAGMENT_UPDATE_DIFFUSE: `float gloss=10.;vec3 shine=vec3(0.);${SAMPLE_AIR}${WORLD}`,

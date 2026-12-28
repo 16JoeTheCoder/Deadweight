@@ -101,6 +101,24 @@ Final Slice 15 full-feature baseline (all slices 11–15 active, quiet 12 × i5-
 | 3 | 1.94 | 4.28 | 6.06 | 8.7 | 4 | 284 | 35 | 1 | 14.9 | 853 B |
 | 4 | 1.89 | 4.10 | 4.76 | 8.7 | 5 | 348 | 35 | 1 | 14.9 | 810 B |
 
+After Slice 17 (same machine saving power, so compare p50 and p99 with the tables above, not with a quiet desktop at full clock):
+
+| Rooms | tick p50 ms | p99 mean | p99 worst 10 s | worst tick | CPU % | rss MB | KB/s/player | max packet |
+|---|---|---|---|---|---|---|---|---|
+| 1 | 2.10 | 5.25 | 6.47 | 11.5 | 6 | 179 | 15.1 | 839 B |
+| 2 | 1.96 | 5.08 | 6.73 | 15.3 | 9 | 243 | 15.6 | 876 B |
+
+To compare two versions of the code use `node server/test/stress/bench.ts 60 7`: it runs the same fight flat out, so a resting processor does not spoil it.
+
+**Checks in real windows** (build the client first; about a minute each; they start and stop their own servers):
+
+```bash
+node tools/gates/two-windows.mjs --mode dead --track desert --rtt 100 --loss 5 --out /tmp/two
+node tools/gates/night.mjs --track europe --low --out /tmp/night
+```
+
+`tools/gates/inject.mjs` belongs to these checks only. Never load it into the real server.
+
 **With a domain (do this):** Caddy fetches and renews the certificate by itself and passes the sockets through.
 
 ```bash

@@ -13,7 +13,7 @@ import { newRun } from '@shared/run';
 import { Chase, ChaseHud } from './chase';
 import { Fault } from '@shared/fault-kinds';
 import { Marks } from './marks';
-import { Wheel } from './wheel';
+import { Wheel, type Slice } from './wheel';
 import { LinkKind, Nav } from '@shared/nav';
 import { Phase } from '@shared/skirmish';
 import { Land } from '@shared/land';
@@ -25,7 +25,7 @@ import type { Award } from './awards';
 import { Chatter } from './chatter';
 import { CHUNK } from '@shared/frame';
 import { RoadPhase } from '@shared/road-types';
-import { CRADLE, Gear, SEATS, SPOTS, Seat, T, TRUCK, TRUCK_SIZE, gearName, onTruck } from '@shared/truck';
+import { CRADLE, Gear, MODEL_Y, MODEL_Z, Pane, PartBit, SEATS, SPOTS, Seat, T, TRUCK, TRUCK_SCALE, TRUCK_SIZE, gearName, onTruck } from '@shared/truck';
 import { OVERCLOCK, REBUILD } from '@shared/fleet';
 import { Ground } from './ground';
 import { HaulView } from './haul-view';
@@ -69,11 +69,17 @@ import { RocketsView } from './rockets';
 import { PODS } from '@shared/pods';
 import { PodsView, junkVeil } from './pods';
 import { HeavyBatteries } from './battery-view';
+import { emitBackfireFx } from './bonnet-fx';
 import { CrateView } from './crate-view';
+import { FlareView, type FlareLike } from './flare-view';
 import { GarageUI } from './garage';
+import { LoosePartView } from './loose-view';
+import { LightPriority, movingLights } from './moving-lights';
+import { air } from './scenery-material';
+import type { ModulePreview } from './truck-modules';
 import { loadProfile, recordBlueprint } from './profile';
 import { MomentRecorder } from './clips';
-import { FIT, PARTS_MOUNT, Rig, upName } from '@shared/workshop';
+import { BOLT_PART, FIT, PARTS_MOUNT, Rig, upName } from '@shared/workshop';
 import { Up, power as upPower } from '@shared/upgrades';
 import { dials } from '@shared/upgrades';
 import { LevelView, useDrawList, type Stage, type Time, type Weather } from './stage';
@@ -87,6 +93,14 @@ interface Loose { id: number; owner: number; bit: number; mesh: Mesh; rot: Quate
 const floorTrace = newTrace();
 const v3 = { x: 0, y: 0, z: 0 }, w3 = { x: 0, y: 0, z: 0 };
 const ease = (rate: number, dt: number) => 1 - Math.exp(-rate * dt);
+/** Headlight warning level: 0 ok, 1 warn (one dead/flickering, or both dead in daytime), 2 bad (both dead at dusk/night). */
+function lampTrouble(tr: { lampL: number; lampR: number; glass: ArrayLike<number> }): 0 | 1 | 2 {
+  const lDead = tr.lampL <= 0.05 || (tr.glass[Pane.LAMP_L] ?? 0) >= 3;
+  const rDead = tr.lampR <= 0.05 || (tr.glass[Pane.LAMP_R] ?? 0) >= 3;
+  if (lDead && rDead) return air.night >= 0.25 ? 2 : 1;
+  if (lDead || rDead || tr.lampL < 0.75 || tr.lampR < 0.75) return 1;
+  return 0;
+}
 /** Muzzle flash size by kind of gun; a suppressor all but hides it. */
 const flashOf = (d: WeaponDef): number => (d.noise < 150 ? 0.25 : d.pellets > 1 ? 1.5 : d.key === 'pistol' ? 0.7 : 1);
 
@@ -113,7 +127,16 @@ export class Game {
   readonly ultFx: UltFx;
   readonly crates: CrateView;
   readonly batteries: HeavyBatteries;
+  readonly looseParts: LoosePartView;
+  readonly flareView: FlareView;
   readonly garage: GarageUI;
+  private garagePreview: ModulePreview | null = null;
+  private flareOrder = 0;
+  private lastFlareSeq = 0;
+  private bayCam = 0;
+  private readonly submitFlare = (x: number, y: number, z: number, radius: number, r: number, g: number, b: number): void => {
+    movingLights.addPoint(LightPriority.FLARE, x, y, z, radius, r, g, b, this.flareOrder++);
+  };
   readonly recorder = new MomentRecorder();
   private readonly recBuf = { t: 0, x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, yaw: 0, pitch: 0, speed: 0, hull: 1, fuel: 1, hp: 100, seat: 0, event: 0 };
   private recWasAlive = true;
@@ -210,10 +233,13 @@ export class Game {
     this.pods = new PodsView(this.stage, this.fx, this.sound);
     this.trucks = new Trucks(stage, this.fx, this.sound);
     this.crates = new CrateView(stage); this.batteries = new HeavyBatteries(stage);
+    this.looseParts = new LoosePartView(stage);
+    this.flareView = new FlareView(stage, this.fx);
     this.garage = new GarageUI({
       onMove: (from, to) => this.input.op(Op.FIT_MOVE, from | (to << 4)),
       onLook: (kind, val) => this.input.op(Op.LOOK, kind | (val << 3)),
-      onClose: () => { this.input.active = true; },
+      onPreview: (p) => { this.garagePreview = p; },
+      onClose: () => { this.garagePreview = null; this.input.active = true; },
     });
     this.crowd = new Crowd(stage, this.fx, this.gore, this.sound);
     this.ultFx = new UltFx(stage, this.fx, this.sound);
@@ -240,6 +266,19 @@ export class Game {
         if (this.squad.on && !this.session.self.alive) input.op(Op.TAKE_OVER);
         else if (this.session.self.alive && this.session.s.seat && placeOf(this.session.s.seat) < CRADLE && !this.session.job && !this.squad.open) this.seatAt = performance.now();
       }
+      else if (a === 'magnet' && this.session.self.alive && this.session.truck) {
+        const seat = placeOf(this.session.s.seat);
+        if (seat === Seat.DRIVER || seat === Seat.PASSENGER) {
+          const car = this.session.truck;
+          if (upPower(car.kit, Up.CAGES) > 0) {
+            if (car.shockCd <= 0 && car.charge > 0.12) input.op(Op.SHOCK_CAGE);
+            else {
+              this.sound.play('dry_fire', 0.4, 0.75);
+              this.say(car.shockCd > 0 ? `Shock cage recharging (${Math.ceil(car.shockCd)} s)` : 'Battery too low for shock cage', 2);
+            }
+          }
+        }
+      }
       else if (a === 'ping' && this.session.self.alive && !this.squad.open) this.askAt = performance.now();
     };
     input.onLetGo = (a) => {
@@ -249,7 +288,7 @@ export class Game {
         if (up) {
           input.onMove = input.onScroll = null;
           this.wheel.close();
-          this.seatDo(this.wheel.pick);
+          this.seatDo(this.wheel.inner, this.wheel.pick);
         }
       }
       if (a === 'ping' && this.askAt) {
@@ -280,9 +319,9 @@ export class Game {
   /** Car mode hold-X seat picker state. */
   private seatAt = 0;
   private seatMode = false;
-  private seatTargets: { op: number; arg: number }[] = [];
+  private seatTargets: { op: number; arg: number; off?: boolean; sub?: { op: number; arg: number }[] }[] = [];
   private closeWheels(): void { this.askAt = 0; this.seatAt = 0; this.seatMode = false; this.wheel.close(); this.squad.close(); this.input.onMove = this.input.onScroll = null; }
-  /** Car mode hold-X radial menu: choose any free/bot seat on the truck, overclock, or get out. */
+  /** Car mode hold-X radial menu: seats, road flares, searchlight/plough controls, overclock, or get out. */
   private seatWheel(): void {
     const s = this.session.s, truck = this.session.truck;
     if (!s.seat || !truck || this.session.job) { this.seatAt = 0; return; }
@@ -290,7 +329,7 @@ export class Game {
     const hasRoof = upPower(truck.kit, Up.PLATFORM) > 0;
     const seatIcons: Icon[] = ['road', 'people', 'guns', 'move', 'move', 'move', 'cover'];
     const labels = ['Driver', 'Passenger', 'Gunner', 'Bed left', 'Bed right', 'Bed rear', 'Roof'];
-    const slices: { icon: Icon; text: string; off?: boolean }[] = [];
+    const slices: Slice[] = [];
     this.seatTargets = [];
     for (let k = 0; k < SEATS; k++) {
       if (k === Seat.ROOF && !hasRoof) continue;
@@ -300,7 +339,38 @@ export class Game {
       }
       const isMe = k === cur;
       slices.push({ icon: seatIcons[k] ?? 'road', text: isMe ? `${labels[k]} (you)` : takenBy ? `${labels[k]} · ${takenBy}` : labels[k], off: isMe });
-      this.seatTargets.push({ op: Op.SEAT_PICK, arg: k });
+      this.seatTargets.push({ op: Op.SEAT_PICK, arg: k, off: isMe });
+    }
+    // Stage 4: Road flare from any seat.
+    slices.push({ icon: 'flare', text: `Flare (${truck.flares})`, off: truck.flares <= 0 });
+    this.seatTargets.push({ op: Op.FLARE, arg: 0, off: truck.flares <= 0 });
+    // Stage 4: Passenger searchlight toggle.
+    if (cur === Seat.PASSENGER && upPower(truck.kit, Up.LIGHTS) > 0) {
+      slices.push({ icon: 'searchlight', text: truck.search ? 'Searchlight off' : 'Searchlight on', off: !truck.search && truck.charge < 0.05 });
+      this.seatTargets.push({ op: Op.SEARCHLIGHT, arg: 0, off: !truck.search && truck.charge < 0.05 });
+    }
+    // Stage 4: Driver ram plough elevation submenu (Low=1, Mid=0, High=2).
+    if (cur === Seat.DRIVER && upPower(truck.kit, Up.PLOUGH) > 0) {
+      const pName = truck.plough === 1 ? 'Low' : truck.plough === 2 ? 'High' : 'Mid';
+      const nextPos = truck.plough === 1 ? 0 : truck.plough === 0 ? 2 : 1;
+      slices.push({
+        icon: 'plough',
+        text: `Plough: ${pName}`,
+        more: [
+          { icon: 'plough', text: 'Low (scoop)', off: truck.plough === 1 },
+          { icon: 'plough', text: 'Mid (travel)', off: truck.plough === 0 },
+          { icon: 'plough', text: 'High (shield)', off: truck.plough === 2 },
+        ],
+      });
+      this.seatTargets.push({
+        op: Op.PLOUGH_POS,
+        arg: nextPos,
+        sub: [
+          { op: Op.PLOUGH_POS, arg: 1 },
+          { op: Op.PLOUGH_POS, arg: 0 },
+          { op: Op.PLOUGH_POS, arg: 2 },
+        ],
+      });
     }
     const fast = Math.hypot(truck.now[TRUCK_POSE.VX], truck.now[TRUCK_POSE.VX + 2]);
     if (cur !== Seat.DRIVER && fast >= 0.8 && !truck.dead) {
@@ -310,24 +380,35 @@ export class Game {
     slices.push({ icon: 'exit', text: fast < 15 / 3.6 ? 'Get out' : 'Bail out' });
     this.seatTargets.push({ op: Op.SEAT_PICK, arg: 255 });
     this.seatMode = true;
-    this.wheel.show(slices, 'Choose position');
+    this.wheel.show(slices, 'Truck & seats');
     this.input.onMove = (x, y) => this.wheel.point(x, y);
     this.input.onScroll = (by) => this.wheel.cycle(by);
   }
-  private seatDo(pick: number): void {
+  private seatDo(inner: number, pick: number): void {
+    if (pick < 0) return;
+    if (inner >= 0) {
+      const sub = this.seatTargets[inner]?.sub?.[pick];
+      if (sub) this.input.op(sub.op, sub.arg);
+      return;
+    }
     const t = this.seatTargets[pick];
-    if (!t) return;
+    if (!t || t.off) return;
     this.input.op(t.op, t.arg);
   }
   private bodyWheel(): void {
     const s = this.session.s, d = this.session.guns[s.weapon], riding = !!this.session.truck;
     if (this.bare || !machine(this.session.team)) return;
-    const slices = [
-      { icon: 'turret' as Icon, text: s.mask & LimbBit.ARM_R ? 'Plant turret' : 'Turret is out' },
-      { icon: 'light' as Icon, text: riding ? `Radio (${this.session.truck!.radio ? this.session.truck!.radio : 'off'})` : (d.laser || d.light ? 'Light' : 'No light'), off: !riding && !d.laser && !d.light },
-      { icon: 'hand' as Icon, text: 'Gestures', more: [{ icon: 'five' as Icon, text: 'High five' }, { icon: 'salute' as Icon, text: 'Salute' }, { icon: 'hand' as Icon, text: 'Wave' }, { icon: 'shrug' as Icon, text: 'Shrug' }] },
-      { icon: 'head' as Icon, text: this.session.garageOpen ? 'Garage' : riding ? 'Dock on truck' : s.mask & LimbBit.HEAD ? 'Throw head' : 'Head is out' },
+    const slices: Slice[] = [
+      { icon: 'turret', text: s.mask & LimbBit.ARM_R ? 'Plant turret' : 'Turret is out' },
+      { icon: 'light', text: riding ? `Radio (${this.session.truck!.radio ? this.session.truck!.radio : 'off'})` : (d.laser || d.light ? 'Light' : 'No light'), off: !riding && !d.laser && !d.light },
+      { icon: 'hand', text: 'Gestures', more: [{ icon: 'five', text: 'High five' }, { icon: 'salute', text: 'Salute' }, { icon: 'hand', text: 'Wave' }, { icon: 'shrug', text: 'Shrug' }] },
+      { icon: 'head', text: this.session.garageOpen ? 'Garage' : riding ? 'Dock on truck' : s.mask & LimbBit.HEAD ? 'Throw head' : 'Head is out' },
     ];
+    if (!riding) {
+      let hasFlare = false;
+      for (const t of this.session.trucks) if (t.present && !t.dead && t.flares > 0) { hasFlare = true; break; }
+      slices.push({ icon: 'flare', text: hasFlare ? 'Throw flare' : 'No flares', off: !hasFlare });
+    }
     this.wheel.show(slices, riding ? 'Truck / Body' : 'Body');
     this.input.onMove = (x, y) => this.wheel.point(x, y); this.input.onScroll = (by) => this.wheel.cycle(by);
   }
@@ -341,6 +422,8 @@ export class Game {
       if (this.session.garageOpen) { this.openGarage(); }
       else if (riding) { input.op(Op.DOCK, 0); }
       else if (s.mask & LimbBit.HEAD) input.op(Op.THROW_HEAD); else this.say(back);
+    } else if (pick === 4 && !riding) {
+      input.op(Op.FLARE);
     } else if (riding) { input.op(Op.RADIO); }
     else { const d = this.session.guns[s.weapon]; if (d.laser || d.light) { input.op(Op.LIGHT); this.sound.play('dry_fire', 0.3, 1.5); } }
   }
@@ -369,7 +452,7 @@ export class Game {
     this.gen++;
     for (const q of [...this.soldiers.values(), ...(this.me ? [this.me] : [])]) { this.stopCasting(q); q.dispose(); }
     this.soldiers.clear();
-    this.hidden.clear();
+    this.hidden.clear(); this.behind.clear();
     for (const l of [...this.loose.values()]) this.dropLoose(l);
     this.shots = new Bullets();
     this.fx.clear();
@@ -381,7 +464,8 @@ export class Game {
     this.acc = 0;
     this.message = '';
     const { net } = this, leg = mode === 'road' ? trip?.leg ?? net.leg ?? { seed: 1, node: 0, kind: 'town' as const, act: 1 as const } : undefined, open = mode === 'open' ? trip?.open ?? net.open ?? { seed: 1 + Math.floor(Math.random() * 1e6), trucks: 1, length: 'short', trip: true } : undefined, level = levelOf(mode, leg, open);
-    this.awards.length = 0; this.ended = 0; this.chatter.clear(); this.garage.close(); this.lastFound = 0;
+    this.awards.length = 0; this.ended = 0; this.chatter.clear(); this.garage.close(); this.lastFound = 0; this.lastFlareSeq = 0; this.bayCam = 0;
+    this.looseParts.update(EMPTY_LOOSE); this.flareView.update(EMPTY_FLARES, 0);
     this.trucks.clear(); this.crowd.clear(); this.ultFx.clear(); this.haulView?.dispose(); this.haulView = null; this.ground?.dispose(); this.ground = null; this.land = null; this.stream = null; this.input.drive(null); this.roadmap.hide();
     if (level !== this.level) {
       this.view?.dispose();
@@ -484,6 +568,10 @@ export class Game {
     this.input.fill(this.cmd);
     // While choosing a seat on the hold-X car wheel, suppress Btn.USE so server hold-swap does not conflict.
     if (this.seatMode) this.cmd.buttons &= ~Btn.USE;
+    // Stage 4 item 12: passenger holding the searchlight cannot fire while aiming the beam.
+    if (this.session.truck && placeOf(this.session.s.seat) === Seat.PASSENGER && this.session.truck.search) {
+      this.cmd.buttons &= ~(Btn.FIRE | Btn.ADS);
+    }
     this.stream?.step(this.session.s.z, this.session.s.z);
     // Behind cover one always looks over the shoulder.
     if ((this.third && !this.session.s.seat) || this.session.s.cover || this.session.s.cgt > 0) this.cmd.buttons |= Btn.THIRD;
@@ -576,9 +664,23 @@ export class Game {
     this.trucks.floorAt = (x, z) => (this.land ? this.land.height(x, z) : 0);
     this.crowd.col = this.col;
     const heldCrate = s.crates.find((c) => c.live && c.by === s.id);
-    this.trucks.update(s, this.cam, v, (this.cmd.drive & 8) !== 0, dt, this.held && !this.online, settings.graphics === 'high' && !this.third && this.chase.k < 0.3 && !this.orbit && !this.fly, settings.graphics === 'low', heldCrate?.up ?? 0);
+    movingLights.beginFrame(settings.graphics === 'low');
+    this.trucks.update(s, this.cam, v, (this.cmd.drive & 8) !== 0, dt, this.held && !this.online, settings.graphics === 'high' && !this.third && this.chase.k < 0.3 && !this.orbit && !this.fly, settings.graphics === 'low', heldCrate?.up ?? 0, this.garage.isOpen ? this.garagePreview : null);
     this.crates.update(s.crates, s.mines, this.held && !this.online ? 0 : dt);
     this.batteries.update(s.batteries, this.bodyAt);
+    this.looseParts.update(s.looseParts, this.bodyAt);
+    const flares = (s as unknown as { flares?: readonly FlareLike[] }).flares ?? EMPTY_FLARES;
+    if (!this.held && flares.length) {
+      for (let i = 0; i < flares.length; i++) {
+        const fl = flares[i];
+        if (fl.live && fl.seq > this.lastFlareSeq) {
+          this.lastFlareSeq = fl.seq;
+          this.sound.play('flare_strike', 0.78, 0.96 + Math.random() * 0.08, fl, 38);
+        }
+      }
+    }
+    this.flareOrder = 0;
+    this.flareView.update(flares, this.held && !this.online ? 0 : dt, this.submitFlare);
     this.me.grip = this.batteries.grip(s.id); this.arms.hauls = s.s.haul > 0;
     if (s.found !== this.lastFound) { this.lastFound = s.found; if (s.found) recordBlueprint(s.found); }
     if (this.garage.isOpen) {
@@ -586,6 +688,8 @@ export class Game {
       if (!s.garageOpen || !gt) { this.garage.close(); this.input.active = true; }
       else this.syncGarage(gt);
     }
+    this.trucks.beamFor(s, this.cam, beamBuf);
+    this.crowd.setBeam(beamBuf.x, beamBuf.z, beamBuf.dx, beamBuf.dz, beamBuf.cosCone, beamBuf.range, beamBuf.night);
     this.crowd.update(s, dt, settings.graphics === 'low');
     const ride = this.trucks.riding(v);
     this.turnWith(v, ride, real);
@@ -598,7 +702,7 @@ export class Game {
     if (s.id !== this.bodyId) {
       // Another body is ours now: it stops being somebody else.
       const q = this.soldiers.get(s.id);
-      if (q) { this.stopCasting(q); q.dispose(); this.soldiers.delete(s.id); }
+      if (q) { this.forget(q); q.dispose(); this.soldiers.delete(s.id); }
       if (this.bodyId >= 0) { this.stopCasting(this.me); this.me.dispose(); this.me = new Soldier(this.models, s.id, machine(s.team) ? 0 : 1, true); this.input.yaw = s.s.yaw; this.input.pitch = 0; this.message = ''; }
       this.bodyId = s.id;
     }
@@ -621,7 +725,7 @@ export class Game {
 
     for (const [id, r] of s.remotes) {
       let q = this.soldiers.get(id);
-      if (!r.view.present) { if (q) { this.stopCasting(q); q.dispose(); this.soldiers.delete(id); } continue; }
+      if (!r.view.present) { if (q) { this.forget(q); q.dispose(); this.soldiers.delete(id); } continue; }
       if (!q) { q = new Soldier(this.models, id, machine(r.view.team) ? 0 : 1); this.soldiers.set(id, q); }
       q.setHostile(!allied(r.view.team, s.team));
       q.equip(s.loadoutOf(id)); if (r.view.team === 0) q.skin.wear(lookOfBody(id));
@@ -716,14 +820,20 @@ export class Game {
   }
   private readonly shadeless = new Set<Soldier>();
   /** Not drawn at all when well out of the picture, and no shadow from where nobody could make it out. */
+  private readonly behind = new Set<Soldier>();
   private offstage(q: Soldier, v: View, every: number): void {
     const c = this.cam, dx = v.x - c.x, dz = v.z - c.z, d2 = dx * dx + dz * dz;
     const show = every > 0 || (d2 < 24 * 24 && this.stage.scene.shadowsEnabled);
     const dark = d2 > 55 * 55 || (!v.alive && !!q.rag?.asleep && d2 > 22 * 22);
     if (q.skin.root.isEnabled() !== show) q.skin.root.setEnabled(show);
+    // Wholly behind the camera, such as the crew on the bed seen from the cab: not drawn, though its shadow may still fall ahead.
+    const cp = Math.cos(c.pitch), back = (dx * Math.sin(c.yaw) + dz * Math.cos(c.yaw)) * cp - (v.y + 0.9 - c.y) * Math.sin(c.pitch) < -1.5;
+    if (back !== this.behind.has(q)) { if (back) { this.behind.add(q); for (const m of q.meshes) this.hidden.add(m); } else { this.behind.delete(q); for (const m of q.meshes) this.hidden.delete(m); } }
     if (dark === this.shadeless.has(q)) return;
     if (dark) { this.shadeless.add(q); this.stopCasting(q); } else { this.shadeless.delete(q); for (const m of q.meshes) this.stage.shadows.addShadowCaster(m); }
   }
+  /** Out of the lists, before it is thrown away. */
+  private forget(q: Soldier): void { this.stopCasting(q); this.shadeless.delete(q); if (this.behind.delete(q)) for (const m of q.meshes) this.hidden.delete(m); }
   stopCasting(q: Soldier): void { for (const m of q.meshes) this.stage.shadows.removeShadowCaster(m); }
 
   /** How far the shoulder camera is out: the simulation's own value, or fully out when dead. */
@@ -801,6 +911,40 @@ export class Game {
     if (ride) this.boom = Math.max(this.boom, out);
     if (!ride && this.boom > 0.01) {
       shoulder(this.col, c.x, c.y, c.z, c.yaw, c.pitch, this.boom, v.ads, c, lerp(handOf(was), handOf(s), alpha), COVER.lift * lerp(was.cup, s.cup, alpha));
+    }
+    // Stage 2 item 9: over-the-shoulder engine-bay camera when repairing a stopped truck with propped bonnet.
+    let bayTarget: (typeof this.session.trucks)[number] | null = null;
+    if (!ride && v.alive === 1 && v.ads < 0.2) {
+      const holdWhat = (s.offer >>> 16) & 15;
+      const holdPart = (s.offer >>> 20) & 63;
+      const repairingBay = (this.session.job !== null && (this.session.job.part <= 2 || this.session.job.part === PARTS_MOUNT))
+        || (s.useT > 0.02 && holdWhat === Use.MEND && (holdPart <= 2 || (holdPart === FIT && (s.offer >>> 26) === PARTS_MOUNT)));
+      for (let i = 0; i < this.session.trucks.length; i++) {
+        const tr = this.session.trucks[i];
+        if (!tr.present || tr.dead || tr.bonnet !== 2) continue;
+        onTruck(tr.now, tr.axes, 0, 0.85 * TRUCK_SCALE + MODEL_Y, 1.65 * TRUCK_SCALE + MODEL_Z, bayPt);
+        if (Math.hypot(bayPt.x - v.x, bayPt.z - v.z) < 4.5 && (repairingBay || Math.hypot(bayPt.x - v.x, bayPt.z - v.z) < 2.6)) {
+          bayTarget = tr;
+          break;
+        }
+      }
+    }
+    this.bayCam += ((bayTarget ? 1 : 0) - this.bayCam) * ease(7, dt);
+    if (this.bayCam > 0.005 && bayTarget) {
+      const k = this.bayCam * this.bayCam * (3 - 2 * this.bayCam);
+      const sy = Math.sin(c.yaw), cy = Math.cos(c.yaw);
+      // Offset smoothly over the robot's right shoulder looking into the lit engine bay (never locking input).
+      const ox = c.x + cy * 0.48 - sy * 0.45;
+      const oy = c.y + 0.22;
+      const oz = c.z - sy * 0.48 - cy * 0.45;
+      c.x += (ox - c.x) * k;
+      c.y += (oy - c.y) * k;
+      c.z += (oz - c.z) * k;
+      const bdx = bayPt.x - c.x, bdy = bayPt.y - c.y, bdz = bayPt.z - c.z;
+      const lookYaw = Math.atan2(bdx, bdz);
+      const lookPitch = -Math.atan2(bdy, Math.hypot(bdx, bdz) || 1);
+      c.yaw += wrapAngle(lookYaw - c.yaw) * k * 0.45;
+      c.pitch += (lookPitch - c.pitch) * k * 0.45;
     }
     // Bob and landing dip belong to the head; from the shoulder they would pull the crosshair off the shot.
     c.y += (bob - this.dip) * own + (this.ultFx.size(this.session.id) - 1) * v.height * (own + (1 - own) * 0.6); if (ride) c.y += Math.sin(this.now * 47) * this.shake * 0.006;
@@ -1248,8 +1392,19 @@ export class Game {
         else if (e.bits === Rig.BANG) {
           const q = this.session.trucks.find((o) => o.id === e.other && o.present);
           snd.play('shotgun_mid', 0.8, 1.35, e, 60); this.fx.puff(e.x, e.y, e.z, 0.7, 5, 1.2);
-          if (q) for (let i = 0; i < 9; i++) this.fx.spawn(Cell.GLOW, true, e.x, e.y, e.z, q.now[TRUCK_POSE.VX] * 0.8 + (Math.random() - 0.5) * 2, 0.4 + Math.random(), q.now[TRUCK_POSE.VX + 2] * 0.8 + (Math.random() - 0.5) * 2, 0.3 + Math.random() * 0.25, -0.4, 0.12 + Math.random() * 0.16, 1, 0.5, 0.14, 0.9, -1, 0.5);
+          if (q) {
+            emitBackfireFx(this.fx, q.now, q.axes);
+            for (let i = 0; i < 9; i++) this.fx.spawn(Cell.GLOW, true, e.x, e.y, e.z, q.now[TRUCK_POSE.VX] * 0.8 + (Math.random() - 0.5) * 2, 0.4 + Math.random(), q.now[TRUCK_POSE.VX + 2] * 0.8 + (Math.random() - 0.5) * 2, 0.3 + Math.random() * 0.25, -0.4, 0.12 + Math.random() * 0.16, 1, 0.5, 0.14, 0.9, -1, 0.5);
+          }
           if (this.session.truck?.id === e.other) this.shake += 0.35;
+        }
+        else if (e.bits === Rig.SHED) {
+          snd.play('part_drop', 0.88, 0.92 + Math.random() * 0.16, e, 45);
+          if (this.session.truck?.id === e.other) { this.shake += 0.2; this.say(`Lost ${partBitName(e.value)}`); }
+        }
+        else if (e.bits === Rig.BOLT) {
+          snd.play('impact_metal', 0.85, 0.75, e, 30); snd.play('reload_in', 0.75, 0.85, e, 25);
+          if (mine) this.say(`Bolted ${partBitName(e.value)} back on`);
         }
         else if (e.bits === Rig.THUMP) { snd.play((e.value & 15) === Fault.BONNET ? 'kick' : 'impact_plate', 0.8, (e.value & 15) === Fault.BONNET ? 0.6 : 0.9, e, 30); if (e.value & 16) snd.play('reload_in', 0.6, 0.8, e, 20); if (this.session.truck?.id === e.other) this.shake += 0.25; }
         else if (e.bits === Rig.FAULT) { if (e.value === Fault.BONNET) snd.play('kick', 0.9, 0.5, e, 40); else if (e.value === Fault.GEARBOX || e.value === Fault.WOBBLE) snd.play('impact_metal', 0.9, 0.5, e, 40); else if (e.value === Fault.ELECTRICS) snd.play('ult_zap', 0.35, 1.5, e, 25); }
@@ -1287,12 +1442,15 @@ export class Game {
     else if (s.fluid < 0.995) lines.push(`Fluid ${Math.ceil(s.fluid * 100)}%`);
     if (s.recalling && this.drowned) lines.push('Your magnet is jammed. Find the man with the antennas');
     if (s.legHurt >= 0.67) lines.push('Leg damaged: no sprint');
+    if (this.session.truck && placeOf(s.seat) === Seat.PASSENGER && this.session.truck.search) {
+      lines.push('Searchlight ON — aim with mouse');
+    }
     return lines.join('\n');
   }
   /** What interact would do, in words. */
   private offer(): string {
-    const s = this.session.s, truckish = s.offer >>> 16 || (s.offer & 15) === Use.SEAT; if (truckish) return this.truckOffer();
-    const kind = s.offer & 15, id = (s.offer >> 4) & 63, key = `<kbd>${safe(keyName(settings.binds.interact))}</kbd>`, v = this.viewOf(id), who = id === this.session.id ? '' : nameOf(id, v?.team ?? 0);
+    const s = this.session.s, kind0 = s.offer & 15, truckish = s.offer >>> 16 || kind0 === Use.SEAT || kind0 === Use.MEND; if (truckish) return this.truckOffer();
+    const kind = kind0, id = (s.offer >> 4) & 63, key = `<kbd>${safe(keyName(settings.binds.interact))}</kbd>`, v = this.viewOf(id), who = id === this.session.id ? '' : nameOf(id, v?.team ?? 0);
     const line = (i: Icon, text: string, hold = false): string => `<span>${key}${icon(i)}<b>${safe(text)}</b>${hold ? `<i class="hold" style="--v:${s.useT.toFixed(2)}"></i>` : ''}</span>`;
     switch (kind) {
       case Use.HEAD: return line('head', who);
@@ -1305,6 +1463,15 @@ export class Game {
       case Use.DROP: return line('drop', this.level.open ? 'Throw' : 'Put down');
       case Use.TAKE: {
         if (id === 2) return line('repair', 'Take crate', true);
+        if (id === 6) {
+          const lp = this.session.looseParts.find((q) => q.live && q.by < 0 && Math.hypot(q.x - s.x, q.z - s.z) < 3.2);
+          return line('repair', `Pick up ${partBitName(lp?.partBit ?? 0)}`);
+        }
+        if (id === 7) {
+          const lp = this.session.looseParts.find((q) => q.live && q.by === this.session.id);
+          return line('drop', `Drop ${partBitName(lp?.partBit ?? 0)}`);
+        }
+        if (id === 8) return line('lamp', 'Scavenge headlight');
         if (s.haul) return `${line(id === 5 ? 'power' : 'drop', id === 5 ? 'Load' : 'Let go')}${this.teamwork()}`;
         if (id === 3) return line('cell', 'Lift');
         if (id !== 1) return line('cell', 'Take');
@@ -1326,11 +1493,19 @@ export class Game {
   }
   /** A tap and a hold on the same key, both told. */
   private truckOffer(): string {
-    const s = this.session.s, key = `<kbd>${safe(keyName(settings.binds.interact))}</kbd>`, tap = s.offer & 0x7fff, hold = s.offer >>> 16, what = hold & 15, id = (hold >> 4) & 63, seat = (tap >> 4) & 15;
+    const s = this.session.s, key = `<kbd>${safe(keyName(settings.binds.interact))}</kbd>`, tap = s.offer & 0x7fff, hold = s.offer >>> 16, what = hold & 15, id = (hold >> 4) & 63, tapId = (tap >> 4) & 63, seat = (tap >> 4) & 15;
     const line = (i: Icon, text: string, u = -1): string => `<span>${key}${icon(i)}<b>${safe(text)}</b>${u >= 0 ? `<i class="hold" style="--v:${u.toFixed(2)}"></i>` : ''}</span>`;
     const out: string[] = [];
-    if (tap && (tap & 15) === Use.MEND) out.push(line('hand', FISTS[this.session.trucks.find((q) => q.present && (s.seat ? q.id === truckOf(s.seat) : q.fault && Math.hypot(q.now[0] - s.x, q.now[2] - s.z) < 9))?.fault ?? 0] ?? 'Hit it'));
-    else if (tap && (tap & 15) === Use.SEAT) out.push(s.seat ? line('exit', 'Get out') : line('road', SEAT_NAMES[seat] ?? 'Get in'));
+    if (tap && (tap & 15) === Use.MEND) {
+      if (tapId === BOLT_PART) {
+        const lp = this.session.looseParts.find((q) => q.live && q.by === this.session.id);
+        out.push(line('repair', `Bolt ${partBitName(lp?.partBit ?? 0)} on`));
+      } else {
+        const fault = this.session.trucks.find((q) => q.present && (s.seat ? q.id === truckOf(s.seat) : q.fault && Math.hypot(q.now[0] - s.x, q.now[2] - s.z) < 9))?.fault ?? 0;
+        const jobLabel = FISTS[fault] ?? 'Hit it';
+        out.push(line('hand', s.seat ? `Tap: ${jobLabel}` : jobLabel));
+      }
+    } else if (tap && (tap & 15) === Use.SEAT) out.push(s.seat ? line('exit', 'Tap: Get out') : line('road', SEAT_NAMES[seat] ?? 'Get in'));
     if (s.seat && placeOf(s.seat) < CRADLE && !this.session.job) out.push(line('move', 'Hold: choose seat'), `<span><kbd>${safe(keyName(settings.binds.camera))}</kbd>${icon('camera')}<b>${this.outside ? 'Inside' : 'Outside'}</b></span>`);
     else if (hold) out.push(what === Use.MEND ? (id === 10 ? line('arm', 'Hold: plug arm in engine', s.useT) : id === 11 ? line('arm', 'Hold: take arm back', s.useT) : id === OVERCLOCK ? line('power', 'Hold: overclock') : id === REBUILD ? line('head', hold >> 15 ? 'Hold: junk body' : `Hold: rebuild, ${(hold >> 10) * 5} scrap`, s.useT) : id === FIT ? line('repair', (hold >> 10) === PARTS_MOUNT ? 'Hold: install spare parts' : 'Hold: bolt part onto truck', s.useT) : line('repair', `Hold: repair ${(PARTS[id] ?? 'part').toLowerCase()}`)) : what === Use.SWAP ? line('move', `Hold: ${(SEAT_NAMES[id] ?? 'move over').toLowerCase()}`, s.useT) : line('road', 'Hold: heave it over'));
     return out.join('');
@@ -1402,14 +1577,17 @@ export class Game {
       gear: gearName(t.gear), kmh: Math.round(Math.hypot(t.now[TRUCK_POSE.VX], t.now[TRUCK_POSE.VX + 2]) * 3.6), fuel: t.fuel, cell: t.charge,
       stall: t.stall, up: stick && t.gear < Gear.TOP && rev > TRUCK.light - 350, lug: stick && t.gear > Gear.FIRST && rev < 1400, hand: (this.cmd.drive & 8) !== 0,
       hot: t.temp > 108 || t.radiator > 0.33, oil: t.oil < 0.3 || t.sump > 0.33, worn: t.wear > 0.5, flat: t.flat.some((f) => f > 0.33), hurt: t.engine > 0.33 || t.hull < 0.45,
+      lamp: lampTrouble(t),
       fault: t.fault ? SIGNS[t.fault] : null, soon: t.warn,
     } : null;
     const car = this.chase.k > 0.5 && v.alive === 1 ? c.truck : null, slid = car && Math.hypot(car.now[TRUCK_POSE.VX], car.now[TRUCK_POSE.VX + 2]) > 4 ? wrapAngle(Math.atan2(car.now[TRUCK_POSE.VX], car.now[TRUCK_POSE.VX + 2]) - Math.atan2(car.axes[6], car.axes[8])) * 57.3 : 0;
     const trouble = c.truck?.fault ? [[SIGNS[c.truck.fault], c.truck.warn ? 'warn soon' : 'bad']] as [Icon, string][] : [];
+    const carLamp = car ? lampTrouble(car) : 0;
     this.chaseHud.update(car ? {
       gear: gearName(car.gear), kmh: Math.round(Math.hypot(car.now[TRUCK_POSE.VX], car.now[TRUCK_POSE.VX + 2]) * 3.6), rev: car.now[TRUCK_POSE.REV] / TRUCK.limit, due: !!drive?.up, fuel: car.fuel, cell: car.charge, stall: car.stall,
       drift: Math.abs(slid) > 11 && Math.abs(slid) < 90 ? Math.round(slid / 2) * 2 : 0, driver: !!drive,
-      lamps: [...trouble, ...(car.temp > 108 || car.radiator > 0.33 ? [['heat', 'bad']] : []), ...(car.oil < 0.3 || car.sump > 0.33 ? [['oil', 'bad']] : []), ...(car.engine > 0.33 || car.hull < 0.45 ? [['repair', 'bad']] : []), ...(car.flat.some((f) => f > 0.33) ? [['tyre', 'warn']] : [])] as [Icon, string][],
+      noise: car.noise,
+      lamps: [...trouble, ...(car.temp > 108 || car.radiator > 0.33 ? [['heat', 'bad']] : []), ...(car.oil < 0.3 || car.sump > 0.33 ? [['oil', 'bad']] : []), ...(car.engine > 0.33 || car.hull < 0.45 ? [['repair', 'bad']] : []), ...(carLamp ? [['lamp', carLamp === 2 ? 'bad' : 'warn']] : []), ...(car.flat.some((f) => f > 0.33) ? [['tyre', 'warn']] : [])] as [Icon, string][],
     } : null);
     this.hud.outside = !!car;
     this.hud.update(dt, {
@@ -1483,8 +1661,23 @@ export class Game {
   aim(): { yaw: number; pitch: number } { return { yaw: aimYaw(this.session.s), pitch: aimPitch(this.session.s) }; }
 }
 const lookQ = new Quaternion(), lookE = new Vector3(), still = newView(0);
+const EMPTY_FLARES: readonly FlareLike[] = [];
+const EMPTY_LOOSE: readonly never[] = [];
+const beamBuf = { x: 0, z: 0, dx: 0, dz: 1, cosCone: 1, range: 0, night: 0 };
+const bayPt = { x: 0, y: 0, z: 0 };
+const PART_BIT_NAMES: Record<number, string> = {
+  [PartBit.BUMPER]: 'bumper',
+  [PartBit.MIRROR_L]: 'left mirror',
+  [PartBit.MIRROR_R]: 'right mirror',
+  [PartBit.DOOR_L]: 'left door',
+  [PartBit.DOOR_R]: 'right door',
+  [PartBit.EXHAUST]: 'exhaust',
+  [PartBit.HUBCAP]: 'hubcap',
+  [PartBit.TAILGATE]: 'tailgate',
+};
+const partBitName = (bit: number): string => PART_BIT_NAMES[bit] ?? 'part';
 /** What a fist does about each trouble, and its sign on the dash. */
-const FISTS: Record<number, string> = { [Fault.BONNET]: 'Slam bonnet', [Fault.HORN]: 'Hit horn', [Fault.GEARBOX]: 'Free gears', [Fault.ELECTRICS]: 'Hit dash', [Fault.THROTTLE]: 'Free pedal', [Fault.WOBBLE]: 'Tighten nuts' };
+const FISTS: Record<number, string> = { [Fault.BONNET]: 'Slam bonnet', [Fault.HORN]: 'Thump horn', [Fault.GEARBOX]: 'Clear gearbox', [Fault.ELECTRICS]: 'Fix under dash', [Fault.THROTTLE]: 'Free pedal', [Fault.WOBBLE]: 'Tighten nuts' };
 const SIGNS: readonly Icon[] = ['fault', 'bang', 'power', 'bonnet', 'horn', 'gearbox', 'light', 'pedal', 'nut', 'engine', 'heat', 'oil', 'clutch', 'tyre'];
 const PARTS = ['Engine', 'Radiator', 'Oil sump', 'Clutch', 'Fuel tank', 'Front left wheel', 'Front right wheel', 'Rear left wheel', 'Rear right wheel', 'Truck'], SEAT_NAMES = ['Drive', 'Ride in front', 'Man the gun', 'Ride left', 'Ride right', 'Ride at the back', 'Roof platform'];
 const spinQ = Quaternion.Identity(), hookV = Vector3.Zero(), hookM = Matrix.Identity();

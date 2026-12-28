@@ -4,6 +4,14 @@ Ideas, not plans. Nothing here is agreed or scheduled; Josef picks. Builders add
 
 Size: **S** an hour or two, **M** part of a slice, **L** a slice stage of its own.
 
+## From Slice 17 (27 Dec 2026)
+
+### Truck, noise & night
+- **Road flare chain-lure (S):** throwing two flares staggered along a ditch pulls a trailing pack off the tarmac in sequence while the truck crawls past on fumes.
+- **Stuck horn as a decoy (S):** leaving a stuck horn blaring on a parked truck instead of thumping it pulls the dead away from a power-station battery run.
+- **One-headlight dark turns (S):** when one headlamp breaks, the surviving cone aims slightly off-axis so turns into the dark side feel tense until repaired or scavenged from a wreck.
+- **Loose-part bowling (S):** a bumper or tailgate tumbling off at speed knocks down chasing Runners behind the truck.
+
 ## From Slice 16 and quality pass 16 (26 Dec 2026)
 
 ### Truck and driving
@@ -22,6 +30,11 @@ Size: **S** an hour or two, **M** part of a slice, **L** a slice stage of its ow
 ### Road and places
 - **Shelter in landmarks (M):** a crane or an overpass gives cover from a storm or a drone for a minute.
 - **Battery swap race (S):** a medal for the fastest battery carry of the run.
+
+- **Go inside one of them (L):** one house in ten has a real room with loot and one of the dead waiting in it.
+- **Lights at night (S):** one window in a hamlet glows after dark. Somebody is home, or something is.
+- **Raiders on the roofs (M):** flat roofs in the desert are made for a gunner; the shop's stair block is cover.
+- **Rooms for the crew to hide in (M):** drive the truck into the barn or the workshop bay and wait for a patrol to pass. Fits "lay low".
 
 ### Under the hood
 - **Room in the first download (M):** 0.08 MiB is left. Streaming the guns nobody carries at the start would free the most.

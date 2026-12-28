@@ -563,3 +563,57 @@ Tags: `s16-stage2b`, `s16-stage3`, `s16-stage4`, `s16-car`.
 - **Keys and settings:** no new key; settings save and come back after a reload.
 - **Not done:** no whole trip in two windows, start to finish (machine crews play whole trips in the tests); no picture set against the last pass; the feel is for people to judge.
 - **Note:** a test server run from `server/` keeps rooms in `server/data`; with `ROOMS=2` it dropped two old empty saved rooms there. Give test servers their own `DATA` folder.
+
+## Slice 17 progress (`slice-17`, cut from `quality-16`)
+- **Stage 0, fill the road: first part done (26 Dec 2026, late).** Twelve streamed Sculta buildings, six a track: mud house, eating house, shelled house, two-shop block, goods depot, tyre workshop; farmhouse, brick corner shop, barn, terrace, mill, panel block. Hamlets of up to three on ordinary stretches (`houseChunk` in `shared/gen/stream-art.ts`), on level ground, off every lane, neighbouring stretches never share a kind. Test: `shared/test/houses.test.ts`.
+  - Longest stretch without a building within 80 m, six seeds a track: 640 to 1841 m before, 322 to 700 m now.
+  - Speed at 1280x720: High 60 fps, 118 to 125 draws (162 most, as before); Low 55 to 56 (92 most). First download unchanged (30.52 MiB); streamed art 5.09 MB (desert) and 5.11 MB (europe) of the 6 allowed, 1.25 and 1.21 gzipped.
+  - Two windows in a real room, 30 s each: 60 fps, no console errors, largest correction 11 cm at 150 ms and 3% loss.
+  - Typecheck clean; every shared test passes (`open` on its second run). Server tests not run again: nothing in `server/` changed since the pass.
+  - Medium trips, eight seeds, without and with the buildings: 7 and 6 finish. Desert 3 and 13 run out of time with them, and took 38 minutes without; too few trips to tell a difference.
+  - Test control `__DW__.game.link.control({ k: 'give', along: 1500, calm: true })` moves the crew that many metres down the road.
+- **Left of Stage 0:** the middle distance is still bare; yard clutter between houses; about 0.9 MB of streamed art left a track, so new kinds should reuse parts or replace something. Stress with the buildings, one room for 1 min: p50 0.51, p99 1.04, worst 2.3 ms, 164 MB, 15.0 KB/s, 800 B. The old box towns (`building`, `euroBuilding` in `shared/gen/roadside.ts`) look plain beside the new houses: use the new ones there.
+- **Waiting on branch `slice-17-towns`** (one commit on top of the houses): towns get the new houses along their main street, no overlaps (46 before), pictures good, 147 to 151 draws standing in a town at High. Every shared test passes but `nav`'s time limit. Not merged because one of seven Medium trips, Open desert seed 9, got stuck at 8.01 km. No town stands there; the nearest thing is a depot 15 m from the middle of the road. Without the town change that trip finishes in 26 minutes.
+- **Found, not fixed:** a machine crew got stuck at 11.07 km on Open europe seed 3 at Medium, before the buildings were added (with them it gets through).
+- **Next:** find out why a crew gets stuck (desert 9 on `slice-17-towns`, europe 3 on `quality-16`; perhaps the same cause: `shared/test/trip.ts` plays them again exactly), merge `slice-17-towns`, the rest of Stage 0, then Stage 1.
+- **Stage 0 finished & stuck crews fixed (27 Dec 2026):**
+  - Root causes of stuck bot crews: (1) `Pilot` zeroed steering (`c.mx = 0`) while stalled & cranking, drifting coasting trucks 70 m off-road into boulders (`desert 9`); (2) `Pilot` had zero static-obstacle awareness, so a shoulder wreck (`europe 3` chunk 50, `z=6413`) trapped it in an endless 4.5 s full-lock reverse figure-8 loop. Fixed in `shared/driver.ts` (keep steering while stalled, zero-alloc 3-ray static obstacle feelers + lateral `avoid`, shorter adaptive reverse with rear feeler + post-reverse `avoid`, off-road return) + `shared/gen/roadside.ts` (wrecked cars `7.6–11.4 m` off centreline) + `shared/crew.ts` (`Fleet.right()` for flipped bot trucks).
+  - Merged `slice-17-towns` into `slice-17`. Added `yardChunk` (yard clutter between houses) and `midChunk` (42–125 m middle-distance buildings/props reusing existing streamed GLBs, 0 extra bytes) in `shared/gen/stream-art.ts` & `shared/gen/roadside.ts`.
+  - Measured max bare gap without a building within 80 m (6 seeds/track): Desert **307–486 m** (was 640–1841 m), Europe **306–412 m**, with 249–279 middle-distance structures per trip and **0 overlaps**.
+  - Chromium WebGL2 Stage 0 audit: Desert Road High **135 draws / 60 fps**, Desert Town High **139 draws / 60 fps**, Low **91 draws / 60 fps**; Europe Road High **132 draws / 60 fps**, Europe Town High **141 draws / 60 fps**, Low **92 draws / 60 fps**; 0 WebGL warnings.
+- **Stage 1 done (`s17-stage1`):**
+  - Added `readGlbTree(buf, raw = true)` in `client/src/assets.ts` (preserves empty pivot nodes, parent indices, mirrored transforms, `extras`). Copied all 14 module GLBs (`searchlight, shockcage, plow, harpoon, thumper, armsocket, sling` near+far; `stacks` excluded) to `client/public/assets/stream/truck/`.
+  - Built `client/src/module-links.ts` (pure zero-alloc FK + `solveLink`) and `client/src/truck-modules.ts` (Cache Storage streaming, 1-draw skinned near / 1-draw static far, `<= 2` draws when `fx_beam`/`fx_arc` active). Wired into `rig.ts`, `rig-parts.ts`, and `garage.ts` (3D Module Preview T1/T2/Damaged/FX). Verified all 14 GLBs + link math in `tools/test-module-loader.mjs` AND visually inspected all 3 modules in Chromium screenshots (caught & fixed `MovingLights` reset, shader warm-up, `fx_beam` alpha, bonnet underside).
+- **Stage 2 done (`s17-stage2`):**
+  - Added `T.LOST`, `T.BONNET`, `T.LAMP_L`, `T.LAMP_R`, `T.PLOUGH`, `T.SEARCH`, `T.SYAW`, `T.SPITCH`, `T.SHOCK_CD`, `T.FLARES`, `T.NOISE` to `shared/truck.ts` and synced in `shared/net.ts`.
+  - Built `shared/loose-parts.ts` + `Fault.LOOSE_PART` + `client/src/loose-view.ts` + `Pickup.setLost()` (all 8 `PartBit`s shed, tumble, pick up, bolt back on with `X`, skip protected mounts; missing door/mirror/bumper/tailgate/exhaust effects implemented).
+  - Built bonnet-up repairs (`T.BONNET = 2`, `BONNET_BOX` front bullet/zombie cover, hinged `Pickup.setBonnet()`, engine-bay `LightPriority.WORK` cone, over-shoulder repair camera in `game.ts`), distinct per-fault warning FX (`client/src/bonnet-fx.ts` + `engine_knock` audio), and maintenance/upgrade fault-rate scaling (`faultRateScale`).
+- **Stage 3 done (`s17-stage3`):**
+  - Built `shared/noise.ts` (`NoiseField`, 12 source kinds, `NO_EXHAUST_MULT = 1.5`, `< 0.3 ms/tick`) + `shared/test/noise.test.ts`; wired into `World`, `Horde` (sleeping off-road hordes, noise attraction, spawn boost within 60 cap, quiet hiding), `Faults`, `Dash`, and `ChaseHud` noise bars.
+  - Built `client/src/eye-shine.ts` (1-draw retroreflective far-crowd night eye-shine wired into `crowd.ts` + `trucks.ts` beam).
+- **Stage 4 done (`s17-stage4`):**
+  - Built `client/src/moving-lights.ts` + `scenery-material.ts` fixed 8-light array (4 on Low; priority: searchlight > headlights > flares <= 4 > work light).
+  - Built `shared/flares.ts` + `shared/test/flares.test.ts` + `client/src/flare-view.ts` (45 s burn, 18 m light, max 4 moving lights oldest dims first, 25 m Runner lure via `steerToward`, cab refill at stops/crates).
+  - Built individual headlight damage (`T.LAMP_L/R`), Spare parts repair & roadside wreck scavenging (`LAMP_SCAVENGE`), dash & HUD warning lamps.
+  - Built **Searchlight** (`Op.SEARCHLIGHT`, passenger aim + fire-lock, 70 m cone, 1.2 s Runner blind / 6 s cd, battery drain), **Shock Cage** (`Op.SHOCK_CAGE` + cab `F`, 0.14 charge, 8 s cd, throws clingers 3–5 m + welder orange-white arcs + `shock_crack`), and **Ram Plough** (`Op.PLOUGH_POS` Low scoop/half dmg, Mid, High front steel shield + radiator overheat).
+- **Stage 5 code & unit tests done (final Chromium night/lag/stress gates left for next session):**
+  - Save v7 (`shared/road-types.ts`, `shared/run.ts`, `shared/open-trip.ts`, `shared/test/save-v7.test.ts`) persisting `flares`, `lost`, `lamps`, `plough` with v6->v7 migration.
+  - Stage 5 bot jobs: `LooseParts.assist()` (refit fallen part) and `Crew.tryNightFlare()` (throw flare at night when lamps out or mending under pressure).
+  - Verified: `npm run typecheck` 0 errors, `npm run build` clean, `npm run size` **30.55 MiB of 30.6** (desert 5.09 MB, europe 5.11 MB), `node tools/test-module-loader.mjs` PASS, 55/55 Slice 17 & core shared tests PASS (`shared/test/slice17.test.ts` worst-case fight **13.33 KB/s**, 550 B max packet), `npm run test:server` **9/9 PASS**, 4/4 `playTrip` checks (`desert 9` & `europe 3` Open+Dead) WON.
+  - **Remaining before opening PR on `slice-17`:** run `stage4-night-shots.mjs` (inspect night screenshots + High/Low FPS & draws), run two-window 100 ms / 5% loss correction test (`two-window-verify.mjs` through a fault/stall/bonnet/shock burst), run `npm run stress` (2 rooms), run full `shared/test/*.test.ts` one-by-one, update `SETUP.md` if needed, push `slice-17`, and open a ready PR into `main` (do NOT merge or deploy), then continue with Quality Pass 17 -> Slice 18 -> Quality Pass 18 -> Slice 19 -> Quality Pass 19.
+
+### Slice 17 gates (27 Dec 2026)
+The two old gate scripts passed without testing anything (one faked modules the garage had refused, the other never opened a second window). New ones live in `tools/gates/`: `two-windows.mjs`, `night.mjs`, and `inject.mjs`, which gives a **test** server a door for test controls that the real one does not have.
+
+- **Night, High and Low, both tracks:** four flares, searchlight, shock cage, one lamp out. High 142 to 154 draws on average, 60 fps; Low 93 to 97, 60 fps. The worst single picture, everything lit at once on High, is 179.
+- **Two windows at 100 ms and 5%, both tracks:** stall, gearbox jam, bonnet slam, shock cage, searchlight. No jump on the driver's screen, 0.24 to 0.56 m at worst on the rider's at 90 km/h, 0 console errors. Ramming 24 of the dead at once corrects the driver by up to 0.31 m, eased in: each body takes 1.5% off the speed and the window learns that a round trip later.
+- **Stress:** one room p50 2.10, p99 5.25, worst 11.5 ms, 15.1 KB/s, 839 B; two rooms 1.96, 5.08, 15.3 ms, 15.6 KB/s, 876 B; no room broke. That is four times the figures in the entries above, and so is Slice 16 when measured on the same day (p99 4.3 to 4.7): the laptop was saving power. Run flat out (`server/test/stress/bench.ts`, new, not fooled by the clock): Slice 16 p50 0.39, p99 1.01; now 0.41, 1.06.
+- **All 47 shared test files**, 9 server tests, typecheck, build, module loader: pass. First download 30.55 MiB of 30.6.
+- Ten trips by bots alone (both modes and tracks, nine seeds): ten won.
+
+**Faults found and fixed**
+- A crew wedged for good between a pole and an empty raider car (Open europe seed 9): drivers now see empty cars, and those roll aside when leaned on.
+- The truck leapt up to 2.9 m on a rider's screen whenever the driver's line was late: riders now see it carried on by its own speed. The server looks back at the same place (`shownAt`), or a passenger's shots would leave from up to 0.4 m away.
+- Zombies past the end of the loaded road got an endless height, which broke the sound.
+- The searchlight pointed by the compass instead of from the truck. The shock cage's arcs were white. The outside view's speed lay over its bars.
+- The cab mirror drew everything a second time; robots behind the camera and unseen pedals were drawn too.

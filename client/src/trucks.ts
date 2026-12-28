@@ -6,20 +6,24 @@ import { StandardMaterial } from '@babylonjs/core/Materials/standardMaterial';
 import { DynamicTexture } from '@babylonjs/core/Materials/Textures/dynamicTexture';
 import { RenderTargetTexture } from '@babylonjs/core/Materials/Textures/renderTargetTexture';
 import { Color3 } from '@babylonjs/core/Maths/math.color';
-import { Quaternion, Vector3 } from '@babylonjs/core/Maths/math.vector';
+import { Frustum } from '@babylonjs/core/Maths/math.frustum';
+import { Matrix, Quaternion, TmpVectors as Tmp, Vector3 } from '@babylonjs/core/Maths/math.vector';
 import { TransformNode } from '@babylonjs/core/Meshes/transformNode';
 import { Move, placeOf, truckOf } from '@shared/contracts';
 import { clamp, lerp, wrapAngle } from '@shared/math';
 import { TRUCK_POSE as P, type ClientSession, type TruckView, type View } from '@shared/net';
-import { CRADLE, Gear, HANG, MODEL_Y, MODEL_Z, PLACES, Pane, Seat, TRUCK, TRUCK_SCALE, newAxes, onTruck } from '@shared/truck';
+import { CRADLE, Gear, HANG, MODEL_Y, MODEL_Z, PLACES, Pane, PartBit, Seat, TRUCK, TRUCK_SCALE, newAxes, onTruck } from '@shared/truck';
 import type { Sound } from './audio';
+import { emitFaultWarningFx, emitShockCageBurstFx } from './bonnet-fx';
 import { CrumpleCage, DebrisPanels } from './crumple';
 import { Dash, type Reading } from './dash';
 import { Cell, type Effects } from './fx';
 import { buildPickup, type Pickup } from './pickup';
 import { TruckRig } from './rig';
+import { LightPriority, movingLights } from './moving-lights';
 import { air } from './scenery-material';
 import type { Stage } from './stage';
+import type { ModulePreview, ModuleSyncParams } from './truck-modules';
 import { makeRng } from '@shared/gen/kit';
 
 /** How somebody sits: the truck's axes, which way the seat faces, and what the driver's limbs hold on to. */
@@ -72,6 +76,7 @@ function makeGlassMat(stage: Stage, holed: boolean): StandardMaterial {
   return m;
 }
 
+const PEDALS = ['gas', 'brake', 'clutch'] as const;
 class Shown {
   readonly look: Pickup; readonly dash: Dash; readonly cage: CrumpleCage; readonly rig: TruckRig;
   private readonly hubs: TransformNode[] = [];
@@ -80,6 +85,8 @@ class Shown {
   readonly riding: Riding = { axes: newAxes(), q: new Quaternion(), yaw: 0, place: 0, wheel: 0, gas: 0, brake: 0, lever: 9 };
   /** Metres driven, for the counter on the screen. */
   km = 0; private hood = 0; private tyreAt = 0; private dustAt = 0; private smokeAt = 0; private leakAt = 0;
+  private warnFxAt = 0; private knockAt = 0; private prevPlough = -1; private prevShockCd = 0;
+  shockArcT = 0; feet = false;
   private farMode = false;
   kind: number;
   constructor(stage: Stage, kind: number, low: boolean) {
@@ -91,7 +98,7 @@ class Shown {
     for (const m of root.getChildMeshes()) void m.material?.forceCompilationAsync(m).catch(() => undefined);
     for (let i = 0; i < 4; i++) { const h = new TransformNode(`hub${i}`, stage.scene); h.parent = root; h.position.copyFrom(wheels[i].position); h.rotationQuaternion = Quaternion.Identity(); wheels[i].parent = h; wheels[i].position.setAll(0); this.hubs.push(h); }
   }
-  update(v: TruckView, dt: number, near: number, hand: boolean, glassMats: [StandardMaterial, StandardMaterial, StandardMaterial], debris: DebrisPanels, allowCrumple: boolean, carryingUp = 0): void {
+  update(v: TruckView, dt: number, near: number, hand: boolean, glassMats: [StandardMaterial, StandardMaterial, StandardMaterial], debris: DebrisPanels, allowCrumple: boolean, carryingUp = 0, modParams?: ModuleSyncParams): void {
     const { root, parts, wheels, far } = this.look, n = v.now, a = v.axes, q = root.rotationQuaternion!;
     onTruck(n, a, 0, MODEL_Y, MODEL_Z, root.position); q.set(n[P.QX], n[P.QX + 1], n[P.QX + 2], n[P.QX + 3]);
     const ahead = n[P.VX] * a[6] + n[P.VX + 1] * a[7] + n[P.VX + 2] * a[8];
@@ -99,11 +106,12 @@ class Shown {
     if (isFar !== this.farMode) {
       this.farMode = isFar;
       far.setEnabled(isFar);
-      for (const [k, m] of Object.entries(parts)) if (k !== 'glassL' && k !== 'glassR' && k !== 'screen' && k !== 'rear') m.setEnabled(!isFar && !(k === 'bonnet' && this.cage.torn[0]) && !(k === 'doorL' && this.cage.torn[1]) && !(k === 'doorR' && this.cage.torn[2]) && !(k === 'tailgate' && this.cage.torn[3]));
+      for (const [k, m] of Object.entries(parts)) if (k !== 'glassL' && k !== 'glassR' && k !== 'screen' && k !== 'rear' && k !== 'mirrorL' && k !== 'mirrorR') m.setEnabled(!isFar && !(k === 'bonnet' && this.cage.torn[0]) && !(k === 'doorL' && (this.cage.torn[1] || (v.lost & PartBit.DOOR_L))) && !(k === 'doorR' && (this.cage.torn[2] || (v.lost & PartBit.DOOR_R))) && !(k === 'tailgate' && (this.cage.torn[3] || (v.lost & PartBit.TAILGATE))));
       for (const w of wheels) w.setEnabled(!isFar);
-      if (isFar) { parts.glassL.setEnabled(false); parts.glassR.setEnabled(false); parts.screen.setEnabled(false); parts.rear.setEnabled(false); this.dash.visible = false; }
+      if (isFar) { parts.glassL.setEnabled(false); parts.glassR.setEnabled(false); parts.screen.setEnabled(false); parts.rear.setEnabled(false); parts.mirrorL.setEnabled(false); parts.mirrorR.setEnabled(false); this.dash.visible = false; }
     }
-    this.rig.update(v.kit, v.looks, v.habits, near, carryingUp, v.garageOpen, dt);
+    this.look.setLost(v.lost, isFar, this.cage.torn);
+    this.rig.update(v.kit, v.looks, v.habits, near, carryingUp, v.garageOpen, dt, v.hull < 0.55, modParams);
     this.rig.setRadio(v.radio);
     this.km += (Math.abs(ahead) * dt) / 1000;
     const r = this.riding;
@@ -123,16 +131,24 @@ class Shown {
       // The left wheels are the same shape turned round, so they roll the other way about their own axle.
       Quaternion.RotationYawPitchRollToRef(left ? Math.PI : 0, left ? -this.spin[i] : this.spin[i], 0, wheels[i].rotationQuaternion!);
     }
-    const pane = (m: typeof parts.screen, st: number): void => { m.setEnabled(st < 3); if (st < 3) m.material = glassMats[st]; };
-    pane(parts.glassL, v.glass[Pane.LEFT]); pane(parts.glassR, v.glass[Pane.RIGHT]); pane(parts.screen, v.glass[Pane.WIND]); pane(parts.rear, v.glass[Pane.BACK]);
-    // The bonnet, when its catch lets go: up against the glass at speed, slamming about.
-    const up = v.fault === Fault.BONNET && !v.warn ? 1 : 0, sp = Math.abs(ahead);
-    if (up || this.hood > 0.002) {
-      this.hood += (up * (0.75 + 0.3 * clamp(sp / 14, 0, 1)) - this.hood) * (1 - Math.exp(-dt * (up ? 7 : 16)));
-      if (!up && this.hood < 0.01) this.hood = 0;
-      const h = this.hood + up * Math.sin(performance.now() * 0.021) * 0.025 * clamp(sp / 20, 0, 1), y0 = 1.09 * TRUCK_SCALE, z0 = 0.99 * TRUCK_SCALE, c = Math.cos(h), s = Math.sin(h), m = parts.bonnet;
-      m.rotationQuaternion = Quaternion.RotationYawPitchRollToRef(0, -h, 0, m.rotationQuaternion ?? new Quaternion()); m.position.set(0, y0 - (y0 * c + z0 * s), z0 - (z0 * c - y0 * s));
+    const pane = (m: typeof parts.screen, st: number, lost = false): void => { m.setEnabled(!lost && st < 3); if (!lost && st < 3) m.material = glassMats[st]; };
+    pane(parts.glassL, v.glass[Pane.LEFT], Boolean(v.lost & PartBit.DOOR_L) || Boolean(this.cage.torn[1]));
+    pane(parts.glassR, v.glass[Pane.RIGHT], Boolean(v.lost & PartBit.DOOR_R) || Boolean(this.cage.torn[2]));
+    pane(parts.screen, v.glass[Pane.WIND]);
+    pane(parts.rear, v.glass[Pane.BACK]);
+    // Hinged bonnet: 0 = closed, 1 = popped open at speed (Fault.BONNET), 2 = propped open for bonnet-up repair.
+    const bonnetState = v.bonnet || (v.fault === Fault.BONNET && !v.warn ? 1 : 0);
+    const sp = Math.abs(ahead);
+    if (bonnetState > 0 || this.hood > 0.002) {
+      const target = bonnetState === 2 ? 0.78 : bonnetState === 1 ? 0.86 + 0.12 * clamp(sp / 14, 0, 1) : 0;
+      const rate = bonnetState === 2 ? 9 : bonnetState === 1 ? 7 : 16;
+      this.hood += (target - this.hood) * (1 - Math.exp(-dt * rate));
+      if (bonnetState === 0 && this.hood < 0.008) this.hood = 0;
+      const rattle = bonnetState === 1 ? Math.sin(performance.now() * 0.021) * 0.025 * clamp(sp / 20, 0, 1) : 0;
+      this.look.setBonnet(this.hood + rattle);
     }
+    // The pedals only for whoever has their feet on them, and not at Low.
+    if (!isFar) for (const k of PEDALS) if (parts[k].isEnabled(false) !== this.feet) parts[k].setEnabled(this.feet);
     if (near > 18) { this.dash.visible = false; return; }
     this.dash.visible = true;
     Quaternion.RotationYawPitchRollToRef(0, 0.38, -r.wheel, parts.steering.rotationQuaternion!);
@@ -142,6 +158,7 @@ class Shown {
     const press = (m: string, u: number): void => { Quaternion.RotationYawPitchRollToRef(0, -0.24 * u, 0, parts[m].rotationQuaternion!); };
     press('gas', r.gas); press('brake', r.brake); press('clutch', clamp(1 - this.lever / 0.35, 0, 1));
     const g = reading; g.rpm = n[P.REV]; g.kmh = Math.abs(ahead) * 3.6; g.fuel = v.fuel; g.charge = v.charge; g.temp = v.temp; g.oil = v.oil; g.gear = v.gear; g.wear = v.wear; g.engine = v.engine; g.radiator = v.radiator; g.sump = v.sump; g.tank = v.tank; g.flat = v.flat; g.bent = v.bent; g.stall = v.stall; g.hand = hand; g.hull = v.hull; g.km = this.km; g.radio = v.radio;
+    g.noise = v.noise; g.lampL = v.lampL; g.lampR = v.lampR; g.fault = v.fault; g.warn = v.warn ? 1 : 0; g.flares = v.flares;
     this.dash.update(g, dt, v.charge < 0.02 || (v.fault === Fault.ELECTRICS && !v.warn && Math.sin(performance.now() * 0.013) + Math.sin(performance.now() * 0.031) > -0.2) ? 0 : air.night);
   }
   /** The gun on the back looks where its gunner looks, or rests. */
@@ -150,10 +167,42 @@ class Shown {
     if (gunner) { Quaternion.RotationYawPitchRollToRef(gunner.yaw, gunner.pitch, 0, aim); Quaternion.InverseToRef(this.riding.q, back); back.multiplyToRef(aim, m); }
     else { Quaternion.RotationYawPitchRollToRef(0, -0.16, 0, aim); Quaternion.SlerpToRef(m, aim, 1 - Math.exp(-dt * 3), m); }
   }
-  /** Dust off the wheels, exhaust, steam and smoke. */
-  effects(v: TruckView, fx: Effects, dt: number, near: number, soft: (x: number, z: number) => number, skids: Skids): void {
+  /** Dust off the wheels, exhaust, steam, smoke, per-fault warning FX, and audio transitions. */
+  effects(v: TruckView, fx: Effects, sound: Sound, dt: number, near: number, soft: (x: number, z: number) => number, skids: Skids): void {
     if (near > 130) return;
     const n = v.now, a = v.axes, sp = Math.hypot(n[P.VX], n[P.VX + 2]), rnd = Math.random;
+    // Plough height change clank + Shock cage activation crack & arc burst.
+    if (this.prevPlough >= 0 && v.plough !== this.prevPlough && near < 45) {
+      at.x = n[0]; at.y = n[1]; at.z = n[2];
+      sound.play('plough_clank', 0.72, 0.94 + v.plough * 0.08, at, 36);
+    }
+    this.prevPlough = v.plough;
+    if (v.shockCd > this.prevShockCd + 0.5 && near < 75) {
+      this.shockArcT = 0.65;
+      emitShockCageBurstFx(fx, n, a);
+      at.x = n[0]; at.y = n[1] + 1.2; at.z = n[2];
+      sound.play('shock_crack', 0.95, 0.98 + rnd() * 0.06, at, 60);
+    }
+    this.prevShockCd = v.shockCd;
+    // Per-fault warning particles (steam, oil smoke, under-dash sparks, soot) & engine knock audio cue.
+    if (v.fault > 0 && !v.dead) {
+      this.warnFxAt += dt * (v.warn ? 5.5 : 8.5);
+      if (this.warnFxAt >= 1) {
+        this.warnFxAt -= Math.floor(this.warnFxAt);
+        emitFaultWarningFx(fx, n, a, v.fault, v.warn ? 1 : 0, v.warn ? 0 : 1, performance.now() * 0.001);
+      }
+      if (v.warn && !v.stall && near < 38) {
+        this.knockAt -= dt;
+        if (this.knockAt <= 0) {
+          this.knockAt = 0.8 + rnd() * 0.42;
+          onTruck(n, a, 0, 0.85 * TRUCK_SCALE + MODEL_Y, 1.55 * TRUCK_SCALE + MODEL_Z, at);
+          sound.play('engine_knock', 0.45, 0.9 + rnd() * 0.2, at, 32);
+        }
+      }
+    } else {
+      this.warnFxAt = 0;
+      this.knockAt = 0;
+    }
     this.dustAt += dt * Math.min(30, sp * 1.6);
     while (this.dustAt > 1) {
       this.dustAt--;
@@ -203,7 +252,10 @@ class Shown {
   dispose(): void { this.rig.dispose(); this.dash.dispose(); this.look.dispose(); for (const h of this.hubs) h.dispose(); }
 }
 const reading: Reading = { rpm: 0, kmh: 0, fuel: 1, temp: 70, oil: 1, gear: 1, wear: 0, engine: 0, radiator: 0, sump: 0, tank: 0, flat: [0, 0, 0, 0], bent: [0, 0, 0, 0], stall: false, hand: false, hull: 1, km: 0 };
-const aim = new Quaternion(), back = new Quaternion(), at = { x: 0, y: 0, z: 0 }, rearQ = Quaternion.RotationYawPitchRoll(Math.PI, 0.08, 0);
+const aim = new Quaternion(), back = new Quaternion(), at = { x: 0, y: 0, z: 0 }, rearQ = Quaternion.RotationYawPitchRoll(Math.PI, 0.08, 0), slPos = new Vector3(), slDir = new Vector3();
+
+/** Too small to matter in a mirror a hand wide. */
+const MIRROR_SKIPS = /^(scrub|roadside-small|decals|gore|launcher|far-beacons|dials|screen|deadShade|dust|far-landmarks|frame$|load$|rig-|gun\d|body$|tailgate|tmod-|stars$|gun$)/;
 
 export class Trucks {
   private readonly stage: Stage; private readonly fx: Effects; private readonly sound: Sound;
@@ -217,6 +269,7 @@ export class Trucks {
   /** 0 on hard ground to 1 on loose sand: how much dust comes up. */
   soft: (x: number, z: number) => number = () => 0.4;
   private readonly skids: Skids;
+  private readonly modParams: ModuleSyncParams = {};
   floorAt: (x: number, z: number) => number = () => 0;
   constructor(stage: Stage, fx: Effects, sound: Sound) { this.stage = stage; this.fx = fx; this.sound = sound; this.skids = new Skids(stage); this.glassMats = [stage.glass, makeGlassMat(stage, false), makeGlassMat(stage, true)]; }
   clear(): void { this.skids.clear(); this.setMirror(null, null); this.debris.clear(); for (const s of this.shown.values()) s.dispose(); this.shown.clear(); this.hush(); }
@@ -237,7 +290,15 @@ export class Trucks {
       const cam = new FreeCamera('mirrorCam', Vector3.Zero(), scene);
       cam.inputs.clear(); cam.fov = 0.4; cam.minZ = 0.1; cam.maxZ = 420; cam.layerMask = 0x1; cam.rotationQuaternion = Quaternion.Identity();
       const tex = new RenderTargetTexture('mirrorRTT', { width: 640, height: 160 }, scene, false, true);
-      tex.activeCamera = cam; tex.refreshRate = 2; tex.renderParticles = false; tex.renderList = null;
+      tex.activeCamera = cam; tex.refreshRate = 3; tex.renderParticles = false;
+      // Only what lies behind, seen from the mirror: left to itself it draws the main camera's list, everything ahead of the truck too.
+      const planes = Frustum.GetPlanes(Matrix.Identity()); let at = -1;
+      tex.renderListPredicate = (m) => {
+        if (!(m.layerMask & 1) || !m.isVisible || !m.isEnabled() || MIRROR_SKIPS.test(m.name)) return false;
+        const f = scene.getFrameId(); if (f !== at) { at = f; Frustum.GetPlanesToRef(cam.getViewMatrix().multiplyToRef(cam.getProjectionMatrix(), Tmp.Matrix[0]), planes); }
+        // The crew on the bed sits under the camera, not before it.
+        return m.alwaysSelectAsActiveMesh || (m.isInFrustum(planes) && !(m.name.startsWith('soldier') && Vector3.DistanceSquared(m.getBoundingInfo().boundingSphere.centerWorld, cam.position) < 30));
+      };
       this.mirrorCam = cam; this.mirrorTex = tex;
     }
     if (!scene.customRenderTargets.includes(this.mirrorTex)) scene.customRenderTargets.push(this.mirrorTex);
@@ -248,21 +309,34 @@ export class Trucks {
     t.riding.q.multiplyToRef(rearQ, this.mirrorCam!.rotationQuaternion!);
   }
   /** Before anybody is drawn. `me` is whose eyes these are. */
-  update(s: ClientSession, cam: { x: number; y: number; z: number }, me: View, hand: boolean, dt: number, held: boolean, mirror = false, low = false, carryingUp = 0): void {
+  update(s: ClientSession, cam: { x: number; y: number; z: number }, me: View, hand: boolean, dt: number, held: boolean, mirror = false, low = false, carryingUp = 0, preview: ModulePreview | null = null): void {
     let best: TruckView | null = null, nearest = 90, cab: [Shown, TruckView] | null = null, crumpling = 0;
+    const mp = this.modParams;
     for (const v of s.trucks) {
       let t = this.shown.get(v.id);
       if (!v.present) { if (t) { if (this.mirrorOn === t) this.setMirror(null, null); t.dispose(); this.shown.delete(v.id); } continue; }
       if (t && t.kind !== v.kind) { if (this.mirrorOn === t) this.setMirror(null, null); t.dispose(); t = undefined; }
       if (!t) this.shown.set(v.id, (t = new Shown(this.stage, v.kind, low)));
       const d = Math.hypot(v.now[0] - cam.x, v.now[1] - cam.y, v.now[2] - cam.z), mine = me.move === Move.SEAT && truckOf(me.seat) === v.id;
+      t.feet = mine && !low && placeOf(me.seat) === Seat.DRIVER;
       const allow = !low || crumpling < 1;
-      t.update(v, held ? 0 : dt, d, v.own && hand, this.glassMats, this.debris, allow, carryingUp);
+      if (!held && t.shockArcT > 0) t.shockArcT = Math.max(0, t.shockArcT - dt);
+      mp.preview = v.garageOpen ? preview : null;
+      // T.PLOUGH encoding: 0 = mid, 1 = low (scoop), 2 = high (shield).
+      mp.plowPos = v.plough === 1 ? 0 : v.plough === 2 ? 1 : 0.5;
+      mp.searchOn = v.search;
+      // Aimed in the world's directions, turned in the truck's; whoever holds it sees it follow their own eyes at once.
+      const aims = mine && placeOf(me.seat) === Seat.PASSENGER;
+      mp.searchYaw = wrapAngle((aims ? me.yaw : v.syaw) - Math.atan2(v.axes[6], v.axes[8]));
+      mp.searchPitch = clamp(aims ? me.pitch : v.spitch, -0.7, 0.7) + Math.asin(clamp(v.axes[7], -1, 1));
+      mp.shockCharge = v.charge;
+      mp.shockArc = t.shockArcT;
+      t.update(v, held ? 0 : dt, d, v.own && hand, this.glassMats, this.debris, allow, carryingUp, mp);
       if (t.cage.active) crumpling++;
       let gunner: View | null = null;
       for (const q of [me, ...[...s.remotes.values()].map((r) => r.view)]) if ((q === me || q.present) && q.alive && q.move === Move.SEAT && q.seat && truckOf(q.seat) === v.id && placeOf(q.seat) === Seat.GUNNER) gunner = q;
       t.gun(gunner, dt);
-      if (!held) t.effects(v, this.fx, dt, d, this.soft, this.skids);
+      if (!held) t.effects(v, this.fx, this.sound, dt, d, this.soft, this.skids);
       if (mine && mirror && placeOf(me.seat) <= Seat.PASSENGER) cab = [t, v];
       if (mine || d < nearest) { best = v; nearest = mine ? -1 : d; }
     }
@@ -271,19 +345,74 @@ export class Trucks {
     this.setMirror(cab?.[0] ?? null, cab?.[1] ?? null);
     this.hear(best, Math.max(0, nearest));
   }
-  /** Headlamps in the dark, two a truck: as bright as its battery is full, flickering near the end. */
+  /** Headlamps, searchlight beam, and bonnet-up engine-bay work light submitted to the moving-lights pool. */
   lamps(s: ClientSession, cam: { x: number; y: number; z: number }, low: boolean): void {
+    const now = performance.now();
+    // Submit priority-0 searchlight and priority-3 bonnet work-light cones (active regardless of time of day).
+    for (const v of s.trucks) {
+      if (!v.present || v.dead) continue;
+      const n = v.now, a = v.axes, d = Math.hypot(n[0] - cam.x, n[2] - cam.z);
+      if (d > (low ? 95 : 170)) continue;
+      if (v.search && v.charge > 0.02) {
+        const shown = this.shown.get(v.id);
+        if (shown?.rig.modules.searchlightWorld(slPos, slDir)) {
+          movingLights.addSpot(
+            LightPriority.SEARCHLIGHT,
+            slPos.x, slPos.y, slPos.z, 70,
+            slDir.x, slDir.y, slDir.z, 0.93,
+            2.35, 2.25, 1.98, 0.05, d,
+          );
+        }
+      }
+      if (v.bonnet === 2) {
+        // Warm engine-bay work-light cone mounted under the propped bonnet pointing down into the bay.
+        onTruck(n, a, 0, 1.56 * TRUCK_SCALE + MODEL_Y, 1.62 * TRUCK_SCALE + MODEL_Z, at);
+        movingLights.addSpot(
+          LightPriority.WORK,
+          at.x, at.y, at.z, 7.5,
+          -a[3] * 0.94 + a[6] * 0.34, -a[4] * 0.94 + a[7] * 0.34, -a[5] * 0.94 + a[8] * 0.34,
+          0.55, 1.35, 1.18, 0.85, 0.22, d,
+        );
+      }
+    }
     if (air.night < 0.25) return;
+    // Pick nearest live truck to feed the moving-lights headlight spotlight pool.
+    let nearId = -1, nearDist = low ? 90 : 160;
+    for (const v of s.trucks) {
+      if (!v.present || v.dead || v.charge < 0.007) continue;
+      const d = Math.hypot(v.now[0] - cam.x, v.now[2] - cam.z);
+      if (d < nearDist) { nearDist = d; nearId = v.id; }
+    }
     let left = low ? 2 : 4;
     for (const v of s.trucks) {
       if (!v.present || v.dead || !left) continue;
       const n = v.now, a = v.axes, d = Math.hypot(n[0] - cam.x, n[2] - cam.z), q = clamp(v.charge / 0.35, 0, 1);
       if (d > (low ? 90 : 160) || q < 0.02) continue;
       left--;
-      const k = clamp((air.night - 0.25) / 0.4, 0, 1) * (0.25 + 0.75 * q) * (v.charge < 0.1 && Math.sin(performance.now() * 0.021 + v.id) > 0.55 ? 0.35 : 1) * (v.fault === Fault.ELECTRICS ? (Math.sin(performance.now() * 0.013) + Math.sin(performance.now() * 0.031) > (v.warn ? 1.2 : -0.2) ? 0.05 : 1) : 1);
-      for (const side of [-0.62, 0.62]) {
+      const elec = v.fault === Fault.ELECTRICS ? (Math.sin(now * 0.013) + Math.sin(now * 0.031) > (v.warn ? 1.2 : -0.2) ? 0.05 : 1) : 1;
+      const lowBat = v.charge < 0.1 && Math.sin(now * 0.021 + v.id) > 0.55 ? 0.35 : 1;
+      const baseK = clamp((air.night - 0.25) / 0.4, 0, 1) * (0.25 + 0.75 * q) * lowBat * elec;
+      const submitLight = v.id === nearId;
+      for (let i = 0; i < 2; i++) {
+        const pane = v.glass[i === 0 ? Pane.LAMP_L : Pane.LAMP_R] ?? 0;
+        const hp = i === 0 ? v.lampL : v.lampR;
+        if (pane >= 3 || hp <= 0.01) continue;
+        const flick = pane === 2 || hp < 0.35 ? (Math.sin(now * 0.037 + i * 7 + v.id) > 0.35 ? 0.22 : 0.72) : 1;
+        const paneK = (pane === 1 ? 0.82 : 1) * (0.5 + 0.5 * hp) * flick;
+        const k = baseK * paneK;
+        if (k < 0.01) continue;
+        const side = i === 0 ? -0.62 : 0.62;
         onTruck(n, a, side * TRUCK_SCALE, 0.78 * TRUCK_SCALE + MODEL_Y, 2.3 * TRUCK_SCALE + MODEL_Z, at);
         this.fx.headlamp(at.x, at.y, at.z, a[6], a[7] - 0.05, a[8], k, this.floorAt, low || d > 60);
+        if (submitLight) {
+          movingLights.addSpot(
+            LightPriority.HEADLIGHT,
+            at.x, at.y, at.z, 52,
+            a[6], a[7] - 0.07, a[8], 0.86,
+            1.55 * k, 1.44 * k, 1.18 * k,
+            0.1, d + i * 0.01,
+          );
+        }
       }
     }
   }
@@ -314,6 +443,42 @@ export class Trucks {
     const m = t.look.parts.gun.computeWorldMatrix(true).m;
     to.x = 0.115 * m[4] + 1.22 * m[8] + m[12]; to.y = 0.115 * m[5] + 1.22 * m[9] + m[13]; to.z = 0.115 * m[6] + 1.22 * m[10] + m[14];
     return true;
+  }
+  /** Active forward light cone (searchlight preferred, else nearest truck headlights) for crowd night eye-shine. */
+  beamFor(s: ClientSession, cam: { x: number; y: number; z: number }, out: { x: number; z: number; dx: number; dz: number; cosCone: number; range: number; night: number }): boolean {
+    if (air.night < 0.15) { out.range = 0; out.night = 0; return false; }
+    // Prefer an active searchlight beam (75 m narrow cone).
+    for (const v of s.trucks) {
+      if (!v.present || v.dead || !v.search || v.charge < 0.02) continue;
+      const shown = this.shown.get(v.id);
+      if (shown?.rig.modules.searchlightWorld(slPos, slDir)) {
+        const l = Math.hypot(slDir.x, slDir.z) || 1;
+        out.x = slPos.x; out.z = slPos.z; out.dx = slDir.x / l; out.dz = slDir.z / l;
+        out.cosCone = 0.92; out.range = 75; out.night = air.night;
+        return true;
+      }
+    }
+    // Otherwise fall back to the nearest truck with at least one healthy headlight.
+    let best: TruckView | null = null, bestD = 120;
+    for (const v of s.trucks) {
+      if (!v.present || v.dead || v.charge < 0.02) continue;
+      const hasLamp = (v.lampL > 0.01 && (v.glass[Pane.LAMP_L] ?? 0) < 3) || (v.lampR > 0.01 && (v.glass[Pane.LAMP_R] ?? 0) < 3);
+      if (!hasLamp) continue;
+      const d = Math.hypot(v.now[0] - cam.x, v.now[2] - cam.z);
+      if (d < bestD) { bestD = d; best = v; }
+    }
+    if (!best) { out.range = 0; out.night = 0; return false; }
+    const a = best.axes, l = Math.hypot(a[6], a[8]) || 1;
+    out.x = best.now[0] + a[6] * 2.2 * TRUCK_SCALE;
+    out.z = best.now[2] + a[8] * 2.2 * TRUCK_SCALE;
+    out.dx = a[6] / l; out.dz = a[8] / l;
+    out.cosCone = 0.78; out.range = 55; out.night = air.night;
+    return true;
+  }
+  /** Trigger visible shock-cage 3D arc flicker & particles on truck `id`. */
+  triggerShockArc(id: number): void {
+    const t = this.shown.get(id);
+    if (t) t.shockArcT = 0.65;
   }
   /** Rig for truck `id`, for weld flashes and weapon FX. */
   rigOf(id: number): TruckRig | null { return this.shown.get(id)?.rig ?? null; }

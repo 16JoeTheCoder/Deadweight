@@ -19,6 +19,13 @@ export interface Reading {
   radio?: number;
   /** What its battery holds, 0 to 1. */
   charge?: number;
+  /** Slice 17: truck noise 0..100, individual headlight health 0..1, active fault & warning countdown. */
+  noise?: number;
+  lampL?: number;
+  lampR?: number;
+  fault?: number;
+  warn?: number;
+  flares?: number;
 }
 const LEAN = 0.26, A = 2.3, { sin, cos, PI, max, min } = Math;
 const dialState = new Float32Array(TRUCK_SIZE);
@@ -99,8 +106,32 @@ function live(g: CanvasRenderingContext2D, r: Reading, leds: number, lamps: bool
   g.font = '600 18px monospace'; g.fillStyle = '#7fae9f'; g.fillText(`${r.km.toFixed(1)}`, X + 52, Y + 104);
   // The battery: how full, on a little one.
   { const q = r.charge ?? 1, col = q < 0.2 ? RED : q < 0.45 ? AMBER : GREEN; g.strokeStyle = col; g.lineWidth = 2.5; g.strokeRect(X + 100, Y + 24, 20, 40); g.fillStyle = col; g.fillRect(X + 106, Y + 18, 8, 5); const h = 33 * max(0, min(1, q)); g.fillRect(X + 103.5, Y + 60.5 - h, 13, h); }
+  // Slice 17: Noise bar beside the battery, and warning icon if a fault is brewing or live.
+  {
+    const nz = max(0, min(1, (r.noise ?? 0) / 100));
+    const ncol = nz > 0.7 ? RED : nz > 0.35 ? AMBER : '#6fdc6a';
+    g.fillStyle = '#7fae9f'; g.font = '700 9px monospace'; g.textAlign = 'center'; g.fillText('NOISE', X + 110, Y + 74);
+    g.fillStyle = '#1b2b27'; g.fillRect(X + 94, Y + 80, 32, 7);
+    g.fillStyle = ncol; g.fillRect(X + 94, Y + 80, 32 * nz, 7);
+    if ((r.fault ?? 0) > 0) {
+      const warn = (r.warn ?? 0) > 0;
+      g.fillStyle = warn ? AMBER : RED;
+      g.beginPath(); g.moveTo(X + 110, Y + 92); g.lineTo(X + 121, Y + 111); g.lineTo(X + 99, Y + 111); g.closePath(); g.fill();
+      g.fillStyle = '#0b0b0d'; g.font = '900 13px sans-serif'; g.fillText('!', X + 110, Y + 105);
+    } else if (r.flares !== undefined) {
+      g.fillStyle = '#f87171'; g.font = '700 11px monospace'; g.fillText(`FLR ${r.flares}`, X + 110, Y + 103);
+    }
+  }
   const cx = X + 184, c = (v: number): void => { g.fillStyle = g.strokeStyle = PAINT[state(v)]; };
   g.strokeStyle = '#5d8478'; g.lineWidth = 3; g.beginPath(); g.moveTo(cx - 18, Y + 14); g.quadraticCurveTo(cx, Y + 8, cx + 18, Y + 14); g.lineTo(cx + 22, Y + 48); g.lineTo(cx + 22, Y + 112); g.lineTo(cx - 22, Y + 112); g.lineTo(cx - 22, Y + 48); g.closePath(); g.stroke(); g.beginPath(); g.moveTo(cx - 20, Y + 50); g.lineTo(cx + 20, Y + 50); g.moveTo(cx - 20, Y + 74); g.lineTo(cx + 20, Y + 74); g.stroke();
+  // Slice 17: Left & right headlight health on the nose of the chassis diagram.
+  const drawLamp = (lx: number, hp: number): void => {
+    g.fillStyle = hp <= 0.05 ? '#351818' : hp < 0.45 ? AMBER : '#fff7cc';
+    g.fillRect(lx - 4, Y + 8, 8, 5);
+    if (hp <= 0.05) { g.strokeStyle = RED; g.lineWidth = 1.5; g.beginPath(); g.moveTo(lx - 4, Y + 8); g.lineTo(lx + 4, Y + 13); g.moveTo(lx + 4, Y + 8); g.lineTo(lx - 4, Y + 13); g.stroke(); }
+  };
+  drawLamp(cx - 14, r.lampL ?? 1);
+  drawLamp(cx + 14, r.lampR ?? 1);
   for (let i = 0; i < 4; i++) { c(max(r.flat[i], min(1, Math.abs(r.bent[i]) * 6) * 0.7)); g.fillRect(cx + (i & 1 ? 26 : -38), Y + (i < 2 ? 22 : 84), 12, 24); }
   c(r.radiator); g.fillRect(cx - 14, Y + 17, 28, 5); c(max(r.engine, 1 - r.hull)); g.fillRect(cx - 10, Y + 25, 20, 15); c(max(r.sump, r.oil < 0.35 ? 0.8 : 0)); g.beginPath(); g.arc(cx, Y + 46, 4, 0, 7); g.fill();
   c(r.wear); g.beginPath(); g.arc(cx, Y + 61, 6.5, 0, 7); g.lineWidth = 3; g.stroke(); c(max(r.tank, r.fuel < 0.13 ? 0.5 : 0)); g.fillRect(cx - 16, Y + 80, 14, 21);
@@ -166,7 +197,7 @@ export class Dash {
     const d = readDials(r), radio = Math.max(0, Math.min(3, r.radio ?? 0));
     for (const n of this.needles) { n.at += (max(-0.02, min(1.03, n.show(r))) - n.at) * min(1, dt * 14); n.mesh.rotationQuaternion = Quaternion.RotationYawPitchRollToRef(0, LEAN, -(-A + 2 * A * n.at), n.mesh.rotationQuaternion!); }
     const past = (r.rpm - (TRUCK.light - 900)) / 900, leds = r.rpm > TRUCK.light ? (this.blink < 0.12 ? 10 : 0) : max(0, min(9, Math.ceil(past * 9))), lamps = [r.stall, r.oil < 0.3 || r.sump > 0.66, r.temp > 108, r.wear > 0.5, r.hand];
-    const key = `${leds}${lamps}${r.gear}${radio}${r.km.toFixed(1)}${Math.round(d.fuel * 20)},${Math.round(d.heat * 20)},${Math.round(d.hull * 20)}${[r.engine, 1 - r.hull, r.radiator, r.sump, r.wear, r.tank, r.flat[0], r.flat[1], r.flat[2], r.flat[3], r.bent[0] * 4, r.bent[1] * 4].map(state)}`;
+    const key = `${leds}${lamps}${r.gear}${radio}${r.km.toFixed(1)}${Math.round(d.fuel * 20)},${Math.round(d.heat * 20)},${Math.round(d.hull * 20)},${Math.round((r.noise ?? 0) / 5)},${Math.round((r.lampL ?? 1) * 4)},${Math.round((r.lampR ?? 1) * 4)},${r.fault ?? 0},${(r.warn ?? 0) > 0 ? 1 : 0},${r.flares ?? -1}${[r.engine, 1 - r.hull, r.radiator, r.sump, r.wear, r.tank, r.flat[0], r.flat[1], r.flat[2], r.flat[3], r.bent[0] * 4, r.bent[1] * 4].map(state)}`;
     this.still.level = 0.82 - 0.2 * night; this.tex.level = 1 - 0.15 * night;
     if (key === this.key) return;
     this.key = key; live(this.tex.getContext() as unknown as CanvasRenderingContext2D, r, leds, lamps); this.tex.update(true);

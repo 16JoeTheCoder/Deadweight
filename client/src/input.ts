@@ -93,7 +93,7 @@ export class Input {
       this.down.add(a);
       this.tapped |= HOLD[a] ?? 0;
       if (a === 'weapon1' || a === 'weapon2' || a === 'weapon3') { if (this.onMove) this.onAction(a); else this.slot = Number(a[6]) - 1; }
-      else if (!HOLD[a] || a === 'interact') this.onAction(a);
+      else if (!HOLD[a] || a === 'interact' || a === 'magnet') this.onAction(a);
     }
   }
   private release(code: string): void { for (const k of DRIVE_LIST) if (settings.drive[k] === code) this.hands.down.delete(k); for (const a of this.down) if (settings.binds[a] === code) { this.down.delete(a); this.onLetGo(a); } }

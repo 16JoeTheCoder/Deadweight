@@ -26,6 +26,7 @@ import type { Brush } from '@shared/collide';
 import { glassMaterial, gunMaterial } from './guns';
 import { build, type Built } from './scenery';
 import { air, breathe, sceneryMaterial, skyMaterial, slim, sparkMaterial, SURFACES } from './scenery-material';
+import { movingLights, type MovingLights } from './moving-lights';
 import { Textures } from './scenery-textures';
 
 export interface Stage {
@@ -49,6 +50,8 @@ export interface Stage {
   world: StandardMaterial;
   spark: StandardMaterial;
   tex: Textures;
+  /** Shared fixed-pool moving lights (searchlight, headlights, flares, work light). */
+  movingLights: MovingLights;
   /** Keep the shadows around this place. */
   follow(x: number, z: number): void;
   /** Light and air for a time of day and a weather. */
@@ -154,12 +157,15 @@ export function createStage(canvas: HTMLCanvasElement): Stage {
   buildSky(scene, tex);
   const stars = buildStars(scene), gun = gunMaterial(scene);
   for (const m of [solid, bloody, oily, gun]) breathe(m, tex);
-  scene.onBeforeRenderObservable.add(() => { air.time = (air.time + Math.min(0.1, engine.getDeltaTime() / 1000)) % 3600; });
+  scene.onBeforeRenderObservable.add(() => {
+    air.time = (air.time + Math.min(0.1, engine.getDeltaTime() / 1000)) % 3600;
+    movingLights.commit();
+  });
   let timer: EngineInstrumentation | null = null;
   if (engine.getCaps().timerQuery) { timer = new EngineInstrumentation(engine); timer.captureGPUFrameTime = true; }
   const webgpuFlag = typeof location !== 'undefined' && new URLSearchParams(location.search).get('webgpu') === '1';
   const TEXEL_STEP = (86 / 2048) * 192; // Exact shadow-map texel multiple (~8.0625 m) prevents shadow-edge swimming.
-  return { engine, scene, camera, shadows, flash, ember, solid, bloody, oily, gun, glass: glassMaterial(scene), tile, world, spark, tex, webgpuFlag,
+  return { engine, scene, camera, shadows, flash, ember, solid, bloody, oily, gun, glass: glassMaterial(scene), tile, world, spark, tex, movingLights, webgpuFlag,
     follow: (x, z) => {
       // Snap in exact shadow-texel steps so shadow edges never crawl as the truck moves.
       const nx = Math.round(x / TEXEL_STEP) * TEXEL_STEP, nz = Math.round(z / TEXEL_STEP) * TEXEL_STEP;
@@ -199,7 +205,15 @@ export function createStage(canvas: HTMLCanvasElement): Stage {
       ip.exposure = mix(d.exposure, u.exposure, n.exposure); ip.contrast = mix(d.contrast, u.contrast, n.contrast) * w.contrast;
     },
     gpuMs: () => (timer && timer.gpuFrameTimeCounter.count > 0 ? Math.max(0, timer.gpuFrameTimeCounter.lastSecAverage * 1e-6) : 0),
-    preset: (low) => { scene.shadowsEnabled = !low; tex.load(SURFACES, low); slim(world, low); air.shade = low ? 0 : 1; engine.setHardwareScalingLevel(low ? 1 / 0.75 : 1); },
+    preset: (low) => {
+      scene.shadowsEnabled = !low;
+      tex.load(SURFACES, low);
+      movingLights.lowQuality = low;
+      slim(world, low);
+      for (const m of [solid, bloody, oily, gun]) slim(m, low);
+      air.shade = low ? 0 : 1;
+      engine.setHardwareScalingLevel(low ? 1 / 0.75 : 1);
+    },
   };
 }
 

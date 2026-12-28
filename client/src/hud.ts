@@ -111,7 +111,7 @@ export class Hud {
   }
   /** Seen from outside the truck has a dial of its own (chase.ts). */
   outside = false;
-  update(dt: number, s: { /** Two bits of damage per part, words for the body's worst trouble, and how far gone it is (0 to 1). */ parts: number; body: string; worn: number; charge: number; mask: number; ammo: number; gun: WeaponDef; /** Looking through a scope, or a red dot. */ scope: boolean; dot: boolean; busy: string; gap: number; aiming: boolean; message: string; note: string; /** What interact would do, as markup made by the game. */ ask: string; askLow?: boolean; askDim?: boolean; drive?: { gear: string; kmh: number; fuel: number; cell: number; stall: boolean; /** Shift now: the revs are near the light, or the engine lugs. */ up: boolean; lug: boolean; hand: boolean; hot: boolean; oil: boolean; worn: boolean; flat: boolean; hurt: boolean; fault: Icon | null; soon: boolean } | null; info: string }): void {
+  update(dt: number, s: { /** Two bits of damage per part, words for the body's worst trouble, and how far gone it is (0 to 1). */ parts: number; body: string; worn: number; charge: number; mask: number; ammo: number; gun: WeaponDef; /** Looking through a scope, or a red dot. */ scope: boolean; dot: boolean; busy: string; gap: number; aiming: boolean; message: string; note: string; /** What interact would do, as markup made by the game. */ ask: string; askLow?: boolean; askDim?: boolean; drive?: { gear: string; kmh: number; fuel: number; cell: number; stall: boolean; /** Shift now: the revs are near the light, or the engine lugs. */ up: boolean; lug: boolean; hand: boolean; hot: boolean; oil: boolean; worn: boolean; flat: boolean; hurt: boolean; lamp?: 0 | 1 | 2; fault: Icon | null; soon: boolean } | null; info: string }): void {
     this.markT -= dt; this.hurtT -= dt; this.fromT -= dt;
     const op = (k: string, v: number) => this.set(`o${k}`, Math.max(0, v).toFixed(2), (t) => { this.el[k].style.opacity = t; });
     this.popT -= dt;
@@ -140,8 +140,8 @@ export class Hud {
       this.set('fuel', `${f.toFixed(2)}/${f < 0.15}`, () => { this.el.fuel.classList.toggle('low', f < 0.15); (this.el.fuel.querySelector('.bar div') as HTMLElement).style.transform = `scaleX(${f.toFixed(2)})`; });
       const q = Math.max(0, Math.min(1, d.cell));
       this.set('cell', q.toFixed(2), () => { const e = this.el.drive.querySelector('.charge') as HTMLElement; e.classList.toggle('low', q < 0.2); (e.querySelector('.bar div') as HTMLElement).style.transform = `scaleX(${q.toFixed(2)})`; });
-      const lamps: [boolean, Icon, boolean][] = [[!!d.fault, d.fault ?? 'fault', !d.soon], [d.stall, 'power', true], [d.hot, 'heat', true], [d.oil, 'oil', true], [d.hurt, 'repair', true], [d.worn, 'part', false], [d.flat, 'tyre', false], [d.hand, 'brake', false]];
-      const lk = lamps.map(([on]) => Number(on)).join('') + (d.fault ?? '') + d.soon;
+      const lamps: [boolean, Icon, boolean][] = [[!!d.fault, d.fault ?? 'fault', !d.soon], [d.stall, 'power', true], [d.hot, 'heat', true], [d.oil, 'oil', true], [d.hurt, 'repair', true], [!!d.lamp, 'lamp', d.lamp === 2], [d.worn, 'part', false], [d.flat, 'tyre', false], [d.hand, 'brake', false]];
+      const lk = lamps.map(([on]) => Number(on)).join('') + (d.fault ?? '') + d.soon + (d.lamp ?? 0);
       this.set('lamps', lk, () => { this.el.lamps.innerHTML = lamps.filter(([on]) => on).map(([, i, bad], k) => icon(i, bad ? 'bad' : k === 0 && d.fault ? 'warn soon' : 'warn')).join(''); });
     } else this.set('ammo', `${s.ammo}/${s.gun.name}${s.gun.mag}/${s.busy}`, () => {
       const [b, , t] = this.el.ammo.children as unknown as HTMLElement[], w = s.gun;

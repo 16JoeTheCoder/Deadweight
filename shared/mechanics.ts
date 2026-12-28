@@ -4,6 +4,7 @@
 // Two mechanics working on the same truck repair at ~1.7x one mechanic (0.85x each, not 2.0x).
 import { Stat } from './tally.ts';
 import { Broke, Ev, LOW_POWER, Move } from './contracts.ts';
+import { Fault } from './fault-kinds.ts';
 import { clamp, nextSeed, rand } from './math.ts';
 import { PACK, TASK, presentQuestion, type QuestionRow } from './questions.ts';
 import { DT, TICK_HZ } from './tuning.ts';
@@ -74,6 +75,11 @@ export class Mechanics {
     };
     job.qIndex = this.pick(job);
     this.jobs.set(p.id, job);
+    // Propping the bonnet up on a stopped truck for engine/radiator/sump repair (Stage 2 item 9).
+    if (kind === 'repair' && part <= 2 && Math.hypot(v.s[T.VX], v.s[T.VZ]) <= 1.5 && v.s[T.BONNET] !== 2) {
+      v.s[T.BONNET] = 2;
+      v.changed = v.touched = this.w.tick;
+    }
     return job;
   }
 
@@ -147,7 +153,10 @@ export class Mechanics {
     job.progress = clamp(job.progress + applied, 0, 1);
     if (done) {
       this.jobs.delete(p.id);
-      if (job.kind === 'repair') this.w.event(Ev.BROKE, p.id, v.id, Broke.MENDED | job.part, 0, p.s.x, p.s.y + 1, p.s.z, 0, 0);
+      if (job.kind === 'repair') {
+        if (job.part === 3 && v.s[T.FAULT] === Fault.GEARBOX) { v.s[T.FAULT] = v.s[T.LEFT] = 0; v.changed = v.touched = this.w.tick; }
+        this.w.event(Ev.BROKE, p.id, v.id, Broke.MENDED | job.part, 0, p.s.x, p.s.y + 1, p.s.z, 0, 0);
+      }
     }
     else this.nextQuestion(job, cmdTick);
     return { ok: true, perfect, elapsedMs, applied, streak: job.streak, done };

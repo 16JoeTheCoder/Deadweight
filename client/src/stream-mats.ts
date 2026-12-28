@@ -9,4 +9,6 @@ export const MATS: Record<string, Mat> = {
   tyre: { c: [0.12, 0.12, 0.12], on: 'asphalt', kind: 'plain' }, glass: { c: [0.12, 0.15, 0.17], on: 'concrete', kind: 'glass' }, lamp: { c: [1, 0.86, 0.6], on: 'concrete', kind: 'glow' }, neon: { c: [1, 0.32, 0.24], on: 'concrete', kind: 'glow' },
   cyan: { c: [0.35, 0.95, 0.85], on: 'concrete', kind: 'glow' }, brick: { c: [0.55, 0.36, 0.28], on: 'brick' }, stone: { c: [0.5, 0.49, 0.45], on: 'rock', kind: 'rock' }, sheet: { c: [0.55, 0.56, 0.55], on: 'sheet', under: 'rusty', blend: 0.55 },
   poster: { c: [0.72, 0.66, 0.54], on: 'paint', under: 'planks', blend: 0.5 }, ceramic: { c: [0.42, 0.25, 0.17], on: 'concrete', kind: 'gloss' }, cloth: { c: [0.5, 0.46, 0.38], on: 'cloth', kind: 'plain' },
+  render: { c: [0.74, 0.64, 0.5], on: 'plaster', under: 'bricky', blend: 0.3 }, ochre: { c: [0.69, 0.49, 0.32], on: 'plaster', under: 'mud', blend: 0.35 }, chalk: { c: [0.78, 0.76, 0.7], on: 'plaster', under: 'brick', blend: 0.25 },
+  tile: { c: [0.52, 0.28, 0.2], on: 'brick', kind: 'plain' }, slate: { c: [0.27, 0.28, 0.3], on: 'stained', kind: 'plain' }, timber: { c: [0.29, 0.22, 0.17], on: 'planks' }, teal: { c: [0.26, 0.43, 0.42], on: 'paint', under: 'planks', blend: 0.4 },
 };

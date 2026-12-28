@@ -730,6 +730,7 @@ export function buildRigGeometry(
   looks: ArrayLike<number>,
   lod: number,
   physicsSpace = false,
+  skip?: (up: number, mount: number) => boolean,
 ): VertexData {
   const f = new Forge();
   const w = new PartWriter(f);
@@ -739,6 +740,7 @@ export function buildRigGeometry(
     const byte = kit[m] ?? 0;
     const up = byte & 63;
     if (!up) continue;
+    if (skip && skip(up, m)) continue;
     emitUpgrade(w, up, clampTier(byte >> 6), m, L);
   }
 

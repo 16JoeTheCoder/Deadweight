@@ -5,7 +5,7 @@ import { Broke, Ev, LimbBit, Note, Op, Use, allied, placeOf, truckOf, useOf } fr
 import type { Vehicle } from './fleet.ts';
 import { ZKind, ZState } from './horde.ts';
 import { clamp, nextSeed, rand } from './math.ts';
-import { T, TRUCK_SCALE, TW, W0, WN, onTruck, push, speedOf } from './truck.ts';
+import { Pane, PartBit, T, TRUCK_SCALE, TW, W0, WN, onTruck, push, speedOf } from './truck.ts';
 import { DT, TICK_HZ } from './tuning.ts';
 import { HABITS, Habit, LOOKS, LOOK_MOST, MOUNTS, MOUNT_AT, Mount, TIERS, UP, Up, costOf, fits, habit, offer, packUp, pool, power, soundUp, tune, upAt } from './upgrades.ts';
 import type { Player, World } from './world.ts';
@@ -15,6 +15,8 @@ export const CRATES = 12, MINES = 8, CLOUDS = 4;
 export const FIT = 14, PARTS_MOUNT = 15;
 /** `Use.MEND` with this part, on a tap: hit what is stuck. */
 export const THUMP = 15;
+/** `Use.MEND` with this part, on a tap: bolt a carried loose truck part back on. */
+export const BOLT_PART = 16;
 export const WORKSHOP = {
   /** Seconds of holding the key; metres from which a crate is picked up. */
   fit: 1.2, reach: 2.4,
@@ -30,8 +32,8 @@ export const WORKSHOP = {
 export const Rig = { FITTED: 0, TAKEN: 1, GUN: 2, FLAME: 3, HARPOON: 4, MINE: 5, BOOM: 6, MORTAR: 7, SAW: 8, SMOKE: 9, RADIO: 10, FOUND: 11,
   /** The heavy battery: `value` hands on it now (`other` is its number); in the truck, `value` scrap with it. */
   LIFTED: 12, POWERED: 13,
-  /** The truck's own troubles (faults.ts): a fist on it (`value` the fault, plus 16 if that did it), one lands, the exhaust bangs. */
-  THUMP: 14, FAULT: 15, BANG: 16 } as const;
+  /** The truck's own troubles (faults.ts): a fist on it (`value` the fault, plus 16 if that did it), one lands, the exhaust bangs, a part sheds/bolts, lamp scavenged, flare thrown, shock cage, searchlight, plough. */
+  THUMP: 14, FAULT: 15, BANG: 16, SHED: 17, BOLT: 18, LAMP: 19, FLARE: 20, SHOCK: 21, SEARCH: 22, PLOUGH: 23 } as const;
 
 /** A part in a crate: on the ground, or in somebody's arms (`by`, else -1). `price`: what a garage wants for it. */
 export interface Crate { id: number; live: boolean; up: number; x: number; y: number; z: number; by: number; price: number; changed: number }
@@ -96,6 +98,13 @@ export class Workshop {
     c.price = 0; c.by = p.id; c.changed = this.w.tick;
     // Whoever has held it knows how it is made.
     this.found |= 1 << (c.up & 63);
+    // Picking up a supply/parts crate also tops up cab road flares (+1 up to 8) on the nearest friendly truck.
+    if ((c.up & 63) === Up.PARTS) {
+      for (const id of this.ids) {
+        const v = this.w.fleet.list[id];
+        if (v?.live && !v.s[T.DEAD]) { v.s[T.FLARES] = Math.min(8, Math.round(v.s[T.FLARES]) + 1); v.changed = this.w.tick; break; }
+      }
+    }
     this.w.event(Ev.RIG, p.id, c.id, Rig.TAKEN, c.up, c.x, c.y + 0.4, c.z, 0, 0);
     return true;
   }
@@ -121,7 +130,7 @@ export class Workshop {
   /** True if the truck has any mechanical damage/wear/heat that a Spare Engine Parts kit can fix. */
   needsParts(v: Vehicle): boolean {
     const s = v.s;
-    if (s[T.ENGINE] > 0.04 || s[T.RADIATOR] > 0.04 || s[T.SUMP] > 0.04 || s[T.WEAR] > 0.04 || s[T.TANK] > 0.04 || s[T.OIL] < 0.85 || s[T.TEMP] > 105 || v.hull < 0.96) return true;
+    if (s[T.ENGINE] > 0.04 || s[T.RADIATOR] > 0.04 || s[T.SUMP] > 0.04 || s[T.WEAR] > 0.04 || s[T.TANK] > 0.04 || s[T.OIL] < 0.85 || s[T.TEMP] > 105 || s[T.LAMP_L] < 0.9 || s[T.LAMP_R] < 0.9 || v.hull < 0.96) return true;
     for (let i = 0; i < 4; i++) if (s[W0 + i * WN + TW.FLAT] > 0.04 || s[W0 + i * WN + TW.SPRUNG] > 0.04) return true;
     return false;
   }
@@ -146,6 +155,9 @@ export class Workshop {
       s[T.TANK] = Math.max(0, s[T.TANK] - fix);
       s[T.OIL] = Math.min(1, s[T.OIL] + fix);
       s[T.TEMP] = Math.min(s[T.TEMP], 85);
+      s[T.LAMP_L] = 1; s[T.LAMP_R] = 1;
+      v.glass[Pane.LAMP_L] = 0; v.glass[Pane.LAMP_R] = 0;
+      v.paneHurt[Pane.LAMP_L] = 0; v.paneHurt[Pane.LAMP_R] = 0;
       s[T.FAULT] = s[T.WARN] = s[T.LEFT] = 0;
       if (s[T.STALL] && s[T.FUEL] > 0 && s[T.ENGINE] < 0.95) { s[T.STALL] = 0; s[T.REV] = Math.max(s[T.REV], 100); }
       for (let i = 0; i < 4; i++) {
@@ -391,6 +403,22 @@ export class Workshop {
       if (v.radio) {
         if (w.horde) w.horde.intensity = Math.min(1, w.horde.intensity + DT * 0.02 * v.radio);
         if (w.tick % 30 === 0) w.noise(v.s[T.X], v.s[T.Y], v.s[T.Z], 40 + v.radio * 40, this.crewOf(v));
+      }
+      // Missing tailgate: loose crates resting in the truck bed slide out the back under forward acceleration.
+      if ((v.s[T.LOST] & PartBit.TAILGATE) !== 0 && v.s[T.GAS] > 0.55 && speedOf(v.s) > 3.5) {
+        const a = v.axes, sx = v.s[T.X], sz = v.s[T.Z], K = TRUCK_SCALE;
+        for (let i = 0; i < this.crates.length; i++) {
+          const c = this.crates[i];
+          if (!c.live || c.by >= 0) continue;
+          const dx = c.x - sx, dz = c.z - sz;
+          const lx = dx * a[0] + dz * a[2], lz = dx * a[6] + dz * a[8];
+          if (Math.abs(lx) < 1.15 * K && lz > -2.85 * K && lz < -0.75 * K) {
+            const slide = Math.max(2.2, v.s[T.GAS] * 5.2) * DT;
+            c.x -= a[6] * slide; c.z -= a[8] * slide;
+            c.y = this.ground(c.x, c.z) + 0.02;
+            c.changed = w.tick;
+          }
+        }
       }
     }
     // Loud music makes all that is found worth more.

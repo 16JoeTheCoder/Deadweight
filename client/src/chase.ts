@@ -52,6 +52,7 @@ export class Chase {
 export interface ChaseState {
   gear: string; kmh: number; /** Revs over their limit; past this it is time to shift. */ rev: number; due: boolean; fuel: number; cell: number; stall: boolean;
   /** Degrees the truck slides, signed, while it drifts; else 0. */ drift: number; lamps: readonly [Icon, string][]; driver: boolean;
+  /** Optional Slice 17 truck noise level 0..100 for follow-camera HUD bar. */ noise?: number;
 }
 const R = 52, ARC = 0.72;
 const ring = (r: number, k: string): string => `<circle class="${k}" cx="64" cy="64" r="${r}" transform="rotate(140 64 64)" pathLength="100" stroke-dasharray="0 100"/>`;
@@ -64,9 +65,9 @@ export class ChaseHud {
   private readonly el: Record<string, SVGElement | HTMLElement> = {};
   constructor(parent: HTMLElement) {
     this.root.className = 'chase'; this.root.hidden = true;
-    this.root.innerHTML = `<div class="lamps"></div><svg viewBox="0 0 128 128">${ring(R, 'back')}${ring(R, 'rev')}</svg><b class="gear"></b><span class="spd"></span><div class="skew" hidden><i></i><b></b></div><div class="cells">${icon('fuel')}<i class="bar f"><div></div></i>${icon('cell')}<i class="bar c"><div></div></i></div>`;
+    this.root.innerHTML = `<div class="lamps"></div><svg viewBox="0 0 128 128">${ring(R, 'back')}${ring(R, 'rev')}</svg><b class="gear"></b><span class="spd"></span><div class="skew" hidden><i></i><b></b></div><div class="cells">${icon('fuel')}<i class="bar f"><div></div></i>${icon('cell')}<i class="bar c"><div></div></i>${icon('horn')}<i class="bar n" title="Noise"><div></div></i></div>`;
     parent.append(this.root);
-    for (const k of ['lamps', 'back', 'rev', 'gear', 'spd', 'skew', 'f', 'c']) this.el[k] = this.root.querySelector(`.${k}`)!;
+    for (const k of ['lamps', 'back', 'rev', 'gear', 'spd', 'skew', 'f', 'c', 'n']) this.el[k] = this.root.querySelector(`.${k}`)!;
     this.el.back.setAttribute('stroke-dasharray', part(1));
   }
   private set(k: string, v: string, f: () => void): void { if (this.cache.get(k) !== v) { this.cache.set(k, v); f(); } }
@@ -79,6 +80,8 @@ export class ChaseHud {
     this.set('gear', `${s.gear}/${s.stall}`, () => { el.gear.textContent = s.gear; el.gear.classList.toggle('bad', s.stall); });
     this.set('spd', String(s.kmh), () => { el.spd.textContent = String(s.kmh); });
     for (const [k, v] of [['f', s.fuel], ['c', s.cell]] as const) this.set(k, v.toFixed(2), () => { (el[k].firstElementChild as HTMLElement).style.transform = `scaleX(${clamp(v, 0, 1).toFixed(2)})`; el[k].classList.toggle('low', v < 0.18); });
+    const nz = clamp((s.noise ?? 0) / 100, 0, 1);
+    this.set('n', nz.toFixed(2), () => { (el.n.firstElementChild as HTMLElement).style.transform = `scaleX(${nz.toFixed(2)})`; el.n.classList.toggle('low', nz > 0.72); });
     this.set('slide', s.drift.toFixed(0), () => { (el.skew as HTMLElement).hidden = !s.drift; (el.skew.firstElementChild as HTMLElement).style.transform = `rotate(${s.drift.toFixed(0)}deg)`; el.skew.lastElementChild!.textContent = `${Math.abs(s.drift).toFixed(0)}°`; });
     this.set('lamps', s.lamps.join('|'), () => { el.lamps.innerHTML = s.lamps.map(([i, how]) => icon(i, how)).join(''); });
   }

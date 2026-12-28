@@ -2,6 +2,26 @@
 import { MIRROR_Q } from './pose';
 import { unpackRobots, type RobotLevel } from './robot-mesh';
 
+export interface GlbLink {
+  node: string;
+  at: [number, number, number];
+}
+export interface GlbExtras {
+  state?: 't2' | 'dmg' | 'fx';
+  anim?: unknown;
+  link?: GlbLink;
+  glow?: number;
+  [key: string]: unknown;
+}
+export interface GlbNode {
+  name: string;
+  parent: number;
+  translation: Float32Array;
+  rotation: Float32Array;
+  scale: Float32Array;
+  mesh: MeshData | null;
+  extras: GlbExtras;
+}
 export interface MeshData {
   name: string;
   positions: Float32Array;
@@ -27,7 +47,7 @@ export interface Assets {
   launcher: MeshData; hook: MeshData;
 }
 
-const base = `${import.meta.env.BASE_URL}assets/`;
+const base = `${import.meta.env?.BASE_URL ?? '/'}assets/`;
 const get = async (path: string): Promise<Response> => {
   const r = await fetch(base + path);
   if (!r.ok) throw new Error(`Could not load ${path} (${r.status})`);
@@ -92,6 +112,157 @@ function readGlb(buf: ArrayBuffer, raw = false): MeshData[] {
       joints: at.JOINTS_0 === undefined ? null : accessor(at.JOINTS_0, 4),
       weights: at.WEIGHTS_0 === undefined ? null : accessor(at.WEIGHTS_0, 4),
       ranges: mesh.extras?.ranges ?? [],
+    };
+  });
+}
+
+const COMP_INFO: Record<number, [number, number, boolean]> = {
+  5120: [1, 127, true],
+  5121: [1, 255, false],
+  5122: [2, 32767, true],
+  5123: [2, 65535, false],
+  5125: [4, 1, false],
+  5126: [4, 1, false],
+};
+
+/**
+ * Read a GLB preserving every node in `json.nodes` (including empty pivots with `mesh: null`),
+ * parent links, local transforms, and `extras` (`state`, `anim`, `link`, `glow`).
+ * Converts right-handed glTF transforms & geometry into our left-handed game space by mirroring X:
+ * negates vertex X, normal X, `translation[0]`, and multiplies `rotation` by `MIRROR_Q`.
+ * Note: `art/truck/src/glb.js` writes `extras.link.at` directly in game coordinates (not X-negated),
+ * so `extras.link.at` is preserved as-is.
+ */
+export function readGlbTree(buf: ArrayBuffer, raw = true): GlbNode[] {
+  const dv = new DataView(buf), jsonLen = dv.getUint32(12, true);
+  const json = JSON.parse(new TextDecoder().decode(new Uint8Array(buf, 20, jsonLen)));
+  const bin = 28 + jsonLen;
+
+  const readAttr = (i: number, want: number): Float32Array => {
+    const a = json.accessors[i], v = json.bufferViews[a.bufferView], n = SIZE[a.type];
+    const [bytes, scale, signed] = COMP_INFO[a.componentType];
+    const stride = v.byteStride ?? n * bytes, at = bin + (v.byteOffset ?? 0) + (a.byteOffset ?? 0);
+    if (a.componentType === 5126 && stride === n * 4 && n === want && (at & 3) === 0) {
+      return new Float32Array(buf.slice(at, at + a.count * want * 4));
+    }
+    const out = new Float32Array(a.count * want);
+    for (let k = 0; k < a.count; k++) {
+      for (let c = 0; c < want; c++) {
+        if (c >= n) { out[k * want + c] = 1; continue; }
+        const o = at + k * stride + c * bytes;
+        let val = 0;
+        switch (a.componentType) {
+          case 5120: val = dv.getInt8(o); break;
+          case 5121: val = dv.getUint8(o); break;
+          case 5122: val = dv.getInt16(o, true); break;
+          case 5123: val = dv.getUint16(o, true); break;
+          case 5125: val = dv.getUint32(o, true); break;
+          default: val = dv.getFloat32(o, true); break;
+        }
+        if (a.normalized) {
+          val /= scale;
+          if (signed && val < -1) val = -1;
+        }
+        out[k * want + c] = val;
+      }
+    }
+    return out;
+  };
+
+  const readIdx = (i: number | undefined, vertCount: number): Uint16Array | Uint32Array => {
+    if (i === undefined) {
+      const out = vertCount <= 65535 ? new Uint16Array(vertCount) : new Uint32Array(vertCount);
+      for (let k = 0; k < vertCount; k++) out[k] = k;
+      return out;
+    }
+    const a = json.accessors[i], v = json.bufferViews[a.bufferView];
+    const bytes = a.componentType === 5121 ? 1 : a.componentType === 5123 ? 2 : 4;
+    const stride = v.byteStride ?? bytes, at = bin + (v.byteOffset ?? 0) + (a.byteOffset ?? 0);
+    const out = vertCount <= 65535 ? new Uint16Array(a.count) : new Uint32Array(a.count);
+    for (let k = 0; k < a.count; k++) {
+      const o = at + k * stride;
+      out[k] = bytes === 1 ? dv.getUint8(o) : bytes === 2 ? dv.getUint16(o, true) : dv.getUint32(o, true);
+    }
+    return out;
+  };
+
+  const rawNodes: Array<{
+    name?: string;
+    mesh?: number;
+    children?: number[];
+    translation?: number[];
+    rotation?: number[];
+    scale?: number[];
+    extras?: Record<string, unknown>;
+  }> = json.nodes ?? [];
+  const parents = new Int32Array(rawNodes.length).fill(-1);
+  for (let i = 0; i < rawNodes.length; i++) {
+    const ch = rawNodes[i].children;
+    if (ch) for (let c = 0; c < ch.length; c++) parents[ch[c]] = i;
+  }
+
+  return rawNodes.map((node, idx): GlbNode => {
+    const translation = new Float32Array(3);
+    if (node.translation) {
+      translation[0] = -node.translation[0];
+      translation[1] = node.translation[1];
+      translation[2] = node.translation[2];
+    }
+    const rotation = new Float32Array([0, 0, 0, 1]);
+    if (node.rotation) {
+      rotation[0] = node.rotation[0] * MIRROR_Q[0];
+      rotation[1] = node.rotation[1] * MIRROR_Q[1];
+      rotation[2] = node.rotation[2] * MIRROR_Q[2];
+      rotation[3] = node.rotation[3] * MIRROR_Q[3];
+    }
+    const scale = new Float32Array([1, 1, 1]);
+    if (node.scale) {
+      scale[0] = node.scale[0];
+      scale[1] = node.scale[1];
+      scale[2] = node.scale[2];
+    }
+
+    let meshData: MeshData | null = null;
+    if (node.mesh !== undefined) {
+      const mesh = json.meshes[node.mesh], p = mesh.primitives[0], at = p.attributes;
+      const positions = readAttr(at.POSITION, 3);
+      const vertCount = positions.length / 3;
+      const normals = at.NORMAL !== undefined ? readAttr(at.NORMAL, 3) : (() => {
+        const n = new Float32Array(vertCount * 3);
+        for (let k = 1; k < n.length; k += 3) n[k] = 1;
+        return n;
+      })();
+      const colors = at.COLOR_0 !== undefined ? readAttr(at.COLOR_0, 4) : new Float32Array(vertCount * 4).fill(1);
+      for (let i = 0; i < positions.length; i += 3) { positions[i] *= -1; normals[i] *= -1; }
+      if (!raw) for (let i = 0; i < colors.length; i += 4) for (let c = 0; c < 3; c++) colors[i + c] = srgb(colors[i + c]);
+      const indices = readIdx(p.indices, vertCount);
+      meshData = {
+        name: node.name ?? `node_${idx}`,
+        positions, normals, colors, indices,
+        joints: at.JOINTS_0 === undefined ? null : readAttr(at.JOINTS_0, 4),
+        weights: at.WEIGHTS_0 === undefined ? null : readAttr(at.WEIGHTS_0, 4),
+        ranges: mesh.extras?.ranges ?? [],
+      };
+    }
+
+    const extras: GlbExtras = {};
+    if (node.extras) {
+      for (const [k, v] of Object.entries(node.extras)) {
+        if (k === 'link' && v && typeof v === 'object') {
+          const l = v as { node: string; at: number[] };
+          extras.link = { node: l.node, at: [l.at[0], l.at[1], l.at[2]] };
+        } else {
+          extras[k] = v;
+        }
+      }
+    }
+
+    return {
+      name: node.name ?? `node_${idx}`,
+      parent: parents[idx],
+      translation, rotation, scale,
+      mesh: meshData,
+      extras,
     };
   });
 }

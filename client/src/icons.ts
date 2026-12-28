@@ -65,6 +65,12 @@ export const ICONS = {
   pedal: 'M8 1h8l2 15H6zM9.500 4v2h5V4zM9.200 8v2h5.600V8zM9 12v2h6v-2zM3 18h18v4H3z',
   nut: `M12 1l9.500 5.500v11L12 23l-9.500-5.500v-11z${DOT(12, 12, 4.8)}`,
   shiftUp: 'M12 3l11 12h-6.500v6h-9v-6H1z', shiftDown: 'M12 21L1 9h6.500V3h9v6H23z',
+  // Slice 17: flares, searchlight, shock cage, ram plough, headlight
+  flare: 'M10 10h4v12h-4zM12 1l2 4 4-2-2 4 4 2-5 1-3 2-3-2-5-1 4-2-2-4 4 2z',
+  searchlight: 'M2 7h7l5-4v18l-5-4H2zM16 5l7-3v4l-7 2zM16 11h7v2h-7zM16 16l7 2v4l-7-3z',
+  shock: 'M2 4h20v16H2zM5 7v10h14V7zM13 6L8 13h4l-1 5 5-7h-4z',
+  plough: 'M2 16l5-9h10l5 9v4H2zM6 12h12v3H6z',
+  lamp: 'M3 8a6 6 0 0 1 6-6h4v20H9a6 6 0 0 1-6-6zM15 5h6v2h-6zM15 11h7v2h-7zM15 17h6v2h-6z',
 } as const;
 export type Icon = keyof typeof ICONS;
 /** By ultimate id (`Ult`), from 1. */

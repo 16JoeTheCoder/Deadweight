@@ -18,6 +18,7 @@ import type { Sound } from './audio';
 import { FALLS, Fallen, LIFE, SPARE, type Body, type Plane } from './dead-fall';
 import { Batch, Poses, deadMaterial, fetched, loadModel, place, type Model, type Skinned } from './dead-mesh';
 import { STRIDE, bakeAbom, bakeRunner, type Baked, type ClipFile, type Range } from './dead-rig';
+import { EyeShine, type EyeTarget } from './eye-shine';
 import { Cell, type Effects } from './fx';
 import type { Gore } from './gore';
 import type { Stage } from './stage';
@@ -162,10 +163,14 @@ export class Crowd {
   private time = 0;
   private looks = 0;
   private low = false;
+  private readonly eyes: EyeShine;
+  private readonly eyeTargets: EyeTarget[] = Array.from({ length: ZOMBIE_SLOTS }, () => ({ x: 0, y: 0, z: 0, yaw: 0, hasHead: true, scale: 1 }));
+  private beamX = 0; private beamZ = 0; private beamDX = 0; private beamDZ = 1; private beamCos = 0.7; private beamRange = 75; private beamNight = 0;
 
   constructor(stage: Stage, fx: Effects, gore: Gore, sound: Sound) {
     this.stage = stage; this.fx = fx; this.gore = gore; this.sound = sound;
     this.wild = new WildMachines(stage);
+    this.eyes = new EyeShine(stage);
     this.shade = shadeMesh(stage);
     this.shade.thinInstanceSetBuffer('matrix', this.shadeAt, 16, false);
     this.shade.thinInstanceCount = 0; this.shade.setEnabled(false);
@@ -252,6 +257,11 @@ export class Crowd {
     return tr.brush >= 0 && Math.abs(tr.ny) < 0.5;
   };
 
+  /** Provide the active forward headlight / searchlight beam so sleeping & far dead catch eye-shine at night. */
+  setBeam(x: number, z: number, dx: number, dz: number, cosCone: number, range: number, night: number): void {
+    this.beamX = x; this.beamZ = z; this.beamDX = dx; this.beamDZ = dz; this.beamCos = cosCone; this.beamRange = range; this.beamNight = night;
+  }
+
   update(session: ClientSession, dt: number, low: boolean): void {
     if (!this.ready) return;
     this.time += dt;
@@ -293,9 +303,14 @@ export class Crowd {
     }
     for (const b of this.nearDead) b.mid = true;
 
+    let eyeN = 0;
     for (let i = 0; i < ZOMBIE_SLOTS; i++) {
       const w = this.walkers[i];
       if (!w.on || w.dead > 0) continue;
+      if (this.beamNight >= 0.18 && !w.mid && w.kind !== ZKind.PICKER && eyeN < ZOMBIE_SLOTS) {
+        const et = this.eyeTargets[eyeN++];
+        et.x = w.x; et.y = w.y; et.z = w.z; et.yaw = w.yaw; et.hasHead = (w.mask & LimbBit.HEAD) !== 0; et.scale = w.scale;
+      }
       const r = w.rows, mask = w.mask | (this.gore.on ? 0 : 128);
       if (w.kind === ZKind.PICKER || w.kind === ZKind.HOUND) {
         this.blob(w.x, w.z, w.kind === ZKind.PICKER ? w.ground.h : w.y, w.ground, 0.35);
@@ -325,6 +340,7 @@ export class Crowd {
     this.shade.setEnabled(this.shades > 0);
     this.shade.thinInstanceCount = this.shades;
     if (this.shades) this.shade.thinInstanceBufferUpdated('matrix');
+    this.eyes.update(this.eyeTargets, eyeN, this.beamX, this.beamZ, this.beamDX, this.beamDZ, this.beamCos, this.beamRange, this.beamNight);
   }
 
   /** Find the hold it has: the nearest of eight on the truck as the server last sent it, and not one already taken. */
@@ -364,12 +380,15 @@ export class Crowd {
     if (fresh) { w.gx = 1e9; p.h = -1e9; }
     if (!z.high && Math.abs(z.x - w.gx) + Math.abs(z.z - w.gz) > 0.3 && (fresh || this.looks < GROUND_BUDGET)) {
       this.looks++;
-      const base = p.h > -1e8 ? p.h : this.col instanceof Land ? this.col.height(z.x, z.z) : z.ty;
+      let base = p.h > -1e8 ? p.h : this.col instanceof Land ? this.col.height(z.x, z.z) : z.ty;
+      // Further off than the ground that is loaded: no height there yet, and an infinite one would never come right again.
+      const bare = !Number.isFinite(base);
+      if (bare) base = fresh || !Number.isFinite(z.y) ? z.ty : z.y;
       this.ground(z.x, z.z, base + 1.2, p);
       if (p.h < -1e8) { p.h = base; p.gx = p.gz = 0; }
-      w.gx = z.x; w.gz = z.z;
+      if (bare) p.h = -1e9; else { w.gx = z.x; w.gz = z.z; }
     }
-    const floor = z.high ? ty : p.h + p.gx * (z.x - w.gx) + p.gz * (z.z - w.gz);
+    const floor = z.high ? ty : p.h < -1e8 ? (fresh || !Number.isFinite(z.y) ? z.ty : z.y) : p.h + p.gx * (z.x - w.gx) + p.gz * (z.z - w.gz);
     z.y = fresh ? floor : z.y + (floor - z.y) * (held ? 1 - Math.exp(-14 * (w.since + dt)) : smooth);
     if (z.high) { p.h = floor; w.gx = z.x; w.gz = z.z; p.gx = p.gz = 0; }
 
@@ -722,6 +741,7 @@ export class Crowd {
   dispose(): void {
     if (this.ready) for (const b of [this.far, this.mid, ...this.aboms.flatMap((a) => [a.high, a.low])]) b.dispose();
     this.wild.dispose();
+    this.eyes.dispose();
     this.shade.material?.dispose(); this.shade.dispose();
   }
 }

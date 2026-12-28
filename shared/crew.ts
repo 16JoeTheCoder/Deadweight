@@ -1,6 +1,6 @@
 // The rest of the crew on roads full of the dead: they fill the seats, get rescues done first, and step aside for people.
 import { isHead } from './arsenal.ts';
-import { Broke, Btn, Ev, LimbBit, placeOf, truckOf } from './contracts.ts';
+import { Broke, Btn, Ev, LimbBit, Op, placeOf, truckOf } from './contracts.ts';
 import { Pilot, boardTruck } from './driver.ts';
 import type { Errands } from './errands.ts';
 import type { Vehicle } from './fleet.ts';
@@ -8,7 +8,8 @@ import type { Highway } from './gen/highway.ts';
 import { ZKind, ZState, type Horde } from './horde.ts';
 import type { Land } from './land.ts';
 import { clamp, wrapAngle } from './math.ts';
-import { Seat, T } from './truck.ts';
+import { Seat, T, truckSpeed } from './truck.ts';
+import { DT, TICK_HZ, dayCycle } from './tuning.ts';
 import type { Player, World } from './world.ts';
 
 /** How near somebody on foot must be for a machine at the wheel to wait for them, metres. */
@@ -47,7 +48,13 @@ const CREW_MEND = 20;
 const MEND_FIRST = [Broke.TANK, Broke.RADIATOR, Broke.SUMP, Broke.ENGINE, Broke.CLUTCH, Broke.TYRE, Broke.TYRE + 1, Broke.TYRE + 2, Broke.TYRE + 3];
 /** A truck that can go no further is patched up by one of its riders, unless a person is at work on it and three times slower with somebody hostile `near`. */
 export function patchUp(w: World, v: Vehicle | null, bots: readonly { p: Player }[], near: boolean): void {
-  if (!v || w.tick % 6 || Math.hypot(v.s[T.VX], v.s[T.VZ]) > 1 || v.armOwner >= 0) return;
+  if (!v || w.tick % 6 || Math.hypot(v.s[T.VX], v.s[T.VZ]) > 1) return;
+  // A flipped truck with bot crew aboard is pushed back onto its wheels.
+  if (v.axes[4] < 0.5 && bots.some(({ p }) => p.s.alive && p.s.seat && truckOf(p.s.seat) === v.id)) {
+    for (let i = 0; i < 6; i++) w.fleet.right(v);
+    return;
+  }
+  if (v.armOwner >= 0) return;
   // Whatever leaks comes first: an engine mended over a dry radiator is dead again within a minute.
   let part = -1;
   for (const k of MEND_FIRST) if (w.fleet.state(v, k) > (v.fixing === k ? 0 : 0.3)) { part = k; break; }
@@ -84,6 +91,7 @@ export class Crew {
   /** Set to stop where they are (a gate to hold). */
   hold = false;
   errands: Errands | null = null;
+  private lastFlareTick = -9999;
   private readonly w: World; private readonly land: Land; private readonly road: Highway; private readonly horde: Horde; private readonly ids: number[];
   constructor(w: World, land: Land, road: Highway, horde: Horde, ids: number[]) { this.w = w; this.land = land; this.road = road; this.horde = horde; this.ids = ids; }
 
@@ -132,7 +140,7 @@ export class Crew {
       return;
     }
     if (p.s.pinned > 0) { if (w.tick % 10 === 0) cmd.buttons |= Btn.JUMP; return; }
-    if (w.batteries?.assist(p) || this.errands?.assist(p)) return;
+    if (w.batteries?.assist(p) || this.errands?.assist(p) || w.looseParts.assist(p, this.lead(), this.bots)) return;
     const v = p.s.seat ? w.fleet.of(p) : null;
     if (v && placeOf(p.s.seat) === Seat.DRIVER) {
       const lead = this.lead(), behind = lead && lead.id !== v.id;
@@ -144,6 +152,7 @@ export class Crew {
       b.pilot.step(p, v, w, cmd);
       return;
     }
+    if (v && this.tryNightFlare(v, b, cmd)) return;
     if (!v) { const t = this.lead(); if (t && t.seats.some((s) => s < 0) && boardTruck(p, t, w, cmd)) return; }
     if ((p.s.jam || p.s.ammo0 === 0) && p.s.reloadT === 0 && w.tick % 20 === 0) cmd.buttons |= Btn.RELOAD;
     const z = this.target(p.s.x, p.s.z, v ? 95 : 75);
@@ -152,6 +161,30 @@ export class Crew {
     cmd.yaw = b.yaw = wrapAngle(Math.atan2(dx, dz)); cmd.pitch = b.pitch = clamp(-Math.atan2(dy, d), -0.9, 0.8);
     if (v && d < 2.8 && z.state === ZState.CLING && w.tick % 18 === 0) cmd.buttons |= Btn.KICK;
     else if (w.tick % 8 < 5) cmd.buttons |= Btn.FIRE;
+  }
+  /** At night, a seated non-driver bot throws a flare if both headlights are out or while stopped mending with >= 4 Runners within 22 m (max once per 50 s). */
+  private tryNightFlare(v: Vehicle, b: Mate, cmd: Player['cmd']): boolean {
+    const { w } = this;
+    if (v.s[T.FLARES] < 1 || w.tick - this.lastFlareTick < 50 * TICK_HZ) return false;
+    if (dayCycle(w.tick * DT).night <= 0.5) return false;
+    const darkLamps = v.s[T.LAMP_L] < 0.2 && v.s[T.LAMP_R] < 0.2;
+    let runners = 0;
+    if (!darkLamps && truckSpeed(v.s) < 1.5) {
+      for (const q of this.horde.list) {
+        if (q.live && q.kind === ZKind.RUNNER && Math.hypot(q.x - v.s[T.X], q.z - v.s[T.Z]) <= 22) {
+          if (++runners >= 4) break;
+        }
+      }
+    }
+    if (!darkLamps && runners < 4) return false;
+    // Throw out and away from the truck so Runners lure away (>= 6 m) instead of onto the hood.
+    const fwd = Math.atan2(v.axes[6], v.axes[8]);
+    cmd.yaw = b.yaw = wrapAngle(fwd + (darkLamps ? 0.35 : 1.05));
+    cmd.pitch = b.pitch = -0.18;
+    cmd.op = Op.FLARE;
+    cmd.opArg = 0;
+    this.lastFlareTick = w.tick;
+    return true;
   }
   private packAhead(v: Vehicle): boolean {
     let n = 0;
